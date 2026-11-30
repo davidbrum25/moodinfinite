@@ -239,6 +239,17 @@
                 </button>
             </div>
             <div id="textlist-overlay" class="textlist-overlay" aria-label="List quick actions" hidden>
+                <button type="button" id="textlist-add-title-btn" class="textlist-add-btn textlist-add-title-btn" title="Add title" aria-label="Add list title" hidden>
+                    <iconify-icon icon="lucide:plus" width="14" height="14" aria-hidden="true"></iconify-icon>
+                    <span class="textlist-add-label">Add title</span>
+                </button>
+                <form id="textlist-title-form" class="textlist-quick-add-form textlist-title-form" hidden>
+                    <label for="textlist-title-input" class="gen-meta-visually-hidden">List title</label>
+                    <input id="textlist-title-input" type="text" placeholder="Add title… (Enter)" autocomplete="off" maxlength="120">
+                    <button type="submit" id="textlist-title-submit" class="textlist-quick-add-submit" title="Save title" aria-label="Save list title">
+                        <iconify-icon icon="lucide:check" width="14" height="14" aria-hidden="true"></iconify-icon>
+                    </button>
+                </form>
                 <button type="button" id="textlist-add-btn" class="textlist-add-btn" title="Add item" aria-label="Add list item">
                     <iconify-icon icon="lucide:plus" width="14" height="14" aria-hidden="true"></iconify-icon>
                     <span class="textlist-add-label">Add item</span>

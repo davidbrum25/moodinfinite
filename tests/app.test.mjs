@@ -9127,6 +9127,7 @@ async function assertTextListCanvasQoL(page) {
     await page.waitForSelector('#textlist-add-btn:not([hidden])');
     const overlayCheck = await page.evaluate(() => {
         const addBtn = document.getElementById('textlist-add-btn');
+        const addTitleBtn = document.getElementById('textlist-add-title-btn');
         const tb = document.getElementById('selection-toolbar');
         const tools = document.getElementById('textlist-tools-container');
         const addStyle = getComputedStyle(addBtn);
@@ -9140,12 +9141,14 @@ async function assertTextListCanvasQoL(page) {
             addBottom: ar.bottom,
             tbTop: tbr.top,
             overlap,
+            titleBtnHiddenWhenTitled: addTitleBtn.hidden,
         };
     });
     assert.equal(overlayCheck.radius, '0px', '#textlist-add-btn must keep Dark Mineral square corners');
     assert.equal(overlayCheck.shadow, 'none', '#textlist-add-btn must not have shadows');
     assert.equal(overlayCheck.toolsDisplay, 'flex', '#textlist-tools-container should be visible for selected textList');
     assert.equal(overlayCheck.overlap, false, `#textlist-add-btn (${overlayCheck.addBottom}) overlaps #selection-toolbar (${overlayCheck.tbTop})`);
+    assert.equal(overlayCheck.titleBtnHiddenWhenTitled, true, '#textlist-add-title-btn must stay hidden when list already has a title');
 
     // Move mouse over a row delete button so its hover state renders cleanly for visual capture
     const delPoint = await page.evaluate(() => {
@@ -9288,6 +9291,108 @@ async function assertTextListCanvasQoL(page) {
     });
     assert.equal(emptyState.len, 0);
     assert.ok(emptyState.h > 40, `empty textList collapsed to ${emptyState.h}px`);
+
+    // 7. + Add title hover button above titleless textList -> hover traversal -> IME guard -> commit -> undo -> Escape
+    const noTitleCenter = await page.evaluate(() => {
+        items.length = 0;
+        selectedItems = [];
+        hoveredTextList = null;
+        const list = {
+            id: 'qol-list-no-title',
+            type: 'textList',
+            items: [{ text: 'First task', completed: false, indent: 0 }],
+            text: 'First task',
+            x: -110,
+            y: -60,
+            width: 220,
+            height: 60,
+            fontSize: 16,
+            rotation: 0,
+            isPinned: false,
+            opacity: 1,
+            fontFamily: 'Nunito',
+            textAlign: 'left',
+            fontWeight: 'bold',
+            fontStyle: 'normal',
+            color: '#2E2923',
+            scaleX: 1,
+            scaleY: 1,
+        };
+        syncTextListProperty(list);
+        updateTextListDimensions(list);
+        items.push(list);
+        saveStateForUndo();
+        syncCanvasChrome();
+        draw();
+        const topLeft = worldToScreen({ x: list.x, y: list.y });
+        const center = worldToScreen({ x: list.x + list.width / 2, y: list.y + list.height / 2 });
+        return { center, cardTop: topLeft.y, initialHeight: list.height };
+    });
+
+    await page.mouse.move(noTitleCenter.center.x, noTitleCenter.center.y);
+    await page.waitForSelector('#textlist-add-title-btn:not([hidden])');
+    const titleBtnCheck = await page.evaluate((cardTop) => {
+        const btn = document.getElementById('textlist-add-title-btn');
+        const r = btn.getBoundingClientRect();
+        const st = getComputedStyle(btn);
+        return {
+            x: r.left + r.width / 2,
+            y: r.top + r.height / 2,
+            bottom: r.bottom,
+            cardTop,
+            radius: st.borderRadius,
+            shadow: st.boxShadow,
+        };
+    }, noTitleCenter.cardTop);
+    assert.ok(titleBtnCheck.bottom <= titleBtnCheck.cardTop + 2, `#textlist-add-title-btn (${titleBtnCheck.bottom}) must sit above card (${titleBtnCheck.cardTop})`);
+    assert.equal(titleBtnCheck.radius, '0px', '#textlist-add-title-btn must keep Dark Mineral square corners');
+    assert.equal(titleBtnCheck.shadow, 'none', '#textlist-add-title-btn must not have shadows');
+
+    // Move upward from card onto #textlist-add-title-btn and confirm hover persists
+    await page.mouse.move(titleBtnCheck.x, titleBtnCheck.y, { steps: 6 });
+    await new Promise((r) => setTimeout(r, 80));
+    const stillVisibleOnHover = await page.evaluate(() => !document.getElementById('textlist-add-title-btn').hidden);
+    assert.equal(stillVisibleOnHover, true, 'moving upward onto #textlist-add-title-btn must not drop hover');
+
+    await page.mouse.click(titleBtnCheck.x, titleBtnCheck.y);
+    await page.waitForSelector('#textlist-title-form:not([hidden])');
+    await page.type('#textlist-title-input', 'Shot List');
+    const imeTitleBefore = await page.evaluate(() => {
+        const inp = document.getElementById('textlist-title-input');
+        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+        return items.find((i) => i.id === 'qol-list-no-title').title || '';
+    });
+    assert.equal(imeTitleBefore, '', 'IME confirming Enter (keyCode 229) must not submit title prematurely');
+
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('textlist-title-form').hidden);
+    const afterTitleCommit = await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-no-title');
+        return {
+            title: list.title || '',
+            text: list.text || '',
+            height: list.height,
+            titleBtnHidden: document.getElementById('textlist-add-title-btn').hidden,
+        };
+    });
+    assert.equal(afterTitleCommit.title, 'Shot List');
+    assert.ok(afterTitleCommit.text.startsWith('# Shot List'), `expected serialized text to start with '# Shot List', got ${afterTitleCommit.text}`);
+    assert.ok(afterTitleCommit.height > noTitleCenter.initialHeight, `list height should grow after adding title (${afterTitleCommit.height} <= ${noTitleCenter.initialHeight})`);
+    assert.equal(afterTitleCommit.titleBtnHidden, true, '#textlist-add-title-btn must hide once a title is added');
+
+    await page.evaluate(() => undoLastAction());
+    const afterTitleUndo = await page.evaluate(() => items.find((i) => i.id === 'qol-list-no-title').title || '');
+    assert.equal(afterTitleUndo, '', 'undoLastAction should revert newly added list title');
+
+    await page.mouse.move(noTitleCenter.center.x, noTitleCenter.center.y);
+    await page.waitForSelector('#textlist-add-title-btn:not([hidden])');
+    await page.click('#textlist-add-title-btn');
+    await page.waitForSelector('#textlist-title-form:not([hidden])');
+    await page.type('#textlist-title-input', 'Cancel me');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('textlist-title-form').hidden);
+    const afterTitleEscape = await page.evaluate(() => items.find((i) => i.id === 'qol-list-no-title').title || '');
+    assert.equal(afterTitleEscape, '', 'Escape must cancel #textlist-title-form without saving title');
 
     console.log('TextList canvas QoL passed.');
 }

@@ -2325,6 +2325,9 @@ const gridCellOverlay = document.getElementById('grid-cell-overlay');
 const gridCellImageInput = document.getElementById('grid-cell-image-input');
 const flowNodeOverlay = document.getElementById('flow-node-overlay');
 const textlistOverlay = document.getElementById('textlist-overlay');
+const textlistAddTitleBtn = document.getElementById('textlist-add-title-btn');
+const textlistTitleForm = document.getElementById('textlist-title-form');
+const textlistTitleInput = document.getElementById('textlist-title-input');
 const textlistAddBtn = document.getElementById('textlist-add-btn');
 const textlistQuickAddForm = document.getElementById('textlist-quick-add-form');
 const textlistQuickAddInput = document.getElementById('textlist-quick-add-input');
@@ -2386,6 +2389,7 @@ let hoveredTextList = null;
 let hoveredListControl = null;
 let isPointerOnTextListOverlay = false;
 let activeQuickAddList = null;
+let activeQuickAddMode = 'item'; // 'item' | 'title'
 let activeInlineListEdit = null;
 let isDraggingConnector = false, tempConnector = null, hoveredPort = null, hoveredConnector = null;
 let showGrid = true, snapToGrid = true, showDropShadow = true, showNotifications = true;
@@ -6090,6 +6094,18 @@ function getTextListBottomScreenPoint(item) {
     return worldToScreen(worldBottomCenter);
 }
 
+function getTextListTopScreenPoint(item) {
+    const cx = item.x + item.width / 2;
+    const cy = item.y + item.height / 2;
+    const rot = item.rotation || 0;
+    const halfH = (item.height * (item.scaleY || 1)) / 2;
+    const worldTopCenter = {
+        x: cx + Math.sin(rot) * halfH,
+        y: cy - Math.cos(rot) * halfH,
+    };
+    return worldToScreen(worldTopCenter);
+}
+
 function syncTextListOverlay() {
     if (!textlistOverlay || !textlistAddBtn || !textlistQuickAddForm) return;
     const activeProject = projects.find(p => p.id === activeProjectId);
@@ -6120,11 +6136,15 @@ function syncTextListOverlay() {
     if (interactionBlocking) {
         if (activeQuickAddList && (!items.includes(activeQuickAddList) || !activeProject || activeProject.type !== 'moodinfinite')) {
             activeQuickAddList = null;
+            activeQuickAddMode = 'item';
             if (textlistQuickAddInput) textlistQuickAddInput.value = '';
+            if (textlistTitleInput) textlistTitleInput.value = '';
         }
         textlistOverlay.hidden = true;
         textlistAddBtn.hidden = true;
         textlistQuickAddForm.hidden = true;
+        if (textlistAddTitleBtn) textlistAddTitleBtn.hidden = true;
+        if (textlistTitleForm) textlistTitleForm.hidden = true;
         return;
     }
 
@@ -6135,14 +6155,25 @@ function syncTextListOverlay() {
         textlistOverlay.hidden = true;
         textlistAddBtn.hidden = true;
         textlistQuickAddForm.hidden = true;
+        if (textlistAddTitleBtn) textlistAddTitleBtn.hidden = true;
+        if (textlistTitleForm) textlistTitleForm.hidden = true;
         return;
     }
 
     const canvasW = canvas.clientWidth || canvas.width;
     const canvasH = canvas.clientHeight || canvas.height;
     const sp = getTextListBottomScreenPoint(targetList);
-    if (sp.x < -80 || sp.x > canvasW + 80 || sp.y < 0 || sp.y > canvasH + 40) {
+    const topSp = getTextListTopScreenPoint(targetList);
+    const bottomInView = !(sp.x < -80 || sp.x > canvasW + 80 || sp.y < 0 || sp.y > canvasH + 40);
+    const topInView = !(topSp.x < -80 || topSp.x > canvasW + 80 || topSp.y < -40 || topSp.y > canvasH);
+    const hasTitle = Boolean(targetList.title && targetList.title.trim());
+
+    if (!bottomInView && !topInView) {
         textlistOverlay.hidden = true;
+        textlistAddBtn.hidden = true;
+        textlistQuickAddForm.hidden = true;
+        if (textlistAddTitleBtn) textlistAddTitleBtn.hidden = true;
+        if (textlistTitleForm) textlistTitleForm.hidden = true;
         return;
     }
 
@@ -6150,28 +6181,73 @@ function syncTextListOverlay() {
     const clampedX = Math.max(60, Math.min(canvasW - 60, Math.round(sp.x)));
     const clampedY = Math.max(12, Math.min(canvasH - 42, Math.round(sp.y + 8)));
 
-    if (activeQuickAddList === targetList) {
+    if (activeQuickAddList === targetList && activeQuickAddMode === 'title') {
         textlistAddBtn.hidden = true;
-        textlistQuickAddForm.hidden = false;
-        const formW = Math.min(320, Math.max(190, Math.round(screenW)));
-        const halfF = Math.round(formW / 2);
-        const fx = Math.max(halfF + 12, Math.min(canvasW - halfF - 12, Math.round(sp.x)));
-        const fy = Math.max(12, Math.min(canvasH - 48, Math.round(sp.y + 8)));
-        textlistQuickAddForm.style.width = `${formW}px`;
-        textlistQuickAddForm.style.left = `${fx}px`;
-        textlistQuickAddForm.style.top = `${fy}px`;
+        textlistQuickAddForm.hidden = true;
+        if (textlistAddTitleBtn) textlistAddTitleBtn.hidden = true;
+        if (topInView && textlistTitleForm) {
+            textlistTitleForm.hidden = false;
+            const formW = Math.min(320, Math.max(190, Math.round(screenW)));
+            const halfF = Math.round(formW / 2);
+            const fx = Math.max(halfF + 12, Math.min(canvasW - halfF - 12, Math.round(topSp.x)));
+            const fy = Math.max(44, Math.min(canvasH - 12, Math.round(topSp.y - 8)));
+            textlistTitleForm.style.width = `${formW}px`;
+            textlistTitleForm.style.left = `${fx}px`;
+            textlistTitleForm.style.top = `${fy}px`;
+        } else {
+            if (textlistTitleForm) textlistTitleForm.hidden = true;
+            textlistOverlay.hidden = true;
+        }
+    } else if (activeQuickAddList === targetList && activeQuickAddMode === 'item') {
+        textlistAddBtn.hidden = true;
+        if (textlistAddTitleBtn) textlistAddTitleBtn.hidden = true;
+        if (textlistTitleForm) textlistTitleForm.hidden = true;
+        if (bottomInView) {
+            textlistQuickAddForm.hidden = false;
+            const formW = Math.min(320, Math.max(190, Math.round(screenW)));
+            const halfF = Math.round(formW / 2);
+            const fx = Math.max(halfF + 12, Math.min(canvasW - halfF - 12, Math.round(sp.x)));
+            const fy = Math.max(12, Math.min(canvasH - 48, Math.round(sp.y + 8)));
+            textlistQuickAddForm.style.width = `${formW}px`;
+            textlistQuickAddForm.style.left = `${fx}px`;
+            textlistQuickAddForm.style.top = `${fy}px`;
+        } else {
+            textlistQuickAddForm.hidden = true;
+            textlistOverlay.hidden = true;
+        }
     } else {
         textlistQuickAddForm.hidden = true;
-        textlistAddBtn.hidden = false;
-        textlistAddBtn.classList.toggle('is-compact', screenW < 140);
-        textlistAddBtn.style.left = `${clampedX}px`;
-        textlistAddBtn.style.top = `${clampedY}px`;
+        if (textlistTitleForm) textlistTitleForm.hidden = true;
+        if (bottomInView) {
+            textlistAddBtn.hidden = false;
+            textlistAddBtn.classList.toggle('is-compact', screenW < 140);
+            textlistAddBtn.style.left = `${clampedX}px`;
+            textlistAddBtn.style.top = `${clampedY}px`;
+        } else {
+            textlistAddBtn.hidden = true;
+        }
+        if (textlistAddTitleBtn) {
+            if (!hasTitle && topInView) {
+                const topClampedX = Math.max(60, Math.min(canvasW - 60, Math.round(topSp.x)));
+                const topClampedY = Math.max(32, Math.min(canvasH - 12, Math.round(topSp.y - 8)));
+                textlistAddTitleBtn.hidden = false;
+                textlistAddTitleBtn.classList.toggle('is-compact', screenW < 140);
+                textlistAddTitleBtn.style.left = `${topClampedX}px`;
+                textlistAddTitleBtn.style.top = `${topClampedY}px`;
+            } else {
+                textlistAddTitleBtn.hidden = true;
+            }
+        }
+        if (textlistAddBtn.hidden && (!textlistAddTitleBtn || textlistAddTitleBtn.hidden)) {
+            textlistOverlay.hidden = true;
+        }
     }
 }
 
 function openTextListQuickAdd(item) {
     if (!item || item.type !== 'textList' || item.isPinned || !textlistQuickAddForm || !textlistQuickAddInput) return;
     if (activeInlineListEdit) finishTextListInlineEdit(true);
+    activeQuickAddMode = 'item';
     activeQuickAddList = item;
     hoveredTextList = item;
     selectedItems = [item];
@@ -6182,11 +6258,38 @@ function openTextListQuickAdd(item) {
     requestUpdate();
 }
 
-function closeTextListQuickAdd({ restoreToolbar = true } = {}) {
+function openTextListTitleInput(item) {
+    if (!item || item.type !== 'textList' || item.isPinned || !textlistTitleForm || !textlistTitleInput) return;
+    if (activeInlineListEdit) finishTextListInlineEdit(true);
+    activeQuickAddMode = 'title';
+    activeQuickAddList = item;
+    hoveredTextList = item;
+    selectedItems = [item];
+    if (selectionToolbar) selectionToolbar.style.display = 'none';
+    syncTextListOverlay();
+    textlistTitleInput.value = item.title || '';
+    textlistTitleInput.focus();
+    textlistTitleInput.select();
+    requestUpdate();
+}
+
+function closeTextListQuickAdd({ restoreToolbar = true, commitTitle = false } = {}) {
     const hadOpen = Boolean(activeQuickAddList);
+    if (commitTitle && activeQuickAddList && activeQuickAddMode === 'title' && items.includes(activeQuickAddList)) {
+        const raw = textlistTitleInput ? textlistTitleInput.value.trim() : '';
+        if (raw && activeQuickAddList.title !== raw) {
+            activeQuickAddList.title = raw;
+            syncTextListProperty(activeQuickAddList);
+            updateTextListDimensions(activeQuickAddList);
+            saveStateForUndo();
+        }
+    }
     activeQuickAddList = null;
+    activeQuickAddMode = 'item';
     if (textlistQuickAddInput) textlistQuickAddInput.value = '';
+    if (textlistTitleInput) textlistTitleInput.value = '';
     if (textlistQuickAddForm) textlistQuickAddForm.hidden = true;
+    if (textlistTitleForm) textlistTitleForm.hidden = true;
     syncTextListOverlay();
     if (hadOpen && restoreToolbar) {
         updateSelectionToolbar();
@@ -6215,6 +6318,21 @@ function submitTextListQuickAdd() {
     }
     syncTextListOverlay();
     requestUpdate();
+}
+
+function submitTextListTitle() {
+    if (!activeQuickAddList || !items.includes(activeQuickAddList)) {
+        closeTextListQuickAdd();
+        return;
+    }
+    const raw = textlistTitleInput ? textlistTitleInput.value.trim() : '';
+    if (raw && activeQuickAddList.title !== raw) {
+        activeQuickAddList.title = raw;
+        syncTextListProperty(activeQuickAddList);
+        updateTextListDimensions(activeQuickAddList);
+        saveStateForUndo();
+    }
+    closeTextListQuickAdd({ restoreToolbar: true, commitTitle: false });
 }
 
 function positionTextListInlineEditor() {
@@ -6266,7 +6384,7 @@ function positionTextListInlineEditor() {
 
 function openTextListInlineEdit(item, target, rowIndex = -1) {
     if (!item || item.type !== 'textList' || item.isPinned || !textlistInlineEditForm || !textlistInlineEditInput) return;
-    if (activeQuickAddList) closeTextListQuickAdd({ restoreToolbar: false });
+    if (activeQuickAddList) closeTextListQuickAdd({ restoreToolbar: false, commitTitle: true });
     if (activeInlineListEdit) finishTextListInlineEdit(true);
     const currentValue = target === 'title'
         ? (item.title || '')
@@ -6370,7 +6488,7 @@ function setupTextListOverlayListeners() {
     if (textlistOverlay && !textlistOverlay._wired) {
         textlistOverlay._wired = true;
 
-        [textlistAddBtn, textlistQuickAddForm].forEach(el => {
+        [textlistAddBtn, textlistQuickAddForm, textlistAddTitleBtn, textlistTitleForm].forEach(el => {
             if (!el) return;
             el.addEventListener('mouseenter', () => { isPointerOnTextListOverlay = true; });
             el.addEventListener('mouseleave', (e) => {
@@ -6398,6 +6516,16 @@ function setupTextListOverlayListeners() {
             });
         }
 
+        if (textlistAddTitleBtn) {
+            textlistAddTitleBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const target = (hoveredTextList && items.includes(hoveredTextList))
+                    ? hoveredTextList
+                    : (selectedItems.length === 1 && selectedItems[0].type === 'textList' ? selectedItems[0] : null);
+                if (target) openTextListTitleInput(target);
+            });
+        }
+
         if (textlistQuickAddForm) {
             textlistQuickAddForm.addEventListener('submit', (e) => {
                 e.preventDefault();
@@ -6413,6 +6541,28 @@ function setupTextListOverlayListeners() {
                     e.preventDefault();
                     if (e.isComposing || e.keyCode === 229) return;
                     textlistQuickAddForm.requestSubmit();
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    closeTextListQuickAdd();
+                }
+            });
+        }
+
+        if (textlistTitleForm) {
+            textlistTitleForm.addEventListener('submit', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                submitTextListTitle();
+            });
+        }
+
+        if (textlistTitleInput) {
+            textlistTitleInput.addEventListener('keydown', (e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (e.isComposing || e.keyCode === 229) return;
+                    textlistTitleForm.requestSubmit();
                 } else if (e.key === 'Escape') {
                     e.preventDefault();
                     closeTextListQuickAdd();
@@ -7902,7 +8052,7 @@ function onMouseDown(e) {
     hoveredFlowNode = null;
     isPointerOnFlowOverlay = false;
     syncFlowNodeOverlay();
-    if (activeQuickAddList) closeTextListQuickAdd({ restoreToolbar: false });
+    if (activeQuickAddList) closeTextListQuickAdd({ restoreToolbar: false, commitTitle: true });
     if (activeInlineListEdit) finishTextListInlineEdit(true);
     hoveredTextList = null;
     hoveredListControl = null;
@@ -8374,10 +8524,11 @@ function onMouseMove(e) {
         if (!isPointerOnTextListOverlay && activeQuickAddList !== hoveredTextList) {
             const box = getItemBoundingBox(hoveredTextList);
             const halo = 20 / (cameraZoom || 1);
+            const topHalo = 44 / (cameraZoom || 1);
             const bottomHalo = 44 / (cameraZoom || 1);
             const insideHalo = (
                 worldPos.x >= box.x - halo && worldPos.x <= box.x + box.width + halo &&
-                worldPos.y >= box.y - halo && worldPos.y <= box.y + box.height + bottomHalo
+                worldPos.y >= box.y - topHalo && worldPos.y <= box.y + box.height + bottomHalo
             );
             if (!insideHalo) hoveredTextList = null;
         }
@@ -10004,7 +10155,9 @@ function deleteSelectedItems() {
     }
     if (activeQuickAddList && removedIds.has(activeQuickAddList.id)) {
         activeQuickAddList = null;
+        activeQuickAddMode = 'item';
         if (textlistQuickAddInput) textlistQuickAddInput.value = '';
+        if (textlistTitleInput) textlistTitleInput.value = '';
     }
     if (activeInlineListEdit && activeInlineListEdit.item && removedIds.has(activeInlineListEdit.item.id)) {
         activeInlineListEdit = null;
@@ -10785,7 +10938,7 @@ function updateToolbarPosition() {
     }
 }
 function editText(e) {
-    if (activeQuickAddList) closeTextListQuickAdd({ restoreToolbar: false });
+    if (activeQuickAddList) closeTextListQuickAdd({ restoreToolbar: false, commitTitle: true });
     if (activeInlineListEdit) finishTextListInlineEdit(false);
     if (e.type === 'text') {
         if (e.type === 'box' || e.type === 'circle') {
