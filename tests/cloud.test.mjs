@@ -316,9 +316,9 @@ async function runTests() {
             const localOnly = {
                 id: 'local-board-id',
                 name: 'LocalOnlyBoard',
-                type: 'moodlist',
+                type: 'moodprompt',
                 data: {
-                    items: [],
+                    prompts: [],
                     _localModified: Date.now() + 5000,
                     _isDirty: true,
                 },

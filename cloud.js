@@ -19,10 +19,10 @@ const CloudSync = (() => {
 
     const BOARD_TYPE_LABELS = {
         'moodinfinite': 'Moodboard',
-        'colorseeker': 'Moodtone',
+        'colorseeker': 'Moodtone (Legacy)',
         'storyflow': 'Moodflow',
         'moodgantt': 'Moodgantt',
-        'moodlist': 'Moodlist',
+        'moodlist': 'Moodlist (Legacy)',
         'moodprompt': 'Moodprompt',
         'unknown': 'Unknown Board'
     };
@@ -910,6 +910,11 @@ const CloudSync = (() => {
                 const extractIds = arr => arr?.forEach(i => {
                     if (i.type === 'image' && i.imageId) usedIds.add(i.imageId);
                     if (i.type === 'video' && i.videoId) usedVideoIds.add(i.videoId);
+                    if (i.type === 'grid' && i.cells && typeof i.cells === 'object') {
+                        Object.values(i.cells).forEach(cell => {
+                            if (cell && cell.imageId) usedIds.add(cell.imageId);
+                        });
+                    }
                     if (i.type === 'group' && i.items) extractIds(i.items);
                 });
                 extractIds(items);
@@ -968,7 +973,7 @@ const CloudSync = (() => {
                     zip.generateAsync({ type: 'blob' }).then(resolve).catch(reject);
                 }).catch(reject);
 
-            } else if (t.type === 'moodprompt' || t.type === 'storyflow' || t.type === 'colorseeker' || t.type === 'moodgantt' || t.type === 'moodlist') {
+            } else if (t.type === 'moodprompt' || t.type === 'storyflow' || t.type === 'moodgantt') {
                 rootDir.file('data.json', JSON.stringify(t.data, null, 2));
                 zip.generateAsync({ type: 'blob' }).then(resolve).catch(reject);
             } else {

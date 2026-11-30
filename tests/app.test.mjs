@@ -19,10 +19,8 @@ const baseline = JSON.parse(readFileSync(new URL('./fixtures/hotpath-baseline.js
 const BOARD_BUTTONS = [
     ['add-moodinfinite-tab-btn', 'moodinfinite'],
     ['add-moodprompt-tab-btn', 'moodprompt'],
-    ['add-colorseeker-tab-btn', 'colorseeker'],
     ['add-storyflow-tab-btn', 'storyflow'],
     ['add-moodgantt-tab-btn', 'moodgantt'],
-    ['add-moodlist-tab-btn', 'moodlist'],
 ];
 
 const HOTKEY_SNIPPETS = [
@@ -97,7 +95,7 @@ async function waitForServer(port) {
 }
 
 function isFirstParty(text) {
-    return /script\.js|modules\/moodlist\.js|modules\/gen-meta\.js|cloud\.js/.test(text);
+    return /script\.js|modules\/moodtone-node\.js|modules\/gen-meta\.js|cloud\.js/.test(text);
 }
 
 function wait(ms) {
@@ -375,12 +373,13 @@ async function assertNowTierPolish(page) {
     });
     assert.equal(await page.$('#gantt-empty-guide'), null);
 
-    await page.evaluate(() => createNewProject('colorseeker'));
-    await page.waitForSelector('.colorseeker-bar');
-    const bars = await page.$$('.colorseeker-bar');
+    await page.evaluate(() => createNewProject('moodinfinite'));
+    await page.click('#add-moodtone-btn');
+    await page.waitForSelector('.moodtone-swatch');
+    const bars = await page.$$('.moodtone-swatch');
     await bars[Math.min(2, bars.length - 1)].click();
-    await page.waitForSelector('.colorseeker-copied');
-    assert.equal(await page.$eval('.colorseeker-copied', (el) => el.textContent.trim()), 'Copied');
+    await page.waitForSelector('.moodtone-copied');
+    assert.equal(await page.$eval('.moodtone-copied', (el) => el.textContent.trim()), 'Copied');
 }
 
 async function assertNextImprovements(page) {
@@ -598,78 +597,33 @@ async function assertNextImprovements(page) {
     assert.equal(playingIcon.icon, 'lucide:square');
     await page.evaluate(() => stopStoryflowAnimatic());
 
-    await page.evaluate(() => createNewProject('colorseeker'));
-    await page.waitForSelector('.colorseeker-bar');
-    const paletteBefore = await page.$eval('#colorseeker-hex-list', (el) => el.textContent.trim());
+    await page.evaluate(() => createNewProject('moodinfinite'));
+    await page.click('#add-moodtone-btn');
+    await page.waitForSelector('.moodtone-swatch');
+    const paletteBefore = await page.$eval('.moodtone-hex-list', (el) => el.textContent.trim());
     const countBefore = paletteBefore.split(',').filter(Boolean).length;
-    await page.click('#colorseeker-add-swatch');
-    await page.waitForFunction((n) => document.querySelectorAll('.colorseeker-bar').length === n + 1, {}, countBefore);
-    const addedList = await page.$eval('#colorseeker-hex-list', (el) => el.textContent.trim());
+    await page.click('[data-mt-action="add"]');
+    await page.waitForFunction((n) => document.querySelectorAll('.moodtone-swatch').length === n + 1, {}, countBefore);
+    const addedList = await page.$eval('.moodtone-hex-list', (el) => el.textContent.trim());
     assert.equal(addedList.split(',').filter(Boolean).length, countBefore + 1, 'adding a swatch did not grow the palette');
     if (shotDir) {
         mkdirSync(shotDir, { recursive: true });
-        const tone = await page.$('#colorseeker-container');
-        await tone.screenshot({ path: path.join(shotDir, 'moodtone-swatches.png') });
+        await page.screenshot({ path: path.join(shotDir, 'moodtone-canvas-object.png') });
     }
-    await page.click('.colorseeker-bar:last-child .colorseeker-remove');
-    await page.waitForFunction((n) => document.querySelectorAll('.colorseeker-bar').length === n, {}, countBefore);
-    const orderBefore = (await page.$eval('#colorseeker-hex-list', (el) => el.textContent.trim())).split(',').map((s) => s.trim().toLowerCase());
+    await page.click('.moodtone-swatch:last-child .moodtone-remove');
+    await page.waitForFunction((n) => document.querySelectorAll('.moodtone-swatch').length === n, {}, countBefore);
+    const orderBefore = (await page.$eval('.moodtone-hex-list', (el) => el.textContent.trim())).split(',').map((s) => s.trim().toLowerCase());
     await page.evaluate(() => {
-        const bars = [...document.querySelectorAll('.colorseeker-bar')];
+        const nodeEl = document.querySelector('.moodtone-node-dom');
+        const bars = [...nodeEl.querySelectorAll('.moodtone-swatch')];
         const data = new DataTransfer();
         data.setData('text/color-index', '0');
+        data.setData('text/moodtone-node-id', nodeEl.dataset.nodeId);
         bars[2].dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
     });
-    const orderAfter = (await page.$eval('#colorseeker-hex-list', (el) => el.textContent.trim())).split(',').map((s) => s.trim().toLowerCase());
+    const orderAfter = (await page.$eval('.moodtone-hex-list', (el) => el.textContent.trim())).split(',').map((s) => s.trim().toLowerCase());
     assert.equal(orderAfter[2], orderBefore[0], `drag did not move the first swatch: ${orderBefore} -> ${orderAfter}`);
     assert.notEqual(orderAfter.join(','), orderBefore.join(','));
-
-    await page.evaluate(() => createNewProject('moodlist'));
-    await page.waitForSelector('.ml-item-text');
-    await page.type('.ml-add-title', 'Pack');
-    await page.type('.ml-item-text', 'Tickets');
-    await page.click('.ml-save-btn');
-    await page.waitForSelector('.ml-card .ml-item-due');
-    const dateUi = await page.evaluate(() => {
-        const row = document.querySelector('.ml-card-item');
-        const icon = row.querySelector('.ml-due-btn');
-        const check = row.querySelector('.ml-card-checkbox');
-        const text = row.querySelector('.ml-card-item-text');
-        const due = row.querySelector('.ml-item-due');
-        return {
-            icon: icon.querySelector('iconify-icon')?.getAttribute('icon'),
-            iconLeft: icon.getBoundingClientRect().left,
-            checkLeft: check.getBoundingClientRect().left,
-            textWidth: text.getBoundingClientRect().width,
-            dueWidth: due.getBoundingClientRect().width,
-        };
-    });
-    assert.equal(dateUi.icon, 'lucide:calendar');
-    assert.ok(dateUi.iconLeft < dateUi.checkLeft, 'the due date is not left of the checkbox');
-    assert.ok(dateUi.dueWidth < 40, `date control still sits on the text line: ${dateUi.dueWidth}`);
-    assert.ok(dateUi.textWidth > 48, `item text was squeezed: ${dateUi.textWidth}`);
-    await page.$eval('.ml-card .ml-item-due', (el) => {
-        el.value = '2026-11-02';
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await page.type('.ml-search', '2026-11-02');
-    await page.waitForFunction(() => document.querySelectorAll('.ml-card').length === 1);
-    const found = await page.evaluate(() => ({
-        title: document.querySelector('.ml-card-title')?.textContent?.trim(),
-        due: document.querySelector('.ml-card .ml-item-due')?.value,
-    }));
-    assert.equal(found.title, 'Pack');
-    assert.equal(found.due, '2026-11-02');
-    if (shotDir) {
-        mkdirSync(shotDir, { recursive: true });
-        const list = await page.$('#moodlist-container');
-        await list.screenshot({ path: path.join(shotDir, 'moodlist-due.png') });
-    }
-    await page.$eval('.ml-search', (el) => {
-        el.value = '1999-01-01';
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await page.waitForFunction(() => document.querySelectorAll('.ml-card').length === 0);
 
     await page.evaluate(() => createNewProject('moodgantt'));
     await page.click('#gantt-empty-add');
@@ -778,7 +732,7 @@ async function assertNextImprovements(page) {
             onScreen,
         };
     });
-    assert.equal(flow.boxes, 2, 'flowchart template did not place two boxes');
+    assert.equal(flow.boxes, 4, 'flowchart template did not place four boxes');
     assert.equal(flow.route, true, 'flowchart connector has no route');
     assert.equal(flow.guideHidden, true, 'empty guide stayed up after a template');
     assert.equal(flow.onScreen, true, 'flowchart template was placed outside the current view');
@@ -933,25 +887,22 @@ async function assertNextImprovements(page) {
         });
         draw();
     });
-    await page.evaluate(() => createNewProject('colorseeker'));
-    await page.waitForSelector('#colorseeker-from-image');
-    await page.click('#colorseeker-from-image');
-    await page.waitForSelector('.colorseeker-image-choice');
-    await page.click('.colorseeker-image-choice');
+    await page.click('#add-moodtone-btn');
+    await page.waitForSelector('.moodtone-node-dom [data-mt-action="from-image"]');
+    await page.click('.moodtone-node-dom [data-mt-action="from-image"]');
+    await page.waitForSelector('.moodtone-image-choice');
+    await page.click('.moodtone-image-choice');
     await page.waitForFunction(() => {
-        const text = document.getElementById('colorseeker-hex-list').textContent.toLowerCase();
+        const text = document.querySelector('.moodtone-hex-list')?.textContent.toLowerCase() || '';
         return text.includes('ff0000') && text.includes('00ff00') && text.includes('0000ff');
     });
-    const fromImage = await page.$eval('#colorseeker-hex-list', (el) => el.textContent.toLowerCase());
+    const fromImage = await page.$eval('.moodtone-hex-list', (el) => el.textContent.toLowerCase());
     assert.ok(fromImage.includes('ff0000') && fromImage.includes('00ff00') && fromImage.includes('0000ff'), fromImage);
-    if (shotDir) {
-        const tone = await page.$('#colorseeker-container');
-        await tone.screenshot({ path: path.join(shotDir, 'moodtone-from-image.png') });
-    }
-    await page.click('#colorseeker-to-canvas');
+    await page.click('.moodtone-node-dom [data-mt-action="to-canvas"]');
     await page.waitForFunction(() => items.some((item) => item.fromPalette));
     const sent = await page.evaluate(() => {
         draw();
+        const mt = items.find((item) => item.type === 'moodtone');
         const boxes = items.filter((item) => item.fromPalette);
         const canvasEl = document.getElementById('moodboard-canvas');
         const first = boxes[0];
@@ -959,91 +910,19 @@ async function assertNextImprovements(page) {
         const pixel = canvasEl.getContext('2d').getImageData(Math.round(at.x), Math.round(at.y), 1, 1).data;
         return {
             colors: boxes.map((box) => String(box.color || '').toLowerCase()),
+            belowNode: first.y >= mt.y + mt.height,
             visible: document.getElementById('moodinfinite-container').style.display !== 'none',
             pixel: [pixel[0], pixel[1], pixel[2], pixel[3]],
         };
     });
     assert.deepEqual(sent.colors, ['#ff0000', '#00ff00', '#0000ff']);
-    assert.equal(sent.visible, true, 'sending the palette did not open the canvas');
+    assert.equal(sent.belowNode, true, 'dropped palette boxes should sit below the moodtone node');
+    assert.equal(sent.visible, true, 'sending the palette did not keep the canvas visible');
     assert.ok(sent.pixel[0] > 200 && sent.pixel[1] < 40 && sent.pixel[2] < 40, `palette box was not painted: ${JSON.stringify(sent.pixel)}`);
-    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'canvas-palette-boxes.png') });
-
-    await page.evaluate(() => createNewProject('moodlist'));
-    await page.waitForSelector('.ml-add-title');
-    await (await page.$('.ml-add-title')).type('Trip');
-    await (await page.$('.ml-add-panel .ml-item-text')).type('Book flights');
-    await page.click('.ml-add-item-btn');
-    await page.waitForFunction(() => document.querySelectorAll('.ml-add-panel .ml-item-text').length === 2);
-    const tripRows = await page.$$('.ml-add-panel .ml-item-text');
-    await tripRows[1].type('Pack bags');
-    await page.click('.ml-save-btn');
-    await page.waitForSelector('.ml-card .ml-indent-btn');
-    const indentSetup = await page.evaluate(() => ({
-        rows: document.querySelectorAll('.ml-card .ml-card-item').length,
-        buttons: document.querySelectorAll('.ml-card .ml-indent-btn').length,
-        firstHasButton: !!document.querySelector('.ml-card .ml-card-item')?.querySelector('.ml-indent-btn'),
-    }));
-    assert.equal(indentSetup.rows, 2);
-    assert.equal(indentSetup.buttons, 1, 'only the row under another row can indent');
-    assert.equal(indentSetup.firstHasButton, false);
-    await page.click('.ml-card .ml-indent-btn');
-    await page.waitForSelector('.ml-card-item.ml-subtask');
-    const indented = await page.evaluate(() => {
-        const project = projects.find((p) => (p.data.cards || []).some((card) => card.title === 'Trip'));
-        const card = project.data.cards.find((entry) => entry.title === 'Trip');
-        const rows = [...document.querySelectorAll('.ml-card .ml-card-item')];
-        const textLeft = (row) => row.querySelector('.ml-card-item-text').getBoundingClientRect().left;
-        return {
-            texts: card.items.map((item) => item.text),
-            indents: card.items.map((item) => item.indent || 0),
-            checked: card.items.map((item) => !!item.checked),
-            subText: document.querySelector('.ml-card-item.ml-subtask .ml-card-item-text')?.value?.trim(),
-            classes: rows.map((row) => row.classList.contains('ml-subtask')),
-            shift: textLeft(rows[1]) - textLeft(rows[0]),
-            textWidth: rows[1].querySelector('.ml-card-item-text').getBoundingClientRect().width,
-        };
-    });
-    assert.deepEqual(indented.texts, ['Book flights', 'Pack bags']);
-    assert.deepEqual(indented.indents, [0, 1]);
-    assert.deepEqual(indented.checked, [false, false], 'indent toggled the checkbox');
-    assert.equal(indented.subText, 'Pack bags');
-    assert.deepEqual(indented.classes, [false, true]);
-    assert.ok(indented.shift > 8, `subtask did not sit to the right: ${indented.shift}`);
-    assert.ok(indented.textWidth > 48, `subtask text collapsed: ${indented.textWidth}`);
     if (shotDir) {
         mkdirSync(shotDir, { recursive: true });
-        const list = await page.$('#moodlist-container');
-        await list.screenshot({ path: path.join(shotDir, 'moodlist-subtask.png') });
+        await page.screenshot({ path: path.join(shotDir, 'moodtone-dropped-swatches.png') });
     }
-    await page.$eval('.ml-card-item.ml-subtask .ml-item-due', (el) => {
-        el.value = '2026-12-01';
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await page.$eval('.ml-search', (el) => {
-        el.value = '2026-12-01';
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await page.waitForFunction(() => document.querySelectorAll('.ml-card').length === 1 && document.querySelector('.ml-card-item.ml-subtask'));
-    const stillIndented = await page.evaluate(() => {
-        const project = projects.find((p) => (p.data.cards || []).some((card) => card.title === 'Trip'));
-        const card = project.data.cards.find((entry) => entry.title === 'Trip');
-        return {
-            indent: card.items[1].indent || 0,
-            due: card.items[1].due,
-            sub: !!document.querySelector('.ml-card-item.ml-subtask'),
-        };
-    });
-    assert.equal(stillIndented.indent, 1);
-    assert.equal(stillIndented.due, '2026-12-01');
-    assert.equal(stillIndented.sub, true);
-    await page.click('.ml-card .ml-indent-btn');
-    await page.waitForFunction(() => !document.querySelector('.ml-card-item.ml-subtask'));
-    const outdented = await page.evaluate(() => {
-        const project = projects.find((p) => (p.data.cards || []).some((card) => card.title === 'Trip'));
-        const card = project.data.cards.find((entry) => entry.title === 'Trip');
-        return card.items.map((item) => item.indent || 0);
-    });
-    assert.deepEqual(outdented, [0, 0]);
 
     await page.evaluate(() => {
         (0, eval)('moodpromptFilterPlatform = "all"');
@@ -1090,71 +969,6 @@ async function assertNextImprovements(page) {
         const pane = await page.$('#moodprompt-container');
         await pane.screenshot({ path: path.join(shotDir, 'moodprompt-previous.png') });
     }
-
-    await page.evaluate(() => createNewProject('moodlist'));
-    await page.click('#palette-btn');
-    await page.waitForSelector('#palette-panel.open .palette-option');
-    const paletteOptions = await page.$$('#palette-panel .palette-option');
-    await paletteOptions[3].click();
-    const listTheme = await page.evaluate(() => {
-        const project = projects.find((p) => p.id === activeProjectId);
-        const style = getComputedStyle(document.documentElement);
-        return {
-            storedBg: project.data.canvasBackgroundColor,
-            storedAccent: project.data.accentColor,
-            bg: style.getPropertyValue('--bg-page').trim(),
-            accent: style.getPropertyValue('--switch-bg-checked').trim(),
-            board: getComputedStyle(document.getElementById('moodlist-container')).backgroundColor,
-        };
-    });
-    assert.equal(listTheme.storedBg, '#002b36');
-    assert.equal(listTheme.storedAccent, '#268bd2');
-    assert.equal(listTheme.bg, '#002b36');
-    assert.equal(listTheme.accent, '#268bd2');
-    assert.equal(listTheme.board, 'rgb(0, 43, 54)');
-    await page.waitForSelector('.ml-add-title');
-    await (await page.$('.ml-add-title')).type('Groceries');
-    await (await page.$('.ml-item-text')).type('Milk');
-    await page.click('.ml-save-btn');
-    await page.waitForSelector('.ml-card-item-text');
-    const itemInk = await page.$eval('.ml-card-item-text', (el) => getComputedStyle(el).color);
-    assert.equal(itemInk, 'rgb(244, 241, 234)', `list item text is not readable: ${itemInk}`);
-    await page.click('#palette-btn');
-    await page.waitForSelector('#palette-panel.open .palette-option');
-    await (await page.$$('#palette-panel .palette-option'))[1].click();
-    const lightList = await page.evaluate(() => {
-        const text = getComputedStyle(document.querySelector('.ml-card-item-text')).color;
-        const card = getComputedStyle(document.querySelector('.ml-card')).backgroundColor;
-        const check = getComputedStyle(document.querySelector('.ml-card-checkbox')).color;
-        return { text, card, check };
-    });
-    assert.equal(lightList.text, 'rgb(18, 17, 16)', `light preset left the list text pale: ${lightList.text}`);
-    assert.equal(lightList.check, 'rgb(92, 85, 72)', `light preset left the checkbox pale: ${lightList.check}`);
-    assert.equal(lightList.card, 'rgb(255, 255, 255)', `light preset left the card muddy: ${lightList.card}`);
-    const cardsBeforePaste = await page.$$eval('.ml-card', (els) => els.length);
-    await page.click('.ml-card-item-text');
-    const pastedInto = await page.evaluate(() => {
-        const el = document.querySelector('.ml-card-item-text');
-        el.focus();
-        const data = new DataTransfer();
-        data.setData('text/plain', ' and bread');
-        el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
-        return {
-            value: el.value,
-            cards: document.querySelectorAll('.ml-card').length,
-            stored: projects.find((p) => p.id === activeProjectId).data.cards[0].items[0].text,
-        };
-    });
-    assert.ok(pastedInto.value.includes('and bread'), `paste missed the list field: ${pastedInto.value}`);
-    assert.equal(pastedInto.cards, cardsBeforePaste, 'pasting into a list field created a card');
-    assert.ok(pastedInto.stored.includes('and bread'), 'the list item did not keep the pasted text');
-    await page.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
-    await page.evaluate(() => {
-        const data = new DataTransfer();
-        data.setData('text/plain', 'Buy tape');
-        document.body.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
-    });
-    await page.waitForFunction((n) => document.querySelectorAll('.ml-card').length === n + 1, {}, cardsBeforePaste);
 
     await page.evaluate(() => createNewProject('moodgantt'));
     await page.click('#gantt-empty-add');
@@ -1269,21 +1083,22 @@ async function assertQoLUpgrades(page) {
     const clonedPromptText = await page.$$eval('.prompt-text-area', (els) => els[1].value);
     assert.equal(clonedPromptText, 'A glowing neon sunset in Tokyo');
 
-    // 3. Moodtone (Colorseeker): Reverse palette & Copy CSS variables
-    await page.evaluate(() => createNewProject('colorseeker'));
-    await page.waitForSelector('.colorseeker-bar');
-    const paletteOriginal = await page.$eval('#colorseeker-hex-list', (el) => el.textContent.trim());
+    // 3. Moodtone canvas object: Reverse palette & Copy CSS variables
+    await page.evaluate(() => createNewProject('moodinfinite'));
+    await page.click('#add-moodtone-btn');
+    await page.waitForSelector('.moodtone-swatch');
+    const paletteOriginal = await page.$eval('.moodtone-hex-list', (el) => el.textContent.trim());
     const colorsList = paletteOriginal.split(',').map((s) => s.trim().toUpperCase());
-    await page.click('#colorseeker-reverse-palette');
+    await page.click('[data-mt-action="reverse"]');
     await page.waitForFunction((firstHex) => {
-        const cur = document.getElementById('colorseeker-hex-list').textContent.trim();
+        const cur = document.querySelector('.moodtone-hex-list')?.textContent.trim() || '';
         return !cur.startsWith(firstHex);
     }, {}, colorsList[0]);
-    const paletteReversed = (await page.$eval('#colorseeker-hex-list', (el) => el.textContent.trim())).split(',').map((s) => s.trim().toUpperCase());
+    const paletteReversed = (await page.$eval('.moodtone-hex-list', (el) => el.textContent.trim())).split(',').map((s) => s.trim().toUpperCase());
     assert.deepEqual(paletteReversed, [...colorsList].reverse(), 'palette was not reversed');
-    await page.click('#colorseeker-copy-css');
-    await page.waitForSelector('.colorseeker-copied');
-    assert.equal(await page.$eval('.colorseeker-copied', (el) => el.textContent.trim()), 'CSS Copied');
+    await page.click('[data-mt-action="copy-css"]');
+    await page.waitForSelector('.moodtone-copied');
+    assert.equal(await page.$eval('.moodtone-copied', (el) => el.textContent.trim()), 'CSS Copied');
 
     // 4. Moodflow (Storyflow): Card header duplicate frame
     await page.evaluate(() => createNewProject('storyflow'));
@@ -1318,38 +1133,6 @@ async function assertQoLUpgrades(page) {
     await new Promise((r) => setTimeout(r, 300));
     await page.click('#gantt-detail-duplicate');
     await page.waitForFunction(() => document.querySelectorAll('.gantt-bar').length >= 2);
-
-    // 6. Moodlist: Progress completion badge & Duplicate Card
-    await page.evaluate(() => createNewProject('moodlist'));
-    await page.waitForSelector('.ml-add-title');
-    await page.type('.ml-add-title', 'Sprint Tasks');
-    await page.type('.ml-item-text', 'Design specs');
-    await page.click('.ml-add-item-btn');
-    await page.waitForFunction(() => document.querySelectorAll('.ml-add-panel .ml-item-text').length === 2);
-    const listItems = await page.$$('.ml-add-panel .ml-item-text');
-    await listItems[1].type('Write tests');
-    await page.click('.ml-save-btn');
-    await page.waitForSelector('.ml-card-progress-badge');
-    const badgeInitial = await page.$eval('.ml-card-progress-badge', (el) => ({
-        text: el.textContent.trim(),
-        complete: el.classList.contains('is-complete'),
-    }));
-    assert.equal(badgeInitial.text, '0/2');
-    assert.equal(badgeInitial.complete, false);
-    const checks = await page.$$('.ml-card-checkbox');
-    await checks[0].click();
-    await page.waitForFunction(() => document.querySelector('.ml-card-progress-badge')?.textContent?.trim() === '1/2');
-    const checksAfter = await page.$$('.ml-card-checkbox');
-    await checksAfter[1].click();
-    await page.waitForFunction(() => {
-        const el = document.querySelector('.ml-card-progress-badge');
-        return el && el.textContent.trim() === '2/2' && el.classList.contains('is-complete');
-    });
-    await page.hover('.ml-card');
-    await page.click('.ml-card-duplicate-btn');
-    await page.waitForFunction(() => document.querySelectorAll('.ml-card').length === 2);
-    const duplicatedTitle = await page.$$eval('.ml-card-title', (els) => els[1]?.textContent?.trim());
-    assert.match(duplicatedTitle, /Sprint Tasks/);
 
     if (shotDir) {
         mkdirSync(shotDir, { recursive: true });
@@ -1395,53 +1178,54 @@ async function assertRound2Upgrades(page) {
     assert.notEqual(copyAllBtn, null, 'missing #moodprompt-copy-all-btn');
     await copyAllBtn.click();
 
-    // 3. Moodtone (Colorseeker): Copy hex codes & mobile buttons for hotkey functions
-    await page.evaluate(() => createNewProject('colorseeker'));
-    await page.waitForSelector('#colorseeker-copy-hex');
-    const hexBtnStyle = await page.$eval('#colorseeker-copy-hex', (btn) => {
+    // 3. Moodtone canvas object: Copy hex codes & action buttons
+    await page.evaluate(() => createNewProject('moodinfinite'));
+    await page.click('#add-moodtone-btn');
+    await page.waitForSelector('.moodtone-node-dom [data-mt-action="copy-hex"]');
+    const hexBtnStyle = await page.$eval('.moodtone-node-dom [data-mt-action="copy-hex"]', (btn) => {
         const s = window.getComputedStyle(btn);
         return { borderRadius: s.borderRadius, cursor: s.cursor, position: s.position };
     });
     assert.equal(hexBtnStyle.borderRadius, '0px');
     assert.equal(hexBtnStyle.cursor, 'pointer');
     assert.equal(hexBtnStyle.position, 'relative');
-    await page.click('#colorseeker-copy-hex');
-    await page.waitForSelector('.colorseeker-hex-copied');
-    assert.equal(await page.$eval('.colorseeker-hex-copied', (el) => el.textContent.trim()), 'Hex Copied');
-    await page.waitForFunction(() => !document.querySelector('.colorseeker-hex-copied'), { timeout: 3000 });
+    await page.click('.moodtone-node-dom [data-mt-action="copy-hex"]');
+    await page.waitForSelector('.moodtone-hex-copied');
+    assert.equal(await page.$eval('.moodtone-hex-copied', (el) => el.textContent.trim()), 'Hex Copied');
+    await page.waitForFunction(() => !document.querySelector('.moodtone-hex-copied'), { timeout: 3000 });
 
-    // 3a. Randomize palette button (replaces Space hotkey for mobile)
-    const paletteBeforeRandomize = await page.$eval('#colorseeker-hex-list', (el) => el.textContent.trim());
-    await page.click('#colorseeker-randomize');
-    await page.waitForFunction((prev) => document.getElementById('colorseeker-hex-list').textContent.trim() !== prev, {}, paletteBeforeRandomize);
-    const paletteAfterRandomize = await page.$eval('#colorseeker-hex-list', (el) => el.textContent.trim());
+    // 3a. Randomize palette button
+    const paletteBeforeRandomize = await page.$eval('.moodtone-hex-list', (el) => el.textContent.trim());
+    await page.click('.moodtone-node-dom [data-mt-action="randomize"]');
+    await page.waitForFunction((prev) => document.querySelector('.moodtone-hex-list')?.textContent.trim() !== prev, {}, paletteBeforeRandomize);
+    const paletteAfterRandomize = await page.$eval('.moodtone-hex-list', (el) => el.textContent.trim());
     assert.notEqual(paletteAfterRandomize, paletteBeforeRandomize);
 
-    // 3b. Download PNG button (replaces Shift+S hotkey for mobile)
-    const dlBtn = await page.$('#colorseeker-download-png');
-    assert.notEqual(dlBtn, null, 'missing #colorseeker-download-png button');
+    // 3b. Download PNG button
+    const dlBtn = await page.$('.moodtone-node-dom [data-mt-action="download-png"]');
+    assert.notEqual(dlBtn, null, 'missing Moodtone download-png button');
 
-    // 3c. Toggle locks button (replaces L hotkey for mobile)
-    await page.click('#colorseeker-toggle-locks');
-    await page.waitForFunction(() => document.querySelectorAll('.colorseeker-lock-btn.is-locked').length > 0);
-    const lockedCount = await page.$$eval('.colorseeker-lock-btn.is-locked', (els) => els.length);
+    // 3c. Toggle locks button
+    await page.click('.moodtone-node-dom [data-mt-action="toggle-locks"]');
+    await page.waitForFunction(() => document.querySelectorAll('.moodtone-lock-btn.is-locked').length > 0);
+    const lockedCount = await page.$$eval('.moodtone-lock-btn.is-locked', (els) => els.length);
     assert.ok(lockedCount >= 2, 'expected locked swatches after toggle locks');
-    await page.click('#colorseeker-toggle-locks');
-    await page.waitForFunction(() => document.querySelectorAll('.colorseeker-lock-btn.is-locked').length === 0);
+    await page.click('.moodtone-node-dom [data-mt-action="toggle-locks"]');
+    await page.waitForFunction(() => document.querySelectorAll('.moodtone-lock-btn.is-locked').length === 0);
 
-    // 3d. Set base color button on swatch (replaces Shift+Click for mobile)
-    await page.click('.colorseeker-bar:nth-child(2) .colorseeker-set-base');
-    await page.waitForFunction(() => document.querySelector('.colorseeker-bar:nth-child(2) .colorseeker-set-base')?.classList.contains('is-base') || document.querySelector('.colorseeker-set-base.is-base'));
+    // 3d. Set base color button on swatch
+    await page.click('.moodtone-swatch:nth-child(2) .moodtone-set-base');
+    await page.waitForFunction(() => document.querySelector('.moodtone-swatch:nth-child(2) .moodtone-set-base')?.classList.contains('is-base') || document.querySelector('.moodtone-set-base.is-base'));
 
-    // 3e. Move left & right buttons on swatch (replaces mouse drag-and-drop for mobile)
-    const firstSwatchHex = (await page.$eval('#colorseeker-hex-list', (el) => el.textContent.trim())).split(',')[0];
-    await page.hover('.colorseeker-bar:first-child');
-    await page.click('.colorseeker-bar:first-child .colorseeker-move-right');
+    // 3e. Move left & right buttons on swatch
+    const firstSwatchHex = (await page.$eval('.moodtone-hex-list', (el) => el.textContent.trim())).split(',')[0];
+    await page.hover('.moodtone-swatch:first-child');
+    await page.click('.moodtone-swatch:first-child .moodtone-move-right');
     await page.waitForFunction((origFirst) => {
-        const curFirst = document.getElementById('colorseeker-hex-list').textContent.trim().split(',')[0];
-        return curFirst !== origFirst;
+        const curFirst = document.querySelector('.moodtone-hex-list')?.textContent.trim().split(',')[0];
+        return curFirst && curFirst !== origFirst;
     }, {}, firstSwatchHex);
-    const newSecondSwatchHex = (await page.$eval('#colorseeker-hex-list', (el) => el.textContent.trim())).split(',')[1];
+    const newSecondSwatchHex = (await page.$eval('.moodtone-hex-list', (el) => el.textContent.trim())).split(',')[1];
     assert.equal(newSecondSwatchHex.toLowerCase(), firstSwatchHex.toLowerCase());
 
     // 4. Moodflow (Storyflow): 1-click Frame Reorder (Move Left / Move Right)
@@ -1473,33 +1257,6 @@ async function assertRound2Upgrades(page) {
     await page.waitForFunction(() => document.querySelector('.gantt-group-count-badge')?.textContent?.trim() === '1 task');
     await page.click('.gantt-group-add-task-btn');
     await page.waitForFunction(() => document.querySelector('.gantt-group-count-badge')?.textContent?.trim() === '2 tasks');
-
-    // 6. Moodlist: Cards count badge & Check-all toggle
-    await page.evaluate(() => createNewProject('moodlist'));
-    await page.waitForSelector('.ml-add-title');
-    await page.type('.ml-add-title', 'Feature Launch');
-    await page.type('.ml-item-text', 'Spec doc');
-    await page.click('.ml-add-item-btn');
-    await page.waitForFunction(() => document.querySelectorAll('.ml-add-panel .ml-item-text').length === 2);
-    const mlItems = await page.$$('.ml-add-panel .ml-item-text');
-    await mlItems[1].type('Code review');
-    await page.click('.ml-save-btn');
-    await page.waitForSelector('.ml-card-progress-badge');
-    const cardCountBadge = await page.$eval('#ml-cards-count', (el) => el.textContent.trim());
-    assert.equal(cardCountBadge, '1 card');
-    assert.equal(await page.$eval('.ml-card-progress-badge', (el) => el.textContent.trim()), '0/2');
-    await page.hover('.ml-card');
-    await page.click('.ml-card-check-all-btn');
-    await page.waitForFunction(() => {
-        const b = document.querySelector('.ml-card-progress-badge');
-        return b && b.textContent.trim() === '2/2' && b.classList.contains('is-complete');
-    });
-    await page.hover('.ml-card');
-    await page.click('.ml-card-check-all-btn');
-    await page.waitForFunction(() => {
-        const b = document.querySelector('.ml-card-progress-badge');
-        return b && b.textContent.trim() === '0/2' && !b.classList.contains('is-complete');
-    });
 }
 
 async function assertNonCanvasRound1(page) {
@@ -1605,58 +1362,6 @@ async function assertNonCanvasRound1(page) {
     }, promptFix.boardId);
     assert.deepEqual(promptStored, { title: 'Alpha Saved', platform: 'runway', mediaType: 'video' });
 
-    await page.evaluate(() => createNewProject('moodlist'));
-    await page.waitForSelector('.ml-add-title');
-    await page.type('.ml-add-title', 'Round1 Keep');
-    await page.type('.ml-item-text', 'One');
-    await page.click('.ml-add-item-btn');
-    await page.waitForFunction(() => document.querySelectorAll('.ml-add-panel .ml-item-text').length === 2);
-    const mlDraft = await page.$$('.ml-add-panel .ml-item-text');
-    await mlDraft[1].type('Two');
-    await page.click('.ml-save-btn');
-    await page.waitForSelector('.ml-card .ml-item-move');
-    const listDesktop = await page.evaluate(() => {
-        const badge = document.getElementById('ml-cards-count').textContent.trim();
-        const due = document.querySelector('.ml-card .ml-item-due').getBoundingClientRect().width;
-        const move = getComputedStyle(document.querySelector('.ml-item-move')).display;
-        document.querySelector('.ml-card-item .ml-item-move[data-dir="1"]').click();
-        const order = [...document.querySelectorAll('.ml-card .ml-card-item-text')].map((el) => el.value);
-        const search = document.querySelector('.ml-search');
-        search.focus();
-        search.value = 'nomatch';
-        search.dispatchEvent(new Event('input', { bubbles: true }));
-        const filtered = document.getElementById('ml-cards-count').textContent.trim();
-        search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        const title = document.querySelector('.ml-card-title');
-        title.textContent = 'Round1 Kept';
-        title.dispatchEvent(new Event('blur', { bubbles: true }));
-        return {
-            badge,
-            due,
-            move,
-            order,
-            filtered,
-            afterEscape: document.getElementById('ml-cards-count').textContent.trim(),
-            search: document.querySelector('.ml-search').value,
-            title: projects.find((p) => p.id === activeProjectId).data.cards[0].title,
-        };
-    });
-    assert.equal(listDesktop.badge, '1 card');
-    assert.ok(listDesktop.due < 40, `desktop due control grew: ${listDesktop.due}`);
-    assert.equal(listDesktop.move, 'none');
-    assert.deepEqual(listDesktop.order, ['Two', 'One']);
-    assert.match(listDesktop.filtered, /of/);
-    assert.equal(listDesktop.afterEscape, '1 card');
-    assert.equal(listDesktop.search, '');
-    assert.equal(listDesktop.title, 'Round1 Kept');
-    const listStored = await page.evaluate(async () => {
-        await saveToBrowser();
-        const stored = await window.localforage.getItem('moodinfinite_projects');
-        const board = stored.find((p) => p.id === activeProjectId);
-        return board.data.cards[0].title;
-    });
-    assert.equal(listStored, 'Round1 Kept');
-
     const ganttFix = await page.evaluate(() => {
         createNewProject('moodgantt');
         const project = projects.find((p) => p.id === activeProjectId);
@@ -1737,15 +1442,14 @@ async function assertNonCanvasRound1(page) {
         }
         const ganttData = await readZip();
         window.__downloads = [];
-        const tone = projects.find((p) => p.type === 'colorseeker');
-        switchTab(tone.id);
+        createNewProject('moodinfinite');
+        const canvasWithTone = projects.find((p) => p.id === activeProjectId);
+        const createdTone = MoodtoneNodeManager.createAtCenter({ mode: 'triadic', baseColor: '#336699' });
         saveProject();
         for (let i = 0; i < 80 && !window.__downloads.length; i++) {
             await new Promise((resolve) => setTimeout(resolve, 25));
         }
-        const toneData = await readZip();
-        const list = projects.find((p) => p.data && p.data.cards && p.data.cards.some((card) => card.title === 'Round1 Kept'));
-        switchTab(list.id);
+        const toneBoardData = await readZip();
         window.__downloads = [];
         saveAsPng();
         const png = window.__downloads.at(-1) ? window.__downloads.at(-1).href : '';
@@ -1757,8 +1461,6 @@ async function assertNonCanvasRound1(page) {
             window.__printed = document.getElementById('print-board-type').textContent;
             window.dispatchEvent(new Event('afterprint'));
         };
-        prepareAndPrint();
-        prints.list = window.__printed;
         switchTab(projects.find((p) => p.id === ganttFixId(projects)).id);
         prepareAndPrint();
         prints.gantt = window.__printed;
@@ -1768,34 +1470,43 @@ async function assertNonCanvasRound1(page) {
         const loaded = [];
         loadFileAsNewTab(JSON.stringify({ groups: [{ id: 'g', name: 'Imported', tasks: [] }] }), 'plan.json');
         loaded.push(projects.at(-1).type);
-        loadFileAsNewTab(JSON.stringify({ baseColor: '#112233', mode: 'shades', colors: ['#112233', '#000000'] }), 'tone.json');
-        loaded.push(projects.at(-1).type);
+        loadFileAsNewTab(JSON.stringify({ baseColor: '#112233', mode: 'shades', colors: ['#112233', '#000000'], lockedColors: ['#112233', null] }), 'tone.json');
+        const migratedToneProj = projects.at(-1);
+        loaded.push(migratedToneProj.type);
+        loadFileAsNewTab(JSON.stringify({ cards: [{ title: 'Legacy Card', color: '#2e2923', items: [{ text: 'Call', checked: true, due: '2026-12-01', indent: 1 }] }] }), 'list.json');
+        const migratedListProj = projects.at(-1);
+        loaded.push(migratedListProj.type);
+        const toneItem = migratedToneProj.data.items.find((it) => it.type === 'moodtone');
+        const listItem = migratedListProj.data.items.find((it) => it.type === 'textList');
         return {
             ganttGroups: Array.isArray(ganttData && ganttData.groups),
-            toneBase: toneData && toneData.baseColor,
-            toneColors: Array.isArray(toneData && toneData.colors),
+            toneBoardHasMoodtone: Array.isArray(toneBoardData && toneBoardData.items) && toneBoardData.items.some((it) => it.id === createdTone.id && it.type === 'moodtone'),
             png: png.slice(0, 15),
             copyError,
             prints,
             loaded,
+            migratedTone: toneItem ? { baseColor: toneItem.baseColor, mode: toneItem.mode, colors: toneItem.colors, lockedColors: toneItem.lockedColors } : null,
+            migratedList: listItem ? { title: listItem.title, rows: listItem.items } : null,
+            canvasWithToneId: canvasWithTone.id,
         };
         function ganttFixId(listProjects) {
             return listProjects.find((p) => p.type === 'moodgantt' && p.data.groups && p.data.groups[0] && p.data.groups[0].tasks && p.data.groups[0].tasks[0] && p.data.groups[0].tasks[0].name === 'Ship it').id;
         }
     });
     assert.equal(exported.ganttGroups, true, 'moodgantt export zip had no groups');
-    assert.ok(exported.toneBase, 'moodtone export zip had no base color');
-    assert.equal(exported.toneColors, true);
+    assert.equal(exported.toneBoardHasMoodtone, true, 'moodinfinite export zip did not preserve moodtone canvas node');
     assert.equal(exported.png, 'data:image/png;');
     assert.equal(exported.copyError, '');
-    assert.equal(exported.prints.list, 'Moodlist');
     assert.equal(exported.prints.gantt, 'Moodgantt');
-    assert.deepEqual(exported.loaded, ['moodgantt', 'colorseeker']);
+    assert.deepEqual(exported.loaded, ['moodgantt', 'moodinfinite', 'moodinfinite']);
+    assert.deepEqual(exported.migratedTone, { baseColor: '#112233', mode: 'shades', colors: ['#112233', '#000000'], lockedColors: ['#112233', null] });
+    assert.equal(exported.migratedList.title, 'Legacy Card');
+    assert.deepEqual(exported.migratedList.rows, [{ text: 'Call (2026-12-01)', completed: true, indent: 1 }]);
 
     const toneKeys = await page.evaluate(() => {
-        createNewProject('colorseeker');
-        const project = projects.find((p) => p.id === activeProjectId);
-        const before = project.data.colors.slice();
+        createNewProject('moodinfinite');
+        const node = MoodtoneNodeManager.createAtCenter();
+        const before = node.colors.slice();
         window.__moveLogs = [];
         const orig = console.log;
         console.log = (...args) => {
@@ -1803,40 +1514,45 @@ async function assertNonCanvasRound1(page) {
             if (text.includes('Moving swatch')) window.__moveLogs.push(text);
             orig.apply(console, args);
         };
-        document.querySelector('.colorseeker-move-right').click();
-        const afterClick = project.data.colors.slice();
+        document.querySelector('.moodtone-move-right').click();
+        const afterClick = node.colors.slice();
         console.log = orig;
         if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-        const again = projects.find((p) => p.id === activeProjectId);
-        const left = again.data.colors.slice();
-        window._colorseekerFocusedIndex = 0;
+        MoodtoneNodeManager.focused = null;
+        const beforeUnfocusedArrow = node.colors.slice();
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        const afterUnfocusedArrow = node.colors.slice();
+        const firstSwatch = document.querySelector('.moodtone-swatch[data-index="0"]');
+        firstSwatch.dispatchEvent(new Event('mouseenter', { bubbles: true }));
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        const afterArrow = node.colors.slice();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }));
+        const lockAfterL = node.lockedColors[1];
+        const lockedHex = node.colors[1];
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }));
+        const afterSpace = node.colors.slice();
         return {
             logs: window.__moveLogs,
             clicked: before[0] !== afterClick[0] && afterClick[1] === before[0],
-            arrow: again.data.colors[1] === left[0] && again.data.colors[0] === left[1],
+            unfocusedSkipped: beforeUnfocusedArrow.join(',') === afterUnfocusedArrow.join(','),
+            arrow: afterArrow[1] === afterUnfocusedArrow[0] && afterArrow[0] === afterUnfocusedArrow[1],
+            lockedOnL: !!lockAfterL && lockAfterL.toLowerCase() === lockedHex.toLowerCase(),
+            spacePreservedLock: afterSpace[1].toLowerCase() === lockedHex.toLowerCase(),
+            spaceRandomizedOthers: afterSpace[0].toLowerCase() !== afterArrow[0].toLowerCase(),
         };
     });
     assert.deepEqual(toneKeys.logs, []);
     assert.equal(toneKeys.clicked, true);
+    assert.equal(toneKeys.unfocusedSkipped, true, 'ArrowRight moved swatches when no swatch was focused');
     assert.equal(toneKeys.arrow, true, 'ArrowRight did not move the focused swatch');
+    assert.equal(toneKeys.lockedOnL, true, 'L key did not toggle lock on focused swatch');
+    assert.equal(toneKeys.spacePreservedLock, true, 'Spacebar did not keep locked swatch');
+    assert.equal(toneKeys.spaceRandomizedOthers, true, 'Spacebar did not randomize unlocked swatches');
 
     await page.setViewport({ width: 390, height: 844 });
-    await page.evaluate(() => {
-        const tone = projects.find((p) => p.type === 'colorseeker');
-        switchTab(tone.id);
-    });
     await settleForHitTest(page);
     const mobile = await page.evaluate(() => {
         const box = (el) => el ? el.getBoundingClientRect() : null;
-        const list = projects.find((p) => p.data && p.data.cards && p.data.cards.some((card) => card.title === 'Round1 Kept'));
-        switchTab(list.id);
-        const footer = getComputedStyle(document.querySelector('.ml-card-footer')).opacity;
-        const addItem = getComputedStyle(document.querySelector('.ml-card-add-item')).opacity;
-        const del = getComputedStyle(document.querySelector('.ml-card-item-del')).opacity;
-        const move = document.querySelector('.ml-item-move');
-        const moveBox = box(move);
-        const saveBox = box(document.querySelector('.ml-save-btn'));
         const gantt = projects.find((p) => p.type === 'moodgantt' && p.data.groups && p.data.groups[0] && p.data.groups[0].tasks[0] && p.data.groups[0].tasks[0].name === 'Ship it');
         switchTab(gantt.id);
         const addTask = getComputedStyle(document.querySelector('.gantt-group-add-task-btn')).opacity;
@@ -1846,15 +1562,18 @@ async function assertNonCanvasRound1(page) {
         switchTab(prompt.id);
         const row = document.querySelector('.prompt-content-row');
         const promptScroll = document.getElementById('moodprompt-container').scrollWidth <= document.getElementById('moodprompt-container').clientWidth + 1;
-        const tone = projects.find((p) => p.type === 'colorseeker');
-        switchTab(tone.id);
-        const swatch = document.querySelector('.colorseeker-bar');
-        const remove = swatch.querySelector('.colorseeker-remove');
+        createNewProject('moodinfinite');
+        cameraZoom = 0.55;
+        cameraOffset = { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 };
+        MoodtoneNodeManager.createAtCenter({ x: -280, y: -180, width: 560, height: 340 });
+        syncCanvasChrome();
+        draw();
+        const swatch = document.querySelector('.moodtone-swatch');
+        const remove = swatch.querySelector('.moodtone-remove');
         const removeBox = box(remove);
         document.querySelectorAll('.toast-notification').forEach((el) => el.remove());
         const hit = document.elementFromPoint(removeBox.x + removeBox.width / 2, removeBox.y + removeBox.height / 2);
-        const sidebar = document.getElementById('colorseeker-sidebar');
-        const label = swatch.querySelector('.colorseeker-hex-label');
+        const label = swatch.querySelector('.moodtone-hex-label');
         const labelStyle = getComputedStyle(label);
         const probe = document.createElement('div');
         probe.style.color = getContrastTextColor(label.textContent);
@@ -1862,48 +1581,58 @@ async function assertNonCanvasRound1(page) {
         const labelMatch = labelStyle.color === getComputedStyle(probe).color;
         probe.remove();
         return {
-            footer, addItem, del,
-            moveH: moveBox.height,
-            moveDisplay: getComputedStyle(move).display,
-            saveH: saveBox.height,
             addTask, ganttScroll, pageScroll,
             promptDir: getComputedStyle(row).flexDirection,
             promptScroll,
             removeHits: !!hit && (remove === hit || remove.contains(hit)),
-            removeCovered: !!(hit && sidebar.contains(hit)),
             hit: hit ? `${hit.id || hit.tagName}.${hit.className || ''}` : 'none',
             removeTop: Math.round(removeBox.top),
             removeH: Math.round(removeBox.height),
             labelOn: labelStyle.display !== 'none',
             labelMatch,
-            container: getComputedStyle(document.getElementById('colorseeker-container')).display,
+            nodeVisible: getComputedStyle(document.querySelector('.moodtone-node-dom')).display !== 'none',
+            canvasScroll: document.documentElement.scrollWidth <= window.innerWidth + 1,
         };
     });
-    assert.equal(mobile.footer, '1');
-    assert.equal(mobile.addItem, '1');
-    assert.equal(mobile.del, '1');
-    assert.equal(mobile.moveDisplay, 'flex');
-    assert.ok(mobile.moveH >= 44, `moodlist move button is ${mobile.moveH}px`);
-    assert.ok(mobile.saveH >= 44, `moodlist save button is ${mobile.saveH}px`);
     assert.notEqual(mobile.addTask, '0');
     assert.equal(mobile.ganttScroll, true, 'moodgantt is wider than the phone');
     assert.equal(mobile.pageScroll, true, 'the page scrolls sideways on a phone');
     assert.equal(mobile.promptDir, 'column');
     assert.equal(mobile.promptScroll, true, 'moodprompt is wider than the phone');
-    assert.equal(mobile.removeCovered, false, `moodtone sidebar covers the first swatch (${mobile.hit} top ${mobile.removeTop})`);
     assert.equal(mobile.removeHits, true, `tap on the swatch remove control misses the button (${mobile.hit} top ${mobile.removeTop} h ${mobile.removeH})`);
     assert.equal(mobile.labelOn, true);
     assert.equal(mobile.labelMatch, true, 'hex label contrast does not match the swatch');
-    assert.equal(mobile.container, 'flex');
+    assert.equal(mobile.nodeVisible, true);
+    assert.equal(mobile.canvasScroll, true, 'moodtone canvas node scrolled page horizontally');
 
+    await page.evaluate(async () => {
+        await saveToBrowser();
+        const stored = (await window.localforage.getItem('moodinfinite_projects')) || [];
+        stored.push({
+            id: 999991,
+            name: 'Raw Legacy Tone',
+            type: 'colorseeker',
+            data: { baseColor: '#abcdef', mode: 'triadic', colors: ['#abcdef', '#123456'], lockedColors: [null, '#123456'] },
+        });
+        await window.localforage.setItem('moodinfinite_projects', stored);
+    });
     await page.setViewport({ width: 1280, height: 800 });
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.projects && window.projects.some((p) => p.data && p.data.cards && p.data.cards.some((card) => card.title === 'Round1 Kept')), { timeout: 15000 });
+    await page.waitForFunction(() => window.projects && window.projects.some((p) => p.id === 999991), { timeout: 15000 });
     const reloaded = await page.evaluate(() => {
-        const board = projects.find((p) => p.data && p.data.cards && p.data.cards.some((card) => card.title === 'Round1 Kept'));
-        return board.data.cards[0].items.map((item) => item.text);
+        const board = projects.find((p) => p.id === 999991);
+        const mt = board && board.data && Array.isArray(board.data.items) ? board.data.items.find((it) => it.type === 'moodtone') : null;
+        return {
+            type: board && board.type,
+            mode: mt && mt.mode,
+            baseColor: mt && mt.baseColor,
+            colors: mt && mt.colors,
+        };
     });
-    assert.deepEqual(reloaded, ['Two', 'One']);
+    assert.equal(reloaded.type, 'moodinfinite', 'startup migration should convert legacy colorseeker board to moodinfinite');
+    assert.equal(reloaded.mode, 'triadic');
+    assert.equal(reloaded.baseColor, '#abcdef');
+    assert.deepEqual(reloaded.colors, ['#abcdef', '#123456']);
 }
 
 const server = startServer();
@@ -1934,7 +1663,7 @@ try {
     });
     await page.setViewport({ width: 1280, height: 800 });
     await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await page.waitForFunction(() => window.projects && window.projects.length > 0 && typeof draw === 'function' && typeof renderMoodlistView === 'function', { timeout: 15000 });
+    await page.waitForFunction(() => window.projects && window.projects.length > 0 && typeof draw === 'function' && window.MoodtoneNodeManager, { timeout: 15000 });
     await page.evaluate(() => {
         const orig = switchTab;
         switchTab = function (id, options) {
@@ -1987,6 +1716,13 @@ try {
     for (const [id, type] of BOARD_BUTTONS) {
         const before = await page.evaluate(() => projects.length);
         await page.$eval('#' + id, (btn) => btn.click());
+        if (id === 'add-moodinfinite-tab-btn') {
+            await page.waitForSelector('#new-board-panel.open [data-board-template=""]');
+            const menuOpen = await page.$eval('#add-moodinfinite-tab-btn', (btn) => btn.getAttribute('aria-expanded'));
+            assert.equal(menuOpen, 'true', 'add-moodinfinite-tab-btn should expand #new-board-panel');
+            await page.click('#new-board-panel [data-board-template=""]');
+            await page.waitForFunction(() => !document.getElementById('new-board-panel').classList.contains('open'));
+        }
         const after = await page.evaluate((expected) => {
             const last = projects[projects.length - 1];
             return {
@@ -2000,7 +1736,7 @@ try {
         assert.equal(after.tabs, after.n, `${id} did not render a tab`);
     }
 
-    const moodlist = await page.evaluate(() => {
+    const idCollisionCheck = await page.evaluate(() => {
         const origNow = Date.now;
         Date.now = () => 424242;
         let collisionOk = false;
@@ -2012,40 +1748,9 @@ try {
         } finally {
             Date.now = origNow;
         }
-
-        createNewProject('moodlist');
-        const first = projects[projects.length - 1];
-        createNewProject('moodlist');
-        const second = projects[projects.length - 1];
-        document.querySelector('.ml-add-title').value = 'On second';
-        document.querySelector('.ml-save-btn').click();
-
-        second.data.cards.push({ id: 'p', title: 'Pinned one', pinned: true, items: [] });
-        second.data.cards.push({ id: 'u', title: 'Loose note', pinned: false, items: [{ id: 'i', text: null }] });
-        second.data.cards.push({ id: 'n', title: null, items: [] });
-        const toggle = document.querySelector('.ml-show-pinned');
-        toggle.checked = false;
-        toggle.dispatchEvent(new Event('change'));
-        const hiddenPinned = document.querySelector('.ml-grid').innerText;
-        const search = document.querySelector('.ml-search');
-        search.value = 'zzz-nope';
-        search.dispatchEvent(new Event('input'));
-        const searched = document.querySelector('.ml-grid').innerText;
-
-        return {
-            collisionOk,
-            firstCards: first.data.cards.length,
-            secondTitle: second.data.cards[0] && second.data.cards[0].title,
-            hiddenPinned,
-            searched,
-        };
+        return { collisionOk };
     });
-    assert.equal(moodlist.collisionOk, true);
-    assert.equal(moodlist.firstCards, 0);
-    assert.equal(moodlist.secondTitle, 'On second');
-    assert.equal(moodlist.hiddenPinned.includes('Pinned one'), false);
-    assert.equal(moodlist.hiddenPinned.includes('Loose note'), true);
-    assert.equal(moodlist.searched.includes('Loose note'), false);
+    assert.equal(idCollisionCheck.collisionOk, true);
 
     const roundTrip = await page.evaluate(async () => {
         const board = projects.find(p => p.type === 'moodinfinite');
@@ -2291,11 +1996,14 @@ try {
     await assertGenMetaStage1(page);
     await assertOAuthLegalPagesAndLinks(page);
     await assertMoodpromptReorderAndCollapse(page);
-    await assertMoodlistItemWrappingAndClamp(page);
     await assertPinnedTabContextMenuHidesRename(page);
     await assertStoryflowMinimapStatusLights(page);
     await assertDesktopNarrowTopbar(page);
     await assertTabDragReorderOverflow(page);
+    await assertGridImageCells(page);
+    await assertInteractiveFlowchart(page);
+    await assertNewBoardMenuAndTemplates(page);
+    await assertTextListCanvasQoL(page);
 
     const lateErrors = pageErrors.filter(isFirstParty);
     assert.deepEqual(lateErrors, [], `first-party errors:\n${lateErrors.join('\n')}`);
@@ -2882,8 +2590,7 @@ async function assertContextMenuPriority(page) {
         items.push(tlist);
         selectedItems = [tlist];
         onContextMenu({ preventDefault: ()=>{}, isFake: true });
-        if (document.getElementById('copy-for-moodlist-btn').style.display === 'none') throw new Error("copy-for-moodlist-btn is hidden");
-        document.getElementById('copy-for-moodlist-btn').click();
+        if (document.getElementById('context-export-selection-btn').style.display === 'none') throw new Error("context-export-selection-btn is hidden");
         
         const img = { id: 'img1', type: 'image', x: 300, y: 100, width: 100, height: 100, src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=' };
         items.push(img);
@@ -2906,23 +2613,24 @@ async function assertContextMenuPriority(page) {
 
 async function assertB1MoodtoneBaseSwatch(page) {
     console.log('Testing B1 Moodtone Base Swatch...');
-    await page.evaluate(() => createNewProject('colorseeker'));
-    await page.waitForSelector('.colorseeker-bar');
+    await page.evaluate(() => createNewProject('moodinfinite'));
+    await page.click('#add-moodtone-btn');
+    await page.waitForSelector('.moodtone-swatch');
 
     // 1. Shades mode with black #000000
     await page.evaluate(() => {
-        const p = projects.find(proj => proj.id === activeProjectId);
-        p.data.mode = 'shades';
-        p.data.baseColor = '#000000';
-        p.data.colors = generatePalette(p.data.baseColor, p.data.mode, p.data.lockedColors);
-        renderColorSeeker(p.id);
+        const node = items.find((it) => it.type === 'moodtone');
+        node.mode = 'shades';
+        node.baseColor = '#000000';
+        MoodtoneNodeManager.regenerate(node);
+        MoodtoneNodeManager.syncAllNodes();
     });
 
     const blackTest = await page.evaluate(() => {
-        const baseBtn = document.querySelector('.colorseeker-set-base.is-base');
-        const baseBar = baseBtn ? baseBtn.closest('.colorseeker-bar') : null;
+        const baseBtn = document.querySelector('.moodtone-set-base.is-base');
+        const baseBar = baseBtn ? baseBtn.closest('.moodtone-swatch') : null;
         const baseColor = baseBar ? baseBar.style.backgroundColor : null;
-        const hexList = document.getElementById('colorseeker-hex-list').textContent.trim().split(',');
+        const hexList = document.querySelector('.moodtone-hex-list').textContent.trim().split(',');
         return {
             hasBaseBtn: !!baseBtn,
             baseText: baseBtn ? baseBtn.textContent.trim() : null,
@@ -2930,29 +2638,28 @@ async function assertB1MoodtoneBaseSwatch(page) {
             hexList
         };
     });
-    assert.ok(blackTest.hasBaseBtn, 'missing .colorseeker-set-base.is-base for black');
+    assert.ok(blackTest.hasBaseBtn, 'missing .moodtone-set-base.is-base for black');
     assert.equal(blackTest.baseText, '★ Base');
     assert.equal(blackTest.baseColor, 'rgb(0, 0, 0)');
     assert.equal(blackTest.hexList[0].toLowerCase(), '#000000');
-    // Ensure all adjacent shades are distinct
     for (let i = 0; i < blackTest.hexList.length - 1; i++) {
         assert.notEqual(blackTest.hexList[i].toLowerCase(), blackTest.hexList[i + 1].toLowerCase());
     }
 
     // 2. Shades mode with white #ffffff
     await page.evaluate(() => {
-        const p = projects.find(proj => proj.id === activeProjectId);
-        p.data.mode = 'shades';
-        p.data.baseColor = '#ffffff';
-        p.data.colors = generatePalette(p.data.baseColor, p.data.mode, p.data.lockedColors);
-        renderColorSeeker(p.id);
+        const node = items.find((it) => it.type === 'moodtone');
+        node.mode = 'shades';
+        node.baseColor = '#ffffff';
+        MoodtoneNodeManager.regenerate(node);
+        MoodtoneNodeManager.syncAllNodes();
     });
 
     const whiteTest = await page.evaluate(() => {
-        const baseBtn = document.querySelector('.colorseeker-set-base.is-base');
-        const baseBar = baseBtn ? baseBtn.closest('.colorseeker-bar') : null;
+        const baseBtn = document.querySelector('.moodtone-set-base.is-base');
+        const baseBar = baseBtn ? baseBtn.closest('.moodtone-swatch') : null;
         const baseColor = baseBar ? baseBar.style.backgroundColor : null;
-        const hexList = document.getElementById('colorseeker-hex-list').textContent.trim().split(',');
+        const hexList = document.querySelector('.moodtone-hex-list').textContent.trim().split(',');
         return {
             hasBaseBtn: !!baseBtn,
             baseText: baseBtn ? baseBtn.textContent.trim() : null,
@@ -2960,7 +2667,7 @@ async function assertB1MoodtoneBaseSwatch(page) {
             hexList
         };
     });
-    assert.ok(whiteTest.hasBaseBtn, 'missing .colorseeker-set-base.is-base for white');
+    assert.ok(whiteTest.hasBaseBtn, 'missing .moodtone-set-base.is-base for white');
     assert.equal(whiteTest.baseText, '★ Base');
     assert.equal(whiteTest.baseColor, 'rgb(255, 255, 255)');
     assert.equal(whiteTest.hexList[whiteTest.hexList.length - 1].toLowerCase(), '#ffffff');
@@ -2970,16 +2677,16 @@ async function assertB1MoodtoneBaseSwatch(page) {
 
     // 3. Tones mode with black #000000 (s = 0)
     await page.evaluate(() => {
-        const p = projects.find(proj => proj.id === activeProjectId);
-        p.data.mode = 'tones';
-        p.data.baseColor = '#000000';
-        p.data.colors = generatePalette(p.data.baseColor, p.data.mode, p.data.lockedColors);
-        renderColorSeeker(p.id);
+        const node = items.find((it) => it.type === 'moodtone');
+        node.mode = 'tones';
+        node.baseColor = '#000000';
+        MoodtoneNodeManager.regenerate(node);
+        MoodtoneNodeManager.syncAllNodes();
     });
 
     const toneZeroTest = await page.evaluate(() => {
-        const baseBtn = document.querySelector('.colorseeker-set-base.is-base');
-        const baseBar = baseBtn ? baseBtn.closest('.colorseeker-bar') : null;
+        const baseBtn = document.querySelector('.moodtone-set-base.is-base');
+        const baseBar = baseBtn ? baseBtn.closest('.moodtone-swatch') : null;
         const baseColor = baseBar ? baseBar.style.backgroundColor : null;
         return { baseColor };
     });
@@ -2987,16 +2694,16 @@ async function assertB1MoodtoneBaseSwatch(page) {
 
     // 4. Tones mode with saturated red #ff0000 (s = 100)
     await page.evaluate(() => {
-        const p = projects.find(proj => proj.id === activeProjectId);
-        p.data.mode = 'tones';
-        p.data.baseColor = '#ff0000';
-        p.data.colors = generatePalette(p.data.baseColor, p.data.mode, p.data.lockedColors);
-        renderColorSeeker(p.id);
+        const node = items.find((it) => it.type === 'moodtone');
+        node.mode = 'tones';
+        node.baseColor = '#ff0000';
+        MoodtoneNodeManager.regenerate(node);
+        MoodtoneNodeManager.syncAllNodes();
     });
 
     const toneMaxTest = await page.evaluate(() => {
-        const baseBtn = document.querySelector('.colorseeker-set-base.is-base');
-        const baseBar = baseBtn ? baseBtn.closest('.colorseeker-bar') : null;
+        const baseBtn = document.querySelector('.moodtone-set-base.is-base');
+        const baseBar = baseBtn ? baseBtn.closest('.moodtone-swatch') : null;
         const baseColor = baseBar ? baseBar.style.backgroundColor : null;
         return { baseColor };
     });
@@ -3223,21 +2930,19 @@ async function assertB4MoodtoneContrastLabels(page) {
     assert.equal(contrastChecks.lightCyan, '#000000', '#4DFFFF must use black text');
     assert.equal(contrastChecks.lightYellow, '#000000', '#FFFF4D must use black text');
 
-    // 2. Test in Triadic mode with base #FF00FF
+    // 2. Test in Triadic mode with base #FF00FF on Moodtone canvas object
     await page.evaluate(() => {
-        createNewProject('colorseeker');
-        const p = projects.find(proj => proj.id === activeProjectId);
-        p.data.mode = 'triadic';
-        p.data.baseColor = '#FF00FF';
-        p.data.colors = generatePalette(p.data.baseColor, p.data.mode, p.data.lockedColors);
-        renderColorSeeker(p.id);
+        createNewProject('moodinfinite');
+        const node = MoodtoneNodeManager.createAtCenter({ mode: 'triadic', baseColor: '#FF00FF' });
+        MoodtoneNodeManager.regenerate(node);
+        MoodtoneNodeManager.syncAllNodes();
     });
 
     // Check on-screen labels in info tooltips
     const tooltipColors = await page.evaluate(() => {
-        const bars = Array.from(document.querySelectorAll('.colorseeker-bar'));
+        const bars = Array.from(document.querySelectorAll('.moodtone-swatch'));
         return bars.map(bar => {
-            const info = bar.querySelector('.colorseeker-info');
+            const info = bar.querySelector('.moodtone-info');
             return {
                 bg: bar.style.backgroundColor,
                 textColor: info ? info.style.color : null
@@ -3260,24 +2965,27 @@ async function assertB5MoodtoneSwatchPanelOverlap(page) {
     await page.setViewport({ width: 1280, height: 800 });
 
     await page.evaluate(() => {
-        createNewProject('colorseeker');
+        createNewProject('moodinfinite');
+        MoodtoneNodeManager.createAtCenter();
     });
     await page.waitForFunction(() => {
-        const project = projects.find((p) => p.id === activeProjectId);
-        return !!(project && project.type === 'colorseeker' && project.data.colors
-            && document.querySelectorAll('.colorseeker-bar').length === project.data.colors.length
-            && document.querySelector('.colorseeker-bar[data-index="0"] .colorseeker-remove'));
+        const node = items.find((i) => i.type === 'moodtone');
+        return !!(node && node.colors
+            && document.querySelectorAll('.moodtone-swatch').length === node.colors.length
+            && document.querySelector('.moodtone-swatch[data-index="0"] .moodtone-remove'));
     });
     await settleForHitTest(page);
 
     const layout = await page.evaluate(() => {
         document.querySelectorAll('.toast-notification').forEach((el) => el.remove());
-        const sidebar = document.getElementById('colorseeker-sidebar');
-        const firstSwatch = document.querySelector('.colorseeker-bar[data-index="0"]');
-        const removeBtn = firstSwatch ? firstSwatch.querySelector('.colorseeker-remove') : null;
-        const setBaseBtn = firstSwatch ? firstSwatch.querySelector('.colorseeker-set-base') : null;
+        const leftBar = document.getElementById('left-bar');
+        const header = document.querySelector('.moodtone-node-dom .moodtone-header');
+        const firstSwatch = document.querySelector('.moodtone-swatch[data-index="0"]');
+        const removeBtn = firstSwatch ? firstSwatch.querySelector('.moodtone-remove') : null;
+        const setBaseBtn = firstSwatch ? firstSwatch.querySelector('.moodtone-set-base') : null;
 
-        const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
+        const leftBarRect = leftBar ? leftBar.getBoundingClientRect() : null;
+        const headerRect = header ? header.getBoundingClientRect() : null;
         const swatchRect = firstSwatch ? firstSwatch.getBoundingClientRect() : null;
         const removeRect = removeBtn ? removeBtn.getBoundingClientRect() : null;
         const setBaseRect = setBaseBtn ? setBaseBtn.getBoundingClientRect() : null;
@@ -3292,18 +3000,24 @@ async function assertB5MoodtoneSwatchPanelOverlap(page) {
         }
 
         return {
-            sidebarRight: sidebarRect ? sidebarRect.right : null,
-            swatchLeft: swatchRect ? swatchRect.left : null,
+            leftBarRight: leftBarRect ? leftBarRect.right : 0,
+            swatchLeft: swatchRect ? swatchRect.left : 0,
+            headerBottom: headerRect ? headerRect.bottom : 0,
+            swatchTop: swatchRect ? swatchRect.top : 0,
+            removeBottom: removeRect ? removeRect.bottom : 0,
+            setBaseTop: setBaseRect ? setBaseRect.top : 0,
             removeHitsButton: removeTarget === removeBtn,
             setBaseHitsButton: setBaseTarget === setBaseBtn,
-            removeHitsSidebar: sidebar ? sidebar.contains(removeTarget) : false,
-            setBaseHitsSidebar: sidebar ? sidebar.contains(setBaseTarget) : false
+            removeHitsHeader: header ? header.contains(removeTarget) : false,
+            setBaseHitsHeader: header ? header.contains(setBaseTarget) : false
         };
     });
 
-    assert.ok(layout.swatchLeft >= layout.sidebarRight, `first swatch (left: ${layout.swatchLeft}) must not sit under sidebar (right: ${layout.sidebarRight})`);
-    assert.ok(!layout.removeHitsSidebar, 'remove button must not be covered by sidebar');
-    assert.ok(!layout.setBaseHitsSidebar, 'set base button must not be covered by sidebar');
+    assert.ok(layout.swatchLeft >= layout.leftBarRight, `first swatch (left: ${layout.swatchLeft}) must not sit under #left-bar (right: ${layout.leftBarRight})`);
+    assert.ok(layout.swatchTop >= layout.headerBottom - 1, `first swatch (top: ${layout.swatchTop}) must sit below .moodtone-header (bottom: ${layout.headerBottom})`);
+    assert.ok(layout.removeBottom <= layout.setBaseTop, `remove button (${layout.removeBottom}) must not overlap set-base (${layout.setBaseTop})`);
+    assert.ok(!layout.removeHitsHeader, 'remove button must not be covered by header');
+    assert.ok(!layout.setBaseHitsHeader, 'set base button must not be covered by header');
     assert.ok(layout.removeHitsButton, 'elementFromPoint on remove button must hit remove button');
     assert.ok(layout.setBaseHitsButton, 'elementFromPoint on set-base button must hit set-base button');
 
@@ -4227,30 +3941,6 @@ async function assertShellCanvasFixes(page) {
         assert.equal(promptKeys.index, guarded.index, 'undo shortcut fired in a prompt field');
 
         await page.evaluate(() => {
-            createNewProject('moodlist');
-            const project = projects.find((p) => p.id === activeProjectId);
-            project.data.cards = [{ id: 'card-keys', title: 'List keys', color: '', pinned: false, image: null, items: [{ id: 'row1', text: 'a', checked: false }] }];
-            renderMoodlistView(project);
-        });
-        await page.click('.ml-card-title');
-        const listBefore = await page.evaluate(() => ({
-            tool: (0, eval)('currentTool'),
-            count: items.length,
-            index: (0, eval)('historyIndex'),
-            editable: document.activeElement && document.activeElement.isContentEditable,
-        }));
-        assert.equal(listBefore.editable, true, 'moodlist title was not focused');
-        await pressEditingKeys(page);
-        const listAfter = await page.evaluate(() => ({
-            tool: (0, eval)('currentTool'),
-            count: items.length,
-            index: (0, eval)('historyIndex'),
-        }));
-        assert.equal(listAfter.tool, listBefore.tool, 'tool shortcut fired in a moodlist title');
-        assert.equal(listAfter.count, listBefore.count);
-        assert.equal(listAfter.index, listBefore.index);
-
-        await page.evaluate(() => {
             const board = projects.find((p) => p.type === 'moodinfinite');
             switchTab(board.id);
             items.length = 0;
@@ -4389,13 +4079,13 @@ async function assertShellCanvasFixes(page) {
             const copy = projects.find((p) => p.id === activeProjectId);
             const source = projects.find((p) => p.id === board.id);
             copy.data.items[0].x = 999;
-            createNewProject('moodlist');
-            const list = projects.find((p) => p.id === activeProjectId);
-            list.name = 'Dup List';
-            list.data.cards = [{ id: 'c1', title: 'Original Card', color: '', pinned: false, image: null, items: [] }];
-            const listCopyId = duplicateProject(list.id);
-            const listCopy = projects.find((p) => p.id === listCopyId);
-            listCopy.data.cards[0].title = 'Changed';
+            createNewProject('moodprompt');
+            const promptBoard = projects.find((p) => p.id === activeProjectId);
+            promptBoard.name = 'Dup Prompt';
+            promptBoard.data.prompts = [{ id: 'p1', title: 'Original Prompt', text: 'Hi', tags: [], platform: 'midjourney', mediaType: 'image' }];
+            const promptCopyId = duplicateProject(promptBoard.id);
+            const promptCopy = projects.find((p) => p.id === promptCopyId);
+            promptCopy.data.prompts[0].title = 'Changed';
             return {
                 labels,
                 sourceId: source.id,
@@ -4403,9 +4093,9 @@ async function assertShellCanvasFixes(page) {
                 copyName: copy.name,
                 sourceX: source.data.items[0].x,
                 copyX: copy.data.items[0].x,
-                listTitle: list.data.cards[0].title,
-                listCopyTitle: listCopy.data.cards[0].title,
-                listCopyId,
+                promptTitle: promptBoard.data.prompts[0].title,
+                promptCopyTitle: promptCopy.data.prompts[0].title,
+                promptCopyId,
             };
         });
         assert.ok(duplicated.labels.includes('Duplicate'));
@@ -4413,14 +4103,14 @@ async function assertShellCanvasFixes(page) {
         assert.ok(duplicated.copyName.startsWith('Dup Canvas'), duplicated.copyName);
         assert.equal(duplicated.sourceX, 5, 'editing the copy changed the source board');
         assert.equal(duplicated.copyX, 999);
-        assert.equal(duplicated.listTitle, 'Original Card');
-        assert.equal(duplicated.listCopyTitle, 'Changed');
-        assert.notEqual(duplicated.listCopyId, null);
+        assert.equal(duplicated.promptTitle, 'Original Prompt');
+        assert.equal(duplicated.promptCopyTitle, 'Changed');
+        assert.notEqual(duplicated.promptCopyId, null);
 
         await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
         await page.waitForFunction(() => window.innerWidth === 390 && window.projects && window.projects.length > 0 && typeof switchTab === 'function');
         await page.evaluate(() => {
-            const types = ['moodinfinite', 'moodprompt', 'colorseeker', 'storyflow', 'moodgantt', 'moodlist'];
+            const types = ['moodinfinite', 'moodprompt', 'storyflow', 'moodgantt'];
             types.forEach((type) => {
                 if (!projects.some((p) => p.type === type)) createNewProject(type);
             });
@@ -4439,10 +4129,8 @@ async function assertShellCanvasFixes(page) {
         const mobile = await page.evaluate(() => {
             const expected = {
                 moodinfinite: 'lucide:image',
-                colorseeker: 'lucide:swatch-book',
                 storyflow: 'lucide:clapperboard',
                 moodgantt: 'lucide:gantt-chart',
-                moodlist: 'lucide:list-check',
                 moodprompt: 'lucide:pen-tool',
             };
             const box = (el) => {
@@ -4758,111 +4446,46 @@ async function assertRound3GanttPrompt(page) {
 }
 
 async function assertRound4ListTone(page) {
-    console.log('Testing Moodlist and Moodtone round 4...');
+    console.log('Testing Moodtone canvas object round 4...');
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
 
-    const grip = await page.evaluate(() => {
-        createNewProject('moodlist');
-        const project = projects.find((p) => p.id === activeProjectId);
-        project.data.cards.push({
-            id: 'grip-card',
-            title: 'Grip',
-            pinned: false,
-            color: '',
-            items: [
-                { id: 'grip-a', text: 'One', checked: false },
-                { id: 'grip-b', text: 'Two', checked: false },
-            ],
-        });
-        renderMoodlistView(project);
-        document.querySelector('.ml-drag-handle').click();
-        const afterGrip = project.data.cards[0].items[0].checked;
-        document.querySelector('.ml-card-checkbox').click();
-        return {
-            afterGrip,
-            afterCheck: project.data.cards[0].items[0].checked,
-        };
-    });
-    assert.equal(grip.afterGrip, false, 'clicking the drag grip checked the row');
-    assert.equal(grip.afterCheck, true, 'clicking the checkbox did not check the row');
-
-    const tint = await page.evaluate(() => {
-        const previous = canvasBackgroundColor;
-        createNewProject('moodlist');
-        canvasBackgroundColor = '#ffffff';
-        updateUIColors();
-        const project = projects.find((p) => p.id === activeProjectId);
-        project.data.cards.push({
-            id: 'tint-card',
-            title: 'Tint',
-            pinned: false,
-            color: '#4a1c1c',
-            items: [{ id: 'tint-a', text: 'Row', checked: false }],
-        });
-        renderMoodlistView(project);
-        const card = () => document.querySelector('.ml-card');
-        const titleColor = () => getComputedStyle(card().querySelector('.ml-card-title')).color;
-        document.querySelector('.ml-card-color-btn').click();
-        document.querySelector('.ml-card .ml-swatch.default').click();
-        const cleared = {
-            color: project.data.cards[0].color,
-            tinted: card().classList.contains('ml-tinted'),
-            text: titleColor(),
-            bg: getComputedStyle(card()).backgroundColor,
-        };
-        document.querySelector('.ml-card-color-btn').click();
-        document.querySelector('.ml-card .ml-swatch[data-color="#4a1c1c"]').click();
-        const applied = {
-            color: project.data.cards[0].color,
-            tinted: card().classList.contains('ml-tinted'),
-            text: titleColor(),
-        };
-        canvasBackgroundColor = previous;
-        updateUIColors();
-        return { cleared, applied };
-    });
-    assert.equal(tint.cleared.color, '');
-    assert.equal(tint.cleared.tinted, false, 'clearing a card color left the tinted text colors on');
-    assert.equal(tint.cleared.text, 'rgb(18, 17, 16)', `cleared card text is not dark on white: ${tint.cleared.text} on ${tint.cleared.bg}`);
-    assert.equal(tint.applied.color, '#4a1c1c');
-    assert.equal(tint.applied.tinted, true, 'picking a card color did not mark the card tinted');
-    assert.equal(tint.applied.text, 'rgb(245, 245, 244)', `tinted card text stayed dark: ${tint.applied.text}`);
-
     const kept = await page.evaluate(() => {
-        createNewProject('colorseeker');
-        const project = projects.find((p) => p.id === activeProjectId);
+        createNewProject('moodinfinite');
+        const node = MoodtoneNodeManager.createAtCenter();
         const extra = '#e7c6fb';
-        project.data.colors = project.data.colors.concat(extra);
-        colorseekerEnsureLocks(project);
-        project.data.lockedColors[project.data.colors.length - 1] = extra;
+        node.colors = node.colors.concat(extra);
+        MoodtoneNodeManager.ensureLocks(node);
+        node.lockedColors[node.colors.length - 1] = extra;
+        MoodtoneNodeManager.syncAllNodes();
         const before = {
-            n: project.data.colors.length,
-            last: project.data.colors[project.data.colors.length - 1],
-            head: project.data.colors.slice(0, 5).join(','),
+            n: node.colors.length,
+            last: node.colors[node.colors.length - 1],
+            head: node.colors.slice(0, 5).join(','),
         };
         if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
         document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }));
         const afterSpace = {
-            n: project.data.colors.length,
-            last: project.data.colors[project.data.colors.length - 1],
-            lock: project.data.lockedColors[project.data.lockedColors.length - 1],
-            head: project.data.colors.slice(0, 5).join(','),
+            n: node.colors.length,
+            last: node.colors[node.colors.length - 1],
+            lock: node.lockedColors[node.lockedColors.length - 1],
+            head: node.colors.slice(0, 5).join(','),
         };
-        project.data.colors = ['#111111', '#222222', '#333333', '#444444', '#555555', '#666666'];
-        project.data.lockedColors = [null, null, null, null, null, '#666666'];
-        project.data.baseColor = '#333333';
-        project.data.mode = 'shades';
-        const select = document.getElementById('colorseeker-mode-select');
+        node.colors = ['#111111', '#222222', '#333333', '#444444', '#555555', '#666666'];
+        node.lockedColors = [null, null, null, null, null, '#666666'];
+        node.baseColor = '#333333';
+        node.mode = 'shades';
+        MoodtoneNodeManager.syncAllNodes();
+        const select = document.querySelector('.moodtone-mode-select');
         select.value = 'triadic';
         select.dispatchEvent(new Event('change', { bubbles: true }));
         return {
             before,
             afterSpace,
             afterMode: {
-                n: project.data.colors.length,
-                last: project.data.colors[project.data.colors.length - 1],
-                lock: project.data.lockedColors[5],
-                mode: project.data.mode,
+                n: node.colors.length,
+                last: node.colors[node.colors.length - 1],
+                lock: node.lockedColors[5],
+                mode: node.mode,
             },
         };
     });
@@ -4878,25 +4501,29 @@ async function assertRound4ListTone(page) {
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await settleForHitTest(page);
     const reorder = await page.evaluate(() => {
-        createNewProject('colorseeker');
+        createNewProject('moodinfinite');
+        cameraZoom = 0.55;
+        cameraOffset = { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 };
+        const node = MoodtoneNodeManager.createAtCenter({ x: -280, y: -170, width: 560, height: 340 });
+        syncCanvasChrome();
+        draw();
         document.querySelectorAll('.toast-notification').forEach((el) => el.remove());
-        const project = projects.find((p) => p.id === activeProjectId);
-        const before = project.data.colors.slice();
-        const bar = document.querySelector('.colorseeker-bar');
-        const moveRight = bar.querySelector('.colorseeker-move-right');
-        const remove = bar.querySelector('.colorseeker-remove');
+        const before = node.colors.slice();
+        const bar = document.querySelector('.moodtone-swatch');
+        const moveRight = bar.querySelector('.moodtone-move-right');
+        const remove = bar.querySelector('.moodtone-remove');
         const removeRect = remove.getBoundingClientRect();
         const removeHit = document.elementFromPoint(Math.round(removeRect.left + removeRect.width / 2), Math.round(removeRect.top + removeRect.height / 2));
         const rect = moveRight.getBoundingClientRect();
         const hit = document.elementFromPoint(Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2));
-        const owner = hit && hit.closest('.colorseeker-bar');
+        const owner = hit && hit.closest('.moodtone-swatch');
         const onScreen = rect.left >= -1 && rect.right <= window.innerWidth + 1 && rect.top >= -1 && rect.bottom <= window.innerHeight + 1;
         if (hit && (hit === moveRight || moveRight.contains(hit))) moveRight.click();
         return {
             onScreen,
             owner: owner ? Number(owner.dataset.index) : null,
             hitMove: !!(hit && (hit === moveRight || moveRight.contains(hit))),
-            after: project.data.colors.slice(),
+            after: node.colors.slice(),
             before,
             scrollW: document.documentElement.scrollWidth,
             innerW: window.innerWidth,
@@ -4912,7 +4539,7 @@ async function assertRound4ListTone(page) {
     assert.equal(reorder.removeHits, true, 'remove control is not the tap target');
 
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
-    console.log('Moodlist and Moodtone round 4 passed.');
+    console.log('Moodtone canvas object round 4 passed.');
 }
 
 async function assertRound5NoteTabCommit(page) {
@@ -5473,7 +5100,9 @@ function assertNoForbiddenNames() {
     const banned = forbiddenNamePattern();
     const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT });
     for (const name of tracked.toString('utf8').split('\0').filter(Boolean)) {
-        const text = readFileSync(path.join(ROOT, name)).toString('latin1');
+        const full = path.join(ROOT, name);
+        if (!existsSync(full)) continue;
+        const text = readFileSync(full).toString('latin1');
         assert.equal(banned.test(text), false, `forbidden word in ${name}`);
     }
 }
@@ -5605,6 +5234,7 @@ async function assertBaseStyle(page) {
         'terms.html',
         'modules/comfy-gen-node.js',
         'modules/comfy-ui.js',
+        'modules/moodtone-node.js',
         'cloud.js',
         'core/state.js',
         'core/storage.js',
@@ -5727,13 +5357,9 @@ async function assertBaseStyle(page) {
         }];
         flow.data.workers = ['Lucía'];
         renderStoryflowView(flow);
-        createNewProject('moodlist');
-        const listId = activeProjectId;
-        const list = projects.find((p) => p.id === listId);
-        list.data.cards = [{ id: 'c1', title: 'Rodaje', color: '', pinned: false, image: null, items: [{ id: 'i1', text: 'Llamar', checked: false }] }];
-        renderMoodlistView(list);
-        createNewProject('colorseeker');
-        const toneId = activeProjectId;
+        createNewProject('moodinfinite');
+        const toneBoardId = activeProjectId;
+        MoodtoneNodeManager.createAtCenter();
         createNewProject('moodgantt');
         const ganttId = activeProjectId;
         const gantt = projects.find((p) => p.id === ganttId);
@@ -5746,12 +5372,10 @@ async function assertBaseStyle(page) {
         const select = read(document.querySelector('.story-card select') || document.getElementById('asset-library-filter'));
         switchTab(ganttId);
         const ganttPanel = read(document.getElementById('gantt-detail-panel'));
-        switchTab(listId);
-        const listCard = read(document.querySelector('.ml-card'));
-        switchTab(toneId);
-        const tone = read(document.getElementById('colorseeker-sidebar'));
+        switchTab(toneBoardId);
+        const toneNode = read(document.querySelector('.moodtone-node-dom'));
         const menu = read(document.getElementById('context-menu'));
-        return { imageSlot, thumb, select, ganttPanel, listCard, tone, menu };
+        return { imageSlot, thumb, select, ganttPanel, toneNode, menu };
     });
     for (const [name, value] of Object.entries(surfaces)) {
         assert.ok(value, `surface missing: ${name}`);
@@ -5932,14 +5556,10 @@ async function assertPaletteReview(page) {
     console.log('Testing palette review fixes...');
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
     await page.evaluate(() => {
-        if (!projects.some((project) => project.type === 'moodlist')) createNewProject('moodlist');
+        if (!projects.some((project) => project.type === 'moodinfinite')) createNewProject('moodinfinite');
         if (!projects.some((project) => project.type === 'moodgantt')) createNewProject('moodgantt');
-        const list = projects.find((project) => project.type === 'moodlist');
-        list.data.cards = [
-            { id: 'pin-a', title: 'Held', color: '', pinned: true, image: null, items: [] },
-            { id: 'pin-b', title: 'Loose', color: '', pinned: false, image: null, items: [] },
-        ];
-        switchTab(list.id);
+        const board = projects.find((project) => project.type === 'moodinfinite');
+        switchTab(board.id);
     });
 
     const idle = await page.$eval('#palette-btn', (el) => ({
@@ -6033,27 +5653,23 @@ async function assertPaletteReview(page) {
             const style = getComputedStyle(el);
             return { radius: style.borderRadius, shadow: style.boxShadow };
         };
-        const list = projects.find((project) => project.type === 'moodlist');
         const gantt = projects.find((project) => project.type === 'moodgantt');
-        const board = projects.find((project) => project.type === 'moodinfinite') || list;
+        const board = projects.find((project) => project.type === 'moodinfinite');
         const rows = [];
         for (const index of [1, 2, 9, 3]) {
             const palette = colorPalettes[index];
-            [list, gantt, board].forEach((project) => {
+            [gantt, board].forEach((project) => {
                 if (!project) return;
                 project.data.canvasBackgroundColor = palette.bg;
                 project.data.accentColor = palette.accent;
                 project.data.gridColor = palette.grid;
             });
-            switchTab(list.id);
+            switchTab(gantt.id);
             rows.push({
                 style: 'default',
                 palette: index + 1,
                 close: read(document.querySelector('.tab-item.active .tab-close-btn')),
                 zoom: read(document.querySelector('.gantt-zoom-btn.active')),
-                save: read(document.querySelector('.ml-save-btn')),
-                pin: read(document.querySelector('.ml-view-toggle')),
-                label: read(document.querySelector('.ml-section-label')),
             });
         }
         const freezeMotion = document.createElement('style');
@@ -6083,8 +5699,6 @@ async function assertPaletteReview(page) {
             flowBoard.data.frames = [];
             renderStoryflowView(flowBoard);
         }
-        list.data.cards = [];
-        renderMoodlistView(list);
         const surfaces = [];
         for (const index of [1, 2, 9, 3]) {
             applyLook(colorPalettes[index]);
@@ -6106,8 +5720,6 @@ async function assertPaletteReview(page) {
                 promptDetail: read(mp && mp.querySelector('p:not(.board-empty-title)')),
                 flowTitle: read(sf && sf.querySelector('.board-empty-title')),
                 flowDetail: read(sf && sf.querySelector('p:not(.board-empty-title)')),
-                listEmpty: read(document.querySelector('.ml-empty p')),
-                listOpacity: getComputedStyle(document.querySelector('.ml-empty')).opacity,
             });
         }
         if (promptBoard) {
@@ -6152,7 +5764,7 @@ async function assertPaletteReview(page) {
         };
     });
 
-    assert.equal(samples.squares.pills.length, 3);
+    assert.equal(samples.squares.pills.length, 7);
     for (const [name, box] of Object.entries(samples.squares)) {
         const boxes = Array.isArray(box) ? box : [box];
         for (const entry of boxes) {
@@ -6161,7 +5773,7 @@ async function assertPaletteReview(page) {
         }
     }
     for (const row of samples.rows) {
-        for (const key of ['close', 'zoom', 'save', 'pin', 'label']) {
+        for (const key of ['close', 'zoom']) {
             const pair = row[key];
             assert.ok(pair, `${row.style} palette ${row.palette} missing ${key}`);
             const ratio = cssContrastRatio(pair.color, pair.background);
@@ -6177,12 +5789,10 @@ async function assertPaletteReview(page) {
         promptDetail: /Add a prompt card/,
         flowTitle: /No frames yet/,
         flowDetail: /Add a frame to start/,
-        listEmpty: /No cards yet/,
     };
     assert.equal(samples.surfaces.length, 4);
     for (const row of samples.surfaces) {
-        assert.equal(row.listOpacity, '1', `${row.style} palette ${row.palette} moodlist empty is faded`);
-        for (const key of ['ganttTitle', 'ganttDetail', 'week', 'weekOther', 'weekTop', 'weekOtherTop', 'promptTitle', 'promptDetail', 'flowTitle', 'flowDetail', 'listEmpty']) {
+        for (const key of ['ganttTitle', 'ganttDetail', 'week', 'weekOther', 'weekTop', 'weekOtherTop', 'promptTitle', 'promptDetail', 'flowTitle', 'flowDetail']) {
             const pair = row[key];
             assert.ok(pair, `${row.style} palette ${row.palette} missing ${key}`);
             if (surfaceText[key]) assert.match(pair.text, surfaceText[key], `${row.style} palette ${row.palette} ${key} text ${pair.text}`);
@@ -6210,7 +5820,9 @@ async function assertMoodflowExports(page) {
     const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT });
     const banned = new RegExp(['bru', 'san'].join('') + '|' + ['are', 'na'].join('') + '|' + ['sili', 'cio'].join(''), 'i');
     for (const name of tracked.toString('utf8').split('\0').filter(Boolean)) {
-        const text = readFileSync(path.join(ROOT, name)).toString('latin1');
+        const full = path.join(ROOT, name);
+        if (!existsSync(full)) continue;
+        const text = readFileSync(full).toString('latin1');
         assert.equal(banned.test(text), false, `forbidden word in ${name}`);
     }
 
@@ -6535,6 +6147,81 @@ async function assertMultiResolutionAndQoLFixes(page) {
             assert.ok(res.bottom <= res.vh, `${vp.width}x${vp.height} group ${res.idx}: flyout bottom (${res.bottom}) > innerHeight (${res.vh})`);
         }
     }
+
+    // 3b. Real-pointer hover traversal across trigger -> #left-bar border -> gap -> .tool-group-flyout must never drop hover
+    await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await page.waitForFunction(() => window.innerWidth === 1280 && window.innerHeight === 720);
+    await settleForHitTest(page);
+    await page.evaluate(() => {
+        const board = projects.find((p) => p.type === 'moodinfinite') || createNewProject('moodinfinite');
+        if (board) switchTab(board.id);
+        setCurrentTool(null);
+    });
+    const textTrigger = await page.evaluate(() => {
+        const group = document.getElementById('add-text-btn').closest('.tool-group');
+        const btn = group.querySelector(':scope > .tool-button');
+        const r = btn.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.move(textTrigger.x, textTrigger.y);
+    await page.waitForFunction(() => {
+        const f = document.getElementById('add-text-btn').closest('.tool-group-flyout');
+        return getComputedStyle(f).display === 'flex';
+    });
+    const gapTraversal = await page.evaluate(() => {
+        const group = document.getElementById('add-text-btn').closest('.tool-group');
+        const flyout = group.querySelector(':scope > .tool-group-flyout');
+        const subBtn = document.getElementById('add-text-list-btn');
+        const gr = group.getBoundingClientRect();
+        const fr = flyout.getBoundingClientRect();
+        const sr = subBtn.getBoundingClientRect();
+        return {
+            gapX: (gr.right + fr.left) / 2,
+            gapY: gr.top + gr.height / 2,
+            subX: sr.left + sr.width / 2,
+            subY: sr.top + sr.height / 2,
+            groupRight: gr.right,
+            flyoutLeft: fr.left,
+        };
+    });
+    assert.ok(gapTraversal.flyoutLeft > gapTraversal.groupRight, 'expected a visible horizontal gap between trigger group and flyout');
+    await page.mouse.move(gapTraversal.gapX, gapTraversal.gapY, { steps: 4 });
+    await new Promise((r) => setTimeout(r, 250));
+    const stillOpenInGap = await page.evaluate(() => {
+        const group = document.getElementById('add-text-btn').closest('.tool-group');
+        const flyout = group.querySelector(':scope > .tool-group-flyout');
+        return getComputedStyle(flyout).display;
+    });
+    assert.equal(stillOpenInGap, 'flex', 'flyout dropped hover while cursor paused in gap between trigger and popup');
+    await page.mouse.move(gapTraversal.subX, gapTraversal.subY, { steps: 3 });
+    await page.mouse.click(gapTraversal.subX, gapTraversal.subY);
+    const chosenTool = await page.evaluate(() => (0, eval)('currentTool'));
+    assert.equal(chosenTool, 'textList', 'clicking sub-tool after crossing hover gap should activate tool');
+    await page.evaluate(() => setCurrentTool(null));
+
+    const arrangeCoords = await page.evaluate(() => {
+        const group = document.querySelector('.arrange-flyout').closest('.tool-group');
+        const btn = group.querySelector(':scope > .tool-button');
+        const r = btn.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.move(arrangeCoords.x, arrangeCoords.y);
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.arrange-flyout')).display === 'flex');
+    const arrangeGap = await page.evaluate(() => {
+        const flyout = document.querySelector('.arrange-flyout');
+        const group = flyout.closest('.tool-group');
+        const gr = group.getBoundingClientRect();
+        const fr = flyout.getBoundingClientRect();
+        return { x: (gr.right + fr.left) / 2, y: gr.top + gr.height / 2 };
+    });
+    await page.mouse.move(arrangeGap.x, arrangeGap.y, { steps: 4 });
+    await new Promise((r) => setTimeout(r, 250));
+    const arrangeStillOpen = await page.evaluate(() => getComputedStyle(document.querySelector('.arrange-flyout')).display);
+    assert.equal(arrangeStillOpen, 'flex', 'arrange flyout closed while cursor paused in hover gap');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.arrange-flyout')).display === 'none');
+    await page.mouse.move(400, 400);
+    await page.waitForFunction(() => document.querySelectorAll('#left-bar .tool-group.flyout-open, #left-bar .tool-group.flyout-hover-open, #left-bar .tool-group.flyout-dismissed').length === 0);
 
     // 4. In Storyflow, #storyflow-scroll-start-btn scrolls #storyflow-scroll-area to scrollLeft === 0, and #storyflow-fullscreen has z-index > 100
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
@@ -7816,209 +7503,6 @@ async function assertMoodpromptReorderAndCollapse(page) {
     console.log('Moodprompt drag-and-drop reorder and collapse/expand passed.');
 }
 
-async function assertMoodlistItemWrappingAndClamp(page) {
-    console.log('Testing Moodlist item wrapping, 4-line clamp, Show more/Show less, and focus/blur edit...');
-    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
-
-    const longText = [
-        'Long checklist item with an unbroken token',
-        'superlongunbrokentoken_'.repeat(6),
-        'and several detailed sentences so that the item wraps across well over four visible lines inside the moodlist card body when rendered on screen.',
-        'Second sentence adding more wrapped content to verify four-line clamping and expansion.',
-        'Third sentence ensuring at least eight wrapped lines in standard desktop card width.',
-    ].join(' ');
-
-    const initial = await page.evaluate((longItemText) => {
-        createNewProject('moodlist');
-        const project = projects.find((p) => p.id === activeProjectId);
-        project.data.cards = [{
-            id: 'ml-wrap-card',
-            title: 'Wrap Test Card',
-            color: '',
-            pinned: false,
-            image: null,
-            items: [
-                { id: 'ml-short-item', text: 'Short item', checked: false },
-                { id: 'ml-long-item', text: longItemText, checked: false },
-            ],
-        }];
-        renderMoodlistView(project);
-
-        const rows = [...document.querySelectorAll('#moodlist-container .ml-card-item')];
-        const shortRow = rows[0];
-        const longRow = rows[1];
-        const shortField = shortRow.querySelector('.ml-card-item-text');
-        const longField = longRow.querySelector('.ml-card-item-text');
-        const shortMore = shortRow.querySelector('.ml-card-item-more');
-        const longMore = longRow.querySelector('.ml-card-item-more');
-
-        const cs = getComputedStyle(longField);
-        const lineHeight = parseFloat(cs.lineHeight);
-        const shortMoreVisible = !!shortMore && !shortMore.hidden && getComputedStyle(shortMore).display !== 'none';
-        const longMoreVisible = !!longMore && !longMore.hidden && getComputedStyle(longMore).display !== 'none' && longMore.getBoundingClientRect().height > 0;
-
-        return {
-            projectId: project.id,
-            tagName: longField.tagName,
-            overflowWrap: cs.overflowWrap,
-            lineHeight,
-            shortClientHeight: shortField.clientHeight,
-            shortMoreVisible,
-            longClientHeight: longField.clientHeight,
-            longScrollHeight: longField.scrollHeight,
-            longMoreVisible,
-            longMoreText: longMore ? longMore.textContent.trim() : '',
-        };
-    }, longText);
-
-    assert.equal(initial.overflowWrap, 'anywhere', 'long item text should have overflow-wrap: anywhere');
-    assert.equal(initial.shortMoreVisible, false, 'short item must not show Show more toggle');
-    assert.ok(initial.shortClientHeight <= initial.lineHeight * 1.6, `short item height (${initial.shortClientHeight}) should be ~1 line (${initial.lineHeight})`);
-    assert.equal(initial.longMoreVisible, true, 'long item must show Show more toggle');
-    assert.equal(initial.longMoreText, 'Show more');
-    assert.ok(
-        Math.abs(initial.longClientHeight - initial.lineHeight * 4) <= 6,
-        `long item clientHeight (${initial.longClientHeight}) should be ~4 lines (${initial.lineHeight * 4})`
-    );
-    assert.ok(
-        initial.longScrollHeight > initial.longClientHeight + initial.lineHeight,
-        `long item scrollHeight (${initial.longScrollHeight}) should exceed clamped clientHeight (${initial.longClientHeight})`
-    );
-
-    // Click "Show more" -> full height and "Show less"
-    const afterExpand = await page.evaluate(() => {
-        const rows = [...document.querySelectorAll('#moodlist-container .ml-card-item')];
-        const shortRow = rows[0];
-        const longRow = rows[1];
-        const longField = longRow.querySelector('.ml-card-item-text');
-        const longMore = longRow.querySelector('.ml-card-item-more');
-        const shortMore = shortRow.querySelector('.ml-card-item-more');
-        longMore.click();
-        return {
-            longClientHeight: longField.clientHeight,
-            longScrollHeight: longField.scrollHeight,
-            longMoreText: longMore.textContent.trim(),
-            shortMoreVisible: !!shortMore && !shortMore.hidden && getComputedStyle(shortMore).display !== 'none',
-            checked: longRow.classList.contains('checked'),
-        };
-    });
-
-    assert.equal(afterExpand.longMoreText, 'Show less', 'expanded item toggle should read Show less');
-    assert.ok(afterExpand.longClientHeight > initial.longClientHeight + initial.lineHeight, 'expanded height must exceed clamped height');
-    assert.ok(
-        afterExpand.longScrollHeight <= afterExpand.longClientHeight + 1,
-        `expanded item should show full text (scrollHeight=${afterExpand.longScrollHeight}, clientHeight=${afterExpand.longClientHeight})`
-    );
-    assert.equal(afterExpand.shortMoreVisible, false, 'expanding long item must not affect short item');
-    assert.equal(afterExpand.checked, false, 'clicking Show more must not toggle item checked state');
-
-    // Click "Show less" -> clamped again and "Show more"
-    const afterCollapse = await page.evaluate(() => {
-        const longRow = document.querySelectorAll('#moodlist-container .ml-card-item')[1];
-        const longField = longRow.querySelector('.ml-card-item-text');
-        const longMore = longRow.querySelector('.ml-card-item-more');
-        longMore.click();
-        return {
-            longClientHeight: longField.clientHeight,
-            longScrollHeight: longField.scrollHeight,
-            longMoreText: longMore.textContent.trim(),
-        };
-    });
-
-    assert.equal(afterCollapse.longMoreText, 'Show more', 'collapsed item toggle should read Show more');
-    assert.ok(
-        Math.abs(afterCollapse.longClientHeight - initial.longClientHeight) <= 2,
-        `collapsed clientHeight (${afterCollapse.longClientHeight}) should return to clamped height (${initial.longClientHeight})`
-    );
-    assert.ok(afterCollapse.longScrollHeight > afterCollapse.longClientHeight + initial.lineHeight);
-
-    // Focusing the long item shows full text (scrollHeight <= clientHeight + 1) and editing saves after blur/reload
-    const editedText = `${longText} Edited tail value.`;
-    const focusAndEdit = await page.evaluate((nextText) => {
-        const longRow = document.querySelectorAll('#moodlist-container .ml-card-item')[1];
-        const longField = longRow.querySelector('.ml-card-item-text');
-        longField.focus();
-        const focusedClientHeight = longField.clientHeight;
-        const focusedScrollHeight = longField.scrollHeight;
-
-        longField.value = nextText;
-        longField.dispatchEvent(new Event('input', { bubbles: true }));
-        const editedScrollHeight = longField.scrollHeight;
-        const editedClientHeight = longField.clientHeight;
-
-        longField.blur();
-        const blurredClientHeight = longField.clientHeight;
-        const blurredScrollHeight = longField.scrollHeight;
-
-        return {
-            focusedClientHeight,
-            focusedScrollHeight,
-            editedClientHeight,
-            editedScrollHeight,
-            blurredClientHeight,
-            blurredScrollHeight,
-        };
-    }, editedText);
-
-    assert.ok(
-        focusAndEdit.focusedScrollHeight <= focusAndEdit.focusedClientHeight + 1,
-        `focusing long item must show full text (scrollHeight=${focusAndEdit.focusedScrollHeight}, clientHeight=${focusAndEdit.focusedClientHeight})`
-    );
-    assert.ok(
-        focusAndEdit.editedScrollHeight <= focusAndEdit.editedClientHeight + 1,
-        `editing long item must auto-grow to full text while focused (scrollHeight=${focusAndEdit.editedScrollHeight}, clientHeight=${focusAndEdit.editedClientHeight})`
-    );
-    assert.ok(
-        Math.abs(focusAndEdit.blurredClientHeight - initial.longClientHeight) <= 2,
-        `blurring long item must clamp it back to 4 lines (${focusAndEdit.blurredClientHeight} vs ${initial.longClientHeight})`
-    );
-
-    await page.waitForFunction(
-        async (expected) => {
-            const saved = await window.localforage.getItem('moodinfinite_projects');
-            return JSON.stringify(saved || []).includes(expected);
-        },
-        { timeout: 8000 },
-        'Edited tail value.'
-    );
-
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(
-        (id) => window.projects && window.projects.some((p) => p.id === id),
-        { timeout: 15000 },
-        initial.projectId
-    );
-
-    const afterReload = await page.evaluate((projectId) => {
-        switchTab(projectId);
-        const project = projects.find((p) => p.id === projectId);
-        const rows = [...document.querySelectorAll('#moodlist-container .ml-card-item')];
-        const longRow = rows[1];
-        const longField = longRow.querySelector('.ml-card-item-text');
-        const longMore = longRow.querySelector('.ml-card-item-more');
-        return {
-            storedText: project.data.cards[0].items[1].text,
-            domValue: longField.value,
-            longClientHeight: longField.clientHeight,
-            longScrollHeight: longField.scrollHeight,
-            longMoreVisible: !!longMore && !longMore.hidden && getComputedStyle(longMore).display !== 'none',
-            longMoreText: longMore ? longMore.textContent.trim() : '',
-        };
-    }, initial.projectId);
-
-    assert.equal(afterReload.storedText, editedText, 'edited item text must persist in project data after reload');
-    assert.equal(afterReload.domValue, editedText, 'edited item text must render in DOM after reload');
-    assert.equal(afterReload.longMoreVisible, true, 'clamped long item must still show Show more after reload');
-    assert.equal(afterReload.longMoreText, 'Show more');
-    assert.ok(
-        Math.abs(afterReload.longClientHeight - initial.longClientHeight) <= 4,
-        `reloaded long item should be clamped to ~4 lines (${afterReload.longClientHeight})`
-    );
-    assert.ok(afterReload.longScrollHeight > afterReload.longClientHeight + initial.lineHeight);
-
-    console.log('Moodlist item wrapping and clamp passed.');
-}
-
 async function assertPinnedTabContextMenuHidesRename(page) {
     console.log('Testing pinned tab context menu hides Rename...');
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
@@ -8263,7 +7747,7 @@ async function assertDesktopNarrowTopbar(page) {
         window.__savedProjectsBeforeNarrowTopbar = projects;
         window.__savedActiveBeforeNarrowTopbar = activeProjectId;
         projects = [];
-        const types = ['moodinfinite', 'moodprompt', 'colorseeker', 'storyflow', 'moodgantt', 'moodlist'];
+        const types = ['moodinfinite', 'moodprompt', 'storyflow', 'moodgantt'];
         for (let i = 0; i < 14; i++) {
             createNewProject(types[i % types.length]);
         }
@@ -8296,10 +7780,8 @@ async function assertDesktopNarrowTopbar(page) {
                 'save-project-btn',
                 'add-moodinfinite-tab-btn',
                 'add-moodprompt-tab-btn',
-                'add-colorseeker-tab-btn',
                 'add-storyflow-tab-btn',
                 'add-moodgantt-tab-btn',
-                'add-moodlist-tab-btn',
                 'undo-btn',
                 'redo-btn',
             ];
@@ -8905,4 +8387,907 @@ async function assertTabDragReorderOverflow(page) {
     });
 
     console.log('Tab drag reorder on overflow passed.');
+}
+
+function createSolidPngBuffer(r, g, b, size = 16) {
+    const crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        crcTable[n] = c >>> 0;
+    }
+    const crc32 = (buf) => {
+        let c = 0xffffffff;
+        for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+        return (c ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (type, data) => {
+        const len = Buffer.alloc(4);
+        len.writeUInt32BE(data.length, 0);
+        const typeBuf = Buffer.from(type, 'ascii');
+        const crc = Buffer.alloc(4);
+        crc.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+        return Buffer.concat([len, typeBuf, data, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(size, 0);
+    ihdr.writeUInt32BE(size, 4);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 2; // RGB
+    const rowLen = 1 + size * 3;
+    const raw = Buffer.alloc(rowLen * size);
+    for (let y = 0; y < size; y++) {
+        const rowStart = y * rowLen;
+        raw[rowStart] = 0;
+        for (let x = 0; x < size; x++) {
+            const px = rowStart + 1 + x * 3;
+            raw[px] = r;
+            raw[px + 1] = g;
+            raw[px + 2] = b;
+        }
+    }
+    const idat = zlib.deflateSync(raw);
+    return Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        chunk('IHDR', ihdr),
+        chunk('IDAT', idat),
+        chunk('IEND', Buffer.alloc(0)),
+    ]);
+}
+
+async function assertGridImageCells(page) {
+    console.log('Testing grid cell hover image upload & Asset Library...');
+    const shotDir = process.env.POLISH_SHOT_DIR;
+    if (shotDir) mkdirSync(shotDir, { recursive: true });
+    const { writeFileSync, unlinkSync } = await import('node:fs');
+    const os = await import('node:os');
+    const tmpPngPath = path.join(os.tmpdir(), `moodinfinite-grid-test-${Date.now()}.png`);
+    writeFileSync(tmpPngPath, createSolidPngBuffer(220, 40, 40, 24));
+
+    try {
+        await page.evaluate(() => {
+            createNewProject('moodinfinite');
+            items.length = 0;
+            selectedItems = [];
+            cameraZoom = 1;
+            cameraOffset = { x: 0, y: 0 };
+            draw();
+        });
+        await page.waitForSelector('#canvas-template-picker button[data-template="image-grid"]', { visible: true });
+        await page.click('#canvas-template-picker button[data-template="image-grid"]');
+        await page.waitForFunction(() => items.some((it) => it.type === 'grid' && it.rows === 2 && it.cols === 3));
+
+        const getCellScreenPoint = (row, col, offsetX = 0, offsetY = 0) => page.evaluate((r, c, ox, oy) => {
+            const g = items.find((it) => it.type === 'grid');
+            const m = getGridCellScreenMetrics(g, r, c);
+            const rect = canvas.getBoundingClientRect();
+            return { x: rect.left + m.x + ox, y: rect.top + m.y + oy, localX: m.x + ox, localY: m.y + oy };
+        }, row, col, offsetX, offsetY);
+
+        // Selecting grid (clicking away from centered cell action bar) populates rows/cols toolbar inputs
+        const c11Edge = await getCellScreenPoint(1, 1, -45, -45);
+        await page.mouse.click(c11Edge.x, c11Edge.y);
+        const toolbarInputs = await page.evaluate(() => ({
+            display: getComputedStyle(document.getElementById('grid-tools-container')).display,
+            rows: document.getElementById('grid-rows-input').value,
+            cols: document.getElementById('grid-cols-input').value,
+        }));
+        assert.equal(toolbarInputs.display, 'flex');
+        assert.equal(toolbarInputs.rows, '2');
+        assert.equal(toolbarInputs.cols, '3');
+        await page.keyboard.press('Escape');
+
+        // Hover cell (0, 0) -> overlay visible with Upload & Library, Fit & Remove hidden
+        const c00 = await getCellScreenPoint(0, 0);
+        await page.mouse.move(c00.x, c00.y);
+        await page.waitForFunction(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            return ov && !ov.hidden;
+        });
+        if (shotDir) await page.screenshot({ path: path.join(shotDir, 'grid-image-cells-empty-hover.png') });
+
+        const emptyOverlayState = await page.evaluate(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            const st = getComputedStyle(ov);
+            const uploadBtn = ov.querySelector('[data-grid-action="upload"]');
+            const libBtn = ov.querySelector('[data-grid-action="library"]');
+            const fitBtn = ov.querySelector('[data-grid-action="fit"]');
+            const removeBtn = ov.querySelector('[data-grid-action="remove"]');
+            const r = uploadBtn.getBoundingClientRect();
+            return {
+                radius: st.borderRadius,
+                backdrop: st.backdropFilter,
+                uploadVisible: !uploadBtn.hidden,
+                libVisible: !libBtn.hidden,
+                fitHidden: fitBtn.hidden,
+                removeHidden: removeBtn.hidden,
+                uploadX: r.left + r.width / 2,
+                uploadY: r.top + r.height / 2,
+            };
+        });
+        assert.equal(emptyOverlayState.radius, '0px', 'overlay must keep sharp Dark Mineral corners');
+        assert.equal(emptyOverlayState.backdrop, 'none', 'overlay must not use backdrop-filter');
+        assert.equal(emptyOverlayState.uploadVisible, true);
+        assert.equal(emptyOverlayState.libVisible, true);
+        assert.equal(emptyOverlayState.fitHidden, true);
+        assert.equal(emptyOverlayState.removeHidden, true);
+
+        // Moving pointer onto the overlay itself must NOT dismiss it via canvas mouseleave
+        await page.mouse.move(emptyOverlayState.uploadX, emptyOverlayState.uploadY);
+        await new Promise((r) => setTimeout(r, 80));
+        const stillVisibleOnOverlay = await page.evaluate(() => !document.getElementById('grid-cell-overlay').hidden);
+        assert.equal(stillVisibleOnOverlay, true, 'moving pointer onto #grid-cell-overlay must keep overlay visible');
+
+        // Upload image into cell (0, 0) via file chooser
+        const [chooser] = await Promise.all([
+            page.waitForFileChooser(),
+            page.click('#grid-cell-overlay [data-grid-action="upload"]'),
+        ]);
+        await chooser.accept([tmpPngPath]);
+        await page.waitForFunction(() => {
+            const g = items.find((it) => it.type === 'grid');
+            const cell = g && g.cells && g.cells['0,0'];
+            return cell && cell.img && cell.img.complete && cell.img.naturalWidth > 0;
+        });
+
+        // Move mouse off cell to verify clean un-hovered red image paint inside cell (0, 0)
+        await page.mouse.move(10, 10);
+        const c00Corner = await getCellScreenPoint(0, 0, -40, -40);
+        const painted00 = await page.evaluate((lx, ly) => {
+            draw();
+            const px = ctx.getImageData(Math.round(lx), Math.round(ly), 1, 1).data;
+            return Array.from(px);
+        }, c00Corner.localX, c00Corner.localY);
+        assert.ok(painted00[0] > 180 && painted00[1] < 60 && painted00[2] < 60, `expected red cell paint at (0,0), got ${JSON.stringify(painted00)}`);
+
+        // Hover cell (0, 1) and load from Asset Library
+        const c01 = await getCellScreenPoint(0, 1);
+        await page.mouse.move(c01.x, c01.y);
+        await page.waitForFunction(() => !document.getElementById('grid-cell-overlay').hidden);
+        await page.click('#grid-cell-overlay [data-grid-action="library"]');
+        await page.waitForFunction(() => document.getElementById('asset-library-overlay').style.display === 'flex');
+        const activeIdStr = await page.evaluate(() => String(activeProjectId));
+        await page.waitForFunction((pid) => {
+            const sel = document.getElementById('asset-library-filter');
+            return sel && Array.from(sel.options).some((opt) => opt.value === pid);
+        }, {}, activeIdStr);
+        await page.select('#asset-library-filter', activeIdStr);
+        await page.waitForFunction(() => document.querySelectorAll('#asset-library-grid .asset-library-item').length === 1);
+        await page.click('#asset-library-grid .asset-library-item');
+        await page.waitForFunction(() => {
+            const g = items.find((it) => it.type === 'grid');
+            return document.getElementById('asset-library-overlay').style.display === 'none' &&
+                g && g.cells && g.cells['0,1'] && g.cells['0,1'].img && g.cells['0,1'].img.complete;
+        });
+
+        const sameIdCheck = await page.evaluate(() => {
+            const g = items.find((it) => it.type === 'grid');
+            return {
+                id00: g.cells['0,0'].imageId,
+                id01: g.cells['0,1'].imageId,
+                cacheCount: Object.keys(globalImageCache).length,
+            };
+        });
+        assert.equal(sameIdCheck.id01, sameIdCheck.id00, 'Asset Library selection should reuse existing globalImageCache imageId');
+
+        // Hover filled cell (0, 1) -> compact mode with Fit & Remove visible
+        await page.mouse.move(c01.x, c01.y);
+        await page.waitForFunction(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            return ov && !ov.hidden && ov.classList.contains('is-compact');
+        });
+        if (shotDir) await page.screenshot({ path: path.join(shotDir, 'grid-image-cells.png') });
+
+        const filledActions = await page.evaluate(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            return {
+                fitVisible: !ov.querySelector('[data-grid-action="fit"]').hidden,
+                removeVisible: !ov.querySelector('[data-grid-action="remove"]').hidden,
+            };
+        });
+        assert.equal(filledActions.fitVisible, true);
+        assert.equal(filledActions.removeVisible, true);
+
+        // Toggle Fit cover -> contain
+        await page.click('#grid-cell-overlay [data-grid-action="fit"]');
+        const fitAfterToggle = await page.evaluate(() => items.find((it) => it.type === 'grid').cells['0,1'].fit);
+        assert.equal(fitAfterToggle, 'contain');
+
+        // Remove cell (0, 1) and verify Undo restores it with valid img
+        await page.click('#grid-cell-overlay [data-grid-action="remove"]');
+        const afterRemove = await page.evaluate(() => {
+            const g = items.find((it) => it.type === 'grid');
+            return !!(g.cells && g.cells['0,1']);
+        });
+        assert.equal(afterRemove, false);
+
+        await page.evaluate(() => undoLastAction());
+        const afterUndo = await page.evaluate(() => {
+            const g = items.find((it) => it.type === 'grid');
+            const c = g && g.cells && g.cells['0,1'];
+            return !!(c && c.imageId && c.img instanceof HTMLImageElement && c.img.src.startsWith('data:image/'));
+        });
+        assert.equal(afterUndo, true, 'Undo should restore removed grid cell with a valid HTMLImageElement');
+
+        // Serialization, GC, duplication, and Drag & Drop onto cell (1, 2)
+        const c12 = await getCellScreenPoint(1, 2);
+        const lifecycle = await page.evaluate(async (dropX, dropY) => {
+            const g = items.find((it) => it.type === 'grid');
+            const serialized = serializeItems([g])[0];
+            const hasRuntimeImg = !!(serialized.cells && serialized.cells['0,0'] && 'img' in serialized.cells['0,0']);
+            const keptId = g.cells['0,0'].imageId;
+            pruneUnusedMediaCaches();
+            const keptInCache = !!globalImageCache[keptId];
+
+            selectedItems = [g];
+            duplicateItems();
+            const dup = selectedItems[0];
+            const dupOk = !!(dup && dup.id !== g.id && dup.cells && dup.cells['0,0'] &&
+                dup.cells['0,0'].imageId === keptId && dup.cells['0,0'].img instanceof HTMLImageElement);
+            deleteSelectedItems();
+
+            // Drag & Drop PNG onto cell (1, 2)
+            const c = document.createElement('canvas');
+            c.width = 16;
+            c.height = 16;
+            const g2 = c.getContext('2d');
+            g2.fillStyle = '#2040e0';
+            g2.fillRect(0, 0, 16, 16);
+            const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+            const dt = new DataTransfer();
+            dt.items.add(new File([blob], 'drop-cell.png', { type: 'image/png' }));
+            canvas.dispatchEvent(new DragEvent('drop', {
+                bubbles: true,
+                cancelable: true,
+                dataTransfer: dt,
+                clientX: dropX,
+                clientY: dropY,
+            }));
+
+            return { hasRuntimeImg, keptInCache, dupOk };
+        }, c12.x, c12.y);
+        assert.equal(lifecycle.hasRuntimeImg, false, 'serializeItems must strip runtime img from grid cells');
+        assert.equal(lifecycle.keptInCache, true, 'pruneUnusedMediaCaches must retain grid cell imageIds');
+        assert.equal(lifecycle.dupOk, true, 'duplicateItems must preserve grid cell images');
+
+        await page.waitForFunction(() => {
+            const g = items.find((it) => it.type === 'grid');
+            return !!(g && g.cells && g.cells['1,2'] && g.cells['1,2'].imageId);
+        });
+
+        console.log('Grid cell hover image upload & Asset Library passed.');
+    } finally {
+        try { unlinkSync(tmpPngPath); } catch (_) { }
+    }
+}
+
+async function assertInteractiveFlowchart(page) {
+    console.log('Testing interactive flowchart nodes, connectors, and quick-add...');
+    const shotDir = process.env.POLISH_SHOT_DIR;
+    if (shotDir) mkdirSync(shotDir, { recursive: true });
+
+    await page.evaluate(() => {
+        createNewProject('moodinfinite');
+        items.length = 0;
+        selectedItems = [];
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        draw();
+    });
+    await page.waitForSelector('#canvas-template-picker button[data-template="flowchart"]', { visible: true });
+    await page.click('#canvas-template-picker button[data-template="flowchart"]');
+    await page.waitForFunction(() => items.filter((it) => it.type === 'box').length === 4 && items.filter((it) => it.type === 'connector').length === 3);
+    await page.evaluate(() => draw());
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'flowchart-template.png') });
+
+    const initialFlow = await page.evaluate(() => {
+        const boxes = items.filter((it) => it.type === 'box');
+        const conns = items.filter((it) => it.type === 'connector');
+        return {
+            shapes: boxes.map((b) => b.shape || 'rect'),
+            texts: boxes.map((b) => b.text || ''),
+            labels: conns.map((c) => c.label || ''),
+            arrows: conns.map((c) => c.arrow || 'end'),
+        };
+    });
+    assert.deepEqual(initialFlow.shapes, ['pill', 'diamond', 'rect', 'rect']);
+    assert.deepEqual(initialFlow.texts, ['Start', 'Approved?', 'Publish', 'Iterate']);
+    assert.deepEqual(initialFlow.labels, ['', 'Yes', 'No']);
+    assert.deepEqual(initialFlow.arrows, ['end', 'end', 'end']);
+
+    // Double-click 'Publish' box -> inline #text-editor opens -> edit and commit with Enter
+    const publishCenter = await page.evaluate(() => {
+        const b = items.find((it) => it.type === 'box' && it.text === 'Publish');
+        const s = worldToScreen({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+        const rect = canvas.getBoundingClientRect();
+        return { x: rect.left + s.x, y: rect.top + s.y, id: b.id };
+    });
+    await page.mouse.click(publishCenter.x, publishCenter.y, { clickCount: 2 });
+    await page.waitForFunction(() => document.getElementById('text-editor').style.display === 'block');
+    await page.evaluate(() => {
+        const ed = document.getElementById('text-editor');
+        ed.value = 'Review';
+    });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('text-editor').style.display === 'none');
+    const editedBox = await page.evaluate((id) => items.find((it) => it.id === id)?.text, publishCenter.id);
+    assert.equal(editedBox, 'Review', 'double-clicking box must edit and save text');
+
+    // Box shape toolbar: select box and switch shape to diamond
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('box-shape-container')).display === 'flex');
+    await page.click('#box-shape-container [data-box-shape="diamond"]');
+    const switchedShape = await page.evaluate((id) => items.find((it) => it.id === id)?.shape, publishCenter.id);
+    assert.equal(switchedShape, 'diamond');
+    await page.keyboard.press('Escape');
+
+    // Click connector -> #connector-tools-container opens -> edit label & cycle arrow style
+    const firstConnMid = await page.evaluate(() => {
+        draw();
+        const c = items.find((it) => it.type === 'connector' && !it.label);
+        const p0 = c.route[0];
+        const p1 = c.route[c.route.length - 1];
+        const s = worldToScreen({ x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 });
+        const rect = canvas.getBoundingClientRect();
+        return { x: rect.left + s.x, y: rect.top + s.y, id: c.id };
+    });
+    await page.mouse.move(firstConnMid.x, firstConnMid.y);
+    await page.mouse.click(firstConnMid.x, firstConnMid.y);
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('connector-tools-container')).display === 'flex');
+
+    const toolbarStyleCheck = await page.evaluate(() => {
+        const inp = document.getElementById('connector-label-input');
+        const st = getComputedStyle(inp);
+        return { radius: st.borderRadius };
+    });
+    assert.equal(toolbarStyleCheck.radius, '0px', 'connector label input must keep sharp Dark Mineral corners');
+
+    await page.focus('#connector-label-input');
+    await page.keyboard.type('Ready');
+    await page.keyboard.press('Enter');
+    await page.click('#connector-arrow-btn');
+    const updatedConn = await page.evaluate((id) => {
+        const c = items.find((it) => it.id === id);
+        return { label: c?.label, arrow: c?.arrow };
+    }, firstConnMid.id);
+    assert.equal(updatedConn.label, 'Ready');
+    assert.equal(updatedConn.arrow, 'both');
+    await page.keyboard.press('Escape');
+
+    // Hover 'Review' box -> #flow-node-overlay shows 4 '+' buttons -> click right '+' to spawn 5th box
+    await page.mouse.move(publishCenter.x, publishCenter.y);
+    await page.waitForFunction(() => !document.getElementById('flow-node-overlay').hidden);
+    const flowOverlayMetrics = await page.evaluate(() => {
+        const ov = document.getElementById('flow-node-overlay');
+        const btns = Array.from(ov.querySelectorAll('.flow-add-btn'));
+        const rightBtn = ov.querySelector('[data-flow-side="right"]');
+        const st = getComputedStyle(rightBtn);
+        return {
+            visibleBtns: btns.filter((b) => !b.hidden).length,
+            radius: st.borderRadius,
+        };
+    });
+    assert.equal(flowOverlayMetrics.visibleBtns, 4);
+    assert.equal(flowOverlayMetrics.radius, '0px', 'flow add buttons must keep sharp Dark Mineral corners');
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'flowchart-hover-add.png') });
+
+    await page.click('#flow-node-overlay [data-flow-side="right"]');
+    await page.waitForFunction(() =>
+        items.filter((it) => it.type === 'box').length === 5 &&
+        items.filter((it) => it.type === 'connector').length === 4 &&
+        document.getElementById('text-editor').style.display === 'block'
+    );
+    await page.evaluate(() => {
+        document.getElementById('text-editor').value = 'Ship';
+    });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('text-editor').style.display === 'none');
+    const shippedOk = await page.evaluate(() => items.some((it) => it.type === 'box' && it.text === 'Ship'));
+    assert.equal(shippedOk, true, 'quick-add + button should spawn and label a connected box');
+
+    // Drag from bottom port of 'Iterate' into empty space -> auto-spawn 6th box & 5th connector
+    await page.keyboard.press('Escape');
+    const iteratePort = await page.evaluate(() => {
+        const b = items.find((it) => it.type === 'box' && it.text === 'Iterate');
+        const p = getItemPorts(b).find((pt) => pt.side === 'bottom');
+        const s = worldToScreen({ x: p.x, y: p.y });
+        const rect = canvas.getBoundingClientRect();
+        return { x: rect.left + s.x, y: rect.top + s.y };
+    });
+    await page.mouse.move(iteratePort.x, iteratePort.y);
+    await new Promise((r) => setTimeout(r, 30));
+    await page.mouse.down();
+    await page.mouse.move(iteratePort.x, iteratePort.y + 110, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForFunction(() => items.filter((it) => it.type === 'box').length === 6 && items.filter((it) => it.type === 'connector').length === 5);
+
+    console.log('Interactive flowchart passed.');
+}
+
+async function assertNewBoardMenuAndTemplates(page) {
+    console.log('Testing new board menu & 3 new templates...');
+    const shotDir = process.env.POLISH_SHOT_DIR;
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+
+    // 1. #add-moodinfinite-tab-btn opens #new-board-panel styled like #palette-panel
+    const beforeCount = await page.evaluate(() => projects.length);
+    await page.click('#add-moodinfinite-tab-btn');
+    await page.waitForSelector('#new-board-panel.open .new-board-option');
+    await page.waitForFunction(() => {
+        const panel = document.getElementById('new-board-panel');
+        return panel && panel.classList.contains('open') && parseFloat(getComputedStyle(panel).opacity) === 1;
+    });
+    const afterTriggerCount = await page.evaluate(() => projects.length);
+    assert.equal(afterTriggerCount, beforeCount, 'clicking #add-moodinfinite-tab-btn should open menu without creating a board');
+
+    const menuInfo = await page.evaluate(() => {
+        const trigger = document.getElementById('add-moodinfinite-tab-btn');
+        const panel = document.getElementById('new-board-panel');
+        const palette = document.getElementById('palette-panel');
+        const triggerRect = trigger.getBoundingClientRect();
+        const panelRect = panel.getBoundingClientRect();
+        const panelStyle = getComputedStyle(panel);
+        const paletteStyle = getComputedStyle(palette);
+        const emptyBtn = panel.querySelector('[data-board-template=""]');
+        const options = Array.from(panel.querySelectorAll('.new-board-option'));
+        return {
+            expanded: trigger.getAttribute('aria-expanded'),
+            haspopup: trigger.getAttribute('aria-haspopup'),
+            emptyText: emptyBtn ? emptyBtn.textContent.trim() : '',
+            templates: options.map((o) => o.dataset.boardTemplate),
+            radius: panelStyle.borderRadius,
+            shadow: panelStyle.boxShadow,
+            bg: panelStyle.backgroundColor,
+            paletteBg: paletteStyle.backgroundColor,
+            belowTrigger: panelRect.top >= triggerRect.bottom,
+            inViewport: panelRect.left >= 0 && panelRect.right <= window.innerWidth && panelRect.bottom <= window.innerHeight,
+            activeInsidePanel: panel.contains(document.activeElement),
+        };
+    });
+    assert.equal(menuInfo.expanded, 'true');
+    assert.equal(menuInfo.haspopup, 'menu');
+    assert.equal(menuInfo.emptyText, 'Empty Board');
+    assert.deepEqual(menuInfo.templates, ['moodboard', 'flowchart', 'image-grid', 'mindmap', 'creative-brief', 'kanban', 'color-palette']);
+    assert.equal(menuInfo.radius, '0px', '#new-board-panel must keep sharp Dark Mineral corners');
+    assert.equal(menuInfo.shadow, 'none', '#new-board-panel must not use shadows');
+    assert.equal(menuInfo.bg, menuInfo.paletteBg, '#new-board-panel background should match #palette-panel');
+    assert.equal(menuInfo.belowTrigger, true, '#new-board-panel should open below trigger button');
+    assert.equal(menuInfo.inViewport, true, '#new-board-panel should fit inside viewport');
+    assert.equal(menuInfo.activeInsidePanel, true, 'opening menu should move focus into first menu item');
+
+    if (shotDir) {
+        mkdirSync(shotDir, { recursive: true });
+        await page.screenshot({ path: path.join(shotDir, 'new-board-menu.png') });
+    }
+
+    // 2. Keyboard navigation (ArrowDown, ArrowUp, End, Home) + Escape restores focus
+    await page.keyboard.press('ArrowDown');
+    const secondTpl = await page.evaluate(() => document.activeElement?.dataset?.boardTemplate);
+    assert.equal(secondTpl, 'moodboard');
+    await page.keyboard.press('End');
+    const lastTpl = await page.evaluate(() => document.activeElement?.dataset?.boardTemplate);
+    assert.equal(lastTpl, 'color-palette');
+    await page.keyboard.press('Home');
+    const firstTpl = await page.evaluate(() => document.activeElement?.dataset?.boardTemplate);
+    assert.equal(firstTpl, '');
+    await page.keyboard.press('ArrowUp');
+    const wrapLastTpl = await page.evaluate(() => document.activeElement?.dataset?.boardTemplate);
+    assert.equal(wrapLastTpl, 'color-palette');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('new-board-panel').classList.contains('open'));
+    const restoredId = await page.evaluate(() => document.activeElement?.id);
+    assert.equal(restoredId, 'add-moodinfinite-tab-btn', 'Escape should restore focus to trigger button');
+
+    // 3. Mutual exclusion with #palette-panel and outside-click dismissal
+    await page.click('#add-moodinfinite-tab-btn');
+    await page.waitForSelector('#new-board-panel.open');
+    await page.click('#palette-btn');
+    await page.waitForFunction(() =>
+        document.getElementById('palette-panel').classList.contains('open') &&
+        !document.getElementById('new-board-panel').classList.contains('open')
+    );
+    await page.click('#add-moodinfinite-tab-btn');
+    await page.waitForFunction(() =>
+        document.getElementById('new-board-panel').classList.contains('open') &&
+        !document.getElementById('palette-panel').classList.contains('open')
+    );
+    await page.mouse.click(640, 420);
+    await page.waitForFunction(() => !document.getElementById('new-board-panel').classList.contains('open'));
+
+    // 4. Create Empty Board from menu -> empty guide renders 6 templates -> test all 3 new templates in picker + undo
+    await page.click('#add-moodinfinite-tab-btn');
+    await page.waitForSelector('#new-board-panel.open [data-board-template=""]');
+    await page.click('#new-board-panel [data-board-template=""]');
+    await page.waitForFunction(() => {
+        const panel = document.getElementById('new-board-panel');
+        return panel && !panel.classList.contains('open') && parseFloat(getComputedStyle(panel).opacity) === 0 && items.length === 0 && !document.getElementById('canvas-empty-guide').hidden;
+    });
+    const pickerTemplates = await page.$$eval('#canvas-template-picker button[data-template]', (els) => els.map((e) => e.dataset.template));
+    assert.deepEqual(pickerTemplates, ['moodboard', 'flowchart', 'image-grid', 'mindmap', 'creative-brief', 'kanban', 'color-palette']);
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'canvas-empty-guide-6-templates.png') });
+
+    const onScreenAll = () => page.evaluate(() => {
+        draw();
+        const canvasEl = document.getElementById('moodboard-canvas');
+        return items.every((it) => {
+            if (it.type === 'connector') return Array.isArray(it.route) && it.route.length >= 2;
+            const box = getItemBoundingBox(it);
+            const tl = worldToScreen({ x: box.x, y: box.y });
+            const br = worldToScreen({ x: box.x + box.width, y: box.y + box.height });
+            return tl.x >= 20 && br.x <= canvasEl.width - 20 && tl.y >= 10 && br.y <= canvasEl.height - 10;
+        });
+    });
+
+    // Apply 'mindmap' via picker, verify & Undo back to empty
+    await page.click('#canvas-template-picker button[data-template="mindmap"]');
+    await page.waitForFunction(() => items.filter((it) => it.type === 'box').length === 5 && items.filter((it) => it.type === 'connector').length === 4);
+    assert.equal(await onScreenAll(), true, 'mindmap template from picker should fit on screen with routed connectors');
+    await page.evaluate(() => undoLastAction());
+    await page.waitForFunction(() => items.length === 0 && !document.getElementById('canvas-empty-guide').hidden);
+
+    // Apply 'creative-brief' via picker, verify & Undo
+    await page.click('#canvas-template-picker button[data-template="creative-brief"]');
+    await page.waitForFunction(() =>
+        items.some((it) => it.type === 'text') &&
+        items.some((it) => it.type === 'grid' && it.rows === 2 && it.cols === 2) &&
+        items.some((it) => it.type === 'textList') &&
+        items.filter((it) => it.type === 'box').length === 4
+    );
+    assert.equal(await onScreenAll(), true, 'creative-brief template from picker should fit on screen');
+    await page.evaluate(() => undoLastAction());
+    await page.waitForFunction(() => items.length === 0);
+
+    // Apply 'kanban' via picker, verify & Undo
+    await page.click('#canvas-template-picker button[data-template="kanban"]');
+    await page.waitForFunction(() => items.filter((it) => it.type === 'textList').length === 3);
+    assert.equal(await onScreenAll(), true, 'kanban template from picker should fit on screen');
+    await page.evaluate(() => undoLastAction());
+    await page.waitForFunction(() => items.length === 0);
+
+    // 5. Create new boards pre-populated directly from #new-board-panel for all 3 new templates
+    await page.click('#add-moodinfinite-tab-btn');
+    await page.waitForSelector('#new-board-panel.open [data-board-template="mindmap"]');
+    await page.click('#new-board-panel [data-board-template="mindmap"]');
+    await page.waitForFunction(() => items.filter((it) => it.type === 'box').length === 5 && items.filter((it) => it.type === 'connector').length === 4 && document.getElementById('canvas-empty-guide').hidden);
+    const mindmapSummary = await page.evaluate(() => {
+        draw();
+        return {
+            pills: items.filter((it) => it.type === 'box' && it.shape === 'pill').length,
+            rects: items.filter((it) => it.type === 'box' && (!it.shape || it.shape === 'rect')).length,
+            routed: items.filter((it) => it.type === 'connector' && Array.isArray(it.route) && it.route.length >= 2).length,
+        };
+    });
+    assert.deepEqual(mindmapSummary, { pills: 1, rects: 4, routed: 4 });
+    assert.equal(await onScreenAll(), true, 'mindmap template from new-board menu should fit on screen');
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'template-mindmap.png') });
+
+    await page.click('#add-moodinfinite-tab-btn');
+    await page.waitForSelector('#new-board-panel.open [data-board-template="creative-brief"]');
+    await page.click('#new-board-panel [data-board-template="creative-brief"]');
+    await page.waitForFunction(() =>
+        items.some((it) => it.type === 'text') &&
+        items.some((it) => it.type === 'grid' && it.rows === 2 && it.cols === 2) &&
+        items.some((it) => it.type === 'textList') &&
+        items.filter((it) => it.type === 'box').length === 4 &&
+        document.getElementById('canvas-empty-guide').hidden
+    );
+    const briefSummary = await page.evaluate(() => {
+        draw();
+        const checklist = items.find((it) => it.type === 'textList');
+        const swatches = items.filter((it) => it.type === 'box');
+        return {
+            checklistCount: checklist?.items?.length || 0,
+            swatchCount: swatches.length,
+        };
+    });
+    assert.deepEqual(briefSummary, { checklistCount: 3, swatchCount: 4 });
+    assert.equal(await onScreenAll(), true, 'creative-brief template from new-board menu should fit on screen');
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'template-creative-brief.png') });
+
+    await page.click('#add-moodinfinite-tab-btn');
+    await page.waitForSelector('#new-board-panel.open [data-board-template="kanban"]');
+    await page.click('#new-board-panel [data-board-template="kanban"]');
+    await page.waitForFunction(() => items.filter((it) => it.type === 'textList').length === 3 && document.getElementById('canvas-empty-guide').hidden);
+    const kanbanTitles = await page.evaluate(() => {
+        draw();
+        return items.filter((it) => it.type === 'textList').map((c) => c.title);
+    });
+    assert.deepEqual(kanbanTitles, ['To Do', 'In Progress', 'Done']);
+    assert.equal(await onScreenAll(), true, 'kanban template from new-board menu should fit on screen');
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'template-kanban.png') });
+
+    // 5b. Create Color palette template from #new-board-panel + verify Grid-cell From canvas image, resize, undo/redo
+    await page.click('#add-moodinfinite-tab-btn');
+    await page.waitForSelector('#new-board-panel.open [data-board-template="color-palette"]');
+    await page.click('#new-board-panel [data-board-template="color-palette"]');
+    await page.waitForFunction(() => items.some((it) => it.type === 'moodtone') && document.querySelector('.moodtone-node-dom') && document.getElementById('canvas-empty-guide').hidden);
+    const paletteTemplateCheck = await page.evaluate(async () => {
+        const mt = items.find((it) => it.type === 'moodtone');
+        const c = document.createElement('canvas');
+        c.width = 60; c.height = 20;
+        const g = c.getContext('2d');
+        g.fillStyle = '#00aa55'; g.fillRect(0, 0, 30, 20);
+        g.fillStyle = '#aa2288'; g.fillRect(30, 0, 30, 20);
+        const gridCellImg = new Image();
+        await new Promise((resolve) => { gridCellImg.onload = resolve; gridCellImg.src = c.toDataURL('image/png'); });
+        items.push({
+            id: 'grid-pal-src',
+            type: 'grid',
+            x: -300,
+            y: -250,
+            width: 120,
+            height: 80,
+            rows: 1,
+            cols: 2,
+            gap: 4,
+            rotation: 0,
+            cells: { '0,0': { imageId: 'gci-1', img: gridCellImg } },
+        });
+        const foundImgs = MoodtoneNodeManager.collectCanvasImages();
+        const hasGridImg = foundImgs.some((entry) => entry.src === gridCellImg.src);
+        const initialBase = mt.baseColor;
+        const initialWidth = mt.width;
+        MoodtoneNodeManager.applyImagePalette(mt, gridCellImg);
+        const afterExtractBase = mt.baseColor;
+        undoLastAction();
+        const afterUndoBase = items.find((it) => it.type === 'moodtone')?.baseColor;
+        redoLastAction();
+        const afterRedoBase = items.find((it) => it.type === 'moodtone')?.baseColor;
+        return { hasGridImg, initialBase, initialWidth, afterExtractBase, afterUndoBase, afterRedoBase };
+    });
+    assert.equal(paletteTemplateCheck.hasGridImg, true, 'collectCanvasImages should pick up grid cell images');
+    assert.notEqual(paletteTemplateCheck.afterExtractBase, paletteTemplateCheck.initialBase);
+    assert.equal(paletteTemplateCheck.afterUndoBase, paletteTemplateCheck.initialBase, 'undo should restore previous moodtone palette');
+    assert.equal(paletteTemplateCheck.afterRedoBase, paletteTemplateCheck.afterExtractBase, 'redo should reapply extracted palette');
+
+    const resizeBefore = await page.$eval('.moodtone-node-dom', (el) => ({ w: el.offsetWidth, h: el.offsetHeight }));
+    const resizeHandleBox = await page.$eval('.moodtone-resize-handle', (el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.move(resizeHandleBox.x, resizeHandleBox.y);
+    await page.mouse.down();
+    await page.mouse.move(resizeHandleBox.x + 80, resizeHandleBox.y + 45);
+    await page.mouse.up();
+    const resizeAfter = await page.$eval('.moodtone-node-dom', (el) => ({ w: el.offsetWidth, h: el.offsetHeight }));
+    assert.ok(resizeAfter.w >= resizeBefore.w + 40, `moodtone width did not resize (${resizeBefore.w} -> ${resizeAfter.w})`);
+    assert.ok(resizeAfter.h >= resizeBefore.h + 20, `moodtone height did not resize (${resizeBefore.h} -> ${resizeAfter.h})`);
+
+    // 6. Mobile 390x844 viewport check for #new-board-panel (zero horizontal overflow & within viewport)
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await page.waitForFunction(() => window.innerWidth === 390);
+    await page.click('#add-moodinfinite-tab-btn');
+    await page.waitForSelector('#new-board-panel.open');
+    const mobileMenu = await page.evaluate(() => {
+        const panel = document.getElementById('new-board-panel');
+        const r = panel.getBoundingClientRect();
+        return {
+            scrollW: document.documentElement.scrollWidth,
+            innerW: window.innerWidth,
+            left: r.left,
+            right: r.right,
+            bottom: r.bottom,
+            innerH: window.innerHeight,
+        };
+    });
+    assert.ok(mobileMenu.scrollW <= mobileMenu.innerW + 1, `mobile menu caused horizontal overflow: ${mobileMenu.scrollW} > ${mobileMenu.innerW}`);
+    assert.ok(mobileMenu.left >= 0 && mobileMenu.right <= mobileMenu.innerW + 1, 'mobile menu clipped horizontally');
+    assert.ok(mobileMenu.bottom <= mobileMenu.innerH + 1, 'mobile menu clipped vertically');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('new-board-panel').classList.contains('open'));
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+
+    console.log('New board menu & 3 new templates passed.');
+}
+
+async function assertTextListCanvasQoL(page) {
+    console.log('Testing TextList canvas QoL (add button, quick delete X, inline edit, toolbar actions)...');
+    const shotDir = process.env.POLISH_SHOT_DIR;
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+
+    // 1. Create a board with a sample textList item centered on screen
+    await page.evaluate(() => {
+        createNewProject('moodinfinite');
+        cameraZoom = 1;
+        cameraOffset = { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 };
+        const list = {
+            id: 'qol-list-1',
+            type: 'textList',
+            title: 'Shot Checklist',
+            items: [
+                { text: 'Camera test', completed: false, indent: 0 },
+                { text: 'Key lighting', completed: true, indent: 0 },
+                { text: 'Color grade', completed: false, indent: 0 },
+            ],
+            text: '',
+            x: -130,
+            y: -90,
+            width: 260,
+            height: 150,
+            fontSize: 16,
+            rotation: 0,
+            isPinned: false,
+            opacity: 1,
+            fontFamily: 'Nunito',
+            textAlign: 'left',
+            fontWeight: 'bold',
+            fontStyle: 'normal',
+            color: '#2E2923',
+            scaleX: 1,
+            scaleY: 1,
+        };
+        syncTextListProperty(list);
+        updateTextListDimensions(list);
+        items.push(list);
+        selectedItems = [list];
+        updateSelectionToolbar();
+        syncCanvasChrome();
+        draw();
+    });
+
+    await page.waitForSelector('#textlist-add-btn:not([hidden])');
+    const overlayCheck = await page.evaluate(() => {
+        const addBtn = document.getElementById('textlist-add-btn');
+        const tb = document.getElementById('selection-toolbar');
+        const tools = document.getElementById('textlist-tools-container');
+        const addStyle = getComputedStyle(addBtn);
+        const ar = addBtn.getBoundingClientRect();
+        const tbr = tb.getBoundingClientRect();
+        const overlap = !(ar.right <= tbr.left || ar.left >= tbr.right || ar.bottom <= tbr.top || ar.top >= tbr.bottom);
+        return {
+            radius: addStyle.borderRadius,
+            shadow: addStyle.boxShadow,
+            toolsDisplay: getComputedStyle(tools).display,
+            addBottom: ar.bottom,
+            tbTop: tbr.top,
+            overlap,
+        };
+    });
+    assert.equal(overlayCheck.radius, '0px', '#textlist-add-btn must keep Dark Mineral square corners');
+    assert.equal(overlayCheck.shadow, 'none', '#textlist-add-btn must not have shadows');
+    assert.equal(overlayCheck.toolsDisplay, 'flex', '#textlist-tools-container should be visible for selected textList');
+    assert.equal(overlayCheck.overlap, false, `#textlist-add-btn (${overlayCheck.addBottom}) overlaps #selection-toolbar (${overlayCheck.tbTop})`);
+
+    // Move mouse over a row delete button so its hover state renders cleanly for visual capture
+    const delPoint = await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-1');
+        const L = getTextListLayout(list);
+        const cbX = L.padding + L.handleSize + L.checkboxGap;
+        const delX = cbX + L.checkboxSize + L.deleteGap + L.deleteSize / 2;
+        const delY = L.itemsStartY + 0 * L.rowH + L.rowH / 2;
+        return worldToScreen({ x: list.x + delX, y: list.y + delY });
+    });
+    await page.mouse.move(delPoint.x, delPoint.y);
+    await new Promise((r) => setTimeout(r, 80));
+    if (shotDir) {
+        mkdirSync(shotDir, { recursive: true });
+        await page.screenshot({ path: path.join(shotDir, 'textlist-qol.png') });
+    }
+
+    // 2. Click visible + Add item button -> test IME guard -> add 2 items -> Escape closes
+    await page.click('#textlist-add-btn');
+    await page.waitForSelector('#textlist-quick-add-form:not([hidden])');
+    await page.type('#textlist-quick-add-input', 'Sound mix');
+    const imeCount = await page.evaluate(() => {
+        const inp = document.getElementById('textlist-quick-add-input');
+        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+        return items.find((i) => i.id === 'qol-list-1').items.length;
+    });
+    assert.equal(imeCount, 3, 'IME confirming Enter (keyCode 229) must not submit item prematurely');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => items.find((i) => i.id === 'qol-list-1')?.items.length === 4);
+    await page.type('#textlist-quick-add-input', 'Export master');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => items.find((i) => i.id === 'qol-list-1')?.items.length === 5);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('textlist-quick-add-form').hidden);
+
+    // 3. Checkbox still toggles without deleting; X button deletes quickly; Ctrl+Z restores
+    const cbPoint = await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-1');
+        const L = getTextListLayout(list);
+        const cbX = L.padding + L.handleSize + L.checkboxGap + L.checkboxSize / 2;
+        const cbY = L.itemsStartY + 0 * L.rowH + L.rowH / 2;
+        return worldToScreen({ x: list.x + cbX, y: list.y + cbY });
+    });
+    await page.mouse.click(cbPoint.x, cbPoint.y);
+    const afterToggle = await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-1');
+        return { len: list.items.length, firstDone: list.items[0].completed };
+    });
+    assert.equal(afterToggle.len, 5, 'clicking checkbox must not delete the row');
+    assert.equal(afterToggle.firstDone, true, 'clicking checkbox should toggle completed');
+
+    const delRow1 = await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-1');
+        const L = getTextListLayout(list);
+        const cbX = L.padding + L.handleSize + L.checkboxGap;
+        const delX = cbX + L.checkboxSize + L.deleteGap + L.deleteSize / 2;
+        const delY = L.itemsStartY + 1 * L.rowH + L.rowH / 2;
+        return worldToScreen({ x: list.x + delX, y: list.y + delY });
+    });
+    await page.mouse.click(delRow1.x, delRow1.y);
+    const afterDelete = await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-1');
+        return list.items.map((r) => r.text);
+    });
+    assert.deepEqual(afterDelete, ['Camera test', 'Color grade', 'Sound mix', 'Export master']);
+
+    await page.evaluate(() => undoLastAction());
+    const afterUndoDelete = await page.evaluate(() => items.find((i) => i.id === 'qol-list-1').items.map((r) => r.text));
+    assert.deepEqual(afterUndoDelete, ['Camera test', 'Key lighting', 'Color grade', 'Sound mix', 'Export master']);
+
+    // 4. Inline row & title double-click editing + Tab indent
+    const row2Point = await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-1');
+        const L = getTextListLayout(list);
+        const textX = L.padding + L.handleSize + L.checkboxGap + L.checkboxSize + L.deleteGap + L.deleteSize + L.textGap + 24;
+        const rowY = L.itemsStartY + 2 * L.rowH + L.rowH / 2;
+        return worldToScreen({ x: list.x + textX, y: list.y + rowY });
+    });
+    await page.mouse.click(row2Point.x, row2Point.y, { clickCount: 2 });
+    await page.waitForSelector('#textlist-inline-edit-form:not([hidden])');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Backspace');
+    await page.type('#textlist-inline-edit-input', 'Final grade');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('textlist-inline-edit-form').hidden);
+    const afterInline = await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-1');
+        return { text: list.items[2].text, indent: list.items[2].indent };
+    });
+    assert.equal(afterInline.text, 'Final grade');
+    assert.equal(afterInline.indent, 1, 'Tab during inline row edit should indent the row');
+
+    // 5. Handle vertical drag reorder across card width
+    const dragPts = await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-1');
+        const L = getTextListLayout(list);
+        const startX = L.padding + L.handleSize / 2;
+        const startY = L.itemsStartY + 0 * L.rowH + L.rowH / 2;
+        const endX = L.padding + 120; // away from narrow handle column
+        const endY = L.itemsStartY + 3 * L.rowH + L.rowH / 2;
+        return {
+            start: worldToScreen({ x: list.x + startX, y: list.y + startY }),
+            end: worldToScreen({ x: list.x + endX, y: list.y + endY }),
+        };
+    });
+    await page.mouse.move(dragPts.start.x, dragPts.start.y);
+    await page.mouse.down();
+    await page.mouse.move(dragPts.end.x, dragPts.end.y, { steps: 6 });
+    await page.mouse.up();
+    const afterDrag = await page.evaluate(() => items.find((i) => i.id === 'qol-list-1').items[3].text);
+    assert.equal(afterDrag, 'Camera test', 'dragging handle across card should reorder row 0 to row 3');
+
+    // 6. Toolbar bulk actions: Sort pending first, Clear completed, Toggle all, aria-disabled check
+    await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-1');
+        selectedItems = [list];
+        updateSelectionToolbar();
+    });
+    await page.click('#list-sort-pending-btn');
+    const sortedStates = await page.evaluate(() => items.find((i) => i.id === 'qol-list-1').items.map((r) => !!r.completed));
+    assert.deepEqual(sortedStates, [false, false, false, true, true], 'sort pending should move completed items to bottom');
+
+    await page.click('#list-clear-done-btn');
+    const afterClear = await page.evaluate(() => ({
+        texts: items.find((i) => i.id === 'qol-list-1').items.map((r) => r.text),
+        clearDisabled: document.getElementById('list-clear-done-btn').getAttribute('aria-disabled'),
+    }));
+    assert.equal(afterClear.texts.length, 3);
+    assert.equal(afterClear.clearDisabled, 'true', '#list-clear-done-btn must set aria-disabled=true when 0 items are completed');
+
+    await page.click('#list-toggle-all-btn');
+    const allChecked = await page.evaluate(() => items.find((i) => i.id === 'qol-list-1').items.every((r) => r.completed));
+    assert.equal(allChecked, true, '#list-toggle-all-btn should check all pending items');
+
+    // Clear everything -> card must retain non-collapsed minimum height
+    await page.click('#list-clear-done-btn');
+    const emptyState = await page.evaluate(() => {
+        const list = items.find((i) => i.id === 'qol-list-1');
+        return { len: list.items.length, h: list.height };
+    });
+    assert.equal(emptyState.len, 0);
+    assert.ok(emptyState.h > 40, `empty textList collapsed to ${emptyState.h}px`);
+
+    console.log('TextList canvas QoL passed.');
 }

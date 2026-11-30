@@ -72,19 +72,6 @@ export function createNewProject(type) {
                 gridColor: defaultGridColor
             }
         };
-    } else if (type === 'colorseeker') {
-        const projectCount = state.projects.filter(p => p.type === 'colorseeker').length;
-        const randomHex = '#' + Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0');
-        newProject = {
-            id: newId,
-            type: 'colorseeker',
-            name: `Palette ${projectCount + 1}`,
-            data: {
-                baseColor: randomHex,
-                mode: 'shades',
-                canvasBackgroundColor: defaultCanvasBg
-            }
-        };
     } else if (type === 'storyflow') {
         const projectCount = state.projects.filter(p => p.type === 'storyflow').length;
         newProject = {
