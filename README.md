@@ -1,8 +1,8 @@
-# Moodinfinite v1.3.0
+# Moodinfinite v1.4.0
 
 ![Moodinfinite Logo](https://github.com/davidbrum25/moodinfinite/blob/main/_branding/_png/moodinfinite__Logotipo_alpha.png?raw=true)
 
-**All-in-one creative workspace in the browser: infinite-canvas moodboards, animatic storyboards, color palettes, AI prompts, Gantt timelines, and checklists — local-first with optional Google Drive sync.**
+**All-in-one creative workspace in the browser: infinite-canvas moodboards, interactive on-canvas color palettes and checklists, animatic storyboards, AI prompts, and Gantt timelines (local-first with optional Google Drive sync).**
 
 ---
 
@@ -15,7 +15,7 @@ Try it live: <https://moodinfinite.pages.dev/> (or <https://davidbrum25.github.i
 ## Screenshots
 
 ### 01 · Moodinfinite Canvas
-Free-form infinite board with images, video, text, comments, links, drawing, shapes, connectors, eyedropper, measurements, minimap, and starter templates (`Moodboard`, `Flowchart`, `Image grid`).
+Free-form infinite board with images, video, text, comments, links, interactive Text Lists, on-canvas Moodtone palettes, interactive Image Grids, drawing, shapes with flowchart quick-add handles, connectors, eyedropper, measurements, minimap, and a New Board template menu with 7 starter templates (`Moodboard`, `Flowchart`, `Image grid`, `Mind map`, `Creative brief`, `Kanban`, `Color palette`).
 
 ![Moodinfinite Canvas](https://github.com/davidbrum25/moodinfinite/blob/main/_screenshots/01-canvas-moodboard.webp?raw=true)
 
@@ -24,8 +24,8 @@ Horizontal story frames with artwork, action/dialogue, duration, camera, status,
 
 ![Moodflow](https://github.com/davidbrum25/moodinfinite/blob/main/_screenshots/03-moodflow.webp?raw=true)
 
-### 03 · Moodtone (Color Seeker)
-Color palette generator with harmonies, shades, and tones. Lock and reorder swatches, copy hex/CSS in one click, extract from canvas images, or send swatches to the board.
+### 03 · Moodtone (On-Canvas Palette)
+Interactive color palette object running directly inside Moodinfinite boards (via the left toolbar button or the `Color palette` template) with harmonies, shades, tones, swatch locks, reordering, one-click HEX/CSS copy, canvas image extraction, swatch export to boxes, and PNG export.
 
 ![Moodtone](https://github.com/davidbrum25/moodinfinite/blob/main/_screenshots/02-moodtone.webp?raw=true)
 
@@ -38,11 +38,6 @@ Private prompt library organized by platform (Midjourney, Flux, Sora, etc.), med
 Timeline with groups, dated task bars, progress tracking, assignees, task dependencies that shift downstream dates, and a today marker.
 
 ![Moodgantt](https://github.com/davidbrum25/moodinfinite/blob/main/_screenshots/04-moodgantt.webp?raw=true)
-
-### 06 · Moodlist (Checklists)
-Color-coded checklist cards with pinning, instant search, images, due dates, and nested subtasks to keep production tasks organized.
-
-![Moodlist](https://github.com/davidbrum25/moodinfinite/blob/main/_screenshots/06-moodlist.webp?raw=true)
 
 ---
 
@@ -57,12 +52,13 @@ Color-coded checklist cards with pinning, instant search, images, due dates, and
   * **Add Text (T):** Create rich Post-it notes with Markdown, custom fonts, and colors.
   * **Add Comment (N):** Sticky-note style annotations with optional icons.
   * **Add Link (K):** Place interactive hyperlinks with favicon previews on the canvas.
-  * **Add Text List (L):** Interactive checklists with togglable checkbox items.
+  * **Add Text List (L):** Interactive on-canvas checklists with togglable checkboxes, hover `+ Add title` and `+ Add item` quick forms, quick-delete `X` beside each checkbox, inline title and row double-click editing (`Tab` indent), progress header bar, full-width vertical drag-to-reorder, and toolbar bulk actions (`Toggle all`, `Sort pending`, `Clear completed`).
   * **Draw (D):** Freehand drawing and sketching.
   * **Add Arrow (Shift+A):** Draw directional arrows. Hold Shift to snap to 45° angles.
-  * **Add Box (B) & Circle (C):** Geometric shapes with Fill or Stroke toggle.
+  * **Add Box (B) & Circle (C):** Geometric shapes with Fill or Stroke toggle, flowchart shape presets (`rectangle`, `rounded`, `diamond`, `pill`), and 4-side hover `+` handles to spawn connected nodes.
   * **Measure (M):** Draw a measurement line in px, cm, or inches.
-  * **Add Grid (Alt+G):** Create structured grids with adjustable rows and columns.
+  * **Add Grid (Alt+G):** Create structured grids with adjustable rows and columns, plus per-cell hover controls to upload an image, pick from the Asset Library, toggle `Cover`/`Contain` fit, or clear the cell.
+  * **Add Moodtone Palette:** Place an interactive Moodtone color palette widget directly on the canvas with harmonies, base swatches, lock/reorder controls, canvas image extraction, one-click HEX/CSS copy, swatch export to boxes, and PNG export.
   * **Eyedropper (E):** Pick any color directly from the canvas.
 
 * **Clipboard:** `Ctrl+C` (Copy), `Ctrl+X` (Cut), `Ctrl+V` (Paste), `Ctrl+D` (Duplicate).
@@ -88,15 +84,16 @@ Color-coded checklist cards with pinning, instant search, images, due dates, and
 * **Pin (P):** Lock an item to prevent accidental movement.
 * **Snap:** While a selection moves, the board says whether snap is on. Hold `Shift` to flip the saved snap setting for that drag.
 * **Image caption:** Select an image and type in Caption. The words sit on the image, stay after a reload, and undo returns the previous caption.
-* **Empty board:** With nothing on the canvas, the board names Text (`T`), Image (`I`), Box (`B`), and middle-click pan, and offers Moodboard, Flowchart, and Image grid starters.
+* **Empty board & New Board menu:** With nothing on the canvas, the board names Text (`T`), Image (`I`), Box (`B`), and middle-click pan, and offers 7 starter templates (`Moodboard`, `Flowchart`, `Image grid`, `Mind map`, `Creative brief`, `Kanban`, `Color palette`). Clicking **New Moodinfinite Board** in the top bar opens a template menu with `Empty Board` and all 7 templates.
 * **Auto Align (`Ctrl+Shift+A`):** Neatly arrange multiple selected items into a grid.
 * **Delete:** `Del` or `Backspace`.
 
-### Node Connectors
+### Node Connectors & Flowcharting
 
 * Hover over any element to reveal **4 edge connection ports**. Drag from a port to another element to draw a connector. The route leaves the port you chose, stays beside the two shapes, and does not shoot off the board when those shapes move.
+* **Flowchart Quick-Add Handles:** Hovering interactive flowchart shapes (rectangle, rounded, diamond, pill) also surfaces `+` handles on all 4 sides so you can spawn a connected shape in one click and type immediately.
 * **Reroute Nodes:** Double-click a connector line to add a reroute node and reshape the path.
-* **Smart Deletion:** Hold `Ctrl` / `Cmd` while hovering over a wire or reroute node — your cursor changes to a red scissor icon. Click to cut the connection.
+* **Smart Deletion:** Hold `Ctrl` / `Cmd` while hovering over a wire or reroute node, and your cursor changes to a red scissor icon. Click to cut the connection.
 
 ### 🎨 ComfyUI AI Generation & Editing Nodes
 
@@ -140,14 +137,13 @@ Each Moodprompt file consists of **Prompt Cards**, which feature:
 * **Draw:** Draw a stroke directly on a frame.
 * **Script:** Lists every frame's action and dialogue in one column. Edits show on the frames after you return to the board.
 
-### Moodtone Tabs
+### Moodtone Palette Object (On Canvas)
 
-**Moodtone** builds a color palette from a base color.
+**Moodtone** lives directly inside Moodinfinite boards as an interactive canvas palette object (added from the left toolbar or the `Color palette` template). Legacy standalone Moodtone (`colorseeker`) tabs migrate automatically into canvas Moodtone objects on load.
 
-* **Generate and lock:** Spacebar rebuilds the harmony. Lock a swatch to keep it. Click a swatch and it says Copied.
-* **Length and order:** Add swatch grows the row, Remove drops one while at least two remain, and dragging a swatch reorders the row.
-* **From a canvas image:** Build the palette from a picture on a Moodinfinite board.
-* **Send to canvas:** Drop the current swatches onto the board as filled boxes.
+* **Generate and lock:** Pick harmonies (`monochromatic`, `analogous`, `complementary`, `triadic`, `tetradic`, `split`, `tints`, `shades`), edit the base swatch, press Spacebar (when selected) to rebuild, lock swatches to preserve them, or click any swatch to copy its HEX/CSS value.
+* **Length and order:** Add or remove swatches, reorder colors inside the card, or expand shades and tones.
+* **From a canvas image & Send to canvas:** Extract a palette from any image in the workspace, drop the current swatches onto the board as filled boxes, or export the palette card as PNG.
 
 ### Moodgantt Tabs
 
@@ -155,19 +151,6 @@ Each Moodprompt file consists of **Prompt Cards**, which feature:
 
 * **Plan:** Groups, tasks, dates, progress, status, workers, and zoom. An empty plan asks for the first group.
 * **Dependencies:** A task can depend on another. Dragging that task, or dragging its start edge, pushes the dependent bar by the same number of days, and a line joins them.
-
-### Moodlist Tabs
-
-**Moodlist** is a structured, Google Keep–style checklist environment. It's perfect for managing tasks, tracking assets, or organizing ideas into color-coded cards.
-
-* **Checklist Cards:** Create reorderable checklists with rich-text titles and distinct color backgrounds.
-* **Visual Attachments:** Attach images directly to your cards for visual reference or inspiration.
-* **Smart Pinning:** Pin important lists to the top of your board for instant access.
-* **Rapid Entry:** Use `Enter` to quickly add multiple items in a row without losing focus.
-* **Live Filter:** Instantly search through your cards by title, item content, or a row's due date via the top search bar.
-* **Due dates:** Each checklist row can carry a date.
-* **Subtasks:** Indent tucks a row one level under the row above it. The first row stays flush. Outdent brings it back.
-* **Drag-to-Reorder:** Use the dedicated grip handles to intuitively rearrange items within a list.
 
 ### Persistence & Storage
 
@@ -217,6 +200,17 @@ If you find this tool useful and want to help me build more, consider supporting
 ---
 
 ## Update Log
+
+### ✨ v1.4.0 (Templates, On-Canvas Moodtone, List QoL & Flyout Polish)
+
+* **🖼️ Interactive Image Grid Cells:** Hover any cell inside an `Image grid` (`Alt+G` or starter template) to upload an image directly, pick from the board's Asset Library, toggle `Cover`/`Contain` fit, or clear the cell.
+* **🔀 Interactive Flowchart & Shape Quick-Add:** Upgraded the Flowchart starter template and shape nodes with 4-side hover `+` handles that spawn connected boxes (`rectangle`, `rounded`, `diamond`, `pill`) and open inline text editing right away.
+* **🧩 7 Templates & New Board Dropdown Menu:** Added `Mind map`, `Creative brief`, `Kanban`, and `Color palette` alongside `Moodboard`, `Flowchart`, and `Image grid`. Clicking **New Moodinfinite Board** now opens a dropdown menu with `Empty Board` and all 7 templates.
+* **🎨 On-Canvas Moodtone & Board Cleanup:** Reintegrated Moodtone as a native interactive widget inside Moodinfinite boards (with automatic migration of legacy standalone Moodtone tabs) and removed the redundant standalone Moodlist tab in favor of upgraded canvas checklists.
+* **✅ Text List (`L`) Canvas QoL:** Added hover `+ Add title` (on untitled cards) and `+ Add item` buttons with IME-safe inline forms, quick-delete `X` beside each checkbox, double-click inline title/row editing with `Tab` indent, completion progress bar/badge, full-width drag-to-reorder, and toolbar bulk actions (`Toggle all`, `Sort pending`, `Clear completed`).
+* **🧰 Left Toolbar Flyout Hover Bridge:** Added dynamic pointer-safe hover bridges between `.tool-group` triggers and `.tool-group-flyout` menus (desktop horizontal gap and mobile bottom bar), reserved explicit `#left-bar` icon box dimensions to eliminate layout shifts, and enabled immediate `Escape` dismissal even while hovered.
+
+---
 
 ### ✨ v1.3.0 — ComfyUI Canvas Generation Nodes (On-Canvas AI Generation & Editing)
 
