@@ -2249,15 +2249,19 @@ function markNewBoardPanelOpen() {
 function positionNewBoardPanel() {
     if (!addMoodinfiniteTabBtn || !newBoardPanel) return;
     const buttonRect = addMoodinfiniteTabBtn.getBoundingClientRect();
-    newBoardPanel.style.top = `${buttonRect.bottom + 8}px`;
+    const screenPadding = 8;
+    const topPos = Math.max(screenPadding, Math.round(buttonRect.bottom + 8));
+    const bottomReserve = window.innerWidth <= 768
+        ? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bottom-toolbar-height')) || 66) + 24
+        : screenPadding;
+    const maxPanelHeight = Math.max(120, Math.floor(window.innerHeight - topPos - bottomReserve));
+    newBoardPanel.style.maxHeight = `${maxPanelHeight}px`;
+    newBoardPanel.style.overflowY = 'auto';
+    newBoardPanel.style.top = `${topPos}px`;
     newBoardPanel.style.left = `0px`;
     const panelWidth = newBoardPanel.offsetWidth;
-    const panelHeight = newBoardPanel.offsetHeight;
-    const screenPadding = 8;
     const newLeft = Math.max(screenPadding, Math.min(buttonRect.left, window.innerWidth - panelWidth - screenPadding));
-    const newTop = Math.max(screenPadding, Math.min(buttonRect.bottom + 8, window.innerHeight - panelHeight - screenPadding));
     newBoardPanel.style.left = `${newLeft}px`;
-    newBoardPanel.style.top = `${newTop}px`;
 }
 function openNewBoardPanel({ focusFirst = true } = {}) {
     if (!addMoodinfiniteTabBtn || !newBoardPanel) return;
@@ -2443,6 +2447,14 @@ function getLuminance(hex) {
     const a = [r, g, b].map(v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
     return a[0] * 0.2126 + a[1] * 0.7152 + a[2] * 0.722;
 }
+
+function getDarkMineralInk(bgHex, { dark = '#121110', light = '#F4F1EA' } = {}) {
+    if (typeof getContrastTextColor === 'function') {
+        return getContrastTextColor(bgHex) === '#000000' ? dark : light;
+    }
+    return getLuminance(bgHex) > 0.179 ? dark : light;
+}
+window.getDarkMineralInk = getDarkMineralInk;
 
 const commentIcons = {
     'none': '',
@@ -5121,8 +5133,8 @@ function drawShapeLabel(e, t, maxWidthFactor = 0.84) {
     if (!t || !t.text || !String(t.text).trim() || currentlyEditingText === t) return;
     const isFilled = !t.style || t.style === 'fill';
     const textColor = isFilled
-        ? (getLuminance(t.color || accentColor) > 0.5 ? '#121110' : '#F4F1EA')
-        : (getLuminance(canvasBackgroundColor) < 0.5 ? '#F4F1EA' : '#121110');
+        ? getDarkMineralInk(t.color || accentColor)
+        : getDarkMineralInk(canvasBackgroundColor);
     const fontSize = t.fontSize || 15;
     const fontFamily = t.fontFamily || 'Nunito';
     const maxW = Math.max(24, Math.abs(t.width || 0) * maxWidthFactor);
@@ -6366,8 +6378,8 @@ function positionTextListInlineEditor() {
     const worldX = item.x + item.width / 2 + dx * cos - dy * sin;
     const worldY = item.y + item.height / 2 + dx * sin + dy * cos;
     const screen = worldToScreen({ x: worldX, y: worldY });
-    const lum = getLuminance(item.color || '#2E2923');
-    const ink = lum > 0.5 ? '#111111' : '#ffffff';
+    const isLightCard = getDarkMineralInk(item.color || '#2E2923') === '#121110';
+    const ink = isLightCard ? '#121110' : '#F4F1EA';
 
     textlistInlineEditForm.style.left = `${Math.round(screen.x)}px`;
     textlistInlineEditForm.style.top = `${Math.round(screen.y)}px`;
@@ -6378,7 +6390,7 @@ function positionTextListInlineEditor() {
     textlistInlineEditInput.style.fontFamily = item.fontFamily || 'Nunito';
     textlistInlineEditInput.style.fontWeight = target === 'title' ? 'bold' : (item.fontWeight || 'bold');
     textlistInlineEditInput.style.fontStyle = target === 'title' ? 'normal' : (item.fontStyle || 'normal');
-    textlistInlineEditInput.style.background = lum > 0.5 ? '#ffffff' : '#121110';
+    textlistInlineEditInput.style.background = isLightCard ? '#F4F1EA' : '#121110';
     textlistInlineEditInput.style.color = ink;
 }
 
@@ -6849,7 +6861,7 @@ function drawTextListItem(e, t) {
     e.clip();
 
     const lum = getLuminance(t.color);
-    const textColor = lum > 0.5 ? '#111111' : '#ffffff';
+    const textColor = getDarkMineralInk(t.color);
     e.fillStyle = textColor;
     const i = t.fontStyle || 'normal', r = t.fontWeight || 'bold', s = t.fontFamily || 'Nunito';
     e.textAlign = 'left';
@@ -10952,8 +10964,8 @@ function editText(e) {
         const editorW = Math.max(96, Math.abs(e.width * zoom) * widthFactor);
         const isFilled = !e.style || e.style === 'fill';
         const textColor = isFilled
-            ? (getLuminance(e.color || accentColor) > 0.5 ? '#121110' : '#F4F1EA')
-            : (getLuminance(canvasBackgroundColor) < 0.5 ? '#F4F1EA' : '#121110');
+            ? getDarkMineralInk(e.color || accentColor)
+            : getDarkMineralInk(canvasBackgroundColor);
         Object.assign(textEditor.style, {
             display: 'block',
             left: `${center.x}px`,
@@ -11009,8 +11021,8 @@ function editText(e) {
         const editorW = Math.max(96, Math.abs(e.width * zoom) * widthFactor);
         const isFilled = !e.style || e.style === 'fill';
         const textColor = isFilled
-            ? (getLuminance(e.color || accentColor) > 0.5 ? '#121110' : '#F4F1EA')
-            : (getLuminance(canvasBackgroundColor) < 0.5 ? '#F4F1EA' : '#121110');
+            ? getDarkMineralInk(e.color || accentColor)
+            : getDarkMineralInk(canvasBackgroundColor);
         Object.assign(textEditor.style, {
             display: 'block',
             left: `${center.x}px`,

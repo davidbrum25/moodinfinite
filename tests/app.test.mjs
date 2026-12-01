@@ -9074,6 +9074,89 @@ async function assertNewBoardMenuAndTemplates(page) {
     assert.ok(mobileMenu.bottom <= mobileMenu.innerH + 1, 'mobile menu clipped vertically');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.getElementById('new-board-panel').classList.contains('open'));
+
+    // 7. Regression checks: #canvas-empty-guide on 320x568 & 667x375, #new-board-panel in landscape, and WCAG AA ink on #D4A359
+    for (const vp of [
+        { name: 'mobile-320x568', width: 320, height: 568, isMobile: true, hasTouch: true },
+        { name: 'landscape-667x375', width: 667, height: 375, isMobile: true, hasTouch: true },
+        { name: 'landscape-844x390', width: 844, height: 390, isMobile: true, hasTouch: true },
+    ]) {
+        await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.isMobile, hasTouch: vp.hasTouch });
+        await page.waitForFunction((w, h) => window.innerWidth === w && window.innerHeight === h, {}, vp.width, vp.height);
+        await page.evaluate(() => {
+            createNewProject('moodinfinite');
+            if (typeof updateMobileBottomToolbarHeight === 'function') updateMobileBottomToolbarHeight();
+            syncCanvasChrome();
+        });
+        await settleForHitTest(page);
+
+        if (vp.width !== 844) {
+            const guideLayout = await page.evaluate(() => {
+                const guide = document.getElementById('canvas-empty-guide');
+                const tabs = document.getElementById('tabs-bar');
+                const pill = document.getElementById('legal-links-pill');
+                const zoom = document.getElementById('canvas-zoom-readout');
+                const fit = document.getElementById('canvas-fit-view-btn');
+                const g = guide.getBoundingClientRect();
+                const t = tabs.getBoundingClientRect();
+                const overlap = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+                return {
+                    hidden: guide.hidden,
+                    guideTop: g.top,
+                    tabsBottom: t.bottom,
+                    scrollW: document.documentElement.scrollWidth,
+                    innerW: window.innerWidth,
+                    overlapPill: pill ? overlap(g, pill.getBoundingClientRect()) : false,
+                    overlapZoom: zoom ? overlap(g, zoom.getBoundingClientRect()) : false,
+                    overlapFit: fit ? overlap(g, fit.getBoundingClientRect()) : false,
+                };
+            });
+            assert.equal(guideLayout.hidden, false, `${vp.name}: #canvas-empty-guide should be visible`);
+            assert.ok(guideLayout.guideTop >= guideLayout.tabsBottom - 1, `${vp.name}: guide top (${guideLayout.guideTop}) clipped under tabs bar (${guideLayout.tabsBottom})`);
+            assert.equal(guideLayout.overlapPill, false, `${vp.name}: guide overlaps #legal-links-pill`);
+            assert.equal(guideLayout.overlapZoom, false, `${vp.name}: guide overlaps #canvas-zoom-readout`);
+            assert.equal(guideLayout.overlapFit, false, `${vp.name}: guide overlaps #canvas-fit-view-btn`);
+            assert.ok(guideLayout.scrollW <= guideLayout.innerW + 1, `${vp.name}: horizontal overflow (${guideLayout.scrollW} > ${guideLayout.innerW})`);
+        }
+
+        if (vp.width >= 667) {
+            await page.click('#add-moodinfinite-tab-btn');
+            await page.waitForFunction(() => {
+                const panel = document.getElementById('new-board-panel');
+                return panel && panel.classList.contains('open') && parseFloat(getComputedStyle(panel).opacity) === 1;
+            });
+            const landscapePanel = await page.evaluate(() => {
+                const panel = document.getElementById('new-board-panel');
+                const trigger = document.getElementById('add-moodinfinite-tab-btn');
+                const leftBar = document.getElementById('left-bar');
+                const pr = panel.getBoundingClientRect();
+                const tr = trigger.getBoundingClientRect();
+                const lr = leftBar.getBoundingClientRect();
+                return {
+                    panelTop: pr.top,
+                    panelBottom: pr.bottom,
+                    triggerBottom: tr.bottom,
+                    leftBarTop: lr.top,
+                    innerH: window.innerHeight,
+                };
+            });
+            assert.ok(landscapePanel.panelTop >= landscapePanel.triggerBottom - 1, `${vp.name}: #new-board-panel top (${landscapePanel.panelTop}) overlaps trigger bottom (${landscapePanel.triggerBottom})`);
+            assert.ok(landscapePanel.panelBottom <= landscapePanel.innerH + 1, `${vp.name}: #new-board-panel clipped vertically (${landscapePanel.panelBottom} > ${landscapePanel.innerH})`);
+            if (vp.width === 667) {
+                assert.ok(landscapePanel.panelBottom <= landscapePanel.leftBarTop + 1, `${vp.name}: #new-board-panel bottom (${landscapePanel.panelBottom}) overlaps #left-bar (${landscapePanel.leftBarTop})`);
+            }
+            await page.keyboard.press('Escape');
+            await page.waitForFunction(() => !document.getElementById('new-board-panel').classList.contains('open'));
+        }
+    }
+
+    const inkChecks = await page.evaluate(() => ({
+        accent: window.getDarkMineralInk('#D4A359'),
+        darkCard: window.getDarkMineralInk('#2E2923'),
+    }));
+    assert.equal(inkChecks.accent, '#121110', '#D4A359 must select dark ink for WCAG AA contrast');
+    assert.equal(inkChecks.darkCard, '#F4F1EA', '#2E2923 must select light ink for WCAG AA contrast');
+
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
 
     console.log('New board menu & 3 new templates passed.');
