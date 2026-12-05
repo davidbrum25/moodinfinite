@@ -1,0 +1,103 @@
+{
+  "id": "./",
+  "name": "Moodinfinite",
+  "short_name": "Moodinfinite",
+  "description": "Herramienta web gratuita para crear y organizar moodboards, moodflows, storyboards, paletas y cronogramas en el navegador.",
+  "lang": "es",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#121110",
+  "theme_color": "#121110",
+  "categories": ["design", "graphics", "productivity", "creativity"],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-192-maskable.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "icons/screenshot-mobile.png",
+      "sizes": "720x1280",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Moodboard infinito en móvil"
+    },
+    {
+      "src": "_screenshots/01-canvas-moodboard.webp",
+      "sizes": "1920x1200",
+      "type": "image/webp",
+      "form_factor": "wide",
+      "label": "Canvas Moodboard infinito"
+    },
+    {
+      "src": "_screenshots/03-moodflow.webp",
+      "sizes": "1920x1200",
+      "type": "image/webp",
+      "form_factor": "wide",
+      "label": "Storyboard y animatic Moodflow"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Nuevo Moodboard",
+      "short_name": "Moodboard",
+      "description": "Crear un tablero infinito nuevo",
+      "url": "./?new=moodinfinite",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Nuevo Moodflow",
+      "short_name": "Moodflow",
+      "description": "Crear un storyboard nuevo",
+      "url": "./?new=storyflow",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Nuevo Moodprompt",
+      "short_name": "Moodprompt",
+      "description": "Crear un tablero de prompts de IA",
+      "url": "./?new=moodprompt",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Nuevo Moodgantt",
+      "short_name": "Moodgantt",
+      "description": "Crear una línea de tiempo Gantt",
+      "url": "./?new=moodgantt",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/vnd.moodinfinite+zip": [".mood"]
+      }
+    }
+  ]
+}

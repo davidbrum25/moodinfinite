@@ -95,7 +95,7 @@ async function waitForServer(port) {
 }
 
 function isFirstParty(text) {
-    return /script\.js|modules\/moodtone-node\.js|modules\/gen-meta\.js|cloud\.js/.test(text);
+    return /script\.js|modules\/moodtone-node\.js|modules\/gen-meta\.js|modules\/pwa\.js|cloud\.js|sw\.js/.test(text);
 }
 
 function wait(ms) {
@@ -5235,6 +5235,8 @@ async function assertBaseStyle(page) {
         'modules/comfy-gen-node.js',
         'modules/comfy-ui.js',
         'modules/moodtone-node.js',
+        'modules/pwa.js',
+        'sw.js',
         'cloud.js',
         'core/state.js',
         'core/storage.js',
@@ -8655,8 +8657,218 @@ async function assertGridImageCells(page) {
             return !!(g && g.cells && g.cells['1,2'] && g.cells['1,2'].imageId);
         });
 
+        // Mobile touch flow (390x844): single-tap cell -> overlay upload/library/fit/remove, toolbar multi-upload, empty MIME, drag vs tap, zoomed-out small cells
+        await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+        await page.waitForFunction(() => window.innerWidth === 390 && window.innerHeight === 844);
+        await page.evaluate(() => {
+            createNewProject('moodinfinite');
+            items.length = 0;
+            selectedItems = [];
+            cameraZoom = 1;
+            cameraOffset = { x: 0, y: 0 };
+            items.push({
+                id: 'mobile-grid-1',
+                type: 'grid',
+                color: accentColor || '#D4A359',
+                x: 45,
+                y: 220,
+                width: 300,
+                height: 200,
+                rotation: 0,
+                isPinned: false,
+                opacity: 1,
+                rows: 2,
+                cols: 3,
+                scaleX: 1,
+                scaleY: 1,
+            });
+            resizeCanvas();
+            draw();
+        });
+        await settleForHitTest(page);
+
+        const getMobileCellPoint = (row, col, offsetX = 0, offsetY = 0) => page.evaluate((r, c, ox, oy) => {
+            const g = items.find((it) => it.id === 'mobile-grid-1');
+            const m = getGridCellScreenMetrics(g, r, c);
+            const rect = canvas.getBoundingClientRect();
+            return { x: rect.left + m.x + ox, y: rect.top + m.y + oy, cellW: m.cellScreenW, cellH: m.cellScreenH };
+        }, row, col, offsetX, offsetY);
+
+        // 1. Single tap empty cell (0, 0) opens #grid-cell-overlay with 44px touch targets & no bar overlap
+        const m00 = await getMobileCellPoint(0, 0);
+        await page.touchscreen.tap(m00.x, m00.y);
+        await page.waitForFunction(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            return ov && !ov.hidden && ov.classList.contains('is-touch-active');
+        });
+        const mobileOv = await page.evaluate(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            const st = getComputedStyle(ov);
+            const uploadBtn = ov.querySelector('[data-grid-action="upload"]');
+            const libBtn = ov.querySelector('[data-grid-action="library"]');
+            const ovRect = ov.getBoundingClientRect();
+            const upRect = uploadBtn.getBoundingClientRect();
+            const libRect = libBtn.getBoundingClientRect();
+            const tabsRect = document.getElementById('tabs-bar').getBoundingClientRect();
+            const selEl = document.getElementById('selection-toolbar');
+            const selRect = getComputedStyle(selEl).display !== 'none' ? selEl.getBoundingClientRect() : null;
+            const overlap = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+            return {
+                radius: st.borderRadius,
+                backdrop: st.backdropFilter,
+                upW: upRect.width,
+                upH: upRect.height,
+                libW: libRect.width,
+                libH: libRect.height,
+                upCenter: { x: upRect.left + upRect.width / 2, y: upRect.top + upRect.height / 2 },
+                inViewport: ovRect.left >= 0 && ovRect.right <= window.innerWidth && ovRect.top >= 0 && ovRect.bottom <= window.innerHeight,
+                overlapTabs: overlap(ovRect, tabsRect),
+                overlapSel: selRect ? overlap(ovRect, selRect) : false,
+                gridToolsDisplay: getComputedStyle(document.getElementById('grid-tools-container')).display,
+            };
+        });
+        assert.equal(mobileOv.radius, '0px', 'mobile grid overlay must keep sharp Dark Mineral corners');
+        assert.equal(mobileOv.backdrop, 'none', 'mobile grid overlay must not use backdrop-filter');
+        assert.ok(mobileOv.upW >= 44 && mobileOv.upH >= 44, `mobile upload target under 44px: ${mobileOv.upW}x${mobileOv.upH}`);
+        assert.ok(mobileOv.libW >= 44 && mobileOv.libH >= 44, `mobile library target under 44px: ${mobileOv.libW}x${mobileOv.libH}`);
+        assert.equal(mobileOv.inViewport, true, 'mobile grid overlay must stay inside viewport');
+        assert.equal(mobileOv.overlapTabs, false, 'mobile grid overlay must not overlap #tabs-bar');
+        assert.equal(mobileOv.overlapSel, false, 'mobile grid overlay must not overlap #selection-toolbar');
+        assert.equal(mobileOv.gridToolsDisplay, 'flex', 'tapping grid cell on mobile must select grid and show #grid-tools-container');
+
+        // 2. Tap upload button -> file chooser loads PNG into cell (0, 0)
+        const [mobileChooser] = await Promise.all([
+            page.waitForFileChooser(),
+            page.touchscreen.tap(mobileOv.upCenter.x, mobileOv.upCenter.y),
+        ]);
+        await mobileChooser.accept([tmpPngPath]);
+        await page.waitForFunction(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            const g = items.find((it) => it.id === 'mobile-grid-1');
+            const c = g && g.cells && g.cells['0,0'];
+            return !!(ov && ov.hidden && c && c.img && c.img.complete && c.img.naturalWidth > 0);
+        });
+
+        // 3. Re-tap filled cell (0, 0) after 320ms -> fit & remove buttons work via touch tap
+        await new Promise((r) => setTimeout(r, 320));
+        await page.touchscreen.tap(m00.x, m00.y);
+        await page.waitForFunction(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            const fitBtn = ov && ov.querySelector('[data-grid-action="fit"]');
+            return ov && !ov.hidden && fitBtn && !fitBtn.hidden;
+        });
+        const fitCenter = await page.evaluate(() => {
+            const r = document.querySelector('#grid-cell-overlay [data-grid-action="fit"]').getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        });
+        await page.touchscreen.tap(fitCenter.x, fitCenter.y);
+        assert.equal(await page.evaluate(() => items.find((it) => it.id === 'mobile-grid-1').cells['0,0'].fit), 'contain');
+        const remCenter = await page.evaluate(() => {
+            const r = document.querySelector('#grid-cell-overlay [data-grid-action="remove"]').getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        });
+        await page.touchscreen.tap(remCenter.x, remCenter.y);
+        assert.equal(await page.evaluate(() => !!(items.find((it) => it.id === 'mobile-grid-1').cells || {})['0,0']), false);
+
+        // 4. Tap empty cell (0, 1) -> tap Library -> pick asset
+        const m01 = await getMobileCellPoint(0, 1);
+        await page.touchscreen.tap(m01.x, m01.y);
+        await page.waitForFunction(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            const libBtn = ov && ov.querySelector('[data-grid-action="library"]');
+            return ov && !ov.hidden && libBtn && !libBtn.hidden;
+        });
+        const libCenter = await page.evaluate(() => {
+            const r = document.querySelector('#grid-cell-overlay [data-grid-action="library"]').getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        });
+        await page.touchscreen.tap(libCenter.x, libCenter.y);
+        await page.waitForFunction(() => document.getElementById('asset-library-overlay').style.display === 'flex');
+        await page.waitForFunction(() => document.querySelectorAll('#asset-library-grid .asset-library-item').length >= 1);
+        await page.click('#asset-library-grid .asset-library-item');
+        await page.waitForFunction(() => {
+            const g = items.find((it) => it.id === 'mobile-grid-1');
+            return document.getElementById('asset-library-overlay').style.display === 'none' &&
+                g && g.cells && g.cells['0,1'] && g.cells['0,1'].img && g.cells['0,1'].img.complete;
+        });
+
+        // 5. Reopen touch overlay on cell (0, 1), tap empty canvas to dismiss overlay, then use #grid-add-image-btn with multiple files
+        await new Promise((r) => setTimeout(r, 320));
+        await page.touchscreen.tap(m01.x, m01.y);
+        await page.waitForFunction(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            return ov && !ov.hidden && ov.classList.contains('is-touch-active');
+        });
+        await page.touchscreen.tap(20, 120);
+        await page.waitForFunction(() => document.getElementById('grid-cell-overlay').hidden === true);
+        await page.evaluate(() => {
+            const g = items.find((it) => it.id === 'mobile-grid-1');
+            delete g.cells;
+            selectedItems = [g];
+            updateSelectionToolbar();
+        });
+        const addBtnPos = await page.evaluate(() => {
+            const r = document.getElementById('grid-add-image-btn').getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        });
+        const [multiChooser] = await Promise.all([
+            page.waitForFileChooser(),
+            page.touchscreen.tap(addBtnPos.x, addBtnPos.y),
+        ]);
+        await multiChooser.accept([tmpPngPath, tmpPngPath]);
+        await page.waitForFunction(() => {
+            const g = items.find((it) => it.id === 'mobile-grid-1');
+            return !!(g && g.cells && g.cells['0,0']?.imageId && g.cells['0,1']?.imageId);
+        });
+
+        // 6. loadFilesIntoGridCells accepts Android File objects with empty MIME type
+        const emptyMimeLoaded = await page.evaluate(async () => {
+            const g = items.find((it) => it.id === 'mobile-grid-1');
+            const c = document.createElement('canvas');
+            c.width = 8; c.height = 8;
+            const cx2 = c.getContext('2d');
+            cx2.fillStyle = '#20a050';
+            cx2.fillRect(0, 0, 8, 8);
+            const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+            const emptyTypeFile = new File([blob], 'camera-photo.png', { type: '' });
+            const ok = await loadFilesIntoGridCells(g, 1, 0, [emptyTypeFile]);
+            return ok && !!(g.cells && g.cells['1,0'] && g.cells['1,0'].imageId);
+        });
+        assert.equal(emptyMimeLoaded, true, 'loadFilesIntoGridCells must accept image files with empty MIME type');
+
+        // 7. Touch-dragging the grid moves it without opening #grid-cell-overlay
+        const dragPt = await getMobileCellPoint(1, 1);
+        const gridStartX = await page.evaluate(() => items.find((it) => it.id === 'mobile-grid-1').x);
+        await page.touchscreen.touchStart(dragPt.x, dragPt.y);
+        await page.touchscreen.touchMove(dragPt.x + 48, dragPt.y + 12);
+        await page.touchscreen.touchEnd();
+        const afterDrag = await page.evaluate(() => ({
+            x: items.find((it) => it.id === 'mobile-grid-1').x,
+            overlayHidden: document.getElementById('grid-cell-overlay').hidden,
+        }));
+        assert.ok(afterDrag.x > gridStartX + 20, `touch-dragging grid did not move it (${gridStartX} -> ${afterDrag.x})`);
+        assert.equal(afterDrag.overlayHidden, true, 'touch-dragging grid must not open #grid-cell-overlay');
+
+        // 8. Zoomed-out small cells (cellScreenW < 44) still open #grid-cell-overlay when tapped on mobile
+        await page.evaluate(() => {
+            const g = items.find((it) => it.id === 'mobile-grid-1');
+            g.x = 45; g.y = 220; g._isDirty = true;
+            cameraZoom = 0.25;
+            cameraOffset = { x: 0, y: 0 };
+            selectedItems = [];
+            draw();
+        });
+        const smallPt = await getMobileCellPoint(0, 0);
+        assert.ok(smallPt.cellW < 44, `expected zoomed-out cellW < 44, got ${smallPt.cellW}`);
+        await page.touchscreen.tap(smallPt.x, smallPt.y);
+        await page.waitForFunction(() => {
+            const ov = document.getElementById('grid-cell-overlay');
+            return ov && !ov.hidden && ov.classList.contains('is-touch-active');
+        });
+
         console.log('Grid cell hover image upload & Asset Library passed.');
     } finally {
+        await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false }).catch(() => {});
         try { unlinkSync(tmpPngPath); } catch (_) { }
     }
 }
@@ -8702,7 +8914,7 @@ async function assertInteractiveFlowchart(page) {
         const rect = canvas.getBoundingClientRect();
         return { x: rect.left + s.x, y: rect.top + s.y, id: b.id };
     });
-    await page.mouse.click(publishCenter.x, publishCenter.y, { clickCount: 2 });
+    await page.mouse.click(publishCenter.x, publishCenter.y, { count: 2 });
     await page.waitForFunction(() => document.getElementById('text-editor').style.display === 'block');
     await page.evaluate(() => {
         const ed = document.getElementById('text-editor');
@@ -9310,7 +9522,7 @@ async function assertTextListCanvasQoL(page) {
         const rowY = L.itemsStartY + 2 * L.rowH + L.rowH / 2;
         return worldToScreen({ x: list.x + textX, y: list.y + rowY });
     });
-    await page.mouse.click(row2Point.x, row2Point.y, { clickCount: 2 });
+    await page.mouse.click(row2Point.x, row2Point.y, { count: 2 });
     await page.waitForSelector('#textlist-inline-edit-form:not([hidden])');
     await page.keyboard.press('Tab');
     await page.keyboard.press('Backspace');

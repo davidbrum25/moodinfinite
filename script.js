@@ -657,9 +657,9 @@ function switchTab(projectId, options) {
     stopStoryflowAnimatic();
     stopStoryflowFullscreen();
     closeGenMetaPanel();
-    hoveredGridCell = null;
+    clearGridCellHover();
     dragOverGridCell = null;
-    isPointerOnGridOverlay = false;
+    touchGridTapCandidate = null;
     hoveredFlowNode = null;
     isPointerOnFlowOverlay = false;
     hoveredTextList = null;
@@ -2387,6 +2387,14 @@ let hoveredGridCell = null;
 let dragOverGridCell = null;
 let pendingGridCellTarget = null;
 let isPointerOnGridOverlay = false;
+let isTouchGridCellActive = false;
+let touchGridTapCandidate = null;
+let touchMoveStartScreen = null;
+function clearGridCellHover() {
+    hoveredGridCell = null;
+    isTouchGridCellActive = false;
+    isPointerOnGridOverlay = false;
+}
 let hoveredFlowNode = null;
 let isPointerOnFlowOverlay = false;
 let hoveredTextList = null;
@@ -3345,6 +3353,10 @@ canvas.addEventListener('mouseleave', clearHoverStates);
         }
         if (iconPickerPanel && iconPickerPanel.style.display === 'flex' && !iconPickerPanel.contains(e.target) && e.target !== commentIconBtn && !commentIconBtn.contains(e.target)) {
             iconPickerPanel.style.display = 'none'
+        }
+        if (isTouchGridCellActive && gridCellOverlay && !gridCellOverlay.contains(e.target) && e.target !== canvas && (!selectionToolbar || !selectionToolbar.contains(e.target))) {
+            clearGridCellHover();
+            syncGridCellOverlay();
         }
     }, { capture: true, passive: true });
 
@@ -5632,9 +5644,32 @@ function toggleGridCellFit(gridItem, row, col) {
     syncGridCellOverlay();
 }
 
+function getTargetGridCellForUpload(gridItem) {
+    if (!gridItem || gridItem.type !== 'grid') return null;
+    const { rows, cols } = getGridDimensions(gridItem);
+    if (hoveredGridCell && hoveredGridCell.item === gridItem &&
+        hoveredGridCell.row >= 0 && hoveredGridCell.row < rows &&
+        hoveredGridCell.col >= 0 && hoveredGridCell.col < cols) {
+        return { item: gridItem, row: hoveredGridCell.row, col: hoveredGridCell.col };
+    }
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            const cell = gridItem.cells && gridItem.cells[`${r},${c}`];
+            if (!cell || !cell.imageId) {
+                return { item: gridItem, row: r, col: c };
+            }
+        }
+    }
+    return { item: gridItem, row: 0, col: 0 };
+}
+
 function loadFilesIntoGridCells(gridItem, startRow, startCol, files) {
     if (!gridItem || gridItem.type !== 'grid' || !files) return Promise.resolve(false);
-    const imageFiles = Array.from(files).filter(f => f && f.type && f.type.startsWith('image/'));
+    const isImageFile = (f) => !!(f && (
+        (f.type && f.type.startsWith('image/')) ||
+        (!f.type && /\.(png|jpe?g|gif|webp|svg|avif|bmp|heic|heif)$/i.test(f.name || ''))
+    ));
+    const imageFiles = Array.from(files).filter(isImageFile);
     if (imageFiles.length === 0) return Promise.resolve(false);
     const { rows, cols } = getGridDimensions(gridItem);
     const totalCells = rows * cols;
@@ -5705,6 +5740,7 @@ function syncGridCellOverlay() {
     const hideOverlay = () => {
         if (!gridCellOverlay.hidden) {
             gridCellOverlay.hidden = true;
+            gridCellOverlay.classList.remove('is-touch-active');
             _lastGridOverlayCache.visible = false;
         }
     };
@@ -5717,13 +5753,13 @@ function syncGridCellOverlay() {
     const { item, row, col, key } = hoveredGridCell;
     const { rows, cols } = getGridDimensions(item);
     if (row < 0 || row >= rows || col < 0 || col >= cols) {
-        hoveredGridCell = null;
+        clearGridCellHover();
         hideOverlay();
         return;
     }
 
     const metrics = getGridCellScreenMetrics(item, row, col);
-    if (!metrics || metrics.cellScreenW < 44 || metrics.cellScreenH < 34 ||
+    if (!metrics || (!isTouchGridCellActive && (metrics.cellScreenW < 44 || metrics.cellScreenH < 34)) ||
         metrics.x < 0 || metrics.x > canvas.clientWidth ||
         metrics.y < 0 || metrics.y > canvas.clientHeight) {
         hideOverlay();
@@ -5736,6 +5772,7 @@ function syncGridCellOverlay() {
     const isCompact = hasImg || metrics.cellScreenW < 120 || metrics.cellScreenH < 56;
 
     if (gridCellOverlay.hidden) gridCellOverlay.hidden = false;
+    gridCellOverlay.classList.toggle('is-touch-active', !!isTouchGridCellActive);
     _lastGridOverlayCache.visible = true;
 
     if (_lastGridOverlayCache.compact !== isCompact) {
@@ -5759,10 +5796,35 @@ function syncGridCellOverlay() {
         _lastGridOverlayCache.fit = fitMode;
     }
 
-    const padX = Math.min(72, Math.max(36, (gridCellOverlay.offsetWidth || 110) / 2 + 6));
-    const padY = Math.min(48, Math.max(22, (gridCellOverlay.offsetHeight || 40) / 2 + 6));
+    const halfW = (gridCellOverlay.offsetWidth || 110) / 2 + 8;
+    const halfH = (gridCellOverlay.offsetHeight || 40) / 2 + 8;
+    const padX = Math.min(canvas.clientWidth / 2, Math.max(36, halfW));
+    const padY = Math.min(canvas.clientHeight / 2, Math.max(22, halfH));
+    let minY = padY;
+    let maxY = canvas.clientHeight - padY;
+    if (isTouchGridCellActive || window.innerWidth <= 768) {
+        const canvasRect = canvas.getBoundingClientRect();
+        const tabsEl = document.getElementById('tabs-bar');
+        if (tabsEl) {
+            const tr = tabsEl.getBoundingClientRect();
+            if (tr.height > 0) minY = Math.max(minY, tr.bottom - canvasRect.top + padY);
+        }
+        for (const el of [selectionToolbar, document.getElementById('left-bar')]) {
+            if (!el) continue;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+            const r = el.getBoundingClientRect();
+            if (r.height > 0 && r.top > window.innerHeight * 0.45) {
+                maxY = Math.min(maxY, r.top - canvasRect.top - padY);
+            }
+        }
+        if (maxY < minY) {
+            minY = padY;
+            maxY = canvas.clientHeight - padY;
+        }
+    }
     const clampedX = Math.max(padX, Math.min(canvas.clientWidth - padX, metrics.x));
-    const clampedY = Math.max(padY, Math.min(canvas.clientHeight - padY, metrics.y));
+    const clampedY = Math.max(minY, Math.min(maxY, metrics.y));
     const leftStr = `${Math.round(clampedX)}px`;
     const topStr = `${Math.round(clampedY)}px`;
 
@@ -5786,10 +5848,14 @@ function setupGridCellOverlayListeners() {
 
     gridCellOverlay.addEventListener('mouseleave', (e) => {
         isPointerOnGridOverlay = false;
-        if (e.relatedTarget !== canvas) {
+        if (!isTouchGridCellActive && e.relatedTarget !== canvas) {
             clearHoverStates();
         }
     });
+
+    gridCellOverlay.addEventListener('touchstart', (e) => {
+        e.stopPropagation();
+    }, { passive: true });
 
     gridCellOverlay.addEventListener('mousedown', (e) => {
         if (e.button === 1) {
@@ -5833,9 +5899,12 @@ function setupGridCellOverlayListeners() {
             pendingGridCellTarget = target;
             gridCellImageInput.value = '';
             gridCellImageInput.click();
+            if (isTouchGridCellActive) {
+                clearGridCellHover();
+                syncGridCellOverlay();
+            }
         } else if (action === 'library') {
-            hoveredGridCell = null;
-            isPointerOnGridOverlay = false;
+            clearGridCellHover();
             syncGridCellOverlay();
             openAssetLibrary((imgData) => {
                 if (items.includes(target.item)) {
@@ -5848,6 +5917,42 @@ function setupGridCellOverlayListeners() {
             removeGridCellImage(target.item, target.row, target.col);
         }
     });
+
+    const gridAddImgBtn = document.getElementById('grid-add-image-btn');
+    if (gridAddImgBtn && !gridAddImgBtn._wired) {
+        gridAddImgBtn._wired = true;
+        gridAddImgBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (selectedItems.length !== 1 || selectedItems[0].type !== 'grid' || !gridCellImageInput) return;
+            const target = getTargetGridCellForUpload(selectedItems[0]);
+            if (!target) return;
+            pendingGridCellTarget = target;
+            gridCellImageInput.value = '';
+            gridCellImageInput.click();
+            if (isTouchGridCellActive) {
+                clearGridCellHover();
+                syncGridCellOverlay();
+            }
+        });
+    }
+
+    const gridLibImgBtn = document.getElementById('grid-library-image-btn');
+    if (gridLibImgBtn && !gridLibImgBtn._wired) {
+        gridLibImgBtn._wired = true;
+        gridLibImgBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (selectedItems.length !== 1 || selectedItems[0].type !== 'grid') return;
+            const target = getTargetGridCellForUpload(selectedItems[0]);
+            if (!target) return;
+            clearGridCellHover();
+            syncGridCellOverlay();
+            openAssetLibrary((imgData) => {
+                if (items.includes(target.item)) {
+                    setGridCellImage(target.item, target.row, target.col, imgData);
+                }
+            });
+        });
+    }
 
     if (gridCellImageInput && !gridCellImageInput._wired) {
         gridCellImageInput._wired = true;
@@ -6742,7 +6847,7 @@ function drawGridItem(e, t) {
         const cellScreenW = absCellW * Math.abs(t.scaleX || 1) * zoom;
         const cellScreenH = absCellH * Math.abs(t.scaleY || 1) * zoom;
 
-        if (hoveredGridCell && hoveredGridCell.item === t && cellScreenW >= 44 && cellScreenH >= 34) {
+        if (hoveredGridCell && hoveredGridCell.item === t && (isTouchGridCellActive || (cellScreenW >= 44 && cellScreenH >= 34))) {
             e.save();
             e.shadowColor = 'transparent';
             if (cellScreenW >= 44 && cellScreenH >= 44) {
@@ -7936,7 +8041,19 @@ function onDoubleClick(e) {
         const cell = hit && o.cells && o.cells[hit.key];
         const imgSrc = cell && (globalImageCache[cell.imageId] || cell.img?.src);
         if (imgSrc) {
+            clearGridCellHover();
+            syncGridCellOverlay();
             openLightbox(imgSrc);
+            return;
+        }
+        if (hit) {
+            selectedItems = [o];
+            updateSelectionToolbar();
+            updateLeftBarState();
+            hoveredGridCell = hit;
+            isTouchGridCellActive = true;
+            syncGridCellOverlay();
+            requestUpdate();
             return;
         }
     }
@@ -8058,8 +8175,7 @@ function endCanvasPan() {
 }
 function onMouseDown(e) {
     pointerHeld = true;
-    hoveredGridCell = null;
-    isPointerOnGridOverlay = false;
+    clearGridCellHover();
     syncGridCellOverlay();
     hoveredFlowNode = null;
     isPointerOnFlowOverlay = false;
@@ -8417,8 +8533,10 @@ function onMouseUp(e) {
         }
         if (isDrawing || isMovingItems || isTransforming || isTransformingArrow) {
             let discardedDrawing = false;
+            let drawnItem = null;
             if (isDrawing) {
                 const e = selectedItems[0];
+                drawnItem = e;
                 const tooSmallShape = e && (e.type === 'box' || e.type === 'circle' || e.type === 'grid') && (Math.abs(e.width) < 10 || Math.abs(e.height) < 10);
                 const tooShortLine = e && (e.type === 'arrow' || e.type === 'measure') && Math.hypot(e.endX - e.startX, e.endY - e.startY) < 5 / cameraZoom;
                 if (tooSmallShape || tooShortLine) {
@@ -8427,12 +8545,17 @@ function onMouseUp(e) {
                     discardedDrawing = true;
                 } else if (e && (e.type === 'text' || e.type === 'comment')) {
                     editText(e);
+                } else if (e && e.type === 'grid') {
+                    setCurrentTool(null);
+                    updateSelectionToolbar();
                 }
             }
             // Nothing was created when the click never became a drag, so there is no step to record.
             if (!discardedDrawing) saveStateForUndo();
             if (isMovingItems || isTransforming || isTransformingArrow) {
                 updateSelectionToolbar(); // Re-open toolbar after movement/transform
+            } else if (!discardedDrawing && drawnItem && drawnItem.type === 'grid') {
+                updateToolbarPosition();
             }
         }
         if (isSelectingBox) {
@@ -8461,8 +8584,8 @@ function clearHoverStates(e) {
     }
     let changed = false;
     if (hoveredItem !== null) { hoveredItem = null; changed = true; }
-    if (hoveredGridCell !== null) { hoveredGridCell = null; changed = true; }
-    isPointerOnGridOverlay = false;
+    if (hoveredGridCell !== null || isTouchGridCellActive) { clearGridCellHover(); changed = true; }
+    else { isPointerOnGridOverlay = false; }
     if (hoveredFlowNode !== null) { hoveredFlowNode = null; changed = true; }
     isPointerOnFlowOverlay = false;
     if (hoveredTextList !== null) { hoveredTextList = null; changed = true; }
@@ -8496,7 +8619,11 @@ function onMouseMove(e) {
     }
     hoveredConnector = getHoveredConnector(worldPos);
 
-    if (hoveredItem && hoveredItem.type === 'grid' &&
+    const isTouchSource = !!(e && (e.isTouch || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)));
+    if (!isTouchSource && isTouchGridCellActive) {
+        isTouchGridCellActive = false;
+    }
+    if (!isTouchSource && hoveredItem && hoveredItem.type === 'grid' &&
         !currentTool && !hoveredPort && !hoveredGizmo && !activeGizmo &&
         !isDragging && !isMovingItems && !isTransforming && !isTransformingArrow &&
         !isDrawing && !isSelectingBox && !isDraggingConnector && !isConnectionMode &&
@@ -8504,7 +8631,7 @@ function onMouseMove(e) {
         const hit = getGridCellAtPosition(hoveredItem, worldPos);
         const metrics = hit && getGridCellScreenMetrics(hit.item, hit.row, hit.col);
         hoveredGridCell = (hit && metrics && metrics.cellScreenW >= 44 && metrics.cellScreenH >= 34) ? hit : null;
-    } else if (!isPointerOnGridOverlay) {
+    } else if (!isPointerOnGridOverlay && !isTouchGridCellActive) {
         hoveredGridCell = null;
     }
 
@@ -8907,8 +9034,8 @@ function isLinkButtonHit(item, pos) {
 }
 function onContextMenu(e) {
     if (e && e.preventDefault) e.preventDefault();
-    hoveredGridCell = null;
-    isPointerOnGridOverlay = false;
+    clearGridCellHover();
+    touchGridTapCandidate = null;
     syncGridCellOverlay();
     hoveredFlowNode = null;
     isPointerOnFlowOverlay = false;
@@ -10151,8 +10278,7 @@ function deleteSelectedItems() {
     if (selectedItems.length === 0) return;
     const removedIds = new Set(selectedItems.map(item => item.id));
     if (hoveredGridCell && removedIds.has(hoveredGridCell.item?.id)) {
-        hoveredGridCell = null;
-        isPointerOnGridOverlay = false;
+        clearGridCellHover();
         syncGridCellOverlay();
     }
     if (hoveredFlowNode && removedIds.has(hoveredFlowNode.id)) {
@@ -10471,6 +10597,10 @@ function updateUIColors() {
     const lightPage = t === '#262626';
     document.documentElement.dataset.pageTone = lightPage ? 'light' : 'dark';
     const pageBg = parseHexColor(canvasBackgroundColor) ? canvasBackgroundColor : '#121110';
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta && themeMeta.getAttribute('content') !== pageBg) {
+        themeMeta.setAttribute('content', pageBg);
+    }
     const pageInk = lightPage ? '#121110' : '#F4F1EA';
     const pageMuted = lightPage ? '#5C5548' : '#B8AFA0';
     // #5C5548 on preset 10 (#bfbfbf) is 4.01:1, so muted page ink is measured against the page.
@@ -11572,18 +11702,46 @@ function showToast(e, t = 'success') {
     setTimeout(() => { a.remove(); }, 3000);
 }
 
-let lastTap = 0, longPressTimer = null, isPinching = false, initialPinchDistance = null, lastPinchCenter = null, initialCameraZoomOnPinch = 1;
+let lastTap = 0, lastTapPos = null, longPressTimer = null, isPinching = false, initialPinchDistance = null, lastPinchCenter = null, initialCameraZoomOnPinch = 1;
 function onTouchStart(e) {
     e.preventDefault(); clearTimeout(longPressTimer);
     if (e.touches.length === 1 && !isPinching) {
-        const currentTime = new Date().getTime(); const tapLength = currentTime - lastTap;
-        if (tapLength < 300 && tapLength > 0) { onDoubleClick(normalizeTouchEvent(e)); lastTap = 0; return; }
-        lastTap = currentTime;
-        longPressTimer = setTimeout(() => { const contextEvent = { preventDefault: () => { }, ...normalizeTouchEvent(e) }; onContextMenu(contextEvent); if (navigator.vibrate) { navigator.vibrate(50); } }, 750);
         const ne = normalizeTouchEvent(e);
+        const currentTime = new Date().getTime(); const tapLength = currentTime - lastTap;
+        const nearLastTap = !!(lastTapPos && Math.hypot(ne.clientX - lastTapPos.x, ne.clientY - lastTapPos.y) <= 36);
+        if (tapLength < 300 && tapLength > 0 && nearLastTap) {
+            touchGridTapCandidate = null;
+            touchMoveStartScreen = null;
+            onDoubleClick(ne);
+            lastTap = 0;
+            lastTapPos = null;
+            return;
+        }
+        lastTap = currentTime;
+        lastTapPos = { x: ne.clientX, y: ne.clientY };
+        touchMoveStartScreen = { x: ne.clientX, y: ne.clientY, moved: false };
+        longPressTimer = setTimeout(() => { lastTap = 0; lastTapPos = null; const contextEvent = { preventDefault: () => { }, ...normalizeTouchEvent(e) }; onContextMenu(contextEvent); if (navigator.vibrate) { navigator.vibrate(50); } }, 750);
         onMouseMove(ne);
+        if (!currentTool && !activeGizmo && !isConnectionMode && !currentlyEditingText && !hoveredPort) {
+            const worldPos = screenToWorld(getEventLocation(ne));
+            const hitItem = getItemAtPosition(worldPos);
+            if (hitItem && hitItem.type === 'grid') {
+                const hitCell = getGridCellAtPosition(hitItem, worldPos);
+                touchGridTapCandidate = hitCell ? { ...hitCell, startX: ne.clientX, startY: ne.clientY, moved: false } : null;
+            } else {
+                touchGridTapCandidate = null;
+            }
+        } else {
+            touchGridTapCandidate = null;
+        }
         onMouseDown(ne);
     } else if (e.touches.length === 2) {
+        lastTap = 0;
+        lastTapPos = null;
+        touchGridTapCandidate = null;
+        touchMoveStartScreen = null;
+        clearGridCellHover();
+        syncGridCellOverlay();
         isDrawing = false; isMovingItems = false; isTransforming = false; isTransformingArrow = false; isSelectingBox = false; isPinching = true;
         initialPinchDistance = getPinchDistance(e); lastPinchCenter = getPinchCenter(e); initialCameraZoomOnPinch = cameraZoom;
     }
@@ -11591,7 +11749,17 @@ function onTouchStart(e) {
 function onTouchMove(e) {
     e.preventDefault(); clearTimeout(longPressTimer);
     if (e.touches.length === 1 && !isPinching) {
-        onMouseMove(normalizeTouchEvent(e));
+        const ne = normalizeTouchEvent(e);
+        if (touchMoveStartScreen && Math.hypot(ne.clientX - touchMoveStartScreen.x, ne.clientY - touchMoveStartScreen.y) > 8) {
+            touchMoveStartScreen.moved = true;
+            lastTap = 0;
+            lastTapPos = null;
+            if (touchGridTapCandidate) touchGridTapCandidate.moved = true;
+        }
+        if (isMovingItems && touchMoveStartScreen && !touchMoveStartScreen.moved) {
+            return;
+        }
+        onMouseMove(ne);
     } else if (e.touches.length === 2 && isPinching) {
         const center = getPinchCenter(e);
         const deltaX = center.x - lastPinchCenter.x; const deltaY = center.y - lastPinchCenter.y;
@@ -11606,7 +11774,23 @@ function onTouchMove(e) {
 function onTouchEnd(e) {
     e.preventDefault(); clearTimeout(longPressTimer);
     if (e.touches.length < 2) { isPinching = false; initialPinchDistance = null; lastPinchCenter = null; }
-    if (e.touches.length === 0) { onMouseUp(normalizeTouchEvent(e)); }
+    if (e.touches.length === 0) {
+        const ne = normalizeTouchEvent(e);
+        const tapCandidate = touchGridTapCandidate;
+        touchGridTapCandidate = null;
+        touchMoveStartScreen = null;
+        onMouseUp(ne);
+        if (tapCandidate && !tapCandidate.moved && !activeGizmo && !currentTool &&
+            !isConnectionMode && !currentlyEditingText &&
+            (!contextMenu || contextMenu.style.display !== 'block') &&
+            items.includes(tapCandidate.item)) {
+            const freshHit = getGridCellAtPosition(tapCandidate.item, screenToWorld(getEventLocation(ne))) || tapCandidate;
+            hoveredGridCell = freshHit;
+            isTouchGridCellActive = true;
+            syncGridCellOverlay();
+            requestUpdate();
+        }
+    }
 }
 
 
@@ -12074,6 +12258,20 @@ Promise.allSettled([
         sharedWorkers = workersRes.value.filter(name => typeof name === 'string' && name.trim());
     }
 
+    const ALLOWED_SHORTCUT_BOARDS = new Set(['moodinfinite', 'storyflow', 'moodprompt', 'moodgantt']);
+    const searchUrl = new URL(window.location.href);
+    const requestedNewBoard = searchUrl.searchParams.get('new');
+    const clearNewShortcutParam = () => {
+        if (searchUrl.searchParams.has('new')) {
+            searchUrl.searchParams.delete('new');
+            window.history.replaceState(null, '', searchUrl.pathname + (searchUrl.search || '') + searchUrl.hash);
+        }
+    };
+    const markBootReady = () => {
+        window.__moodinfiniteBootReady = true;
+        window.dispatchEvent(new CustomEvent('moodinfinite:ready'));
+    };
+
     if (projRes.status === 'rejected') {
         console.error('Failed to load projects from indexedDB', projRes.reason);
         showToast('Could not read saved projects from browser storage.', 'error');
@@ -12089,7 +12287,12 @@ Promise.allSettled([
         activeProjectId = projects[0].id;
         items = projects[0].data.items;
         resizeCanvas();
+        if (ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard)) {
+            createNewProject(requestedNewBoard);
+        }
+        clearNewShortcutParam();
         gameLoop();
+        markBootReady();
         return;
     }
 
@@ -12109,10 +12312,18 @@ Promise.allSettled([
         if (actId && projects.find(p => p.id === actId)) switchTab(actId);
         else switchTab(projects[0].id);
         if (migratedLegacy) scheduleAutoSave();
+        if (ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard)) {
+            createNewProject(requestedNewBoard);
+        }
+        clearNewShortcutParam();
         gameLoop();
+        markBootReady();
     } else {
-        createNewProject('moodinfinite');
+        const initialType = ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard) ? requestedNewBoard : 'moodinfinite';
+        createNewProject(initialType);
+        clearNewShortcutParam();
         gameLoop();
+        markBootReady();
     }
 });
 
@@ -14573,8 +14784,7 @@ window.deleteItem         = (itemOrId) => {
     const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.id;
     if (!id) return;
     if (hoveredGridCell && hoveredGridCell.item?.id === id) {
-        hoveredGridCell = null;
-        isPointerOnGridOverlay = false;
+        clearGridCellHover();
         syncGridCellOverlay();
     }
     if (hoveredFlowNode && hoveredFlowNode.id === id) {
