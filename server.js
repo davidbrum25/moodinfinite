@@ -63,11 +63,81 @@ const localEnv = {
     SHARE_PUBLIC_BASE_URL: process.env.SHARE_PUBLIC_BASE_URL || '',
 };
 
+function createLocalFileCache(maxEntries = 32) {
+    const store = new Map();
+    const toKey = (req) => (typeof req === 'string' ? req : String(req?.url || ''));
+
+    return {
+        async match(req) {
+            const key = toKey(req);
+            if (!key) return undefined;
+            let entry = store.get(key);
+            if (!entry) return undefined;
+            if (entry.pending) {
+                entry = await entry.pending;
+            }
+            if (!entry || Date.now() >= entry.expiresAt) {
+                store.delete(key);
+                return undefined;
+            }
+            return new Response(entry.bytes, {
+                status: 200,
+                headers: { 'Content-Type': entry.contentType || 'application/zip' },
+            });
+        },
+        async put(req, res) {
+            const key = toKey(req);
+            if (!key || !res || res.status !== 200) return;
+            const cacheControl = res.headers.get('Cache-Control') || '';
+            const maxAgeMatch = cacheControl.match(/(?:^|,)\s*max-age=(\d+)/i);
+            const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 0;
+            if (!Number.isFinite(maxAgeSec) || maxAgeSec <= 0) return;
+            const contentType = res.headers.get('Content-Type') || 'application/zip';
+
+            const slot = { pending: null };
+            const pending = (async () => {
+                try {
+                    const ab = await res.arrayBuffer();
+                    if (store.get(key) !== slot) return null;
+                    const resolved = {
+                        bytes: new Uint8Array(ab),
+                        contentType,
+                        expiresAt: Date.now() + maxAgeSec * 1000,
+                    };
+                    store.set(key, resolved);
+                    while (store.size > maxEntries) {
+                        const oldest = store.keys().next().value;
+                        if (oldest === undefined) break;
+                        store.delete(oldest);
+                    }
+                    return resolved;
+                } catch {
+                    if (store.get(key) === slot) store.delete(key);
+                    return null;
+                }
+            })();
+            slot.pending = pending;
+            store.set(key, slot);
+            await pending;
+        },
+        async delete(req) {
+            const key = toKey(req);
+            return key ? store.delete(key) : false;
+        },
+        clear() {
+            store.clear();
+        },
+    };
+}
+
+const localFileCache = createLocalFileCache();
+
 const testMockRegistry = {
     tokens: new Map(),
     files: new Map(),
     authCodes: new Map(),
     refreshTokens: new Map(),
+    driveMediaFetchCounts: new Map(),
     revokedTokens: [],
     failNextRefreshStatus: null,
 };
@@ -96,6 +166,8 @@ function createTestFetch() {
             const file = testMockRegistry.files.get(fileId);
 
             if (parsed.searchParams.get('alt') === 'media') {
+                const prevCount = testMockRegistry.driveMediaFetchCounts.get(fileId) || 0;
+                testMockRegistry.driveMediaFetchCounts.set(fileId, prevCount + 1);
                 if (file?.driveStatus && file.driveStatus !== 200) {
                     return new Response('Mock Drive error', { status: file.driveStatus });
                 }
@@ -278,6 +350,9 @@ async function handleApiNodeRequest(req, res, rawUrl, handlerFn = handleShareReq
     const webReq = new Request(fullUrl.toString(), { method, headers, body });
     const webRes = await handlerFn(webReq, localEnv, {
         fetchFn: IS_TEST_MODE ? createTestFetch() : globalThis.fetch.bind(globalThis),
+        cache: localFileCache,
+        pruneThrottleMs: IS_TEST_MODE ? 0 : undefined,
+        awaitCleanup: IS_TEST_MODE,
     });
 
     const outHeaders = {};
@@ -321,8 +396,10 @@ const server = http.createServer(async (req, res) => {
                 testMockRegistry.files.clear();
                 testMockRegistry.authCodes.clear();
                 testMockRegistry.refreshTokens.clear();
+                testMockRegistry.driveMediaFetchCounts.clear();
                 testMockRegistry.revokedTokens.length = 0;
                 testMockRegistry.failNextRefreshStatus = null;
+                localFileCache.clear();
             }
             if (payload.tokens && typeof payload.tokens === 'object') {
                 for (const [tok, info] of Object.entries(payload.tokens)) {
@@ -368,6 +445,13 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify({
             revokedTokens: testMockRegistry.revokedTokens,
+        }));
+    }
+
+    if (IS_TEST_MODE && pathname === '/__test__/share-mock-state' && (req.method || '').toUpperCase() === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({
+            driveMediaFetchCounts: Object.fromEntries(testMockRegistry.driveMediaFetchCounts),
         }));
     }
 

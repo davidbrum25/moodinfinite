@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import puppeteer from 'puppeteer';
+import { createLocalD1 } from '../lib/local-d1.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -81,7 +83,13 @@ async function seedMock(baseUrl, payload) {
     assert.equal(res.status, 200, 'seedMock failed');
 }
 
-async function runApiTests(baseUrl) {
+async function getShareMockState(baseUrl) {
+    const res = await fetch(`${baseUrl}/__test__/share-mock-state`);
+    assert.equal(res.status, 200, 'getShareMockState failed');
+    return res.json();
+}
+
+async function runApiTests(baseUrl, dbPath) {
     console.log('1) Running Share API + SQLite + WebCrypto tests...');
 
     const sampleMoodBuf = await buildMoodZipBuffer({
@@ -208,14 +216,42 @@ async function runApiTests(baseUrl) {
     });
     assert.equal(otherDelete.status, 403);
 
-    // File proxy streams bytes & X-Mood-Share-Mode header
+    // File proxy streams bytes, caches 10 min (MISS -> HIT), and honors reset_cache
     const fileRes = await fetch(`${baseUrl}/api/share/${shareId}/file`);
     assert.equal(fileRes.status, 200);
     assert.equal(fileRes.headers.get('X-Mood-Share-Mode'), 'view');
+    assert.equal(fileRes.headers.get('X-Mood-Cache'), 'MISS');
+    assert.equal(fileRes.headers.get('X-Mood-Cache-Version'), '1');
+    assert.equal(fileRes.headers.get('Cache-Control'), 'no-store');
     const fetchedBuf = Buffer.from(await fileRes.arrayBuffer());
     assert.equal(Buffer.compare(fetchedBuf, sampleMoodBuf), 0);
 
-    // Drive missing -> 410 DRIVE_UNAVAILABLE
+    const mockCountsAfterMiss = (await getShareMockState(baseUrl)).driveMediaFetchCounts;
+    assert.equal(mockCountsAfterMiss.file_ok_01, 1, 'First /file fetch should hit Drive once');
+
+    // Second fetch serves from edge cache (0 extra Drive fetches)
+    const cachedFileRes = await fetch(`${baseUrl}/api/share/${shareId}/file`);
+    assert.equal(cachedFileRes.status, 200);
+    assert.equal(cachedFileRes.headers.get('X-Mood-Cache'), 'HIT');
+    assert.equal(cachedFileRes.headers.get('X-Mood-Cache-Version'), '1');
+    assert.equal(cachedFileRes.headers.get('Cache-Control'), 'no-store');
+    assert.equal(Buffer.compare(Buffer.from(await cachedFileRes.arrayBuffer()), sampleMoodBuf), 0);
+
+    const mockCountsAfterHit = (await getShareMockState(baseUrl)).driveMediaFetchCounts;
+    assert.equal(mockCountsAfterHit.file_ok_01, 1, 'Cached /file fetch must NOT hit Drive');
+
+    // Owner resets cache -> increments cacheVersion
+    const resetCacheRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
+        body: JSON.stringify({ action: 'reset_cache' }),
+    });
+    assert.equal(resetCacheRes.status, 200);
+    const resetCacheJson = await resetCacheRes.json();
+    assert.equal(resetCacheJson.cacheReset, true);
+    assert.equal(resetCacheJson.share.cacheVersion, 2);
+
+    // Drive missing -> 410 DRIVE_UNAVAILABLE (and 410 errors are NOT cached)
     await seedMock(baseUrl, {
         files: {
             file_ok_01: {
@@ -231,6 +267,13 @@ async function runApiTests(baseUrl) {
     const missingDriveFile = await fetch(`${baseUrl}/api/share/${shareId}/file`);
     assert.equal(missingDriveFile.status, 410);
 
+    const updatedMoodBuf = await buildMoodZipBuffer({
+        items: [
+            { id: 'updated_item_1', type: 'note', title: 'Updated board', content: 'Fresh v2', x: 0, y: 0, width: 200, height: 120 },
+        ],
+        cameraOffset: { x: 400, y: 300 },
+        cameraZoom: 1,
+    });
     await seedMock(baseUrl, {
         files: {
             file_ok_01: {
@@ -239,10 +282,17 @@ async function runApiTests(baseUrl) {
                 canShare: true,
                 publicReadable: true,
                 driveStatus: 200,
-                bytesBase64: sampleMoodBuf.toString('base64'),
+                bytesBase64: updatedMoodBuf.toString('base64'),
             },
         },
     });
+
+    // Next fetch sees MISS at v2 and returns updated Drive bytes
+    const freshAfterResetRes = await fetch(`${baseUrl}/api/share/${shareId}/file`);
+    assert.equal(freshAfterResetRes.status, 200);
+    assert.equal(freshAfterResetRes.headers.get('X-Mood-Cache'), 'MISS');
+    assert.equal(freshAfterResetRes.headers.get('X-Mood-Cache-Version'), '2');
+    assert.equal(Buffer.compare(Buffer.from(await freshAfterResetRes.arrayBuffer()), updatedMoodBuf), 0);
 
     // Live switch to 'copy' keeps slug unchanged
     const patchCopy = await fetch(`${baseUrl}/api/share/${shareId}`, {
@@ -258,7 +308,7 @@ async function runApiTests(baseUrl) {
     const copyFileHeader = await fetch(`${baseUrl}/api/share/${shareId}/file`);
     assert.equal(copyFileHeader.headers.get('X-Mood-Share-Mode'), 'copy');
 
-    // PIN protection + token verification + re-key invalidation
+    // PIN protection + token verification + re-key invalidation (cache must NEVER bypass auth)
     const setPinRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
@@ -296,6 +346,9 @@ async function runApiTests(baseUrl) {
     });
     assert.equal(unlockedFile.status, 200);
 
+    // Request WITHOUT X-Share-Token must still get 401 even when file cache is warm
+    assert.equal((await fetch(`${baseUrl}/api/share/${shareId}/file`)).status, 401);
+
     // Changing PIN invalidates previous unlock token
     await fetch(`${baseUrl}/api/share/${shareId}`, {
         method: 'PATCH',
@@ -315,7 +368,7 @@ async function runApiTests(baseUrl) {
     });
     assert.equal((await fetch(`${baseUrl}/api/share/${shareId}/file`)).status, 200);
 
-    // Rate limiting check (10 failures -> 429 on 11th)
+    // Rate limiting check (10 failures -> 429 on 11th) + auto-cleanup of expired buckets
     const rateCreate = await fetch(`${baseUrl}/api/share`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
@@ -326,6 +379,13 @@ async function runApiTests(baseUrl) {
         }),
     });
     const rateShareId = (await rateCreate.json()).share.id;
+    const shareDb = new DatabaseSync(dbPath);
+    const expiredTs = Date.now() - 30 * 60 * 1000;
+    const seedRateStmt = shareDb.prepare('INSERT OR REPLACE INTO share_rate_limits (bucket_key, count, window_start) VALUES (?, ?, ?)');
+    seedRateStmt.run('unlock:expired_a:deadbeef', 3, expiredTs);
+    seedRateStmt.run('unlock:expired_b:deadbeef', 2, expiredTs);
+    seedRateStmt.run('reviews:expired_c:deadbeef', 4, expiredTs);
+
     for (let i = 0; i < 10; i++) {
         const failAttempt = await fetch(`${baseUrl}/api/share/${rateShareId}/unlock`, {
             method: 'POST',
@@ -333,6 +393,12 @@ async function runApiTests(baseUrl) {
             body: JSON.stringify({ passcode: 'wrong' }),
         });
         assert.equal(failAttempt.status, 401);
+        if (i === 0) {
+            const expiredLeft = shareDb.prepare("SELECT COUNT(*) AS cnt FROM share_rate_limits WHERE bucket_key LIKE '%expired_%'").get();
+            assert.equal(Number(expiredLeft.cnt), 0, 'Expired share_rate_limits rows must be pruned automatically');
+            const activeCount = shareDb.prepare('SELECT COUNT(*) AS cnt FROM share_rate_limits WHERE bucket_key LIKE ?').get(`unlock:${rateShareId}:%`);
+            assert.equal(Number(activeCount.cnt), 1, 'Active rate limit bucket must remain intact');
+        }
     }
     const rateLimitedAttempt = await fetch(`${baseUrl}/api/share/${rateShareId}/unlock`, {
         method: 'POST',
@@ -340,6 +406,7 @@ async function runApiTests(baseUrl) {
         body: JSON.stringify({ passcode: 'secret1' }),
     });
     assert.equal(rateLimitedAttempt.status, 429);
+    shareDb.close();
 
     // Client review validation, privacy, status updates, and new_round
     const emptyCommentChanges = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
@@ -427,12 +494,30 @@ async function runApiTests(baseUrl) {
     });
     assert.equal(corsFileRes.status, 200);
     assert.equal(corsFileRes.headers.get('access-control-allow-origin'), 'https://proxy.example.test');
+    assert.ok((corsFileRes.headers.get('access-control-expose-headers') || '').includes('X-Mood-Cache'));
 
     const corsDeniedRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
         headers: { Origin: 'https://evil.example' },
     });
     assert.equal(corsDeniedRes.status, 200);
     assert.equal(corsDeniedRes.headers.get('access-control-allow-origin'), null);
+
+    // Revoking share deletes its rate-limit buckets as well
+    const delRateRes = await fetch(`${baseUrl}/api/share/${rateShareId}`, {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer tok_owner' },
+    });
+    assert.equal(delRateRes.status, 200);
+    const checkDelDb = new DatabaseSync(dbPath);
+    const remainingRateBuckets = checkDelDb
+        .prepare('SELECT COUNT(*) AS cnt FROM share_rate_limits WHERE bucket_key LIKE ?')
+        .get(`%:${rateShareId}:%`);
+    assert.equal(Number(remainingRateBuckets.cnt), 0, 'DELETE /api/share/:id must clean up its rate limit buckets');
+    checkDelDb.close();
+
+    // Idempotent local SQLite migrations on already-migrated DB
+    const idempotentD1 = await createLocalD1({ dbPath });
+    idempotentD1.close();
 
     // Revoke share
     const delRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
@@ -842,8 +927,64 @@ async function runBrowserE2ETests(baseUrl) {
             assert.equal(state.deleteHidden, true);
         });
 
-        // Owner revokes link -> subsequent open shows unavailable gate cleanly
+        // Owner resets cache via Share panel button -> next fetch gets MISS at bumped version with fresh bytes
+        const visitorUnlockToken = await visitorPage.evaluate(
+            (slug) => window.sessionStorage.getItem(`mood_share_token_${slug}`),
+            ownerSlug
+        );
+        assert.ok(visitorUnlockToken, 'Expected visitor unlock token in sessionStorage');
+
+        const e2eUpdatedBuf = await buildMoodZipBuffer({
+            items: [
+                {
+                    id: 'img_shared_node_v3',
+                    type: 'note',
+                    title: 'Fresh update',
+                    content: 'Post cache reset',
+                    x: 0,
+                    y: 0,
+                    width: 240,
+                    height: 120,
+                },
+            ],
+            cameraOffset: { x: 400, y: 300 },
+            cameraZoom: 1,
+        });
+        await seedMock(baseUrl, {
+            files: {
+                e2e_owner_file: {
+                    ownerSub: 'owner-e2e',
+                    name: 'Proyecto Cliente.mood',
+                    canShare: true,
+                    publicReadable: true,
+                    bytesBase64: e2eUpdatedBuf.toString('base64'),
+                },
+            },
+        });
+
         await ownerPage.click('#share-board-btn');
+        await ownerPage.waitForSelector('#share-reset-cache-btn');
+        await ownerPage.click('#share-reset-cache-btn');
+        await ownerPage.waitForFunction(() => {
+            const status = document.getElementById('share-dialog-status');
+            return status && !status.hidden && status.classList.contains('is-success') && status.textContent.includes('Caché reseteado');
+        });
+
+        const afterResetFile = await fetch(`${baseUrl}/api/share/${ownerSlug}/file`, {
+            headers: { 'X-Share-Token': visitorUnlockToken },
+        });
+        assert.equal(afterResetFile.status, 200);
+        assert.equal(afterResetFile.headers.get('X-Mood-Cache'), 'MISS');
+        assert.equal(afterResetFile.headers.get('X-Mood-Cache-Version'), '3');
+        assert.equal(Buffer.compare(Buffer.from(await afterResetFile.arrayBuffer()), e2eUpdatedBuf), 0);
+
+        const afterResetHit = await fetch(`${baseUrl}/api/share/${ownerSlug}/file`, {
+            headers: { 'X-Share-Token': visitorUnlockToken },
+        });
+        assert.equal(afterResetHit.status, 200);
+        assert.equal(afterResetHit.headers.get('X-Mood-Cache'), 'HIT');
+
+        // Owner revokes link -> subsequent open shows unavailable gate cleanly
         await ownerPage.waitForSelector('#share-revoke-btn');
         await ownerPage.click('#share-revoke-btn');
         await ownerPage.waitForFunction(() => !document.getElementById('share-board-btn').classList.contains('has-active-share'));
@@ -891,7 +1032,7 @@ async function main() {
 
     try {
         await waitForServer(baseUrl);
-        await runApiTests(baseUrl);
+        await runApiTests(baseUrl, dbPath);
         await runBrowserE2ETests(baseUrl);
         console.log('\nALL SHARE TESTS PASSED!');
     } finally {

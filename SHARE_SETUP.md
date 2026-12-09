@@ -67,6 +67,17 @@ Si querés evitar que Google pida volver a loguearte al reiniciar el navegador/P
 
 ---
 
+## 5. Caché de 10 minutos y limpieza automática en D1
+
+Para reducir descargas repetidas a Google Drive en enlaces muy visitados (con botón **Resetear caché** en el modal de compartir) y mantener limpias las tablas auxiliares en D1:
+
+- Aplicá [`migrations/0003_share_cache_and_cleanup.sql`](migrations/0003_share_cache_and_cleanup.sql) desde **D1 → `moodinfinite-shares` → Console** o con:
+  ```bash
+  npx wrangler d1 execute moodinfinite-shares --remote --file=migrations/0003_share_cache_and_cleanup.sql
+  ```
+
+---
+
 ## Notas sobre desarrollo local
 
 Al ejecutar `npm run dev` (`node server.js`), el servidor crea automáticamente una base SQLite local (`.mood-share-local.sqlite`, ignorada por git) y sirve `/api/share/*` y `/api/auth/*` localmente. Si querés probar descargas reales desde Google Drive en local, exportá `GOOGLE_DRIVE_API_KEY` (y opcionalmente `GOOGLE_CLIENT_SECRET` + `SHARE_TOKEN_SECRET`) antes de correr `npm run dev`:

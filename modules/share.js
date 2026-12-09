@@ -535,9 +535,12 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
     liveStatus.hidden = true;
     body.appendChild(liveStatus);
 
-    const announceStatus = (msg, isError = false) => {
+    const announceStatus = (msg, variant = false) => {
+        const isError = variant === 'error' || variant === true;
+        const isSuccess = variant === 'success';
         liveStatus.textContent = msg;
         liveStatus.classList.toggle('is-error', isError);
+        liveStatus.classList.toggle('is-success', isSuccess);
         liveStatus.hidden = !msg;
     };
 
@@ -584,6 +587,55 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
 
         copyRow.append(linkInput, copyBtn, copyStatus);
 
+        const cacheRow = document.createElement('div');
+        cacheRow.className = 'share-cache-row';
+        const cacheHint = document.createElement('span');
+        cacheHint.id = 'share-cache-hint';
+        cacheHint.className = 'share-cache-hint';
+        const ttlMinutes = Math.max(1, Math.round((Number(share.cacheTtlSeconds) || 600) / 60));
+        cacheHint.textContent = `Caché del archivo: ${ttlMinutes} min. Resetealo para mostrar cambios recientes al instante.`;
+
+        const resetCacheBtn = document.createElement('button');
+        resetCacheBtn.id = 'share-reset-cache-btn';
+        resetCacheBtn.type = 'button';
+        resetCacheBtn.className = 'share-btn share-btn--secondary share-btn--sm';
+        resetCacheBtn.setAttribute('aria-describedby', 'share-cache-hint');
+        resetCacheBtn.textContent = 'Resetear caché';
+        resetCacheBtn.addEventListener('click', async () => {
+            resetCacheBtn.disabled = true;
+            resetCacheBtn.textContent = 'Reseteando...';
+            announceStatus('');
+            try {
+                if (project && typeof window.CloudSync?.ensureSyncedForShare === 'function') {
+                    announceStatus('Sincronizando últimos cambios con Google Drive...');
+                    await window.CloudSync.ensureSyncedForShare(project);
+                }
+                announceStatus('Reseteando caché del enlace...');
+                const { res, payload } = await apiFetch(`/api/share/${encodeURIComponent(share.id)}`, {
+                    method: 'PATCH',
+                    token,
+                    jsonBody: { action: 'reset_cache' },
+                });
+                if (!res.ok) {
+                    throw new Error(payload?.error || 'No se pudo resetear el caché.');
+                }
+                if (payload?.share) {
+                    _activeDialogShare = payload.share;
+                    Object.assign(share, payload.share);
+                }
+                await fetchOwnerShares(token, { force: true });
+                updateTopBarBadgeForProject(getActiveProject());
+                announceStatus('Caché reseteado. Los clientes verán la última versión al abrir el link.', 'success');
+                window.showToast?.('Caché reseteado. El link ya sirve la última versión.', 'success');
+            } catch (err) {
+                announceStatus(err?.message || 'No se pudo resetear el caché.', 'error');
+            } finally {
+                resetCacheBtn.textContent = 'Resetear caché';
+                resetCacheBtn.disabled = false;
+            }
+        });
+        cacheRow.append(cacheHint, resetCacheBtn);
+
         const previewActions = document.createElement('div');
         previewActions.className = 'share-link-subactions';
         const previewLink = document.createElement('a');
@@ -595,7 +647,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
         previewLink.textContent = 'Abrir vista de revisión en pestaña nueva';
         previewActions.appendChild(previewLink);
 
-        linkSection.append(linkLabel, copyRow, previewActions);
+        linkSection.append(linkLabel, copyRow, cacheRow, previewActions);
         body.appendChild(linkSection);
     }
 

@@ -227,6 +227,67 @@ async function runBackendAuthTests(baseUrl, dbPath) {
     const rowAfterRevoke = db.prepare('SELECT COUNT(*) AS cnt FROM oauth_sessions WHERE google_sub = ?').get('sub-auth-2');
     assert.equal(Number(rowAfterRevoke.cnt), 0);
 
+    // OAuth auto-cleanup: stale sessions (>180d idle) are pruned & per-user cap (<=25) is enforced
+    await seedMock(baseUrl, {
+        authCodes: {
+            code_cleanup_user: {
+                accessToken: 'tok_cleanup_1',
+                refreshToken: 'rt_cleanup_1',
+                expiresIn: 3600,
+                user: { sub: 'sub-cleanup-user', name: 'Cleanup User', email: 'cleanup@example.com', picture: '' },
+            },
+        },
+    });
+    const staleIso = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000).toISOString();
+    const insertSessionStmt = db.prepare(
+        `INSERT INTO oauth_sessions (
+            token_hash, google_sub, email, name, picture,
+            refresh_token_enc, refresh_token_iv, created_at, last_used_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    insertSessionStmt.run('stale_old_session_1', 'sub-stale-other', 'old1@example.com', 'Old 1', null, 'enc', 'iv', staleIso, staleIso);
+    insertSessionStmt.run('stale_old_session_2', 'sub-stale-other', 'old2@example.com', 'Old 2', null, 'enc', 'iv', staleIso, staleIso);
+
+    for (let i = 0; i < 27; i++) {
+        const ts = new Date(Date.now() - (i + 1) * 60 * 1000).toISOString();
+        insertSessionStmt.run(
+            `cap_session_${i}`,
+            'sub-cleanup-user',
+            'cleanup@example.com',
+            'Cleanup User',
+            null,
+            'enc',
+            'iv',
+            ts,
+            ts
+        );
+    }
+
+    const cleanupExchange = await fetch(`${baseUrl}/api/auth/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: 'code_cleanup_user' }),
+    });
+    assert.equal(cleanupExchange.status, 200);
+    const cleanupSessionTok = (await cleanupExchange.json()).sessionToken;
+    assert.ok(cleanupSessionTok);
+
+    const remainingStale = db.prepare("SELECT COUNT(*) AS cnt FROM oauth_sessions WHERE token_hash LIKE 'stale_old_session_%'").get();
+    assert.equal(Number(remainingStale.cnt), 0, 'Stale >180d oauth_sessions must be auto-pruned');
+    const userSessionCount = db.prepare('SELECT COUNT(*) AS cnt FROM oauth_sessions WHERE google_sub = ?').get('sub-cleanup-user');
+    assert.equal(Number(userSessionCount.cnt), 25, 'Per-user oauth_sessions must stay capped at 25');
+
+    // Re-seed one stale row & confirm /refresh also triggers stale session pruning
+    insertSessionStmt.run('stale_old_session_3', 'sub-stale-other', 'old3@example.com', 'Old 3', null, 'enc', 'iv', staleIso, staleIso);
+    const cleanupRefresh = await fetch(`${baseUrl}/api/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Session': cleanupSessionTok },
+        body: '{}',
+    });
+    assert.equal(cleanupRefresh.status, 200);
+    const remainingStale2 = db.prepare("SELECT COUNT(*) AS cnt FROM oauth_sessions WHERE token_hash = 'stale_old_session_3'").get();
+    assert.equal(Number(remainingStale2.cnt), 0, 'Refresh must also prune >180d stale sessions');
+
     db.close();
     console.log('   OK: Backend Auth API + AES-GCM + SQLite tests passed.');
 }

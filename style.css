@@ -8504,7 +8504,18 @@ body.share-viewer-mode #canvas-empty-state {
     color: #F4F1EA;
     cursor: pointer;
     text-decoration: none;
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, scale 0.15s ease-out;
+}
+
+.share-bar-btn:focus-visible,
+.share-btn:focus-visible {
+    outline: 2px solid #D4A359;
+    outline-offset: 2px;
+}
+
+.share-bar-btn:active:not(:disabled),
+.share-btn:active:not(:disabled) {
+    scale: 0.98;
 }
 
 .share-bar-btn:hover,
@@ -8548,6 +8559,7 @@ body.share-viewer-mode #canvas-empty-state {
 }
 
 .share-btn--sm {
+    min-block-size: 32px;
     padding: 4px 10px;
     font-size: 0.75rem;
 }
@@ -8743,6 +8755,23 @@ dialog.share-dialog::backdrop {
 
 .share-copy-status.is-visible {
     opacity: 1;
+}
+
+.share-cache-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid #3A342C;
+}
+
+.share-cache-hint {
+    font-size: 0.76rem;
+    color: #B8AFA0;
+    line-height: 1.35;
+    flex: 1 1 200px;
 }
 
 .share-link-subactions {
