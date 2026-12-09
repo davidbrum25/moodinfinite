@@ -56,6 +56,8 @@ const localEnv = {
     DB: localD1,
     GOOGLE_DRIVE_API_KEY: process.env.GOOGLE_DRIVE_API_KEY || (IS_TEST_MODE ? 'test-drive-api-key' : ''),
     SHARE_TOKEN_SECRET: process.env.SHARE_TOKEN_SECRET || crypto.randomBytes(32).toString('hex'),
+    SHARE_ALLOWED_ORIGINS: process.env.SHARE_ALLOWED_ORIGINS || (IS_TEST_MODE ? 'https://proxy.example.test' : ''),
+    SHARE_PUBLIC_BASE_URL: process.env.SHARE_PUBLIC_BASE_URL || '',
 };
 
 const testMockRegistry = {
@@ -152,7 +154,7 @@ async function handleApiNodeRequest(req, res, rawUrl) {
     const origin = `http://${req.headers.host || `${HOST}:${PORT}`}`;
     const fullUrl = new URL(rawUrl, origin);
     const method = (req.method || 'GET').toUpperCase();
-    const body = (method === 'GET' || method === 'HEAD') ? undefined : await readNodeRequestBody(req);
+    const body = (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') ? undefined : await readNodeRequestBody(req);
 
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) {

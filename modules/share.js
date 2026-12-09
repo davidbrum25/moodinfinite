@@ -22,10 +22,54 @@ let _activeDialogDriveFileId = null;
 let _copyFeedbackTimer = null;
 let _copyRepeatToggle = false;
 
+const SHARE_API_REMOTE_ORIGIN = 'https://moodinfinite.pages.dev';
+const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+let _configuredPublicBaseUrl = '';
+
+function getAppBaseUrl() {
+    const current = new URL(window.location.href);
+    let p = current.pathname || '/';
+    if (p.endsWith('/index.html')) {
+        p = p.slice(0, -'index.html'.length);
+    } else if (!p.endsWith('/')) {
+        p = `${p}/`;
+    }
+    return new URL(p, current.origin);
+}
+
+function isLocalDevHost() {
+    return LOCAL_DEV_HOSTS.has((window.location.hostname || '').toLowerCase());
+}
+
+function setConfiguredPublicBaseUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return;
+    try {
+        const parsed = new URL(rawUrl.trim());
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            let pathname = parsed.pathname || '/';
+            if (!pathname.endsWith('/')) pathname = `${pathname}/`;
+            _configuredPublicBaseUrl = new URL(pathname, parsed.origin).toString();
+        }
+    } catch (_) {}
+}
+
 function buildShareUrl(shareId) {
-    const url = new URL('/', window.location.origin);
+    const url = (!isLocalDevHost() && _configuredPublicBaseUrl)
+        ? new URL(_configuredPublicBaseUrl)
+        : getAppBaseUrl();
     url.searchParams.set('share', String(shareId || ''));
     return url.toString();
+}
+
+function resolveShareApiUrl(apiPath) {
+    const cleanPath = String(apiPath || '').replace(/^\/+/, '');
+    const baseUrl = getAppBaseUrl();
+    const host = (window.location.hostname || '').toLowerCase();
+    const isDirectPagesHost = host === 'moodinfinite.pages.dev' || host.endsWith('.moodinfinite.pages.dev');
+    if (window.location.protocol === 'https:' && !isLocalDevHost() && !isDirectPagesHost && baseUrl.pathname !== '/') {
+        return new URL(`/${cleanPath}`, SHARE_API_REMOTE_ORIGIN).toString();
+    }
+    return new URL(cleanPath, baseUrl).toString();
 }
 
 function getStoredUnlockToken(shareId) {
@@ -143,7 +187,7 @@ async function apiFetch(path, options = {}) {
     if (options.jsonBody !== undefined) {
         headers.set('Content-Type', 'application/json');
     }
-    const res = await fetch(path, {
+    const res = await fetch(resolveShareApiUrl(path), {
         method: options.method || 'GET',
         headers,
         body: options.jsonBody !== undefined ? JSON.stringify(options.jsonBody) : options.body,
@@ -153,6 +197,9 @@ async function apiFetch(path, options = {}) {
     let payload = null;
     if (contentType.includes('application/json')) {
         payload = await res.json().catch(() => null);
+        if (payload && typeof payload.publicBaseUrl === 'string' && payload.publicBaseUrl) {
+            setConfiguredPublicBaseUrl(payload.publicBaseUrl);
+        }
     }
     return { res, payload };
 }
@@ -1037,7 +1084,7 @@ function renderViewerGateCard(titleText, descText, extraEl = null) {
 
 function showRevokedOrMissingGate(message = 'Este link compartible ya no está disponible o fue revocado por su autor.') {
     const link = document.createElement('a');
-    link.href = '/';
+    link.href = getAppBaseUrl().toString();
     link.className = 'share-btn share-btn--secondary';
     link.textContent = 'Ir a Moodinfinite';
     renderViewerGateCard('Link no disponible', message, link);
@@ -1210,7 +1257,7 @@ async function bootViewer(shareId) {
 
     const fileHeaders = new Headers();
     if (unlockToken) fileHeaders.set('X-Share-Token', unlockToken);
-    const fileRes = await fetch(`/api/share/${encodeURIComponent(share.id)}/file`, {
+    const fileRes = await fetch(resolveShareApiUrl(`/api/share/${encodeURIComponent(share.id)}/file`), {
         headers: fileHeaders,
         cache: 'no-store',
     });

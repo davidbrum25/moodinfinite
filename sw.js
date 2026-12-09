@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.4.0-share-1';
+const CACHE_VERSION = 'v1.4.0-share-2';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
@@ -169,7 +169,8 @@ self.addEventListener('fetch', (event) => {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
     if (url.origin === self.location.origin) {
-        if (url.pathname.startsWith('/api/')) return;
+        const scopedApiPrefix = new URL('./api/', self.registration.scope).pathname;
+        if (url.pathname.startsWith('/api/') || url.pathname.startsWith(scopedApiPrefix)) return;
         if (request.mode === 'navigate') {
             event.respondWith(handleNavigation(request, url));
             return;

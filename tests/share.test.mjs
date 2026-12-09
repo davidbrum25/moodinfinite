@@ -398,6 +398,42 @@ async function runApiTests(baseUrl) {
     assert.equal(roundJson.share.currentRound, 2);
     assert.equal(roundJson.share.approvalStatus, 'pending');
 
+    // CORS preflight & response headers for configured proxy origin / disallowed origins
+    const corsPreflight = await fetch(`${baseUrl}/api/share`, {
+        method: 'OPTIONS',
+        headers: {
+            Origin: 'https://proxy.example.test',
+            'Access-Control-Request-Method': 'POST',
+            'Access-Control-Request-Headers': 'Authorization, Content-Type, X-Share-Token',
+        },
+    });
+    assert.equal(corsPreflight.status, 204);
+    assert.equal(corsPreflight.headers.get('access-control-allow-origin'), 'https://proxy.example.test');
+    assert.ok((corsPreflight.headers.get('access-control-allow-methods') || '').includes('POST'));
+    assert.ok((corsPreflight.headers.get('access-control-allow-methods') || '').includes('PATCH'));
+    assert.ok((corsPreflight.headers.get('access-control-allow-methods') || '').includes('DELETE'));
+    assert.ok((corsPreflight.headers.get('access-control-allow-headers') || '').includes('Authorization'));
+    assert.ok((corsPreflight.headers.get('access-control-allow-headers') || '').includes('X-Share-Token'));
+
+    const corsMetaRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
+        headers: { Origin: 'https://proxy.example.test' },
+    });
+    assert.equal(corsMetaRes.status, 200);
+    assert.equal(corsMetaRes.headers.get('access-control-allow-origin'), 'https://proxy.example.test');
+    assert.ok((corsMetaRes.headers.get('vary') || '').toLowerCase().includes('origin'));
+
+    const corsFileRes = await fetch(`${baseUrl}/api/share/${shareId}/file`, {
+        headers: { Origin: 'https://proxy.example.test' },
+    });
+    assert.equal(corsFileRes.status, 200);
+    assert.equal(corsFileRes.headers.get('access-control-allow-origin'), 'https://proxy.example.test');
+
+    const corsDeniedRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
+        headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(corsDeniedRes.status, 200);
+    assert.equal(corsDeniedRes.headers.get('access-control-allow-origin'), null);
+
     // Revoke share
     const delRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
         method: 'DELETE',
