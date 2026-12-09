@@ -450,6 +450,7 @@
                 <li>The scopes <code>openid</code>, <code>email</code>, and <code>profile</code> are used only to show the connected account's name, email, and avatar in the sync menu.</li>
                 <li>The scope <code>https://www.googleapis.com/auth/drive.file</code> is a non-sensitive, limited permission that only lets Moodinfinite create, read, update and delete the files and the folder (<code>Moodinfinite</code>) that the app itself created in the user's Google Drive (<code>.mood</code> files); it provides no access to any other file or folder in the user's Drive.</li>
                 <li>Your Google OAuth access tokens are held ephemerally in browser session memory and are never transmitted to any third-party server or external recipient.</li>
+                <li><strong>Optional Persistent Sign-In:</strong> When persistent Google Drive sessions are enabled on the deployment, your OAuth refresh token is encrypted using AES-256-GCM before storage in Cloudflare D1 solely so you stay signed in across browser restarts; clicking <em>Sign Out</em> deletes the session record and revokes the token with Google.</li>
             </ul>
 
             <h2>3. Google API Services User Data Policy — Limited Use Disclosure</h2>
@@ -557,6 +558,7 @@
                 <li>Los permisos <code>openid</code>, <code>email</code> y <code>profile</code> se utilizan únicamente para mostrar el nombre, correo electrónico y avatar de la cuenta conectada en el menú de sincronización.</li>
                 <li>El permiso <code>https://www.googleapis.com/auth/drive.file</code> es un permiso limitado y no sensible que únicamente permite a Moodinfinite crear, leer, actualizar y eliminar los archivos y la carpeta (<code>Moodinfinite</code>) que la propia aplicación creó en el Google Drive del usuario (archivos <code>.mood</code>); no tiene acceso a ningún otro archivo o carpeta del Drive del usuario.</li>
                 <li>Los tokens de acceso de Google OAuth se mantienen de forma efímera en la memoria de la sesión de tu navegador y nunca se transmiten a servidores de terceros ni a destinatarios externos.</li>
+                <li><strong>Sesión persistente opcional:</strong> Cuando el despliegue tiene habilitada la sesión persistente de Google Drive, tu refresh token OAuth se cifra con AES-256-GCM en Cloudflare D1 únicamente para mantener tu sesión iniciada al cerrar el navegador o reiniciar el equipo; al hacer clic en <em>Sign Out</em> se elimina el registro y se revoca el token en Google.</li>
             </ul>
 
             <h2>3. Política de datos del usuario de los servicios API de Google — Cláusula de Uso Limitado</h2>

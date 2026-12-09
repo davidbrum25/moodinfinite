@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.4.0-share-2';
+const CACHE_VERSION = 'v1.4.0-auth-1';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 

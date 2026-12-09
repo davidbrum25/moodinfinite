@@ -48,11 +48,33 @@ npx wrangler d1 execute moodinfinite-shares --remote --file=migrations/0001_shar
 
 ---
 
+## 4. Mantener la sesión de Google Drive iniciada (opcional, recomendado)
+
+Si querés evitar que Google pida volver a loguearte al reiniciar el navegador/PC o luego de 1 hora de inactividad:
+
+1. **Aplicar la migración de sesiones OAuth en D1 (`migrations/0002_oauth_sessions.sql`)**:
+   - Desde Cloudflare Dashboard (**D1 → `moodinfinite-shares` → Console**) ejecutá el contenido de [`migrations/0002_oauth_sessions.sql`](migrations/0002_oauth_sessions.sql), o con Wrangler:
+     ```bash
+     npx wrangler d1 execute moodinfinite-shares --remote --file=migrations/0002_oauth_sessions.sql
+     ```
+2. **Obtener `GOOGLE_CLIENT_SECRET` en Google Cloud Console**:
+   - Entrá a **APIs & Services → Credentials** en tu proyecto **Moodinfinite**.
+   - Abrí tu **OAuth 2.0 Client ID** (el mismo `GOOGLE_CLIENT_ID` de `cloud.js`) y copiá el **Client secret** (`Secreto del cliente`).
+3. **Cargar el secret en Cloudflare Pages**:
+   - En **Cloudflare Dashboard → Workers & Pages → `moodinfinite` → Settings → Variables and Secrets (Production)** agregá un secret llamado `GOOGLE_CLIENT_SECRET` con ese valor y hacé un **Retry deployment** (o un push).
+4. **Verificar que la app OAuth esté publicada ("In production")**:
+   - En GCP → **Google Auth Platform / OAuth consent screen → Audience**, verificá que **Publishing status** figure en **In production**. (Si queda en *Testing*, Google expira los refresh tokens cada 7 días.)
+
+---
+
 ## Notas sobre desarrollo local
 
-Al ejecutar `npm run dev` (`node server.js`), el servidor crea automáticamente una base SQLite local (`.mood-share-local.sqlite`, ignorada por git) y sirve `/api/share/*` localmente. Si querés probar descargas reales desde Google Drive en local, exportá `GOOGLE_DRIVE_API_KEY` antes de correr `npm run dev`:
+Al ejecutar `npm run dev` (`node server.js`), el servidor crea automáticamente una base SQLite local (`.mood-share-local.sqlite`, ignorada por git) y sirve `/api/share/*` y `/api/auth/*` localmente. Si querés probar descargas reales desde Google Drive en local, exportá `GOOGLE_DRIVE_API_KEY` (y opcionalmente `GOOGLE_CLIENT_SECRET` + `SHARE_TOKEN_SECRET`) antes de correr `npm run dev`:
 
 ```bash
 export GOOGLE_DRIVE_API_KEY="tu-api-key"
+export GOOGLE_CLIENT_SECRET="tu-client-secret"
+export SHARE_TOKEN_SECRET="un-secreto-aleatorio-de-32-chars"
 npm run dev
 ```
+

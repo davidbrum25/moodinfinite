@@ -19,6 +19,7 @@ import url from 'node:url';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { handleShareRequest } from './lib/share-api.js';
+import { handleAuthRequest } from './lib/auth-api.js';
 import { createLocalD1 } from './lib/local-d1.js';
 
 const PORT = process.env.PORT || 3000;
@@ -54,6 +55,8 @@ const dbPath = process.env.MOOD_SHARE_DB_PATH || path.join(ROOT, '.mood-share-lo
 const localD1 = await createLocalD1({ dbPath });
 const localEnv = {
     DB: localD1,
+    GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
+    GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || (IS_TEST_MODE ? 'test-google-client-secret' : ''),
     GOOGLE_DRIVE_API_KEY: process.env.GOOGLE_DRIVE_API_KEY || (IS_TEST_MODE ? 'test-drive-api-key' : ''),
     SHARE_TOKEN_SECRET: process.env.SHARE_TOKEN_SECRET || crypto.randomBytes(32).toString('hex'),
     SHARE_ALLOWED_ORIGINS: process.env.SHARE_ALLOWED_ORIGINS || (IS_TEST_MODE ? 'https://proxy.example.test' : ''),
@@ -63,6 +66,10 @@ const localEnv = {
 const testMockRegistry = {
     tokens: new Map(),
     files: new Map(),
+    authCodes: new Map(),
+    refreshTokens: new Map(),
+    revokedTokens: [],
+    failNextRefreshStatus: null,
 };
 
 function createTestFetch() {
@@ -128,6 +135,108 @@ function createTestFetch() {
             });
         }
 
+        if (u === 'https://oauth2.googleapis.com/token') {
+            const params = new URLSearchParams(typeof init.body === 'string' ? init.body : '');
+            const grantType = params.get('grant_type');
+            if (grantType === 'authorization_code') {
+                const code = params.get('code') || '';
+                const redirectUri = params.get('redirect_uri') || '';
+                if (redirectUri !== 'postmessage') {
+                    return new Response(JSON.stringify({ error: 'redirect_uri_mismatch' }), {
+                        status: 400,
+                        headers: { 'Content-Type': 'application/json' },
+                    });
+                }
+                const entry = testMockRegistry.authCodes.get(code);
+                if (!entry) {
+                    return new Response(JSON.stringify({ error: 'invalid_grant' }), {
+                        status: 400,
+                        headers: { 'Content-Type': 'application/json' },
+                    });
+                }
+                testMockRegistry.authCodes.delete(code);
+                if (entry.user) {
+                    testMockRegistry.tokens.set(entry.accessToken, entry.user);
+                }
+                if (entry.refreshToken) {
+                    testMockRegistry.refreshTokens.set(entry.refreshToken, {
+                        user: entry.user || null,
+                        expiresIn: entry.expiresIn || 3600,
+                        nextAccessToken: entry.nextAccessToken || null,
+                        rotateTo: entry.rotateTo || null,
+                        revoked: false,
+                    });
+                }
+                const out = {
+                    access_token: entry.accessToken,
+                    expires_in: entry.expiresIn || 3600,
+                    token_type: 'Bearer',
+                };
+                if (entry.refreshToken) out.refresh_token = entry.refreshToken;
+                return new Response(JSON.stringify(out), {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/json' },
+                });
+            }
+
+            if (grantType === 'refresh_token') {
+                if (testMockRegistry.failNextRefreshStatus) {
+                    const failCfg = testMockRegistry.failNextRefreshStatus;
+                    testMockRegistry.failNextRefreshStatus = null;
+                    return new Response(JSON.stringify({ error: failCfg.error || 'upstream_error' }), {
+                        status: failCfg.status || 500,
+                        headers: { 'Content-Type': 'application/json' },
+                    });
+                }
+                const rt = params.get('refresh_token') || '';
+                const entry = testMockRegistry.refreshTokens.get(rt);
+                if (!entry || entry.revoked) {
+                    return new Response(JSON.stringify({ error: 'invalid_grant' }), {
+                        status: 400,
+                        headers: { 'Content-Type': 'application/json' },
+                    });
+                }
+                const nextAccess = entry.nextAccessToken || `refreshed_${crypto.randomUUID()}`;
+                entry.nextAccessToken = null;
+                if (entry.user) {
+                    testMockRegistry.tokens.set(nextAccess, entry.user);
+                }
+                const out = {
+                    access_token: nextAccess,
+                    expires_in: entry.expiresIn || 3600,
+                    token_type: 'Bearer',
+                };
+                if (entry.rotateTo) {
+                    const newRt = entry.rotateTo;
+                    entry.rotateTo = null;
+                    testMockRegistry.refreshTokens.delete(rt);
+                    testMockRegistry.refreshTokens.set(newRt, entry);
+                    out.refresh_token = newRt;
+                }
+                return new Response(JSON.stringify(out), {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/json' },
+                });
+            }
+
+            return new Response(JSON.stringify({ error: 'unsupported_grant_type' }), {
+                status: 400,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+
+        if (u === 'https://oauth2.googleapis.com/revoke') {
+            const params = new URLSearchParams(typeof init.body === 'string' ? init.body : '');
+            const tok = params.get('token') || '';
+            testMockRegistry.revokedTokens.push(tok);
+            const entry = testMockRegistry.refreshTokens.get(tok);
+            if (entry) entry.revoked = true;
+            return new Response(JSON.stringify({ ok: true }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        }
+
         return globalThis.fetch(targetUrl, init);
     };
 }
@@ -150,7 +259,7 @@ function readNodeRequestBody(req, maxBytes = 2 * 1024 * 1024) {
     });
 }
 
-async function handleApiNodeRequest(req, res, rawUrl) {
+async function handleApiNodeRequest(req, res, rawUrl, handlerFn = handleShareRequest) {
     const origin = `http://${req.headers.host || `${HOST}:${PORT}`}`;
     const fullUrl = new URL(rawUrl, origin);
     const method = (req.method || 'GET').toUpperCase();
@@ -167,7 +276,7 @@ async function handleApiNodeRequest(req, res, rawUrl) {
     }
 
     const webReq = new Request(fullUrl.toString(), { method, headers, body });
-    const webRes = await handleShareRequest(webReq, localEnv, {
+    const webRes = await handlerFn(webReq, localEnv, {
         fetchFn: IS_TEST_MODE ? createTestFetch() : globalThis.fetch.bind(globalThis),
     });
 
@@ -210,6 +319,10 @@ const server = http.createServer(async (req, res) => {
             if (payload.reset) {
                 testMockRegistry.tokens.clear();
                 testMockRegistry.files.clear();
+                testMockRegistry.authCodes.clear();
+                testMockRegistry.refreshTokens.clear();
+                testMockRegistry.revokedTokens.length = 0;
+                testMockRegistry.failNextRefreshStatus = null;
             }
             if (payload.tokens && typeof payload.tokens === 'object') {
                 for (const [tok, info] of Object.entries(payload.tokens)) {
@@ -228,6 +341,21 @@ const server = http.createServer(async (req, res) => {
                     }
                 }
             }
+            if (payload.authCodes && typeof payload.authCodes === 'object') {
+                for (const [code, info] of Object.entries(payload.authCodes)) {
+                    if (info === null) testMockRegistry.authCodes.delete(code);
+                    else testMockRegistry.authCodes.set(code, info);
+                }
+            }
+            if (payload.refreshTokens && typeof payload.refreshTokens === 'object') {
+                for (const [rt, info] of Object.entries(payload.refreshTokens)) {
+                    if (info === null) testMockRegistry.refreshTokens.delete(rt);
+                    else testMockRegistry.refreshTokens.set(rt, info);
+                }
+            }
+            if ('failNextRefreshStatus' in payload) {
+                testMockRegistry.failNextRefreshStatus = payload.failNextRefreshStatus;
+            }
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             return res.end(JSON.stringify({ ok: true }));
         } catch (err) {
@@ -236,9 +364,29 @@ const server = http.createServer(async (req, res) => {
         }
     }
 
+    if (IS_TEST_MODE && pathname === '/__test__/auth-mock-state' && (req.method || '').toUpperCase() === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({
+            revokedTokens: testMockRegistry.revokedTokens,
+        }));
+    }
+
+    if (pathname === '/api/auth' || pathname.startsWith('/api/auth/')) {
+        try {
+            await handleApiNodeRequest(req, res, req.url || pathname, handleAuthRequest);
+        } catch (err) {
+            console.error('[Server] Auth API error:', err);
+            if (!res.headersSent) {
+                res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ error: 'Internal server error', code: 'INTERNAL_ERROR' }));
+            }
+        }
+        return;
+    }
+
     if (pathname === '/api/share' || pathname.startsWith('/api/share/')) {
         try {
-            await handleApiNodeRequest(req, res, req.url || pathname);
+            await handleApiNodeRequest(req, res, req.url || pathname, handleShareRequest);
         } catch (err) {
             console.error('[Server] API error:', err);
             if (!res.headersSent) {

@@ -56,9 +56,16 @@ const CloudSync = (() => {
     const BACKOFF_MAX_MS = 1_800_000;
     const STORAGE_CACHE_TTL_MS = 300_000;
     const ACTIVITY_THROTTLE_MS = 10_000;
+    const SESSION_STORAGE_KEY = 'moodinfinite_cloud_session';
+    const TOKEN_CACHE_KEY = 'moodinfinite_cloud_token_cache';
+    const AUTH_API_REMOTE_ORIGIN = 'https://moodinfinite.pages.dev';
+    const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
     // ─── STATE ──────────────────────────────────────────────────────────────
     let _tokenClient = null;
+    let _codeClient = null;
+    let _persistentAuthCapable = null;
+    let _refreshInFlight = null;
     let _accessToken = null;
     let _tokenExpiry = 0;          // epoch ms
     let _userInfo = null;       // { name, email, picture }
@@ -86,6 +93,67 @@ const CloudSync = (() => {
     let _pendingAuthQueue = [];
 
     // ─── HELPERS ────────────────────────────────────────────────────────────
+    function _resolveAuthApiUrl(apiPath) {
+        const cleanPath = String(apiPath || '').replace(/^\/+/, '');
+        const current = new URL(window.location.href);
+        let p = current.pathname || '/';
+        if (p.endsWith('/index.html')) {
+            p = p.slice(0, -'index.html'.length);
+        } else if (!p.endsWith('/')) {
+            p = `${p}/`;
+        }
+        const baseUrl = new URL(p, current.origin);
+        const host = (current.hostname || '').toLowerCase();
+        const isLocal = LOCAL_DEV_HOSTS.has(host);
+        const isDirectPagesHost = host === 'moodinfinite.pages.dev' || host.endsWith('.moodinfinite.pages.dev');
+        if (current.protocol === 'https:' && !isLocal && !isDirectPagesHost && baseUrl.pathname !== '/') {
+            return new URL(`/${cleanPath}`, AUTH_API_REMOTE_ORIGIN).toString();
+        }
+        return new URL(cleanPath, baseUrl).toString();
+    }
+
+    function _getStoredSessionToken() {
+        try {
+            return localStorage.getItem(SESSION_STORAGE_KEY) || '';
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function _setStoredSessionToken(token) {
+        try {
+            if (token) localStorage.setItem(SESSION_STORAGE_KEY, String(token));
+            else localStorage.removeItem(SESSION_STORAGE_KEY);
+        } catch (_) {}
+    }
+
+    function _saveTokenCache(token, expiry) {
+        try {
+            if (token && expiry > Date.now() + 60_000) {
+                sessionStorage.setItem(TOKEN_CACHE_KEY, JSON.stringify({ token, expiry }));
+            }
+        } catch (_) {}
+    }
+
+    function _loadTokenCache() {
+        try {
+            const raw = sessionStorage.getItem(TOKEN_CACHE_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed.token === 'string' && parsed.token && Number(parsed.expiry) > Date.now() + 60_000) {
+                return { token: parsed.token, expiry: Number(parsed.expiry) };
+            }
+            sessionStorage.removeItem(TOKEN_CACHE_KEY);
+        } catch (_) {}
+        return null;
+    }
+
+    function _clearTokenCache() {
+        try {
+            sessionStorage.removeItem(TOKEN_CACHE_KEY);
+        } catch (_) {}
+    }
+
     function _isTokenValid() {
         return _accessToken && Date.now() < _tokenExpiry - 60_000; // 1-min buffer
     }
@@ -148,7 +216,7 @@ const CloudSync = (() => {
     }
 
     function _hasSyncableContext() {
-        return Boolean(_userInfo && _isTokenValid() && _getActiveLinkedProject() && navigator.onLine !== false);
+        return Boolean(_userInfo && (_isTokenValid() || _getStoredSessionToken()) && _getActiveLinkedProject() && navigator.onLine !== false);
     }
 
     function _clearSyncTimer() {
@@ -182,6 +250,137 @@ const CloudSync = (() => {
             .replace(/'/g, '&#39;');
     }
 
+    // ─── PERSISTENT OAUTH HELPERS ────────────────────────────────────────────
+    async function _isPersistentAuthEnabled() {
+        if (typeof window.google?.accounts?.oauth2?.initCodeClient !== 'function') {
+            return false;
+        }
+        if (_persistentAuthCapable !== null) return _persistentAuthCapable;
+        try {
+            const res = await fetch(_resolveAuthApiUrl('/api/auth/status'), { cache: 'no-store' });
+            if (!res.ok) return false;
+            const data = await res.json().catch(() => null);
+            _persistentAuthCapable = Boolean(data?.persistentAuth);
+            return _persistentAuthCapable;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    async function _refreshFromSession({ silent = false } = {}) {
+        const sessionToken = _getStoredSessionToken();
+        if (!sessionToken) return null;
+        if (_refreshInFlight) return _refreshInFlight;
+
+        _refreshInFlight = (async () => {
+            try {
+                const res = await fetch(_resolveAuthApiUrl('/api/auth/refresh'), {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Auth-Session': sessionToken,
+                        'X-Requested-With': 'XmlHttpRequest',
+                    },
+                    body: '{}',
+                    cache: 'no-store',
+                });
+                const data = await res.json().catch(() => null);
+                if (res.ok && data && typeof data.accessToken === 'string' && data.accessToken) {
+                    const hadUser = Boolean(_userInfo);
+                    _accessToken = data.accessToken;
+                    _tokenExpiry = Date.now() + ((Number(data.expiresIn) || 3600) * 1000);
+                    _saveTokenCache(_accessToken, _tokenExpiry);
+                    if (data.user && (data.user.email || data.user.name)) {
+                        _userInfo = {
+                            name: data.user.name || '',
+                            email: data.user.email || '',
+                            picture: data.user.picture || '',
+                        };
+                        try {
+                            localStorage.setItem('moodinfinite_cloud_user', JSON.stringify(_userInfo));
+                        } catch (_) {}
+                        _updateUI_loggedIn();
+                    } else if (!hadUser) {
+                        updateBottomLeftIndicator();
+                    }
+                    if (_hasSyncableContext() && !_isSuspended) {
+                        _scheduleNextPoll();
+                    }
+                    window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: true } }));
+                    return _accessToken;
+                }
+                if (res.status === 401) {
+                    _setStoredSessionToken('');
+                    _clearTokenCache();
+                    _accessToken = null;
+                    _tokenExpiry = 0;
+                    return null;
+                }
+                if (!silent) {
+                    throw new Error(data?.error || `Failed to refresh session (HTTP ${res.status})`);
+                }
+                return null;
+            } catch (err) {
+                if (!silent) throw err;
+                return null;
+            } finally {
+                _refreshInFlight = null;
+            }
+        })();
+
+        return _refreshInFlight;
+    }
+
+    async function _handleCodeResponse(response) {
+        if (!response || response.error || !response.code) {
+            _handleTokenError(response || { error: 'no_code' });
+            return;
+        }
+        try {
+            const res = await fetch(_resolveAuthApiUrl('/api/auth/exchange'), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XmlHttpRequest',
+                },
+                body: JSON.stringify({ code: response.code }),
+                cache: 'no-store',
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data || typeof data.accessToken !== 'string' || !data.accessToken) {
+                throw new Error(data?.error || `OAuth code exchange failed (${res.status})`);
+            }
+            const hadUser = Boolean(_userInfo);
+            _accessToken = data.accessToken;
+            _tokenExpiry = Date.now() + ((Number(data.expiresIn) || 3600) * 1000);
+            _saveTokenCache(_accessToken, _tokenExpiry);
+            if (data.sessionToken) {
+                _setStoredSessionToken(data.sessionToken);
+            }
+            _userInfo = {
+                name: data.user?.name || '',
+                email: data.user?.email || '',
+                picture: data.user?.picture || '',
+            };
+            try {
+                localStorage.setItem('moodinfinite_cloud_user', JSON.stringify(_userInfo));
+            } catch (_) {}
+            _updateUI_loggedIn();
+            if (!hadUser) {
+                showCloudToast('Signed in to Google Drive ✓', 'success');
+            }
+            if (_hasSyncableContext() && !_isSuspended) {
+                _scheduleNextPoll();
+            }
+            window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: true } }));
+            _resolvePendingAuth(_accessToken);
+        } catch (err) {
+            console.error('[CloudSync] Failed to exchange OAuth code:', err);
+            showCloudToast('Sign-in failed. Please try again.', 'error');
+            _rejectPendingAuth(err);
+        }
+    }
+
     // ─── GIS INIT ───────────────────────────────────────────────────────────
     function _initGIS() {
         if (!window.google?.accounts?.oauth2) {
@@ -194,10 +393,18 @@ const CloudSync = (() => {
             callback: _handleTokenResponse,
             error_callback: _handleTokenError,
         });
+        if (typeof window.google.accounts.oauth2.initCodeClient === 'function') {
+            _codeClient = window.google.accounts.oauth2.initCodeClient({
+                client_id: GOOGLE_CLIENT_ID,
+                scope: SCOPES,
+                ux_mode: 'popup',
+                callback: _handleCodeResponse,
+                error_callback: _handleTokenError,
+            });
+        }
         _ready = true;
 
-        // ── Restore UI from cached session (no token request on page load) ──
-        // Token is fetched lazily on the first Drive action the user triggers.
+        // ── Restore UI from cached session ──
         const cached = localStorage.getItem('moodinfinite_cloud_user');
         if (cached) {
             try {
@@ -205,6 +412,23 @@ const CloudSync = (() => {
                 _updateUI_loggedIn();
             } catch (e) {
                 localStorage.removeItem('moodinfinite_cloud_user');
+            }
+        }
+
+        const cachedToken = _loadTokenCache();
+        if (cachedToken) {
+            _accessToken = cachedToken.token;
+            _tokenExpiry = cachedToken.expiry;
+        }
+
+        if (_getStoredSessionToken()) {
+            if (_isTokenValid()) {
+                window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: true } }));
+                if (_hasSyncableContext() && !_isSuspended) {
+                    _scheduleNextPoll();
+                }
+            } else {
+                void _refreshFromSession({ silent: true });
             }
         }
     }
@@ -217,6 +441,7 @@ const CloudSync = (() => {
         const hadUser = Boolean(_userInfo);
         _accessToken = response.access_token;
         _tokenExpiry = Date.now() + (response.expires_in * 1000);
+        _saveTokenCache(_accessToken, _tokenExpiry);
 
         // Fetch user profile
         fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
@@ -249,6 +474,7 @@ const CloudSync = (() => {
     function _handleTokenError(err) {
         console.warn('[CloudSync] Auth error:', err);
         _accessToken = null;
+        _clearTokenCache();
         showCloudToast('Sign-in cancelled or failed.', 'error');
         _rejectPendingAuth(err);
     }
@@ -256,39 +482,49 @@ const CloudSync = (() => {
     // ─── AUTH FLOW ──────────────────────────────────────────────────────────
     /**
      * Requests an access token. Resolves immediately if token is valid,
-     * otherwise opens the Google sign-in popup.
-     * If GIS hasn't finished loading yet, waits up to 8 s before failing.
+     * refreshes silently if a persistent session exists, otherwise opens the
+     * Google sign-in popup.
      */
-    function _ensureAuth() {
-        return new Promise((resolve, reject) => {
-            if (_isTokenValid()) return resolve(_accessToken);
+    async function _ensureAuth() {
+        if (_isTokenValid()) return _accessToken;
 
-            const enqueueAndRequest = () => {
-                const alreadyWaiting = _pendingAuthQueue.length > 0;
-                _pendingAuthQueue.push({ resolve, reject });
-                if (!alreadyWaiting) {
-                    _tokenClient.requestAccessToken({ prompt: _userInfo ? '' : 'select_account' });
-                }
-            };
+        if (_getStoredSessionToken()) {
+            const refreshed = await _refreshFromSession({ silent: false });
+            if (refreshed) return refreshed;
+        }
 
-            // If GIS is not ready yet, wait briefly for it instead of failing immediately.
-            // This covers the case where the user triggers an action before the async
-            // GIS script has fully initialised.
-            if (!_ready) {
+        if (!_ready) {
+            await new Promise((resolve, reject) => {
                 const deadline = Date.now() + 8000;
                 const waitPoll = setInterval(() => {
                     if (_ready) {
                         clearInterval(waitPoll);
-                        enqueueAndRequest();
+                        resolve();
                     } else if (Date.now() >= deadline) {
                         clearInterval(waitPoll);
                         reject(new Error('Google Identity Services not loaded. Refresh and try again.'));
                     }
                 }, 150);
-                return;
-            }
+            });
+        }
 
-            enqueueAndRequest();
+        const useCodeFlow = Boolean(_codeClient) && await _isPersistentAuthEnabled();
+
+        return new Promise((resolve, reject) => {
+            if (_isTokenValid()) return resolve(_accessToken);
+
+            const alreadyWaiting = _pendingAuthQueue.length > 0;
+            _pendingAuthQueue.push({ resolve, reject });
+            if (!alreadyWaiting) {
+                if (useCodeFlow) {
+                    _codeClient.requestCode();
+                } else {
+                    _tokenClient.requestAccessToken({
+                        prompt: _userInfo ? '' : 'select_account',
+                        ...(_userInfo?.email ? { hint: _userInfo.email } : {}),
+                    });
+                }
+            }
         });
     }
 
@@ -579,6 +815,23 @@ const CloudSync = (() => {
     }
 
     // ─── SIGN OUT ────────────────────────────────────────────────────────────
+    function _revokeServerSession() {
+        const sessionToken = _getStoredSessionToken();
+        _setStoredSessionToken('');
+        _clearTokenCache();
+        if (!sessionToken) return;
+        fetch(_resolveAuthApiUrl('/api/auth/logout'), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Auth-Session': sessionToken,
+                'X-Requested-With': 'XmlHttpRequest',
+            },
+            body: '{}',
+            keepalive: true,
+        }).catch(() => {});
+    }
+
     function signOut() {
         if (_accessToken) {
             window.google?.accounts?.oauth2?.revoke(_accessToken, () => { });
@@ -593,6 +846,7 @@ const CloudSync = (() => {
         _backoffUntil = 0;
         _pollStep = 0;
         _pendingAutoSave = false;
+        _revokeServerSession();
         // Clear persisted session
         localStorage.removeItem('moodinfinite_cloud_user');
         _updateUI_loggedOut();
@@ -601,7 +855,7 @@ const CloudSync = (() => {
     }
 
     // ─── SWITCH ACCOUNT ─────────────────────────────────────────────────────
-    function switchAccount() {
+    async function switchAccount() {
         if (_accessToken) {
             window.google?.accounts?.oauth2?.revoke(_accessToken, () => { });
         }
@@ -615,11 +869,25 @@ const CloudSync = (() => {
         _backoffUntil = 0;
         _pollStep = 0;
         _pendingAutoSave = false;
+        _revokeServerSession();
         // Clear persisted session so we show the account picker freshly
         localStorage.removeItem('moodinfinite_cloud_user');
         _updateUI_loggedOut();
         if (!_ready || !_tokenClient) {
             showCloudToast('Google sign-in is still loading. Try again in a moment.', 'error');
+            return;
+        }
+        const useCodeFlow = Boolean(window.google?.accounts?.oauth2?.initCodeClient) && await _isPersistentAuthEnabled();
+        if (useCodeFlow) {
+            const switcher = window.google.accounts.oauth2.initCodeClient({
+                client_id: GOOGLE_CLIENT_ID,
+                scope: SCOPES,
+                ux_mode: 'popup',
+                select_account: true,
+                callback: _handleCodeResponse,
+                error_callback: _handleTokenError,
+            });
+            switcher.requestCode();
             return;
         }
         // Force account picker on next request
@@ -1240,6 +1508,10 @@ const CloudSync = (() => {
 
     async function _checkRemoteChanges() {
         if (_isCheckingRemote || _isSuspended || !_hasSyncableContext()) return;
+        if (!_isTokenValid()) {
+            const refreshed = await _refreshFromSession({ silent: true });
+            if (!refreshed) return;
+        }
 
         const activeProject = _getActiveLinkedProject();
         if (!activeProject) return;
@@ -1250,11 +1522,30 @@ const CloudSync = (() => {
         _isCheckingRemote = true;
         _lastCheckTime = Date.now();
 
+        const fetchMeta = () => _fetchJSON(
+            `${DRIVE_API}/files/${fileId}?fields=modifiedTime,version`,
+            { headers: _driveHeaders(), retry: false }
+        );
+
         try {
-            const meta = await _fetchJSON(
-                `${DRIVE_API}/files/${fileId}?fields=modifiedTime,version`,
-                { headers: _driveHeaders(), retry: false }
-            );
+            let meta;
+            try {
+                meta = await fetchMeta();
+            } catch (firstErr) {
+                if (firstErr.status === 401 && _getStoredSessionToken()) {
+                    _accessToken = null;
+                    _tokenExpiry = 0;
+                    _clearTokenCache();
+                    const refreshed = await _refreshFromSession({ silent: true });
+                    if (refreshed) {
+                        meta = await fetchMeta();
+                    } else {
+                        throw firstErr;
+                    }
+                } else {
+                    throw firstErr;
+                }
+            }
 
             _backoffAttempts = 0;
             _backoffUntil = 0;
@@ -1282,6 +1573,7 @@ const CloudSync = (() => {
             if (err.status === 401) {
                 _accessToken = null;
                 _tokenExpiry = 0;
+                _clearTokenCache();
                 _clearSyncTimer();
                 updateBottomLeftIndicator('error');
                 showCloudToast('Google Drive session expired. Click to sign in again.', 'error');
@@ -1617,10 +1909,15 @@ const CloudSync = (() => {
     }
 
     async function runAutoSave() {
-        if (!_userInfo || !_isTokenValid() || _isAutoSaving) return;
+        if (!_userInfo || _isAutoSaving) return;
+        if (!_isTokenValid() && !_getStoredSessionToken()) return;
         if (_isSuspended || navigator.onLine === false) {
             _pendingAutoSave = true;
             return;
+        }
+        if (!_isTokenValid()) {
+            const refreshed = await _refreshFromSession({ silent: true });
+            if (!refreshed) return;
         }
 
         _isAutoSaving = true;
@@ -1672,6 +1969,10 @@ const CloudSync = (() => {
     // ─── SHARE PERMISSIONS & SYNC HELPERS ───────────────────────────────────
     async function getAccessToken(interactive = false) {
         if (_isTokenValid()) return _accessToken;
+        if (_getStoredSessionToken()) {
+            const refreshed = await _refreshFromSession({ silent: !interactive });
+            if (refreshed) return refreshed;
+        }
         if (!interactive) return null;
         return _ensureAuth();
     }
