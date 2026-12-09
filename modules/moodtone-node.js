@@ -94,7 +94,12 @@
             return this.ensureData(item);
         }
 
+        isReadOnly() {
+            return typeof window !== 'undefined' && typeof window.isShareReadOnly === 'function' && window.isShareReadOnly();
+        }
+
         createAtCenter(opts = {}) {
+            if (this.isReadOnly()) return null;
             const cv = window.canvas || document.getElementById('moodboard-canvas');
             let cx = 0;
             let cy = 0;
@@ -125,6 +130,7 @@
         }
 
         commitChange(node, { sync = true } = {}) {
+            if (this.isReadOnly()) return;
             node._isDirty = true;
             delete node._cachedBox;
             if (typeof window.syncActiveMoodboard === 'function') window.syncActiveMoodboard();
@@ -134,7 +140,7 @@
         }
 
         regenerate(node) {
-            if (!node || typeof window.generatePalette !== 'function') return;
+            if (this.isReadOnly() || !node || typeof window.generatePalette !== 'function') return;
             this.ensureData(node);
             const prev = node.colors.slice();
             const locks = node.lockedColors.map(entry => entry || null);
@@ -148,7 +154,7 @@
         }
 
         randomize(node) {
-            if (!node || node.type !== 'moodtone') return;
+            if (this.isReadOnly() || !node || node.type !== 'moodtone') return;
             node.baseColor = '#' + Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0');
             this.regenerate(node);
             this.commitChange(node);
@@ -156,7 +162,7 @@
         }
 
         addSwatch(node) {
-            if (!node) return;
+            if (this.isReadOnly() || !node) return;
             this.ensureData(node);
             const last = node.colors[node.colors.length - 1] || node.baseColor || '#888888';
             const hsl = typeof window.hexToHsl === 'function' ? window.hexToHsl(last) : { h: 30, s: 55, l: 55 };
@@ -169,7 +175,7 @@
         }
 
         removeSwatch(node, index) {
-            if (!node || !Array.isArray(node.colors) || node.colors.length <= 2) return;
+            if (this.isReadOnly() || !node || !Array.isArray(node.colors) || node.colors.length <= 2) return;
             this.ensureLocks(node);
             node.colors.splice(index, 1);
             node.lockedColors.splice(index, 1);
@@ -180,7 +186,7 @@
         }
 
         moveSwatch(node, from, to) {
-            if (!node || !Array.isArray(node.colors)) return;
+            if (this.isReadOnly() || !node || !Array.isArray(node.colors)) return;
             this.ensureLocks(node);
             const len = node.colors.length;
             if (from === to || from < 0 || to < 0 || from >= len || to >= len) return;
@@ -195,7 +201,7 @@
         }
 
         reverse(node) {
-            if (!node || !Array.isArray(node.colors) || node.colors.length <= 1) return;
+            if (this.isReadOnly() || !node || !Array.isArray(node.colors) || node.colors.length <= 1) return;
             this.ensureLocks(node);
             node.colors.reverse();
             node.lockedColors.reverse();
@@ -204,7 +210,7 @@
         }
 
         toggleLock(node, index) {
-            if (!node || !Array.isArray(node.colors) || index < 0 || index >= node.colors.length) return;
+            if (this.isReadOnly() || !node || !Array.isArray(node.colors) || index < 0 || index >= node.colors.length) return;
             this.ensureLocks(node);
             const cHex = node.colors[index];
             node.lockedColors[index] = node.lockedColors[index] ? null : cHex;
@@ -215,7 +221,7 @@
         }
 
         toggleAllLocks(node) {
-            if (!node || !Array.isArray(node.colors)) return;
+            if (this.isReadOnly() || !node || !Array.isArray(node.colors)) return;
             this.ensureLocks(node);
             const anyLocked = node.lockedColors.some(Boolean);
             node.lockedColors = anyLocked ? node.colors.map(() => null) : node.colors.slice();
@@ -230,13 +236,13 @@
         }
 
         toggleFocusedLock(node) {
-            if (!node || !this.hasFocusedSwatch(node.id)) return false;
+            if (this.isReadOnly() || !node || !this.hasFocusedSwatch(node.id)) return false;
             this.toggleLock(node, this.focused.swatchIndex);
             return true;
         }
 
         moveFocusedSwatch(node, delta) {
-            if (!node || !this.hasFocusedSwatch(node.id)) return false;
+            if (this.isReadOnly() || !node || !this.hasFocusedSwatch(node.id)) return false;
             const from = this.focused.swatchIndex;
             const to = from + delta;
             if (to < 0 || to >= (node.colors || []).length) return false;
@@ -314,7 +320,7 @@
         }
 
         applyImagePalette(node, img) {
-            if (!node || !img || typeof window.paletteFromImage !== 'function') return;
+            if (this.isReadOnly() || !node || !img || typeof window.paletteFromImage !== 'function') return;
             const colors = window.paletteFromImage(img, 5);
             if (!colors || !colors.length) return;
             node.colors = colors;
@@ -326,7 +332,7 @@
         }
 
         sendToCanvas(node) {
-            if (!node) return;
+            if (this.isReadOnly() || !node) return;
             this.ensureData(node);
             const colors = node.colors.slice();
             if (!colors.length) return;
@@ -427,6 +433,7 @@
                 baseColor: node.baseColor,
                 pickerOpen: this._pickerOpenIds.has(String(node.id)),
                 pinned: !!node.isPinned,
+                readOnly: this.isReadOnly(),
             });
         }
 
@@ -465,6 +472,7 @@
         }
 
         selectNode(node, shiftKey) {
+            if (this.isReadOnly()) return;
             node = this.getLiveNode(node);
             if (!node) return;
             const current = Array.isArray(window.selectedItems) ? window.selectedItems : [];
@@ -477,6 +485,7 @@
         }
 
         startResize(node, e) {
+            if (this.isReadOnly()) return;
             node = this.getLiveNode(node);
             if (!node || node.isPinned) return;
             e.preventDefault();
@@ -520,6 +529,7 @@
                 el.dataset.nodeId = stringId;
                 el.dataset.renderSig = sig;
                 el.addEventListener('pointerdown', (e) => {
+                    if (this.isReadOnly()) return;
                     const liveNode = this.getLiveNode(stringId);
                     if (!liveNode) return;
                     this.selectNode(liveNode, !!e.shiftKey);
@@ -560,11 +570,13 @@
 
             el.classList.toggle('selected', !!(Array.isArray(window.selectedItems) && window.selectedItems.includes(node)));
             el.classList.toggle('is-pinned', !!node.isPinned);
+            el.classList.toggle('is-readonly', this.isReadOnly());
         }
 
         renderNodeDomContent(el, node) {
             this.ensureData(node);
             const stringId = String(node.id);
+            const readOnly = this.isReadOnly();
             el.innerHTML = '';
 
             // Header bar (drag handle + controls)
@@ -590,7 +602,9 @@
                 if (node.mode === m.value) opt.selected = true;
                 modeSelect.appendChild(opt);
             });
+            modeSelect.disabled = readOnly;
             modeSelect.addEventListener('change', (e) => {
+                if (this.isReadOnly()) return;
                 const live = this.getLiveNode(stringId);
                 if (!live) return;
                 live.mode = e.target.value;
@@ -605,7 +619,10 @@
             basePicker.value = node.baseColor;
             basePicker.title = 'Base Color';
             basePicker.setAttribute('aria-label', 'Base Color');
+            basePicker.disabled = readOnly;
+            basePicker.hidden = readOnly;
             basePicker.addEventListener('input', (e) => {
+                if (this.isReadOnly()) return;
                 const live = this.getLiveNode(stringId);
                 if (!live) return;
                 live.baseColor = e.target.value;
@@ -617,21 +634,22 @@
                 if (typeof window.requestUpdate === 'function') window.requestUpdate();
             });
             basePicker.addEventListener('change', () => {
+                if (this.isReadOnly()) return;
                 const live = this.getLiveNode(stringId);
                 if (live) this.commitChange(live);
             });
             controls.appendChild(basePicker);
 
             const actions = [
-                { action: 'randomize', icon: 'lucide:shuffle', title: 'Randomize palette (Space)', fn: (live) => this.randomize(live) },
-                { action: 'add', icon: 'lucide:plus', title: 'Add swatch', fn: (live) => this.addSwatch(live) },
-                { action: 'reverse', icon: 'lucide:arrow-left-right', title: 'Reverse palette', fn: (live) => this.reverse(live) },
-                { action: 'toggle-locks', icon: 'lucide:lock', title: 'Lock / Unlock all', fn: (live) => this.toggleAllLocks(live) },
-                { action: 'from-image', icon: 'lucide:image-plus', title: 'From canvas image', fn: (live) => this.toggleImagePicker(live, pickerEl) },
-                { action: 'to-canvas', icon: 'lucide:layout-grid', title: 'Send swatches to canvas', fn: (live) => this.sendToCanvas(live) },
-                { action: 'copy-css', icon: 'lucide:code', title: 'Copy CSS variables', fn: (live, btn) => this.copyCss(live, btn) },
-                { action: 'copy-hex', icon: 'lucide:copy', title: 'Copy hex codes', fn: (live, btn) => this.copyHex(live, btn) },
-                { action: 'download-png', icon: 'lucide:download', title: 'Download PNG', fn: (live) => this.downloadPng(live) },
+                { action: 'randomize', icon: 'lucide:shuffle', title: 'Randomize palette (Space)', editOnly: true, fn: (live) => this.randomize(live) },
+                { action: 'add', icon: 'lucide:plus', title: 'Add swatch', editOnly: true, fn: (live) => this.addSwatch(live) },
+                { action: 'reverse', icon: 'lucide:arrow-left-right', title: 'Reverse palette', editOnly: true, fn: (live) => this.reverse(live) },
+                { action: 'toggle-locks', icon: 'lucide:lock', title: 'Lock / Unlock all', editOnly: true, fn: (live) => this.toggleAllLocks(live) },
+                { action: 'from-image', icon: 'lucide:image-plus', title: 'From canvas image', editOnly: true, fn: (live) => this.toggleImagePicker(live, pickerEl) },
+                { action: 'to-canvas', icon: 'lucide:layout-grid', title: 'Send swatches to canvas', editOnly: true, fn: (live) => this.sendToCanvas(live) },
+                { action: 'copy-css', icon: 'lucide:code', title: 'Copy CSS variables', editOnly: false, fn: (live, btn) => this.copyCss(live, btn) },
+                { action: 'copy-hex', icon: 'lucide:copy', title: 'Copy hex codes', editOnly: false, fn: (live, btn) => this.copyHex(live, btn) },
+                { action: 'download-png', icon: 'lucide:download', title: 'Download PNG', editOnly: false, fn: (live) => this.downloadPng(live) },
             ];
 
             actions.forEach(def => {
@@ -641,12 +659,17 @@
                 btn.dataset.mtAction = def.action;
                 btn.title = def.title;
                 btn.setAttribute('aria-label', def.title);
+                if (readOnly && def.editOnly) {
+                    btn.hidden = true;
+                    btn.disabled = true;
+                }
                 btn.innerHTML = `<iconify-icon icon="${def.icon}" width="14" height="14" aria-hidden="true"></iconify-icon>`;
                 btn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
+                    if (this.isReadOnly() && def.editOnly) return;
                     const live = this.getLiveNode(stringId);
                     if (!live) return;
-                    this.selectNode(live, false);
+                    if (!this.isReadOnly()) this.selectNode(live, false);
                     def.fn(live, btn);
                 });
                 controls.appendChild(btn);
@@ -658,7 +681,7 @@
             // Collapsible image picker tray
             const pickerEl = document.createElement('div');
             pickerEl.className = 'moodtone-image-picker';
-            pickerEl.hidden = !this._pickerOpenIds.has(stringId);
+            pickerEl.hidden = readOnly || !this._pickerOpenIds.has(stringId);
             if (!pickerEl.hidden) {
                 this.populateImagePicker(node, pickerEl);
             }
@@ -693,6 +716,8 @@
             resizeHandle.className = 'moodtone-resize-handle';
             resizeHandle.title = 'Resize palette';
             resizeHandle.setAttribute('aria-label', 'Resize palette');
+            resizeHandle.hidden = readOnly;
+            resizeHandle.disabled = readOnly;
             resizeHandle.innerHTML = '<iconify-icon icon="lucide:move-diagonal-2" width="12" height="12" aria-hidden="true"></iconify-icon>';
             resizeHandle.addEventListener('pointerdown', (ev) => this.startResize(stringId, ev));
             footer.appendChild(resizeHandle);
@@ -701,6 +726,7 @@
         }
 
         toggleImagePicker(node, pickerEl) {
+            if (this.isReadOnly()) return;
             const stringId = String(node.id);
             const root = (pickerEl && pickerEl.closest('.moodtone-node-dom')) || document.getElementById(`moodtone-dom-${stringId}`);
             if (this._pickerOpenIds.has(stringId)) {
@@ -753,6 +779,7 @@
 
         renderSwatchesSection(swatchesEl, node) {
             swatchesEl.innerHTML = '';
+            const readOnly = this.isReadOnly();
             const contrastFn = window.getContrastTextColor || (() => '#ffffff');
             const hexToHslFn = window.hexToHsl || (() => ({ h: 0, s: 0, l: 0 }));
             const hexToRgbFn = window.hexToRgb || (() => '');
@@ -763,7 +790,7 @@
                 const swatch = document.createElement('div');
                 swatch.className = 'moodtone-swatch';
                 swatch.dataset.index = String(i);
-                swatch.draggable = true;
+                swatch.draggable = !readOnly;
                 swatch.style.backgroundColor = cHex;
 
                 const isLocked = !!node.lockedColors[i];
@@ -776,10 +803,12 @@
                 removeBtn.className = 'moodtone-remove';
                 removeBtn.title = 'Remove swatch';
                 removeBtn.textContent = 'Remove';
-                removeBtn.disabled = node.colors.length <= 2;
+                removeBtn.hidden = readOnly;
+                removeBtn.disabled = readOnly || node.colors.length <= 2;
                 removeBtn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     ev.preventDefault();
+                    if (this.isReadOnly()) return;
                     const live = this.getLiveNode(stringId);
                     if (!live) return;
                     this.selectNode(live, false);
@@ -792,9 +821,12 @@
                 setBaseBtn.className = 'moodtone-set-base' + (isBase ? ' is-base' : '');
                 setBaseBtn.title = isBase ? 'Current base color' : 'Set as base color';
                 setBaseBtn.textContent = isBase ? '★ Base' : 'Set base';
+                setBaseBtn.hidden = readOnly;
+                setBaseBtn.disabled = readOnly;
                 setBaseBtn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     ev.preventDefault();
+                    if (this.isReadOnly()) return;
                     const live = this.getLiveNode(stringId);
                     if (!live) return;
                     this.selectNode(live, false);
@@ -840,17 +872,19 @@
                 // Bottom actions: Move Left, Lock, Move Right
                 const bottom = document.createElement('div');
                 bottom.className = 'moodtone-swatch-bottom';
+                bottom.hidden = readOnly;
 
                 const moveLeftBtn = document.createElement('button');
                 moveLeftBtn.type = 'button';
                 moveLeftBtn.className = 'moodtone-move-btn moodtone-move-left';
                 moveLeftBtn.title = 'Move left';
                 moveLeftBtn.setAttribute('aria-label', 'Move swatch left');
-                moveLeftBtn.disabled = i === 0;
+                moveLeftBtn.disabled = readOnly || i === 0;
                 moveLeftBtn.innerHTML = '<iconify-icon icon="lucide:chevron-left" width="12" height="12" aria-hidden="true"></iconify-icon>';
                 moveLeftBtn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     ev.preventDefault();
+                    if (this.isReadOnly()) return;
                     const live = this.getLiveNode(stringId);
                     if (!live) return;
                     this.selectNode(live, false);
@@ -862,12 +896,14 @@
                 lockBtn.className = 'moodtone-lock-btn' + (isLocked ? ' is-locked' : '');
                 lockBtn.title = isLocked ? 'Unlock color (L)' : 'Lock color (L)';
                 lockBtn.setAttribute('aria-label', lockBtn.title);
+                lockBtn.disabled = readOnly;
                 lockBtn.innerHTML = isLocked
                     ? '<iconify-icon icon="lucide:lock" width="12" height="12" aria-hidden="true"></iconify-icon>'
                     : '<iconify-icon icon="lucide:lock-open" width="12" height="12" aria-hidden="true"></iconify-icon>';
                 lockBtn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     ev.preventDefault();
+                    if (this.isReadOnly()) return;
                     const live = this.getLiveNode(stringId);
                     if (!live) return;
                     this.selectNode(live, false);
@@ -879,11 +915,12 @@
                 moveRightBtn.className = 'moodtone-move-btn moodtone-move-right';
                 moveRightBtn.title = 'Move right';
                 moveRightBtn.setAttribute('aria-label', 'Move swatch right');
-                moveRightBtn.disabled = i === node.colors.length - 1;
+                moveRightBtn.disabled = readOnly || i === node.colors.length - 1;
                 moveRightBtn.innerHTML = '<iconify-icon icon="lucide:chevron-right" width="12" height="12" aria-hidden="true"></iconify-icon>';
                 moveRightBtn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     ev.preventDefault();
+                    if (this.isReadOnly()) return;
                     const live = this.getLiveNode(stringId);
                     if (!live) return;
                     this.selectNode(live, false);
@@ -904,48 +941,53 @@
                     }
                 });
 
-                swatch.addEventListener('dragstart', (ev) => {
-                    if (!ev.dataTransfer) return;
-                    ev.dataTransfer.setData('text/color-index', String(i));
-                    ev.dataTransfer.setData('text/moodtone-node-id', stringId);
-                    ev.dataTransfer.effectAllowed = 'move';
-                });
-                swatch.addEventListener('dragover', (ev) => {
-                    ev.preventDefault();
-                    if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
-                });
-                swatch.addEventListener('drop', (ev) => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const srcNodeId = ev.dataTransfer ? ev.dataTransfer.getData('text/moodtone-node-id') : '';
-                    if (srcNodeId && String(srcNodeId) !== stringId) return;
-                    const live = this.getLiveNode(stringId);
-                    if (!live) return;
-                    const raw = ev.dataTransfer ? ev.dataTransfer.getData('text/color-index') : '';
-                    const fromIdx = parseInt(raw, 10);
-                    const toIdx = parseInt(swatch.dataset.index, 10);
-                    if (!Number.isNaN(fromIdx) && !Number.isNaN(toIdx)) {
-                        this.moveSwatch(live, fromIdx, toIdx);
-                    }
-                });
+                if (!readOnly) {
+                    swatch.addEventListener('dragstart', (ev) => {
+                        if (!ev.dataTransfer) return;
+                        ev.dataTransfer.setData('text/color-index', String(i));
+                        ev.dataTransfer.setData('text/moodtone-node-id', stringId);
+                        ev.dataTransfer.effectAllowed = 'move';
+                    });
+                    swatch.addEventListener('dragover', (ev) => {
+                        ev.preventDefault();
+                        if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+                    });
+                    swatch.addEventListener('drop', (ev) => {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        if (this.isReadOnly()) return;
+                        const srcNodeId = ev.dataTransfer ? ev.dataTransfer.getData('text/moodtone-node-id') : '';
+                        if (srcNodeId && String(srcNodeId) !== stringId) return;
+                        const live = this.getLiveNode(stringId);
+                        if (!live) return;
+                        const raw = ev.dataTransfer ? ev.dataTransfer.getData('text/color-index') : '';
+                        const fromIdx = parseInt(raw, 10);
+                        const toIdx = parseInt(swatch.dataset.index, 10);
+                        if (!Number.isNaN(fromIdx) && !Number.isNaN(toIdx)) {
+                            this.moveSwatch(live, fromIdx, toIdx);
+                        }
+                    });
+                }
 
                 swatch.addEventListener('click', (ev) => {
                     if (ev.target.closest('button')) return;
                     const live = this.getLiveNode(stringId);
                     if (!live) return;
-                    this.selectNode(live, !!ev.shiftKey);
                     const curHex = (live.colors && live.colors[i]) || cHex;
-                    if (ev.shiftKey) {
-                        live.baseColor = curHex;
-                        this.regenerate(live);
-                        this.commitChange(live);
-                        if (typeof window.showToast === 'function') window.showToast('Base color set.');
-                    } else {
-                        const upper = String(curHex).toUpperCase();
-                        this.writeClipboard(upper);
-                        this.flashBadge(swatch, 'Copied');
-                        if (typeof window.showToast === 'function') window.showToast(`Copied ${upper}`);
+                    if (!this.isReadOnly()) {
+                        this.selectNode(live, !!ev.shiftKey);
+                        if (ev.shiftKey) {
+                            live.baseColor = curHex;
+                            this.regenerate(live);
+                            this.commitChange(live);
+                            if (typeof window.showToast === 'function') window.showToast('Base color set.');
+                            return;
+                        }
                     }
+                    const upper = String(curHex).toUpperCase();
+                    this.writeClipboard(upper);
+                    this.flashBadge(swatch, 'Copied');
+                    if (typeof window.showToast === 'function') window.showToast(`Copied ${upper}`);
                 });
 
                 swatchesEl.appendChild(swatch);

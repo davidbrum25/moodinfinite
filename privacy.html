@@ -468,6 +468,13 @@
             <h2>4. Third-Party Services & Assets</h2>
             <p>Moodinfinite loads standard client-side assets required for UI rendering, such as open-source icon fonts (Iconify) and font families. These providers may receive standard HTTP requests (such as your IP address and browser User-Agent) necessary to deliver web assets. Moodinfinite does not share your boards or personal data with any advertising networks.</p>
 
+            <h3>Shared Links & Client Approvals (Optional)</h3>
+            <ul>
+                <li><strong>Board Storage Remains in Google Drive:</strong> When you create a shared link, your <code>.mood</code> board file remains in your own Google Drive with view-only link permission applied strictly while the share is active and removed automatically when you revoke the link.</li>
+                <li><strong>Metadata in Cloudflare D1:</strong> Only share configuration metadata (a random short link slug, your Drive file ID, access mode, optional salted PBKDF2 PIN hash, and aggregate round state) plus any client approval reviews (reviewer name, decision, optional comment, and round number) are stored in our Cloudflare D1 database to serve and manage shared links.</li>
+                <li><strong>Private Review Comments:</strong> Full review comments are visible only to the authenticated board owner. Guests opening a shared link do not receive access to other guests' comments or to stripped generation metadata (<code>genMeta</code>).</li>
+            </ul>
+
             <h2>5. How to Revoke Access & Control Your Data</h2>
             <p>You have full, autonomous control over your data at any time:</p>
             <ul>
@@ -568,6 +575,13 @@
 
             <h2>4. Servicios de terceros y recursos externos</h2>
             <p>Moodinfinite carga recursos visuales estándar como fuentes e iconos de código abierto (Iconify) para su interfaz. Estos servicios reciben únicamente solicitudes HTTP técnicas habituales (como dirección IP y User-Agent) necesarias para entregar dichos recursos. Moodinfinite no comparte datos con redes publicitarias.</p>
+
+            <h3>Links compartidos y aprobaciones de clientes (opcional)</h3>
+            <ul>
+                <li><strong>Tu tablero permanece en Google Drive:</strong> Al crear un enlace compartido, el archivo <code>.mood</code> sigue almacenado en tu Google Drive con permiso de solo lectura por enlace activo únicamente mientras compartís el tablero, y dicho permiso se elimina automáticamente al revocar el enlace.</li>
+                <li><strong>Metadatos en Cloudflare D1:</strong> En nuestra base de datos Cloudflare D1 solo se guardan los metadatos del enlace (código aleatorio del link, ID de archivo en Drive, modo de acceso, hash PBKDF2 salado opcional si activás un PIN y estado agregado de ronda) junto con las revisiones enviadas (nombre del revisor, decisión, comentario opcional y número de ronda).</li>
+                <li><strong>Comentarios privados para el autor:</strong> El historial completo de comentarios solo es visible para la persona propietaria autenticada. Quienes abren un enlace compartido no acceden a los comentarios de otros revisores ni a los metadatos de generación eliminados (<code>genMeta</code>).</li>
+            </ul>
 
             <h2>5. Cómo revocar el acceso y gestionar tus datos</h2>
             <p>Tienes el control total de tu información en todo momento:</p>

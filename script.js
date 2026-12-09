@@ -59,7 +59,10 @@ function getCacheSignature(obj) {
     return `${keys.length}:${keys.join(',')}`;
 }
 
+window.isShareReadOnly = () => Boolean(window.__moodShareViewerMode);
+
 function scheduleAutoSave() {
+    if (window.isShareReadOnly()) return;
     clearTimeout(autoSaveTimeout);
     const activeProject = projects.find(p => p.id === activeProjectId);
     if (activeProject && activeProject.data) {
@@ -248,6 +251,7 @@ function pruneUnusedMediaCaches() {
 }
 
 function saveToBrowser() {
+    if (window.isShareReadOnly()) return;
     clearTimeout(autoSaveTimeout);
     autoSaveTimeout = null;
     if (activeProjectId) {
@@ -813,6 +817,9 @@ function switchTab(projectId, options) {
     if (window.CloudSync && typeof window.CloudSync.updateIndicator === 'function') {
         window.CloudSync.updateIndicator();
     }
+    if (window.MoodShare && typeof window.MoodShare.onActiveTabChanged === 'function') {
+        window.MoodShare.onActiveTabChanged(newActiveProject);
+    }
 }
 
 function closeTab(projectId, event) {
@@ -1124,6 +1131,7 @@ function resolveVariables(text, project) {
 }
 
 function openVariableManager(project) {
+    if (window.isShareReadOnly()) return;
     if (!project.data.variables) project.data.variables = {};
     
     let overlay = document.getElementById('variable-manager-overlay');
@@ -1268,6 +1276,7 @@ function updateTagsDatalist(project) {
 
 function renderMoodpromptView(project) {
     updateTagsDatalist(project);
+    const ro = window.isShareReadOnly();
     
     let topBar = moodpromptContainer.querySelector('.moodprompt-top-bar');
     let scrollArea = moodpromptContainer.querySelector('.moodprompt-scroll-area');
@@ -1280,10 +1289,12 @@ function renderMoodpromptView(project) {
 
         // 1. Add Prompt Item
         const addBtnItem = document.createElement('div');
+        addBtnItem.id = 'moodprompt-add-btn';
         addBtnItem.className = 'stats-item';
         addBtnItem.style.cursor = 'pointer';
         addBtnItem.innerHTML = `<iconify-icon icon="lucide:plus-circle" width="16" height="16"></iconify-icon> <span>Add New Prompt</span>`;
         addBtnItem.onclick = () => {
+            if (window.isShareReadOnly()) return;
             const currentProject = projects.find(p => p.id === activeProjectId) || project;
             currentProject.data.prompts.push({ id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), title: 'New Prompt', platform: 'midjourney', mediaType: 'image', image1: null, image2: null, text: '', tags: [] });
             renderMoodpromptView(currentProject);
@@ -1390,11 +1401,13 @@ function renderMoodpromptView(project) {
 
         // 6. Variables Item
         const varBtnItem = document.createElement('div');
+        varBtnItem.id = 'moodprompt-vars-btn';
         varBtnItem.className = 'stats-item';
         varBtnItem.style.cursor = 'pointer';
         varBtnItem.style.marginLeft = 'auto';
         varBtnItem.innerHTML = `<iconify-icon icon="lucide:braces" width="16" height="16"></iconify-icon> <span>Variables</span>`;
         varBtnItem.onclick = () => {
+            if (window.isShareReadOnly()) return;
             const currentProject = projects.find(p => p.id === activeProjectId) || project;
             openVariableManager(currentProject);
         };
@@ -1407,6 +1420,11 @@ function renderMoodpromptView(project) {
         moodpromptContainer.appendChild(scrollArea);
     }
 
+    const mpAddBtn = topBar.querySelector('#moodprompt-add-btn');
+    if (mpAddBtn) mpAddBtn.hidden = ro;
+    const mpVarsBtn = topBar.querySelector('#moodprompt-vars-btn');
+    if (mpVarsBtn) mpVarsBtn.hidden = ro;
+
     let promptList = scrollArea.querySelector('.prompt-list');
     if (!promptList) {
         promptList = document.createElement('div');
@@ -1415,6 +1433,7 @@ function renderMoodpromptView(project) {
 
         promptList.addEventListener('dragover', (e) => {
             e.preventDefault();
+            if (window.isShareReadOnly()) return;
             if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
             const resolved = resolveMoodpromptDropTarget(promptList, e);
             if (!resolved) {
@@ -1452,6 +1471,7 @@ function renderMoodpromptView(project) {
         });
         promptList.addEventListener('drop', (e) => {
             e.preventDefault();
+            if (window.isShareReadOnly()) return;
             const currentProject = projects.find(p => p.id === activeProjectId) || project;
             const transferId = e.dataTransfer ? e.dataTransfer.getData('text/plain') : '';
             const draggedId = transferId || moodpromptDraggedId || '';
@@ -1537,18 +1557,21 @@ function renderMoodpromptView(project) {
         const detail = document.createElement('p');
         if (!project.data.prompts.length) {
             title.textContent = 'No prompts yet';
-            detail.textContent = 'Add a prompt card to write and organize a generation prompt.';
-            const addBtn = document.createElement('button');
-            addBtn.id = 'moodprompt-empty-add';
-            addBtn.type = 'button';
-            addBtn.textContent = 'Add a prompt';
-            addBtn.onclick = () => {
-                const currentProject = projects.find(p => p.id === activeProjectId) || project;
-                currentProject.data.prompts.push({ id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), title: 'New Prompt', platform: 'midjourney', mediaType: 'image', image1: null, image2: null, text: '', tags: [] });
-                renderMoodpromptView(currentProject);
-                saveToBrowser();
-            };
-            empty.append(title, detail, addBtn);
+            detail.textContent = ro ? 'No prompt cards yet.' : 'Add a prompt card to write and organize a generation prompt.';
+            empty.append(title, detail);
+            if (!ro) {
+                const addBtn = document.createElement('button');
+                addBtn.id = 'moodprompt-empty-add';
+                addBtn.type = 'button';
+                addBtn.textContent = 'Add a prompt';
+                addBtn.onclick = () => {
+                    const currentProject = projects.find(p => p.id === activeProjectId) || project;
+                    currentProject.data.prompts.push({ id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), title: 'New Prompt', platform: 'midjourney', mediaType: 'image', image1: null, image2: null, text: '', tags: [] });
+                    renderMoodpromptView(currentProject);
+                    saveToBrowser();
+                };
+                empty.append(addBtn);
+            }
         } else {
             title.textContent = 'No prompts match';
             detail.textContent = 'Nothing matches this provider or tag search.';
@@ -1559,9 +1582,10 @@ function renderMoodpromptView(project) {
 }
 
 function createPromptCard(project, prompt, index) {
+    const ro = window.isShareReadOnly();
     const card = document.createElement('div');
     card.className = 'prompt-card';
-    card.draggable = true;
+    card.draggable = !ro;
     card.dataset.promptId = String(prompt.id);
 
     let dragBlockedByControl = false;
@@ -1569,44 +1593,46 @@ function createPromptCard(project, prompt, index) {
         if (!(target instanceof Element)) return false;
         return !!target.closest('textarea, input, select, button, .image-upload-slot, .prompt-tag');
     };
-    card.addEventListener('mousedown', (e) => {
-        if (isInteractiveDragBlock(e.target)) {
-            dragBlockedByControl = true;
-            card.draggable = false;
-        } else {
+    if (!ro) {
+        card.addEventListener('mousedown', (e) => {
+            if (isInteractiveDragBlock(e.target)) {
+                dragBlockedByControl = true;
+                card.draggable = false;
+            } else {
+                dragBlockedByControl = false;
+                card.draggable = true;
+            }
+        });
+        card.addEventListener('mouseup', () => {
             dragBlockedByControl = false;
             card.draggable = true;
-        }
-    });
-    card.addEventListener('mouseup', () => {
-        dragBlockedByControl = false;
-        card.draggable = true;
-    });
-    card.addEventListener('mouseleave', () => {
-        if (!card.classList.contains('dragging')) {
+        });
+        card.addEventListener('mouseleave', () => {
+            if (!card.classList.contains('dragging')) {
+                dragBlockedByControl = false;
+                card.draggable = true;
+            }
+        });
+        card.addEventListener('dragstart', (e) => {
+            if (dragBlockedByControl || isInteractiveDragBlock(e.target)) {
+                e.preventDefault();
+                return;
+            }
+            moodpromptDraggedId = String(prompt.id);
+            if (e.dataTransfer) {
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', String(prompt.id));
+            }
+            card.classList.add('dragging');
+        });
+        card.addEventListener('dragend', () => {
+            moodpromptDraggedId = null;
             dragBlockedByControl = false;
             card.draggable = true;
-        }
-    });
-    card.addEventListener('dragstart', (e) => {
-        if (dragBlockedByControl || isInteractiveDragBlock(e.target)) {
-            e.preventDefault();
-            return;
-        }
-        moodpromptDraggedId = String(prompt.id);
-        if (e.dataTransfer) {
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData('text/plain', String(prompt.id));
-        }
-        card.classList.add('dragging');
-    });
-    card.addEventListener('dragend', () => {
-        moodpromptDraggedId = null;
-        dragBlockedByControl = false;
-        card.draggable = true;
-        card.classList.remove('dragging');
-        clearMoodpromptDropIndicator(card.parentElement);
-    });
+            card.classList.remove('dragging');
+            clearMoodpromptDropIndicator(card.parentElement);
+        });
+    }
 
     const header = document.createElement('div');
     header.className = 'prompt-header';
@@ -1620,6 +1646,7 @@ function createPromptCard(project, prompt, index) {
     dragHandle.className = 'prompt-drag-handle';
     dragHandle.title = 'Drag to reorder';
     dragHandle.setAttribute('aria-hidden', 'true');
+    dragHandle.hidden = ro;
     dragHandle.innerHTML = `<iconify-icon icon="lucide:grip-vertical" width="16" height="16"></iconify-icon>`;
 
     const collapseBtn = document.createElement('button');
@@ -1633,7 +1660,9 @@ function createPromptCard(project, prompt, index) {
     titleInput.type = 'text';
     titleInput.className = 'prompt-title-input';
     titleInput.value = prompt.title;
+    titleInput.readOnly = ro;
     const rememberTitle = (e) => {
+        if (ro) return;
         prompt.title = e.target.value;
         scheduleAutoSave();
     };
@@ -1646,6 +1675,7 @@ function createPromptCard(project, prompt, index) {
     platformSelectWrapper.className = 'platform-select-wrapper';
     const platformSelect = document.createElement('select');
     platformSelect.className = 'platform-select';
+    platformSelect.disabled = ro;
     Object.keys(platformData).forEach(key => {
         const option = document.createElement('option');
         option.value = key;
@@ -1655,22 +1685,26 @@ function createPromptCard(project, prompt, index) {
     });
     const updateIcon = () => { if (platformData[platformSelect.value]) { platformSelectWrapper.style.setProperty('--icon-url', `url('data:image/svg+xml;utf8,${encodeURIComponent(platformData[platformSelect.value].icon)}')`); } };
     updateIcon();
-    platformSelect.onchange = (e) => { prompt.platform = e.target.value; updateIcon(); scheduleAutoSave(); };
+    platformSelect.onchange = (e) => { if (ro) return; prompt.platform = e.target.value; updateIcon(); scheduleAutoSave(); };
     platformSelectWrapper.appendChild(platformSelect);
     const mediaToggle = document.createElement('div');
     mediaToggle.className = 'media-type-toggle';
     const imgBtn = document.createElement('button');
     imgBtn.textContent = 'Image';
     imgBtn.className = `media-type-btn ${prompt.mediaType === 'image' ? 'active' : ''}`;
+    imgBtn.disabled = ro;
     const vidBtn = document.createElement('button');
     vidBtn.textContent = 'Video';
     vidBtn.className = `media-type-btn ${prompt.mediaType === 'video' ? 'active' : ''}`;
+    vidBtn.disabled = ro;
     mediaToggle.append(imgBtn, vidBtn);
     const deleteBtn = document.createElement('button');
     deleteBtn.className = 'tab-add-btn prompt-delete-btn';
     deleteBtn.title = 'Delete Prompt';
+    deleteBtn.hidden = ro;
     deleteBtn.innerHTML = `<iconify-icon icon="lucide:trash-2" width="18" height="18"></iconify-icon>`;
     deleteBtn.onclick = () => {
+        if (ro) return;
         const currentProject = projects.find(p => p.id === activeProjectId) || project;
         const idx = currentProject.data.prompts.indexOf(prompt);
         if (idx < 0) return;
@@ -1684,14 +1718,16 @@ function createPromptCard(project, prompt, index) {
     previousBtn.className = 'prompt-previous-btn';
     previousBtn.textContent = 'Previous';
     previousBtn.title = 'Put back the previous prompt text';
-    previousBtn.hidden = prompt.previous == null;
+    previousBtn.hidden = ro || prompt.previous == null;
 
     const duplicateBtn = document.createElement('button');
     duplicateBtn.type = 'button';
     duplicateBtn.className = 'tab-add-btn prompt-duplicate-btn';
     duplicateBtn.title = 'Duplicate Prompt';
+    duplicateBtn.hidden = ro;
     duplicateBtn.innerHTML = `<iconify-icon icon="lucide:copy-plus" width="18" height="18"></iconify-icon>`;
     duplicateBtn.onclick = () => {
+        if (ro) return;
         const currentProject = projects.find(p => p.id === activeProjectId) || project;
         const cloned = JSON.parse(JSON.stringify(prompt));
         cloned.id = Date.now();
@@ -1738,9 +1774,10 @@ function createPromptCard(project, prompt, index) {
     imagesContainer.append(imgSlot1, imgSlot2);
     const promptText = document.createElement('textarea');
     promptText.className = 'prompt-text-area';
-    promptText.placeholder = 'Enter your AI prompt here...';
+    promptText.placeholder = ro ? '' : 'Enter your AI prompt here...';
     promptText.value = prompt.text;
     promptText.style.height = '150px';
+    promptText.readOnly = ro;
     
     const textWrapper = document.createElement('div');
     textWrapper.style.position = 'relative';
@@ -1778,6 +1815,7 @@ function createPromptCard(project, prompt, index) {
         sessionText = prompt.text || '';
     });
     promptText.oninput = (e) => {
+        if (ro) return;
         prompt.text = e.target.value;
         scheduleAutoSave();
         if (isExpanded) {
@@ -1786,6 +1824,7 @@ function createPromptCard(project, prompt, index) {
         }
     };
     promptText.addEventListener('blur', () => {
+        if (ro) return;
         const next = promptText.value;
         if (next === sessionText) return;
         prompt.previous = sessionText;
@@ -1805,7 +1844,7 @@ function createPromptCard(project, prompt, index) {
     promptText.addEventListener('input', updateCounter);
 
     previousBtn.onclick = () => {
-        if (prompt.previous == null) return;
+        if (ro || prompt.previous == null) return;
         const current = prompt.text || '';
         prompt.text = prompt.previous;
         prompt.previous = current;
@@ -1818,6 +1857,7 @@ function createPromptCard(project, prompt, index) {
 
     textWrapper.append(promptText, counterBadge, expandBtn);
     const setMediaType = (type, persist) => {
+        if (ro && persist) return;
         prompt.mediaType = type;
         imgBtn.classList.toggle('active', type === 'image');
         vidBtn.classList.toggle('active', type === 'video');
@@ -1843,16 +1883,18 @@ function createPromptCard(project, prompt, index) {
             const colors = getTagColor(tag);
             tagEl.style.background = colors.bg;
             tagEl.style.borderColor = colors.border;
-            const removeBtn = document.createElement('iconify-icon');
-            removeBtn.setAttribute('icon', 'lucide:x');
-            removeBtn.style.cursor = 'pointer';
-            removeBtn.onclick = () => {
-                prompt.tags.splice(tIndex, 1);
-                scheduleAutoSave();
-                renderTags();
-                updateTagsDatalist(project);
-            };
-            tagEl.appendChild(removeBtn);
+            if (!ro) {
+                const removeBtn = document.createElement('iconify-icon');
+                removeBtn.setAttribute('icon', 'lucide:x');
+                removeBtn.style.cursor = 'pointer';
+                removeBtn.onclick = () => {
+                    prompt.tags.splice(tIndex, 1);
+                    scheduleAutoSave();
+                    renderTags();
+                    updateTagsDatalist(project);
+                };
+                tagEl.appendChild(removeBtn);
+            }
             tagsList.appendChild(tagEl);
         });
     };
@@ -1863,7 +1905,9 @@ function createPromptCard(project, prompt, index) {
     tagInput.className = 'prompt-tag-input';
     tagInput.placeholder = 'Add tag... (comma separated)';
     tagInput.setAttribute('list', 'moodprompt-tags-list');
+    tagInput.hidden = ro;
     tagInput.oninput = (e) => {
+        if (ro) return;
         if (e.target.value.includes(',')) {
             const newTags = e.target.value.split(',').map(t => t.trim()).filter(t => t);
             if (newTags.length > 0) {
@@ -1879,6 +1923,7 @@ function createPromptCard(project, prompt, index) {
         }
     };
     tagInput.onkeydown = (e) => {
+        if (ro) return;
         if (e.key === 'Enter') {
             e.preventDefault();
             const val = e.target.value.trim();
@@ -1936,6 +1981,7 @@ function createPromptCard(project, prompt, index) {
 }
 
 function createImageSlot(project, prompt, slotNumber) {
+    const ro = window.isShareReadOnly();
     const slot = document.createElement('div');
     slot.className = 'image-upload-slot';
     const prop = `image${slotNumber}`;
@@ -1956,9 +2002,11 @@ function createImageSlot(project, prompt, slotNumber) {
         const replaceBtn = document.createElement('div');
         replaceBtn.className = 'slot-action-btn replace-btn';
         replaceBtn.title = 'Replace Image';
+        replaceBtn.hidden = ro;
         replaceBtn.innerHTML = '<iconify-icon icon="lucide:refresh-cw"></iconify-icon>';
         replaceBtn.onclick = (e) => {
             e.stopPropagation();
+            if (ro) return;
             choosePromptImage((dataUrl) => {
                 prompt[prop] = dataUrl;
                 renderMoodpromptView(project);
@@ -1971,10 +2019,12 @@ function createImageSlot(project, prompt, slotNumber) {
         removeBtn.className = 'slot-action-btn remove-btn';
         removeBtn.title = 'Remove Image';
         removeBtn.setAttribute('aria-label', 'Remove Image');
+        removeBtn.hidden = ro;
         removeBtn.innerHTML = '<iconify-icon icon="lucide:trash-2"></iconify-icon>';
         removeBtn.onclick = (e) => {
             e.stopPropagation();
             e.preventDefault();
+            if (ro) return;
             prompt[prop] = null;
             renderMoodpromptView(project);
             saveToBrowser();
@@ -1986,11 +2036,15 @@ function createImageSlot(project, prompt, slotNumber) {
     } else {
         const placeholder = document.createElement('div');
         placeholder.className = 'placeholder';
-        placeholder.textContent = `+ Add Image ${slotNumber}`;
+        placeholder.textContent = ro ? `Image ${slotNumber}` : `+ Add Image ${slotNumber}`;
         slot.appendChild(placeholder);
     }
     slot.onclick = (e) => {
         if (e.target.closest('.slot-action-btn')) return;
+        if (ro) {
+            if (prompt[prop]) openLightbox(prompt[prop]);
+            return;
+        }
         choosePromptImage((dataUrl) => {
             prompt[prop] = dataUrl;
             renderMoodpromptView(project);
@@ -2002,6 +2056,7 @@ function createImageSlot(project, prompt, slotNumber) {
     slot.addEventListener('dragover', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        if (ro) return;
         slot.classList.add('drag-over');
     });
 
@@ -2015,6 +2070,7 @@ function createImageSlot(project, prompt, slotNumber) {
         e.preventDefault();
         e.stopPropagation();
         slot.classList.remove('drag-over');
+        if (ro) return;
         const file = e.dataTransfer.files[0];
         handleImageFile(file, (dataUrl) => {
             prompt[prop] = dataUrl;
@@ -3903,6 +3959,7 @@ canvas.addEventListener('mouseleave', clearHoverStates);
     // Modal confirmation is handled at the end of the file
 
     window.addEventListener('keydown', e => {
+        if (window.isShareReadOnly()) return;
         if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'o') {
             e.preventDefault();
             groupOrderedItems();
@@ -4134,7 +4191,7 @@ function syncGenMetaSearchVisibility() {
     const form = document.getElementById('gen-meta-search');
     if (!form) return;
     const project = projects.find((entry) => entry && entry.id === activeProjectId);
-    const show = !!(project && project.type === 'moodinfinite' && moodboardHasImageCard(items));
+    const show = !window.isShareReadOnly() && !!(project && project.type === 'moodinfinite' && moodboardHasImageCard(items));
     form.hidden = !show;
     if (!show && form.contains(document.activeElement)) {
         const fallback = document.getElementById('select-tool-btn');
@@ -4617,6 +4674,7 @@ const CANVAS_TEMPLATES = [
 ];
 
 function applyCanvasTemplate(kind) {
+    if (window.isShareReadOnly()) return;
     const project = projects.find(p => p.id === activeProjectId);
     if (!project || project.type !== 'moodinfinite' || items.length) return;
     const accent = accentColor || '#D4A359';
@@ -7823,6 +7881,52 @@ function handleKeyDown(e) {
     const activeEl = document.activeElement;
     if (currentlyEditingText || (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT' || activeEl.isContentEditable))) { return; }
 
+    if (window.isShareReadOnly()) {
+        const key = e.key.toLowerCase();
+        const activeProject = projects.find(p => p.id === activeProjectId);
+        if (key === 'escape') {
+            e.preventDefault();
+            const ganttPanel = document.getElementById('gantt-detail-panel');
+            if (ganttPanel && ganttPanel.classList.contains('open')) { ganttCloseDetail(); return; }
+            const sfFullscreen = document.getElementById('storyflow-fullscreen');
+            if (sfFullscreen && !sfFullscreen.hidden) { stopStoryflowFullscreen(); return; }
+            const sfLightbox = document.getElementById('storyflow-lightbox');
+            if (sfLightbox && sfLightbox.classList.contains('open')) { sfLightbox.click(); return; }
+            const imgLightbox = document.getElementById('image-lightbox-overlay');
+            if (imgLightbox && imgLightbox.style.display === 'flex') { imgLightbox.style.display = 'none'; return; }
+            if (helpModalOverlay && helpModalOverlay.style.display === 'flex') { helpModalOverlay.style.display = 'none'; return; }
+            return;
+        }
+        if (activeProject && activeProject.type === 'moodgantt') {
+            if (key === 'home') { e.preventDefault(); ganttJumpToToday(activeProject); return; }
+            if (key === '+' || key === '=') { e.preventDefault(); document.getElementById('gantt-zoom-in-btn')?.click(); return; }
+            if (key === '-' || key === '_') { e.preventDefault(); document.getElementById('gantt-zoom-out-btn')?.click(); return; }
+            if (key === 'arrowleft') { e.preventDefault(); ganttShiftView(activeProject, -1); return; }
+            if (key === 'arrowright') { e.preventDefault(); ganttShiftView(activeProject, 1); return; }
+        }
+        if (activeProject && activeProject.type === 'moodinfinite') {
+            if (key === '+' || key === '=') {
+                e.preventDefault();
+                if (canvas) {
+                    const rect = canvas.getBoundingClientRect();
+                    adjustZoom({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }, 0.15);
+                }
+                return;
+            }
+            if (key === '-' || key === '_') {
+                e.preventDefault();
+                if (canvas) {
+                    const rect = canvas.getBoundingClientRect();
+                    adjustZoom({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }, -0.15);
+                }
+                return;
+            }
+            if (key === '0' || key === 'home') { e.preventDefault(); centerView(); return; }
+            if (key === '.') { e.preventDefault(); focusOnSelection(); return; }
+        }
+        return;
+    }
+
     if (e.key === 'Tab' && e.shiftKey) {
         e.preventDefault();
         if (!isTabSwitcherOpen) {
@@ -8035,6 +8139,7 @@ function handleKeyUp(e) {
 }
 
 function onDoubleClick(e) {
+    if (window.isShareReadOnly()) return;
     const t = screenToWorld(getEventLocation(e)), o = getItemAtPosition(t);
     if (o && o.type === 'grid') {
         const hit = getGridCellAtPosition(o, t);
@@ -8192,6 +8297,14 @@ function onMouseDown(e) {
     if (iconPickerPanel) iconPickerPanel.style.display = 'none';
     if (palettePanel && palettePanel.classList.contains('open')) closePalettePopup(false);
     if (newBoardPanel && newBoardPanel.classList.contains('open')) closeNewBoardPanel(false);
+
+    if (window.isShareReadOnly()) {
+        if (e.button === 0 || e.button === 1) {
+            window.__shareClickStart = e.button === 0 ? { x: e.clientX || 0, y: e.clientY || 0 } : null;
+            beginCanvasPan(e);
+        }
+        return;
+    }
 
     if (e.button === 1) {
         beginCanvasPan(e);
@@ -8483,6 +8596,33 @@ function onMouseDown(e) {
 }
 function onMouseUp(e) {
     setPointerHeldFromEvent(e);
+    if (window.isShareReadOnly()) {
+        if (e.button === 1 && e.preventDefault) e.preventDefault();
+        endCanvasPan();
+        const clickStart = window.__shareClickStart;
+        window.__shareClickStart = null;
+        if (e.button === 0 && clickStart) {
+            const dist = Math.hypot((e.clientX || 0) - clickStart.x, (e.clientY || 0) - clickStart.y);
+            if (dist < 6) {
+                const worldPos = screenToWorld(getEventLocation(e));
+                const hit = getItemAtPosition(worldPos);
+                if (hit && hit.type === 'link' && hit.url) {
+                    openSafeUrl(hit.url);
+                } else if (hit && hit.type === 'video' && hit.video) {
+                    if (hit.video.paused) {
+                        ensureVideoSrc(hit);
+                        hit.video.play().catch(() => {});
+                        hit.isPlaying = true;
+                    } else {
+                        hit.video.pause();
+                        hit.isPlaying = false;
+                    }
+                    requestUpdate();
+                }
+            }
+        }
+        return;
+    }
     if (e.button === 1) {
         if (e.preventDefault) e.preventDefault();
         endCanvasPan();
@@ -8601,6 +8741,18 @@ function clearHoverStates(e) {
     if (changed) requestUpdate();
 }
 function onMouseMove(e) {
+    if (window.isShareReadOnly()) {
+        if (isDragging) {
+            applyCanvasPan(e);
+            return;
+        }
+        const worldPos = screenToWorld(getEventLocation(e));
+        const hit = getItemAtPosition(worldPos);
+        if (canvas) {
+            canvas.style.cursor = (hit && (hit.type === 'link' || hit.type === 'video')) ? 'pointer' : 'grab';
+        }
+        return;
+    }
     const prevHoveredItem = hoveredItem;
     const prevHoveredGridCell = hoveredGridCell;
     const prevHoveredFlowNode = hoveredFlowNode;
@@ -9034,6 +9186,7 @@ function isLinkButtonHit(item, pos) {
 }
 function onContextMenu(e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (window.isShareReadOnly()) return;
     clearGridCellHover();
     touchGridTapCandidate = null;
     syncGridCellOverlay();
@@ -9348,6 +9501,10 @@ function exportSelectionAsPng() {
     showToast("Selection exported as PNG.");
 }
 function saveProject(options) {
+    if (window.isShareReadOnly()) {
+        showToast("Descarga de .mood deshabilitada en modo solo lectura.", "info");
+        return;
+    }
     const shareExport = !!(options && options.genMetaExport === true);
     const includeGenMeta = shareExport ? options.includeGenMeta === true : true;
     const t = projects.find(e => e.id === activeProjectId);
@@ -9810,6 +9967,7 @@ function isTextEntryTarget(el) {
 }
 
 function handlePaste(e) {
+    if (window.isShareReadOnly()) return;
     const activeProject = projects.find(p => p.id === activeProjectId);
     const focus = document.activeElement;
     if (isTextEntryTarget(focus)) return;
@@ -9888,6 +10046,7 @@ function handlePaste(e) {
 
 function handleDragOver(e) {
     e.preventDefault();
+    if (window.isShareReadOnly()) return;
     canvas.style.outline = `2px dashed ${accentColor}`;
     canvas.style.outlineOffset = '-10px';
     const activeProject = projects.find(p => p.id === activeProjectId);
@@ -9921,6 +10080,7 @@ function handleDragLeave(e) {
 }
 function handleDrop(e) {
     e.preventDefault();
+    if (window.isShareReadOnly()) return;
     const hadDragCell = !!dragOverGridCell;
     dragOverGridCell = null;
     canvas.style.outline = 'none';
@@ -10081,7 +10241,7 @@ function processVideoFiles(files, worldPos) {
     });
 }
 
-function downloadSourceImage() { if (selectedItems.length !== 1 || selectedItems[0].type !== 'image') return; const e = selectedItems[0]; if (!e.img) return; const t = document.createElement('a'); t.href = e.img.src; try { const e = new URL(t.href), o = e.pathname.split('/'); t.download = o[o.length - 1] || 'source_image' } catch (e) { t.download = 'source_image.png' } document.body.appendChild(t); t.click(); document.body.removeChild(t); showToast("Source image download started.") }
+function downloadSourceImage() { if (window.isShareReadOnly()) return; if (selectedItems.length !== 1 || selectedItems[0].type !== 'image') return; const e = selectedItems[0]; if (!e.img) return; const t = document.createElement('a'); t.href = e.img.src; try { const e = new URL(t.href), o = e.pathname.split('/'); t.download = o[o.length - 1] || 'source_image' } catch (e) { t.download = 'source_image.png' } document.body.appendChild(t); t.click(); document.body.removeChild(t); showToast("Source image download started.") }
 
 function copyItems(e = !0) {
     if (selectedItems.length === 0) return;
@@ -11705,6 +11865,23 @@ function showToast(e, t = 'success') {
 let lastTap = 0, lastTapPos = null, longPressTimer = null, isPinching = false, initialPinchDistance = null, lastPinchCenter = null, initialCameraZoomOnPinch = 1;
 function onTouchStart(e) {
     e.preventDefault(); clearTimeout(longPressTimer);
+    if (window.isShareReadOnly()) {
+        if (e.touches.length === 1 && !isPinching) {
+            const ne = normalizeTouchEvent(e);
+            window.__shareTouchStart = { x: ne.clientX, y: ne.clientY, moved: false };
+            beginCanvasPan(ne);
+            return;
+        }
+        if (e.touches.length === 2) {
+            window.__shareTouchStart = null;
+            endCanvasPan();
+            isPinching = true;
+            initialPinchDistance = getPinchDistance(e);
+            lastPinchCenter = getPinchCenter(e);
+            initialCameraZoomOnPinch = cameraZoom;
+        }
+        return;
+    }
     if (e.touches.length === 1 && !isPinching) {
         const ne = normalizeTouchEvent(e);
         const currentTime = new Date().getTime(); const tapLength = currentTime - lastTap;
@@ -11748,6 +11925,27 @@ function onTouchStart(e) {
 }
 function onTouchMove(e) {
     e.preventDefault(); clearTimeout(longPressTimer);
+    if (window.isShareReadOnly()) {
+        if (e.touches.length === 1 && !isPinching) {
+            const ne = normalizeTouchEvent(e);
+            if (window.__shareTouchStart && Math.hypot(ne.clientX - window.__shareTouchStart.x, ne.clientY - window.__shareTouchStart.y) >= 6) {
+                window.__shareTouchStart.moved = true;
+            }
+            applyCanvasPan(ne);
+            return;
+        }
+        if (e.touches.length === 2 && isPinching) {
+            const center = getPinchCenter(e);
+            const deltaX = center.x - lastPinchCenter.x; const deltaY = center.y - lastPinchCenter.y;
+            cameraOffset.x += deltaX / cameraZoom; cameraOffset.y += deltaY / cameraZoom;
+            const dist = getPinchDistance(e); const zoomFactor = dist / initialPinchDistance; const newZoom = initialCameraZoomOnPinch * zoomFactor;
+            const worldPosBeforeZoom = screenToWorld(center); cameraZoom = clampCameraZoom(newZoom); const worldPosAfterZoom = screenToWorld(center);
+            cameraOffset.x += worldPosAfterZoom.x - worldPosBeforeZoom.x; cameraOffset.y += worldPosAfterZoom.y - worldPosBeforeZoom.y;
+            lastPinchCenter = center;
+            requestUpdate();
+        }
+        return;
+    }
     if (e.touches.length === 1 && !isPinching) {
         const ne = normalizeTouchEvent(e);
         if (touchMoveStartScreen && Math.hypot(ne.clientX - touchMoveStartScreen.x, ne.clientY - touchMoveStartScreen.y) > 8) {
@@ -11773,6 +11971,33 @@ function onTouchMove(e) {
 }
 function onTouchEnd(e) {
     e.preventDefault(); clearTimeout(longPressTimer);
+    if (window.isShareReadOnly()) {
+        if (e.touches.length < 2) { isPinching = false; initialPinchDistance = null; lastPinchCenter = null; }
+        if (e.touches.length === 0) {
+            const startInfo = window.__shareTouchStart;
+            window.__shareTouchStart = null;
+            endCanvasPan();
+            if (startInfo && !startInfo.moved) {
+                const ne = normalizeTouchEvent(e);
+                const worldPos = screenToWorld(getEventLocation(ne));
+                const hit = getItemAtPosition(worldPos);
+                if (hit && hit.type === 'link' && hit.url) {
+                    openSafeUrl(hit.url);
+                } else if (hit && hit.type === 'video' && hit.video) {
+                    if (hit.video.paused) {
+                        ensureVideoSrc(hit);
+                        hit.video.play().catch(() => {});
+                        hit.isPlaying = true;
+                    } else {
+                        hit.video.pause();
+                        hit.isPlaying = false;
+                    }
+                    requestUpdate();
+                }
+            }
+        }
+        return;
+    }
     if (e.touches.length < 2) { isPinching = false; initialPinchDistance = null; lastPinchCenter = null; }
     if (e.touches.length === 0) {
         const ne = normalizeTouchEvent(e);
@@ -12031,7 +12256,7 @@ function computeFitSafeRect() {
     const minimap = document.getElementById('canvas-minimap');
     const minimapWasHidden = !!(minimap && minimap.hidden && items.length);
     if (minimapWasHidden) minimap.hidden = false;
-    const ids = ['tabs-bar', 'left-bar', 'canvas-minimap', 'canvas-fit-view-btn', 'canvas-zoom-readout'];
+    const ids = ['tabs-bar', 'left-bar', 'share-viewer-bar', 'canvas-minimap', 'canvas-fit-view-btn', 'canvas-zoom-readout'];
     const rects = [];
     ids.forEach(id => {
         const r = fitChromeRect(document.getElementById(id));
@@ -12233,99 +12458,135 @@ buildNewBoardMenu();
 
 let sharedWorkers = [];
 
-Promise.allSettled([
-    window.localforage.getItem('moodinfinite_video_cache'),
-    window.localforage.getItem('moodinfinite_cache'),
-    window.localforage.getItem('moodinfinite_workers'),
-    window.localforage.getItem('moodinfinite_projects'),
-    window.localforage.getItem('moodinfinite_active_tab'),
-]).then(([vidRes, imgRes, workersRes, projRes, tabRes]) => {
-    if (vidRes.status === 'fulfilled' && vidRes.value) {
-        globalVideoCache = vidRes.value;
-        _lastSavedVideoCacheSig = getCacheSignature(globalVideoCache);
-    } else if (vidRes.status === 'rejected') {
-        console.warn('Failed to load video cache from indexedDB', vidRes.reason);
-    }
+const _bootShareUrl = new URL(window.location.href);
+const _bootShareId = (_bootShareUrl.searchParams.get('share') || '').trim();
 
-    if (imgRes.status === 'fulfilled' && imgRes.value) {
-        globalImageCache = imgRes.value;
-        _lastSavedImageCacheSig = getCacheSignature(globalImageCache);
-    } else if (imgRes.status === 'rejected') {
-        console.warn('Failed to load image cache from indexedDB', imgRes.reason);
-    }
-
-    if (workersRes.status === 'fulfilled' && Array.isArray(workersRes.value)) {
-        sharedWorkers = workersRes.value.filter(name => typeof name === 'string' && name.trim());
-    }
-
-    const ALLOWED_SHORTCUT_BOARDS = new Set(['moodinfinite', 'storyflow', 'moodprompt', 'moodgantt']);
-    const searchUrl = new URL(window.location.href);
-    const requestedNewBoard = searchUrl.searchParams.get('new');
-    const clearNewShortcutParam = () => {
-        if (searchUrl.searchParams.has('new')) {
-            searchUrl.searchParams.delete('new');
-            window.history.replaceState(null, '', searchUrl.pathname + (searchUrl.search || '') + searchUrl.hash);
-        }
-    };
-    const markBootReady = () => {
-        window.__moodinfiniteBootReady = true;
-        window.dispatchEvent(new CustomEvent('moodinfinite:ready'));
-    };
-
-    if (projRes.status === 'rejected') {
-        console.error('Failed to load projects from indexedDB', projRes.reason);
-        showToast('Could not read saved projects from browser storage.', 'error');
-        // Boot in memory without overwriting existing IndexedDB data
-        projects = [{
-            id: nextProjectId(),
-            type: 'moodinfinite',
-            name: 'Moodboard 1',
-            pinned: false,
-            data: { items: [], cameraOffset: { x: window.innerWidth / 2, y: window.innerHeight / 2 }, cameraZoom: 1, historyStack: [], historyIndex: -1, canvasBackgroundColor: '#121110', accentColor: '#D4A359', gridColor: '#F4F1EA' }
-        }];
-        renderTabs();
-        activeProjectId = projects[0].id;
-        items = projects[0].data.items;
-        resizeCanvas();
-        if (ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard)) {
-            createNewProject(requestedNewBoard);
-        }
-        clearNewShortcutParam();
+if (_bootShareId) {
+    window.__pendingShareId = _bootShareId;
+    window.__moodShareViewerMode = true;
+    document.documentElement.classList.add('share-viewer-mode');
+    document.body.classList.add('share-viewer-mode');
+    projects = [];
+    items = [];
+    globalImageCache = {};
+    globalVideoCache = {};
+    sharedWorkers = [];
+    activeProjectId = null;
+    renderTabs();
+    resizeCanvas();
+    if (!window.__moodGameLoopStarted) {
+        window.__moodGameLoopStarted = true;
         gameLoop();
-        markBootReady();
-        return;
     }
+    window.__moodinfiniteBootReady = true;
+    window.dispatchEvent(new CustomEvent('moodinfinite:ready'));
+    if (window.MoodShare && typeof window.MoodShare.bootViewer === 'function') {
+        window.MoodShare.bootViewer(_bootShareId);
+    }
+} else {
+    Promise.allSettled([
+        window.localforage.getItem('moodinfinite_video_cache'),
+        window.localforage.getItem('moodinfinite_cache'),
+        window.localforage.getItem('moodinfinite_workers'),
+        window.localforage.getItem('moodinfinite_projects'),
+        window.localforage.getItem('moodinfinite_active_tab'),
+    ]).then(([vidRes, imgRes, workersRes, projRes, tabRes]) => {
+        if (vidRes.status === 'fulfilled' && vidRes.value) {
+            globalVideoCache = vidRes.value;
+            _lastSavedVideoCacheSig = getCacheSignature(globalVideoCache);
+        } else if (vidRes.status === 'rejected') {
+            console.warn('Failed to load video cache from indexedDB', vidRes.reason);
+        }
 
-    const savedProjects = projRes.value;
-    if (savedProjects && savedProjects.length > 0) {
-        let migratedLegacy = false;
-        savedProjects.forEach(p => {
-            if (migrateLegacyProject(p)) migratedLegacy = true;
-            if (p.type === 'moodinfinite' && p.data && p.data.items) {
-                restoreImages(p.data.items);
+        if (imgRes.status === 'fulfilled' && imgRes.value) {
+            globalImageCache = imgRes.value;
+            _lastSavedImageCacheSig = getCacheSignature(globalImageCache);
+        } else if (imgRes.status === 'rejected') {
+            console.warn('Failed to load image cache from indexedDB', imgRes.reason);
+        }
+
+        if (workersRes.status === 'fulfilled' && Array.isArray(workersRes.value)) {
+            sharedWorkers = workersRes.value.filter(name => typeof name === 'string' && name.trim());
+        }
+
+        const ALLOWED_SHORTCUT_BOARDS = new Set(['moodinfinite', 'storyflow', 'moodprompt', 'moodgantt']);
+        const searchUrl = new URL(window.location.href);
+        const requestedNewBoard = searchUrl.searchParams.get('new');
+        const clearNewShortcutParam = () => {
+            if (searchUrl.searchParams.has('new')) {
+                searchUrl.searchParams.delete('new');
+                window.history.replaceState(null, '', searchUrl.pathname + (searchUrl.search || '') + searchUrl.hash);
             }
-        });
-        projects = savedProjects;
-        sharedWorkers = getSharedWorkers();
-        renderTabs();
-        const actId = tabRes.status === 'fulfilled' ? tabRes.value : null;
-        if (actId && projects.find(p => p.id === actId)) switchTab(actId);
-        else switchTab(projects[0].id);
-        if (migratedLegacy) scheduleAutoSave();
-        if (ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard)) {
-            createNewProject(requestedNewBoard);
+        };
+        const markBootReady = () => {
+            window.__moodinfiniteBootReady = true;
+            window.dispatchEvent(new CustomEvent('moodinfinite:ready'));
+        };
+
+        if (projRes.status === 'rejected') {
+            console.error('Failed to load projects from indexedDB', projRes.reason);
+            showToast('Could not read saved projects from browser storage.', 'error');
+            // Boot in memory without overwriting existing IndexedDB data
+            projects = [{
+                id: nextProjectId(),
+                type: 'moodinfinite',
+                name: 'Moodboard 1',
+                pinned: false,
+                data: { items: [], cameraOffset: { x: window.innerWidth / 2, y: window.innerHeight / 2 }, cameraZoom: 1, historyStack: [], historyIndex: -1, canvasBackgroundColor: '#121110', accentColor: '#D4A359', gridColor: '#F4F1EA' }
+            }];
+            renderTabs();
+            activeProjectId = projects[0].id;
+            items = projects[0].data.items;
+            resizeCanvas();
+            if (ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard)) {
+                createNewProject(requestedNewBoard);
+            }
+            clearNewShortcutParam();
+            if (!window.__moodGameLoopStarted) {
+                window.__moodGameLoopStarted = true;
+                gameLoop();
+            }
+            markBootReady();
+            return;
         }
-        clearNewShortcutParam();
-        gameLoop();
-        markBootReady();
-    } else {
-        const initialType = ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard) ? requestedNewBoard : 'moodinfinite';
-        createNewProject(initialType);
-        clearNewShortcutParam();
-        gameLoop();
-        markBootReady();
-    }
-});
+
+        const savedProjects = projRes.value;
+        if (savedProjects && savedProjects.length > 0) {
+            let migratedLegacy = false;
+            savedProjects.forEach(p => {
+                if (migrateLegacyProject(p)) migratedLegacy = true;
+                if (p.type === 'moodinfinite' && p.data && p.data.items) {
+                    restoreImages(p.data.items);
+                }
+            });
+            projects = savedProjects;
+            sharedWorkers = getSharedWorkers();
+            renderTabs();
+            const actId = tabRes.status === 'fulfilled' ? tabRes.value : null;
+            if (actId && projects.find(p => p.id === actId)) switchTab(actId);
+            else switchTab(projects[0].id);
+            if (migratedLegacy) scheduleAutoSave();
+            if (ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard)) {
+                createNewProject(requestedNewBoard);
+            }
+            clearNewShortcutParam();
+            if (!window.__moodGameLoopStarted) {
+                window.__moodGameLoopStarted = true;
+                gameLoop();
+            }
+            markBootReady();
+        } else {
+            const initialType = ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard) ? requestedNewBoard : 'moodinfinite';
+            createNewProject(initialType);
+            clearNewShortcutParam();
+            if (!window.__moodGameLoopStarted) {
+                window.__moodGameLoopStarted = true;
+                gameLoop();
+            }
+            markBootReady();
+        }
+    });
+}
 
 let activeLinkEdit = null;
 function showLinkInputModal(x, y, existingItem = null) {
@@ -13053,6 +13314,7 @@ document.addEventListener('keydown', (e) => {
 }, true);
 
 function addStoryflowFrames(project, count) {
+    if (window.isShareReadOnly()) return 0;
     if (!project || !project.data) return 0;
     if (!project.data.frames) project.data.frames = [];
     let n = Math.floor(Number(count));
@@ -13094,6 +13356,7 @@ function addStoryflowFrames(project, count) {
 
 function renderStoryflowView(project) {
     if (!storyflowContainer) return;
+    const ro = window.isShareReadOnly();
     const scrollArea = document.getElementById('storyflow-scroll-area');
     if (!scrollArea) return;
     const scriptView = document.getElementById('storyflow-script-view');
@@ -13117,6 +13380,7 @@ function renderStoryflowView(project) {
 
     storyList.addEventListener('dragover', (e) => {
         e.preventDefault();
+        if (window.isShareReadOnly()) return;
         document.querySelectorAll('.story-card.drag-target').forEach(c => c.classList.remove('drag-target'));
         const dropTargetCard = e.target.closest('.story-card');
         if (dropTargetCard && !dropTargetCard.classList.contains('dragging')) {
@@ -13132,6 +13396,7 @@ function renderStoryflowView(project) {
 
     storyList.addEventListener('drop', (e) => {
         e.preventDefault();
+        if (window.isShareReadOnly()) return;
         const oldIndexStr = e.dataTransfer.getData('text/story-frame-index');
         if (!oldIndexStr) return;
         const oldIndex = parseInt(oldIndexStr, 10);
@@ -13161,38 +13426,48 @@ function renderStoryflowView(project) {
         title.className = 'board-empty-title';
         title.textContent = 'No frames yet';
         const detail = document.createElement('p');
-        detail.textContent = 'Add a frame to start the story, then drop or paste a picture into it.';
-        const addBtn = document.createElement('button');
-        addBtn.id = 'storyflow-empty-add';
-        addBtn.type = 'button';
-        addBtn.textContent = 'Add a frame';
-        addBtn.onclick = () => {
-            project.data.frames.push({
-                id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
-                title: '',
-                image: null,
-                description: '',
-                meta: { duration: '3s', camera: '', audio: '' }
-            });
-            renderStoryflowView(project);
-            saveToBrowser();
-        };
-        empty.append(title, detail, addBtn);
+        detail.textContent = ro ? 'No storyboard frames yet.' : 'Add a frame to start the story, then drop or paste a picture into it.';
+        empty.append(title, detail);
+        if (!ro) {
+            const addBtn = document.createElement('button');
+            addBtn.id = 'storyflow-empty-add';
+            addBtn.type = 'button';
+            addBtn.textContent = 'Add a frame';
+            addBtn.onclick = () => {
+                project.data.frames.push({
+                    id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+                    title: '',
+                    image: null,
+                    description: '',
+                    meta: { duration: '3s', camera: '', audio: '' }
+                });
+                renderStoryflowView(project);
+                saveToBrowser();
+            };
+            empty.append(addBtn);
+        }
         scrollArea.appendChild(empty);
     }
 
     const storyflowAddFrameBtn = document.getElementById('storyflow-add-frame-btn');
     if (storyflowAddFrameBtn) {
-        storyflowAddFrameBtn.onclick = () => addStoryflowFrames(project, 1);
+        storyflowAddFrameBtn.hidden = ro;
+        storyflowAddFrameBtn.onclick = () => { if (!ro) addStoryflowFrames(project, 1); };
     }
     document.querySelectorAll('.storyflow-add-many-preset').forEach((btn) => {
-        btn.onclick = () => addStoryflowFrames(project, btn.dataset.count);
+        btn.hidden = ro;
+        btn.onclick = () => { if (!ro) addStoryflowFrames(project, btn.dataset.count); };
     });
     const storyflowAddCountBtn = document.getElementById('storyflow-add-count-btn');
     const storyflowAddCount = document.getElementById('storyflow-add-count');
     if (storyflowAddCountBtn && storyflowAddCount) {
-        storyflowAddCountBtn.onclick = () => addStoryflowFrames(project, storyflowAddCount.value);
+        storyflowAddCountBtn.hidden = ro;
+        storyflowAddCount.hidden = ro;
+        storyflowAddCountBtn.onclick = () => { if (!ro) addStoryflowFrames(project, storyflowAddCount.value); };
     }
+    document.querySelectorAll('.storyflow-add-multi, .storyflow-add-many, .storyflow-add-many-group').forEach((grp) => {
+        grp.hidden = ro;
+    });
 
     const storyflowScrollStartBtn = document.getElementById('storyflow-scroll-start-btn');
     if (storyflowScrollStartBtn) {
@@ -13280,6 +13555,7 @@ function renderStoryflowView(project) {
 function renderStoryflowScript(project) {
     const view = document.getElementById('storyflow-script-view');
     if (!view || !project || !project.data) return;
+    const ro = window.isShareReadOnly();
     view.innerHTML = '';
     const frames = project.data.frames || [];
     if (!frames.length) {
@@ -13300,24 +13576,30 @@ function renderStoryflowScript(project) {
         const title = document.createElement('input');
         title.className = 'story-script-title';
         title.type = 'text';
-        title.placeholder = 'Frame title';
+        title.placeholder = ro ? '' : 'Frame title';
         title.value = frame.title || '';
-        title.addEventListener('input', () => {
-            frame.title = title.value;
-            const cardTitle = document.querySelectorAll('#storyflow-scroll-area .story-title-input')[index];
-            if (cardTitle && document.activeElement !== cardTitle) cardTitle.value = title.value;
-            scheduleAutoSave();
-        });
+        title.readOnly = ro;
+        if (!ro) {
+            title.addEventListener('input', () => {
+                frame.title = title.value;
+                const cardTitle = document.querySelectorAll('#storyflow-scroll-area .story-title-input')[index];
+                if (cardTitle && document.activeElement !== cardTitle) cardTitle.value = title.value;
+                scheduleAutoSave();
+            });
+        }
         const action = document.createElement('textarea');
         action.className = 'story-script-action';
-        action.placeholder = 'Action / dialogue';
+        action.placeholder = ro ? '' : 'Action / dialogue';
         action.value = frame.description || '';
-        action.addEventListener('input', () => {
-            frame.description = action.value;
-            const cardAction = document.querySelectorAll('#storyflow-scroll-area .story-desc-area')[index];
-            if (cardAction && document.activeElement !== cardAction) cardAction.value = action.value;
-            scheduleAutoSave();
-        });
+        action.readOnly = ro;
+        if (!ro) {
+            action.addEventListener('input', () => {
+                frame.description = action.value;
+                const cardAction = document.querySelectorAll('#storyflow-scroll-area .story-desc-area')[index];
+                if (cardAction && document.activeElement !== cardAction) cardAction.value = action.value;
+                scheduleAutoSave();
+            });
+        }
         row.append(num, title, action);
         list.appendChild(row);
     });
@@ -13353,21 +13635,28 @@ if (storyflowScriptBtn) {
 }
 
 function createStoryCard(project, frame, index) {
+    const ro = window.isShareReadOnly();
     const card = document.createElement('div');
     card.className = 'story-card';
     card.draggable = false;
 
-    card.addEventListener('dragstart', (e) => {
-        e.dataTransfer.setData('text/story-frame-index', index);
-        setTimeout(() => card.classList.add('dragging'), 0);
-    });
-    card.addEventListener('dragend', () => {
-        card.classList.remove('dragging');
-        card.draggable = false;
-        document.querySelectorAll('.story-card.drag-target').forEach(c => c.classList.remove('drag-target'));
-    });
+    if (!ro) {
+        card.addEventListener('dragstart', (e) => {
+            e.dataTransfer.setData('text/story-frame-index', index);
+            setTimeout(() => card.classList.add('dragging'), 0);
+        });
+        card.addEventListener('dragend', () => {
+            card.classList.remove('dragging');
+            card.draggable = false;
+            document.querySelectorAll('.story-card.drag-target').forEach(c => c.classList.remove('drag-target'));
+        });
+    }
 
     card.addEventListener('contextmenu', e => {
+        if (ro) {
+            e.preventDefault();
+            return;
+        }
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
             return;
         }
@@ -13385,6 +13674,7 @@ function createStoryCard(project, frame, index) {
     
     const dragHandle = document.createElement('div');
     dragHandle.className = 'story-drag-handle';
+    dragHandle.hidden = ro;
     
     const dragIcon = document.createElement('iconify-icon');
     dragIcon.setAttribute('icon', 'lucide:grip-vertical');
@@ -13394,15 +13684,19 @@ function createStoryCard(project, frame, index) {
     
     dragHandle.appendChild(dragIcon);
     
-    dragHandle.addEventListener('mouseenter', () => card.draggable = true);
-    dragHandle.addEventListener('mouseleave', () => card.draggable = false);
+    if (!ro) {
+        dragHandle.addEventListener('mouseenter', () => card.draggable = true);
+        dragHandle.addEventListener('mouseleave', () => card.draggable = false);
+    }
     const dupBtn = document.createElement('button');
     dupBtn.type = 'button';
     dupBtn.className = 'story-card-duplicate-btn';
     dupBtn.title = 'Duplicate Frame';
+    dupBtn.hidden = ro;
     dupBtn.innerHTML = '<iconify-icon icon="lucide:copy-plus" width="14" height="14"></iconify-icon>';
     dupBtn.onclick = (e) => {
         e.stopPropagation();
+        if (ro) return;
         const cloned = JSON.parse(JSON.stringify(frame));
         cloned.id = Date.now();
         project.data.frames.splice(index + 1, 0, cloned);
@@ -13415,8 +13709,9 @@ function createStoryCard(project, frame, index) {
     moveLeftBtn.type = 'button';
     moveLeftBtn.className = 'story-card-move-left-btn';
     moveLeftBtn.title = 'Move frame left';
+    moveLeftBtn.hidden = ro;
     moveLeftBtn.innerHTML = '<iconify-icon icon="lucide:chevron-left" width="14" height="14"></iconify-icon>';
-    if (index === 0) {
+    if (index === 0 || ro) {
         moveLeftBtn.disabled = true;
         moveLeftBtn.classList.add('disabled');
     } else {
@@ -13433,8 +13728,9 @@ function createStoryCard(project, frame, index) {
     moveRightBtn.type = 'button';
     moveRightBtn.className = 'story-card-move-right-btn';
     moveRightBtn.title = 'Move frame right';
+    moveRightBtn.hidden = ro;
     moveRightBtn.innerHTML = '<iconify-icon icon="lucide:chevron-right" width="14" height="14"></iconify-icon>';
-    if (index === project.data.frames.length - 1) {
+    if (index === project.data.frames.length - 1 || ro) {
         moveRightBtn.disabled = true;
         moveRightBtn.classList.add('disabled');
     } else {
@@ -13453,15 +13749,17 @@ function createStoryCard(project, frame, index) {
 
     const titleInput = document.createElement('input');
     titleInput.className = 'story-title-input';
-    titleInput.placeholder = 'Frame Title...';
+    titleInput.placeholder = ro ? '' : 'Frame Title...';
     titleInput.value = frame.title || '';
-    titleInput.oninput = (e) => { frame.title = e.target.value; scheduleAutoSave(); updateStoryflowStats(project); };
+    titleInput.readOnly = ro;
+    titleInput.oninput = (e) => { if (ro) return; frame.title = e.target.value; scheduleAutoSave(); updateStoryflowStats(project); };
 
     const descArea = document.createElement('textarea');
     descArea.className = 'story-desc-area';
-    descArea.placeholder = 'Action / Dialogue / Notes...';
+    descArea.placeholder = ro ? '' : 'Action / Dialogue / Notes...';
     descArea.value = frame.description || '';
-    descArea.oninput = (e) => { frame.description = e.target.value; scheduleAutoSave(); updateStoryflowStats(project); };
+    descArea.readOnly = ro;
+    descArea.oninput = (e) => { if (ro) return; frame.description = e.target.value; scheduleAutoSave(); updateStoryflowStats(project); };
 
     if (!frame.meta) frame.meta = {};
     const metaGrid = document.createElement('div');
@@ -13476,7 +13774,8 @@ function createStoryCard(project, frame, index) {
         const input = document.createElement('input');
         input.className = 'story-meta-input';
         input.value = frame.meta[key] || '';
-        input.oninput = (e) => { frame.meta[key] = e.target.value; scheduleAutoSave(); };
+        input.readOnly = ro;
+        input.oninput = (e) => { if (ro) return; frame.meta[key] = e.target.value; scheduleAutoSave(); };
         item.append(lbl, input);
         return item;
     };
@@ -13497,6 +13796,7 @@ function createStoryCard(project, frame, index) {
     durationSlider.max = '60';
     durationSlider.step = '1';
     durationSlider.className = 'story-duration-slider';
+    durationSlider.disabled = ro;
     
     // Prevent the parent card from catching pointer events and starting a drag
     durationSlider.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -13508,9 +13808,10 @@ function createStoryCard(project, frame, index) {
     const durationValueDisplay = document.createElement('div');
     durationValueDisplay.className = 'story-duration-value';
     durationValueDisplay.textContent = currentDuration + 's';
-    durationValueDisplay.title = "Double-click to type exact number";
+    if (!ro) durationValueDisplay.title = "Double-click to type exact number";
     
     durationSlider.oninput = (e) => {
+        if (ro) return;
         durationValueDisplay.textContent = e.target.value + 's';
         frame.meta.duration = e.target.value + 's';
         scheduleAutoSave();
@@ -13518,6 +13819,7 @@ function createStoryCard(project, frame, index) {
     };
     
     durationValueDisplay.ondblclick = () => {
+        if (ro) return;
         const input = document.createElement('input');
         input.type = 'number';
         input.min = '1';
@@ -13557,6 +13859,7 @@ function createStoryCard(project, frame, index) {
     
     const cameraSelect = document.createElement('select');
     cameraSelect.className = 'story-meta-input';
+    cameraSelect.disabled = ro;
     
     const cameraOptions = [
         "Static", "Pan Left", "Pan Right", "Tilt Up", "Tilt Down", 
@@ -13590,6 +13893,7 @@ function createStoryCard(project, frame, index) {
     }
     
     cameraSelect.onchange = (e) => {
+        if (ro) return;
         frame.meta.camera = e.target.value;
         scheduleAutoSave();
     };
@@ -13606,9 +13910,11 @@ function createStoryCard(project, frame, index) {
     const artistSelect = document.createElement('select');
     artistSelect.className = 'story-meta-input story-artist';
     fillWorkerSelect(artistSelect, frame.meta.artist || '');
+    artistSelect.disabled = ro;
     artistSelect.addEventListener('pointerdown', (e) => e.stopPropagation());
     artistSelect.addEventListener('mousedown', (e) => e.stopPropagation());
     artistSelect.addEventListener('change', () => {
+        if (ro) return;
         frame.meta.artist = artistSelect.value;
         scheduleAutoSave();
     });
@@ -13617,9 +13923,11 @@ function createStoryCard(project, frame, index) {
     artistApplyAll.className = 'story-apply-artist-all';
     artistApplyAll.title = 'Assign this worker to all cards';
     artistApplyAll.setAttribute('aria-label', 'Assign this worker to all cards');
+    artistApplyAll.hidden = ro;
     artistApplyAll.innerHTML = '<iconify-icon icon="lucide:check-check" width="14" height="14"></iconify-icon>';
     artistApplyAll.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (ro) return;
         const activeProject = projects.find(p => p.id === activeProjectId);
         if (!activeProject || !activeProject.data || !Array.isArray(activeProject.data.frames)) return;
         const targetWorker = artistSelect.value || '';
@@ -13640,9 +13948,11 @@ function createStoryCard(project, frame, index) {
     artistManage.type = 'button';
     artistManage.className = 'story-manage-artists';
     artistManage.title = 'Manage workers';
+    artistManage.hidden = ro;
     artistManage.innerHTML = '<iconify-icon icon="lucide:users" width="14" height="14"></iconify-icon>';
     artistManage.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (ro) return;
         const overlay = document.getElementById('gantt-workers-modal-overlay');
         if (overlay) overlay.style.display = 'flex';
         if (typeof renderSharedWorkersList === 'function') renderSharedWorkersList();
@@ -13668,7 +13978,9 @@ function createStoryCard(project, frame, index) {
     const btnApproved = document.createElement('button');
     btnApproved.textContent = 'Approved';
     btnApproved.className = 'story-toggle-btn ' + (frame.meta.status === 'approved' ? 'approved-active' : '');
+    btnApproved.disabled = ro;
     btnApproved.onclick = () => {
+        if (ro) return;
         frame.meta.status = frame.meta.status === 'approved' ? null : 'approved';
         scheduleAutoSave();
         renderStoryflowView(project);
@@ -13677,7 +13989,9 @@ function createStoryCard(project, frame, index) {
     const btnWip = document.createElement('button');
     btnWip.textContent = 'Wip';
     btnWip.className = 'story-toggle-btn ' + (frame.meta.status === 'wip' ? 'wip-active' : '');
+    btnWip.disabled = ro;
     btnWip.onclick = () => {
+        if (ro) return;
         frame.meta.status = frame.meta.status === 'wip' ? null : 'wip';
         scheduleAutoSave();
         renderStoryflowView(project);
@@ -13687,8 +14001,10 @@ function createStoryCard(project, frame, index) {
 
     const deleteBtn = document.createElement('button');
     deleteBtn.className = 'selection-tool-btn';
+    deleteBtn.hidden = ro;
     deleteBtn.innerHTML = `<iconify-icon icon="lucide:trash-2" width="16" height="16" style="color:#ef4444"></iconify-icon>`;
     deleteBtn.onclick = () => {
+        if (ro) return;
         project.data.frames.splice(index, 1);
         renderStoryflowView(project);
         saveToBrowser();
@@ -13732,6 +14048,7 @@ function createStoryCard(project, frame, index) {
 })();
 
 function createStoryImageSlot(project, frame) {
+    const ro = window.isShareReadOnly();
     const slot = document.createElement('div');
     slot.className = 'story-image-slot';
 
@@ -13750,18 +14067,21 @@ function createStoryImageSlot(project, frame) {
             window.openStoryLightbox(frame.image);
         });
     } else {
-        slot.innerHTML = `<iconify-icon icon="lucide:plus" width="24" height="24" style="color:var(--text-color-light)"></iconify-icon>`;
+        slot.innerHTML = `<iconify-icon icon="${ro ? 'lucide:image' : 'lucide:plus'}" width="24" height="24" style="color:var(--text-color-light)"></iconify-icon>`;
     }
 
     const overlay = document.createElement('div');
     overlay.className = 'story-image-overlay';
+    if (ro && !frame.image) overlay.hidden = true;
 
     const uploadBtn = document.createElement('button');
     uploadBtn.className = 'story-image-overlay-btn';
     uploadBtn.title = 'Upload from Computer';
+    uploadBtn.hidden = ro;
     uploadBtn.innerHTML = `<iconify-icon icon="lucide:upload" width="20" height="20"></iconify-icon>`;
     uploadBtn.onclick = (e) => {
         e.stopPropagation();
+        if (ro) return;
         promptImageInput.onchange = (ev) => {
             const file = ev.target.files[0];
             ev.target.value = '';
@@ -13789,6 +14109,7 @@ function createStoryImageSlot(project, frame) {
     slot.addEventListener('dragover', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        if (ro) return;
         slot.classList.add('drag-over');
     });
 
@@ -13802,6 +14123,7 @@ function createStoryImageSlot(project, frame) {
         e.preventDefault();
         e.stopPropagation();
         slot.classList.remove('drag-over');
+        if (ro) return;
         const file = e.dataTransfer.files[0];
         handleImageFile(file, (dataUrl) => {
             frame.image = dataUrl;
@@ -13813,9 +14135,11 @@ function createStoryImageSlot(project, frame) {
     const libraryBtn = document.createElement('button');
     libraryBtn.className = 'story-image-overlay-btn';
     libraryBtn.title = 'Select from Asset Library';
+    libraryBtn.hidden = ro;
     libraryBtn.innerHTML = `<iconify-icon icon="lucide:library" width="20" height="20"></iconify-icon>`;
     libraryBtn.onclick = (e) => {
         e.stopPropagation();
+        if (ro) return;
         openAssetLibrary((selectedImage) => {
             frame.image = selectedImage;
             renderStoryflowView(project);
@@ -13826,10 +14150,12 @@ function createStoryImageSlot(project, frame) {
     const removeBtn = document.createElement('button');
     removeBtn.className = 'story-image-overlay-btn';
     removeBtn.title = 'Remove Image';
-    removeBtn.style.display = frame.image ? '' : 'none';
+    removeBtn.hidden = ro;
+    removeBtn.style.display = (!ro && frame.image) ? '' : 'none';
     removeBtn.innerHTML = `<iconify-icon icon="lucide:trash-2" width="20" height="20"></iconify-icon>`;
     removeBtn.onclick = (e) => {
         e.stopPropagation();
+        if (ro) return;
         frame.image = null;
         renderStoryflowView(project);
         saveToBrowser();
@@ -13841,6 +14167,7 @@ function createStoryImageSlot(project, frame) {
     sketchDone.type = 'button';
     sketchDone.className = 'story-sketch-done';
     sketchDone.textContent = 'Done';
+    sketchDone.hidden = ro;
     const paintFrameSketch = () => {
         const w = Math.max(1, Math.round(sketch.clientWidth || slot.clientWidth || 320));
         const h = Math.max(1, Math.round(sketch.clientHeight || slot.clientHeight || 180));
@@ -13873,20 +14200,20 @@ function createStoryImageSlot(project, frame) {
         };
     };
     sketch.addEventListener('pointerdown', (e) => {
-        if (!slot.classList.contains('is-sketching')) return;
+        if (ro || !slot.classList.contains('is-sketching')) return;
         e.preventDefault();
         e.stopPropagation();
         sketch.setPointerCapture(e.pointerId);
         activeStroke = { color: '#ff4d6a', points: [sketchPoint(e)] };
     });
     sketch.addEventListener('pointermove', (e) => {
-        if (!activeStroke) return;
+        if (!activeStroke || ro) return;
         activeStroke.points.push(sketchPoint(e));
         frame.sketch = [...(frame.sketch || []).filter(stroke => stroke !== activeStroke), activeStroke];
         paintFrameSketch();
     });
     sketch.addEventListener('pointerup', () => {
-        if (!activeStroke) return;
+        if (!activeStroke || ro) return;
         if (activeStroke.points.length >= 2) {
             if (!frame.sketch) frame.sketch = [];
             if (!frame.sketch.includes(activeStroke)) frame.sketch.push(activeStroke);
@@ -13906,9 +14233,11 @@ function createStoryImageSlot(project, frame) {
     drawOnFrameBtn.type = 'button';
     drawOnFrameBtn.className = 'story-image-overlay-btn story-sketch-toggle';
     drawOnFrameBtn.title = 'Draw on frame';
+    drawOnFrameBtn.hidden = ro;
     drawOnFrameBtn.innerHTML = `<iconify-icon icon="lucide:pencil" width="20" height="20"></iconify-icon>`;
     drawOnFrameBtn.onclick = (e) => {
         e.stopPropagation();
+        if (ro) return;
         slot.classList.add('is-sketching');
         paintFrameSketch();
     };
@@ -13932,6 +14261,7 @@ function createStoryImageSlot(project, frame) {
 if (!window._storySlotPasteListenerAttached) {
     window._storySlotPasteListenerAttached = true;
     window.addEventListener('paste', (e) => {
+        if (window.isShareReadOnly()) return;
         const target = window._hoveredStorySlot;
         if (!target) return;
         const activeProj = projects.find(p => p.id === activeProjectId);
@@ -14778,8 +15108,354 @@ window.requestUpdate      = requestUpdate;
 window.updateSelectionToolbar = updateSelectionToolbar;
 window.saveStateForUndo   = saveStateForUndo;
 window.scheduleAutoSave   = scheduleAutoSave;
+window.saveToBrowser      = saveToBrowser;
+window.saveAsPng          = saveAsPng;
+window.prepareAndPrint    = prepareAndPrint;
+window.focusOnSelection   = focusOnSelection;
+window.centerView         = centerView;
 window.rejoinConnectorsAround = rejoinConnectorsAround;
 window.createSimpleConnector  = createSimpleConnector;
+
+function _detectImageMimeFromPath(path) {
+    const lower = String(path || '').toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.svg')) return 'image/svg+xml';
+    return 'image/webp';
+}
+
+function _stripSyncMetadata(dataObj) {
+    if (!dataObj || typeof dataObj !== 'object') return;
+    delete dataObj.globalImageCache;
+    delete dataObj.globalVideoCache;
+    delete dataObj._cloudFileId;
+    delete dataObj._cloudFileName;
+    delete dataObj._cloudModifiedTime;
+    delete dataObj._cloudSaved;
+    delete dataObj._cloudSynced;
+    delete dataObj._localModified;
+    delete dataObj._isDirty;
+    delete dataObj._needsMergeOrReload;
+    delete dataObj._shareId;
+}
+
+window.loadSharedProjectFromBlob = async function(blob, meta = {}) {
+    if (!blob) throw new Error('Shared project payload is empty');
+
+    let data = null;
+    const extractedImages = {};
+    const extractedVideos = {};
+
+    let loadedAsZip = false;
+    if (window.JSZip && typeof blob.arrayBuffer === 'function') {
+        try {
+            const zip = await window.JSZip.loadAsync(blob);
+            const rootKey = Object.keys(zip.files).find(k => !zip.files[k].dir && (k === 'data.json' || k.endsWith('/data.json')));
+            if (!rootKey) throw new Error('Shared archive missing data.json');
+            loadedAsZip = true;
+            const rootDirName = rootKey.slice(0, rootKey.length - 'data.json'.length);
+            const jsonStr = await zip.file(rootKey).async('string');
+            data = JSON.parse(jsonStr);
+
+            const imgEntries = Object.entries(data.globalImageCache || {});
+            await Promise.all(imgEntries.map(async ([id, rel]) => {
+                if (typeof rel === 'string' && rel.startsWith('images/')) {
+                    const entry = zip.file(rootDirName + rel) || zip.file(rel);
+                    if (entry) {
+                        const b64 = await entry.async('base64');
+                        extractedImages[id] = `data:${_detectImageMimeFromPath(rel)};base64,${b64}`;
+                    }
+                } else if (rel != null) {
+                    extractedImages[id] = rel;
+                }
+            }));
+
+            const vidEntries = Object.entries(data.globalVideoCache || {});
+            await Promise.all(vidEntries.map(async ([id, rel]) => {
+                if (typeof rel === 'string' && rel.startsWith('videos/')) {
+                    const entry = zip.file(rootDirName + rel) || zip.file(rel);
+                    if (entry) {
+                        extractedVideos[id] = await entry.async('blob');
+                    }
+                } else if (rel != null) {
+                    extractedVideos[id] = rel;
+                }
+            }));
+        } catch (zipErr) {
+            if (loadedAsZip) throw zipErr;
+        }
+    }
+
+    if (!loadedAsZip) {
+        const text = typeof blob.text === 'function' ? await blob.text() : String(blob);
+        data = JSON.parse(text);
+        if (data && data.globalImageCache && typeof data.globalImageCache === 'object') {
+            Object.assign(extractedImages, data.globalImageCache);
+        }
+        if (data && data.globalVideoCache && typeof data.globalVideoCache === 'object') {
+            Object.assign(extractedVideos, data.globalVideoCache);
+        }
+    }
+
+    if (data && typeof data === 'object' && data.project && data.data) {
+        data = { ...data.data, _envelopeType: data.project.type, _envelopeName: data.project.name };
+    }
+    if (!data || typeof data !== 'object') {
+        throw new Error('Invalid shared board data');
+    }
+
+    const envelopeType = data._envelopeType;
+    const envelopeName = data._envelopeName;
+    delete data._envelopeType;
+    delete data._envelopeName;
+
+    _stripSyncMetadata(data);
+
+    let boardType = envelopeType || '';
+    if (Array.isArray(data.prompts)) boardType = 'moodprompt';
+    else if (Array.isArray(data.frames)) boardType = 'storyflow';
+    else if (Array.isArray(data.items)) boardType = 'moodinfinite';
+    else if (Array.isArray(data.groups)) boardType = 'moodgantt';
+    else if (Array.isArray(data.cards)) boardType = 'moodlist';
+    else if (data.baseColor && data.mode && Array.isArray(data.colors)) boardType = 'colorseeker';
+    else if (!boardType) boardType = meta.boardType || 'moodinfinite';
+
+    pauseAndReleaseVideos(items);
+    projects.forEach(p => pauseAndReleaseVideos(p?.data?.items));
+
+    globalImageCache = extractedImages;
+    globalVideoCache = extractedVideos;
+    projects = [];
+    selectedItems = [];
+    activeProjectId = null;
+
+    const proj = {
+        id: nextProjectId(),
+        type: boardType,
+        name: (meta && meta.boardTitle) || envelopeName || 'Tablero compartido',
+        pinned: false,
+        data
+    };
+
+    migrateLegacyProject(proj);
+
+    if (proj.type === 'moodinfinite') {
+        const rawItems = Array.isArray(proj.data.items) ? proj.data.items : [];
+        const cleanItems = stripGenMetaFromItems(rawItems);
+        restoreImages(cleanItems);
+        proj.data.items = [
+            ...cleanItems.filter(i => i.type !== 'comment'),
+            ...cleanItems.filter(i => i.type === 'comment')
+        ];
+        proj.data.canvasBackgroundColor = proj.data.canvasBackgroundColor || '#121110';
+        proj.data.accentColor = proj.data.accentColor || '#D4A359';
+        proj.data.gridColor = proj.data.gridColor || '#F4F1EA';
+        proj.data.cameraOffset = proj.data.cameraOffset || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+        proj.data.cameraZoom = proj.data.cameraZoom || 1;
+        proj.data.historyStack = [];
+        proj.data.historyIndex = -1;
+    } else if (proj.type === 'moodprompt') {
+        proj.data.prompts = Array.isArray(proj.data.prompts) ? proj.data.prompts : [];
+        proj.data.canvasBackgroundColor = proj.data.canvasBackgroundColor || '#121110';
+    } else if (proj.type === 'storyflow') {
+        proj.data.frames = Array.isArray(proj.data.frames) ? proj.data.frames : [];
+        proj.data.canvasBackgroundColor = proj.data.canvasBackgroundColor || '#121110';
+    } else if (proj.type === 'moodgantt') {
+        proj.data.groups = Array.isArray(proj.data.groups) ? proj.data.groups : [];
+    }
+
+    projects.push(proj);
+    renderTabs();
+    switchTab(proj.id, { force: true });
+    resizeCanvas();
+    updateUIColors();
+
+    requestAnimationFrame(() => {
+        if (proj.type === 'moodinfinite') {
+            if (items.length > 0) focusOnSelection();
+            else centerView();
+        }
+        syncGenMetaSearchVisibility();
+        requestUpdate();
+    });
+
+    return proj;
+};
+
+window.cloneSharedBoardToLocalWorkspace = async function() {
+    const activeProj = projects.find(p => p.id === activeProjectId);
+    if (!activeProj) {
+        throw new Error('No active shared board to copy');
+    }
+
+    const sharedImages = { ...globalImageCache };
+    const sharedVideos = { ...globalVideoCache };
+
+    let clonedData;
+    if (activeProj.type === 'moodinfinite') {
+        clonedData = JSON.parse(JSON.stringify({ ...activeProj.data, items: [] }));
+        clonedData.items = stripGenMetaFromItems(serializeItems(items));
+        clonedData.historyStack = [];
+        clonedData.historyIndex = -1;
+    } else {
+        clonedData = JSON.parse(JSON.stringify(activeProj.data || {}));
+    }
+    _stripSyncMetadata(clonedData);
+
+    const usedImgIds = new Set();
+    const usedVidIds = new Set();
+    const collectItemMediaIds = (arr) => {
+        if (!Array.isArray(arr)) return;
+        arr.forEach(item => {
+            if (!item || typeof item !== 'object') return;
+            if (item.imageId) usedImgIds.add(item.imageId);
+            if (item.videoId) usedVidIds.add(item.videoId);
+            if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
+                Object.values(item.cells).forEach(cell => {
+                    if (cell && cell.imageId) usedImgIds.add(cell.imageId);
+                });
+            }
+            if (Array.isArray(item.items)) collectItemMediaIds(item.items);
+        });
+    };
+
+    if (activeProj.type === 'moodinfinite') {
+        collectItemMediaIds(clonedData.items);
+    } else if (activeProj.type === 'moodgantt') {
+        (clonedData.groups || []).forEach(g => {
+            (g.tasks || []).forEach(t => {
+                if (t && t.attachment && sharedImages[t.attachment]) usedImgIds.add(t.attachment);
+            });
+        });
+    } else if (activeProj.type === 'moodprompt') {
+        (clonedData.prompts || []).forEach(p => {
+            if (p?.image1 && sharedImages[p.image1]) usedImgIds.add(p.image1);
+            if (p?.image2 && sharedImages[p.image2]) usedImgIds.add(p.image2);
+        });
+    }
+
+    pauseAndReleaseVideos(items);
+
+    const [vidRes, imgRes, workersRes, projRes] = await Promise.allSettled([
+        window.localforage.getItem('moodinfinite_video_cache'),
+        window.localforage.getItem('moodinfinite_cache'),
+        window.localforage.getItem('moodinfinite_workers'),
+        window.localforage.getItem('moodinfinite_projects'),
+    ]);
+
+    window.__moodShareViewerMode = false;
+    window.__pendingShareId = null;
+    document.documentElement.classList.remove('share-viewer-mode');
+    document.body.classList.remove('share-viewer-mode');
+    const bar = document.getElementById('share-viewer-bar');
+    if (bar) bar.hidden = true;
+    const gate = document.getElementById('share-viewer-gate');
+    if (gate) gate.hidden = true;
+
+    try {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('share');
+        window.history.replaceState(null, '', cleanUrl.pathname + (cleanUrl.search || '') + cleanUrl.hash);
+    } catch (_) {}
+
+    globalVideoCache = (vidRes.status === 'fulfilled' && vidRes.value && typeof vidRes.value === 'object') ? vidRes.value : {};
+    globalImageCache = (imgRes.status === 'fulfilled' && imgRes.value && typeof imgRes.value === 'object') ? imgRes.value : {};
+    _lastSavedImageCacheSig = '';
+    _lastSavedVideoCacheSig = '';
+    sharedWorkers = (workersRes.status === 'fulfilled' && Array.isArray(workersRes.value))
+        ? workersRes.value.filter(name => typeof name === 'string' && name.trim())
+        : [];
+    const visitorProjects = (projRes.status === 'fulfilled' && Array.isArray(projRes.value)) ? projRes.value : [];
+    visitorProjects.forEach(p => {
+        migrateLegacyProject(p);
+        if (p.type === 'moodinfinite' && p.data && p.data.items) {
+            restoreImages(p.data.items);
+        }
+    });
+
+    const imgRemap = {};
+    usedImgIds.forEach(oldId => {
+        if (sharedImages[oldId] == null) return;
+        let targetId = oldId;
+        if (Object.prototype.hasOwnProperty.call(globalImageCache, targetId)) {
+            targetId = `copy_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+            imgRemap[oldId] = targetId;
+        }
+        globalImageCache[targetId] = sharedImages[oldId];
+        markMediaCacheDirty('image');
+    });
+
+    const vidRemap = {};
+    usedVidIds.forEach(oldId => {
+        if (sharedVideos[oldId] == null) return;
+        let targetId = oldId;
+        if (Object.prototype.hasOwnProperty.call(globalVideoCache, targetId)) {
+            targetId = `copy_vid_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+            vidRemap[oldId] = targetId;
+        }
+        globalVideoCache[targetId] = sharedVideos[oldId];
+        markMediaCacheDirty('video');
+    });
+
+    const rewriteMediaIds = (arr) => {
+        if (!Array.isArray(arr)) return;
+        arr.forEach(item => {
+            if (!item || typeof item !== 'object') return;
+            if (item.imageId && imgRemap[item.imageId]) item.imageId = imgRemap[item.imageId];
+            if (item.videoId && vidRemap[item.videoId]) item.videoId = vidRemap[item.videoId];
+            if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
+                Object.values(item.cells).forEach(cell => {
+                    if (cell && cell.imageId && imgRemap[cell.imageId]) cell.imageId = imgRemap[cell.imageId];
+                });
+            }
+            if (Array.isArray(item.items)) rewriteMediaIds(item.items);
+        });
+    };
+
+    if (activeProj.type === 'moodinfinite') {
+        rewriteMediaIds(clonedData.items);
+    } else if (activeProj.type === 'moodgantt') {
+        (clonedData.groups || []).forEach(g => {
+            (g.tasks || []).forEach(t => {
+                if (t && t.attachment && imgRemap[t.attachment]) t.attachment = imgRemap[t.attachment];
+            });
+        });
+    } else if (activeProj.type === 'moodprompt') {
+        (clonedData.prompts || []).forEach(p => {
+            if (p?.image1 && imgRemap[p.image1]) p.image1 = imgRemap[p.image1];
+            if (p?.image2 && imgRemap[p.image2]) p.image2 = imgRemap[p.image2];
+        });
+    }
+
+    projects = visitorProjects;
+    sharedWorkers = getSharedWorkers();
+
+    const baseCopyName = `${activeProj.name || 'Tablero compartido'} (Copia)`;
+    const clonedProj = {
+        id: nextProjectId(),
+        type: activeProj.type,
+        name: getDeduplicatedTabName(baseCopyName),
+        pinned: false,
+        data: clonedData
+    };
+    if (clonedProj.type === 'moodinfinite') {
+        restoreImages(clonedProj.data.items);
+    }
+    projects.push(clonedProj);
+    activeProjectId = null;
+
+    renderTabs();
+    switchTab(clonedProj.id, { force: true });
+    resizeCanvas();
+    updateUIColors();
+    saveToBrowser();
+
+    if (window.CloudSync && typeof window.CloudSync.init === 'function') {
+        window.CloudSync.init();
+    }
+    return clonedProj;
+};
 window.deleteItem         = (itemOrId) => {
     const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.id;
     if (!id) return;
@@ -15004,6 +15680,12 @@ let ganttContextTarget = null; // { projectId, groupId, taskId }
 
 function renderGanttView(project) {
     if (!project || project.type !== 'moodgantt') return;
+    const ro = window.isShareReadOnly();
+
+    const addGroupToolbarBtn = document.getElementById('gantt-add-group-btn');
+    if (addGroupToolbarBtn) addGroupToolbarBtn.hidden = ro;
+    const manageWorkersToolbarBtn = document.getElementById('gantt-manage-workers-btn');
+    if (manageWorkersToolbarBtn) manageWorkersToolbarBtn.hidden = ro;
 
     const zoom     = project.data.zoomLevel || 'week';
     const zoomScale = project.data.zoomScale || 1;
@@ -15087,9 +15769,11 @@ function renderGanttView(project) {
         dot.type = 'color';
         dot.className = 'gantt-group-color-dot';
         dot.value = groupColor;
-        dot.title = 'Choose group color';
+        dot.title = ro ? 'Group color' : 'Choose group color';
+        dot.disabled = ro;
         dot.onclick = (e) => e.stopPropagation();
         dot.oninput = (e) => {
+            if (ro) return;
             const newColor = e.target.value;
             group.color = newColor;
             
@@ -15114,6 +15798,7 @@ function renderGanttView(project) {
             });
         };
         dot.onchange = (e) => {
+            if (ro) return;
             group.color = e.target.value;
             scheduleAutoSave();
             renderGanttView(project);
@@ -15121,14 +15806,18 @@ function renderGanttView(project) {
         const lbl = document.createElement('span');
         lbl.className = 'gantt-group-label';
         lbl.textContent = group.name || 'Unnamed Group';
-        lbl.title = 'Double-click to rename';
-        lbl.ondblclick = (e) => { e.stopPropagation(); ganttStartGroupRename(lbl, group, project); };
+        if (!ro) {
+            lbl.title = 'Double-click to rename';
+            lbl.ondblclick = (e) => { e.stopPropagation(); ganttStartGroupRename(lbl, group, project); };
+        }
         const delGroupBtn = document.createElement('button');
         delGroupBtn.className = 'gantt-group-del-btn';
         delGroupBtn.title = 'Delete Group';
+        delGroupBtn.hidden = ro;
         delGroupBtn.innerHTML = '<iconify-icon icon="lucide:trash-2" width="13" height="13"></iconify-icon>';
         delGroupBtn.onclick = (e) => {
             e.stopPropagation();
+            if (ro) return;
             
             const doDelete = () => {
                 project.data.groups = project.data.groups.filter(g => g.id !== group.id);
@@ -15167,65 +15856,68 @@ function renderGanttView(project) {
         const addTaskBtn = document.createElement('button');
         addTaskBtn.className = 'gantt-group-add-task-btn';
         addTaskBtn.title = 'Add Task';
+        addTaskBtn.hidden = ro;
         addTaskBtn.innerHTML = '<iconify-icon icon="lucide:plus" width="13" height="13"></iconify-icon>';
-        addTaskBtn.onclick = (e) => { e.stopPropagation(); ganttAddTask(project, group.id); };
+        addTaskBtn.onclick = (e) => { e.stopPropagation(); if (!ro) ganttAddTask(project, group.id); };
         const taskCount = (group.tasks || []).length;
         const countBadge = document.createElement('span');
         countBadge.className = 'gantt-group-count-badge';
         countBadge.textContent = `${taskCount} task${taskCount === 1 ? '' : 's'}`;
         sRow.append(collapseBtn, dot, lbl, countBadge, delGroupBtn, addTaskBtn);
         
-        sRow.draggable = true;
-        sRow.ondragstart = (e) => {
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
-            draggingGanttGroupInfo = { group };
-            e.dataTransfer.effectAllowed = 'move';
-            setTimeout(() => sRow.style.opacity = '0.5', 0);
-        };
-        sRow.ondragend = (e) => {
-            sRow.style.opacity = '1';
-            draggingGanttGroupInfo = null;
-            document.querySelectorAll('.gantt-group-sidebar-row.drag-over').forEach(el => el.classList.remove('drag-over'));
-        };
-        
-        sRow.ondragover = (e) => {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-            sRow.classList.add('drag-over');
-        };
-        sRow.ondragleave = () => {
-            sRow.classList.remove('drag-over');
-        };
-        sRow.ondrop = (e) => {
-            e.preventDefault();
-            sRow.classList.remove('drag-over');
+        sRow.draggable = !ro;
+        if (!ro) {
+            sRow.ondragstart = (e) => {
+                if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
+                draggingGanttGroupInfo = { group };
+                e.dataTransfer.effectAllowed = 'move';
+                setTimeout(() => sRow.style.opacity = '0.5', 0);
+            };
+            sRow.ondragend = (e) => {
+                sRow.style.opacity = '1';
+                draggingGanttGroupInfo = null;
+                document.querySelectorAll('.gantt-group-sidebar-row.drag-over').forEach(el => el.classList.remove('drag-over'));
+            };
             
-            if (draggingGanttTaskInfo) {
-                const srcGroup = draggingGanttTaskInfo.group;
-                const srcTask = draggingGanttTaskInfo.task;
+            sRow.ondragover = (e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                sRow.classList.add('drag-over');
+            };
+            sRow.ondragleave = () => {
+                sRow.classList.remove('drag-over');
+            };
+            sRow.ondrop = (e) => {
+                e.preventDefault();
+                sRow.classList.remove('drag-over');
                 
-                srcGroup.tasks = srcGroup.tasks.filter(t => t.id !== srcTask.id);
-                if (!group.tasks) group.tasks = [];
-                group.tasks.push(srcTask);
-                
-                renderGanttView(project);
-                scheduleAutoSave();
-            } else if (draggingGanttGroupInfo) {
-                const srcGroup = draggingGanttGroupInfo.group;
-                if (srcGroup.id === group.id) return;
-                
-                const srcIdx = project.data.groups.findIndex(g => g.id === srcGroup.id);
-                const targetIdx = project.data.groups.findIndex(g => g.id === group.id);
-                
-                if (srcIdx !== -1 && targetIdx !== -1) {
-                    project.data.groups.splice(srcIdx, 1);
-                    project.data.groups.splice(targetIdx, 0, srcGroup);
+                if (draggingGanttTaskInfo) {
+                    const srcGroup = draggingGanttTaskInfo.group;
+                    const srcTask = draggingGanttTaskInfo.task;
+                    
+                    srcGroup.tasks = srcGroup.tasks.filter(t => t.id !== srcTask.id);
+                    if (!group.tasks) group.tasks = [];
+                    group.tasks.push(srcTask);
                     
                     renderGanttView(project);
                     scheduleAutoSave();
+                } else if (draggingGanttGroupInfo) {
+                    const srcGroup = draggingGanttGroupInfo.group;
+                    if (srcGroup.id === group.id) return;
+                    
+                    const srcIdx = project.data.groups.findIndex(g => g.id === srcGroup.id);
+                    const targetIdx = project.data.groups.findIndex(g => g.id === group.id);
+                    
+                    if (srcIdx !== -1 && targetIdx !== -1) {
+                        project.data.groups.splice(srcIdx, 1);
+                        project.data.groups.splice(targetIdx, 0, srcGroup);
+                        
+                        renderGanttView(project);
+                        scheduleAutoSave();
+                    }
                 }
-            }
-        };
+            };
+        }
         
         sidebarBody.appendChild(sRow);
 
@@ -15271,9 +15963,11 @@ function renderGanttView(project) {
                 
                 const delBtn = document.createElement('button');
                 delBtn.className = 'gantt-task-del-btn';
+                delBtn.hidden = ro;
                 delBtn.innerHTML = '<iconify-icon icon="lucide:trash-2" width="14" height="14"></iconify-icon>';
                 delBtn.onclick = (e) => {
                     e.stopPropagation();
+                    if (ro) return;
                     
                     const doDelete = () => {
                         group.tasks = group.tasks.filter(t => t.id !== task.id);
@@ -15310,62 +16004,65 @@ function renderGanttView(project) {
                     };
                 };
                 
-                tSide.draggable = true;
+                tSide.draggable = !ro;
                 tSide.oncontextmenu = (e) => {
                     e.preventDefault();
+                    if (ro) return;
                     ganttContextTarget = { projectId: project.id, groupId: group.id, taskId: task.id };
                     if (ganttContextMenu) {
                         document.querySelectorAll('.context-menu').forEach(m => m.style.display = 'none');
                         showAndPositionMenu(ganttContextMenu, e);
                     }
                 };
-                tSide.ondragstart = (e) => {
-                    draggingGanttTaskInfo = { group, task };
-                    e.dataTransfer.effectAllowed = 'move';
-                    setTimeout(() => tSide.style.opacity = '0.5', 0);
-                };
-                
-                tSide.ondragend = (e) => {
-                    tSide.style.opacity = '1';
-                    draggingGanttTaskInfo = null;
-                    document.querySelectorAll('.gantt-task-sidebar-row.drag-over, .gantt-group-sidebar-row.drag-over').forEach(el => el.classList.remove('drag-over'));
-                };
-                
-                tSide.ondragover = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation(); // prevent group ondragover
-                    e.dataTransfer.dropEffect = 'move';
-                    tSide.classList.add('drag-over');
-                };
-                
-                tSide.ondragleave = () => {
-                    tSide.classList.remove('drag-over');
-                };
-                
-                tSide.ondrop = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    tSide.classList.remove('drag-over');
-                    if (!draggingGanttTaskInfo) return;
+                if (!ro) {
+                    tSide.ondragstart = (e) => {
+                        draggingGanttTaskInfo = { group, task };
+                        e.dataTransfer.effectAllowed = 'move';
+                        setTimeout(() => tSide.style.opacity = '0.5', 0);
+                    };
                     
-                    const srcGroup = draggingGanttTaskInfo.group;
-                    const srcTask = draggingGanttTaskInfo.task;
+                    tSide.ondragend = (e) => {
+                        tSide.style.opacity = '1';
+                        draggingGanttTaskInfo = null;
+                        document.querySelectorAll('.gantt-task-sidebar-row.drag-over, .gantt-group-sidebar-row.drag-over').forEach(el => el.classList.remove('drag-over'));
+                    };
                     
-                    if (srcTask.id === task.id) return;
+                    tSide.ondragover = (e) => {
+                        e.preventDefault();
+                        e.stopPropagation(); // prevent group ondragover
+                        e.dataTransfer.dropEffect = 'move';
+                        tSide.classList.add('drag-over');
+                    };
                     
-                    srcGroup.tasks = srcGroup.tasks.filter(t => t.id !== srcTask.id);
-                    if (!group.tasks) group.tasks = [];
-                    const targetIdx = group.tasks.findIndex(t => t.id === task.id);
+                    tSide.ondragleave = () => {
+                        tSide.classList.remove('drag-over');
+                    };
                     
-                    if (targetIdx !== -1) {
-                        group.tasks.splice(targetIdx, 0, srcTask);
-                    } else {
-                        group.tasks.push(srcTask);
-                    }
-                    
-                    renderGanttView(project);
-                    scheduleAutoSave();
-                };
+                    tSide.ondrop = (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        tSide.classList.remove('drag-over');
+                        if (!draggingGanttTaskInfo) return;
+                        
+                        const srcGroup = draggingGanttTaskInfo.group;
+                        const srcTask = draggingGanttTaskInfo.task;
+                        
+                        if (srcTask.id === task.id) return;
+                        
+                        srcGroup.tasks = srcGroup.tasks.filter(t => t.id !== srcTask.id);
+                        if (!group.tasks) group.tasks = [];
+                        const targetIdx = group.tasks.findIndex(t => t.id === task.id);
+                        
+                        if (targetIdx !== -1) {
+                            group.tasks.splice(targetIdx, 0, srcTask);
+                        } else {
+                            group.tasks.push(srcTask);
+                        }
+                        
+                        renderGanttView(project);
+                        scheduleAutoSave();
+                    };
+                }
                 
                 tSide.append(statusDot, tLbl, delBtn);
                 tSide.tabIndex = 0;
@@ -15418,6 +16115,7 @@ function renderGanttView(project) {
                 bar.oncontextmenu = (e) => {
                     e.preventDefault();
                     e.stopPropagation();
+                    if (ro) return;
                     ganttContextTarget = { projectId: project.id, groupId: group.id, taskId: task.id };
                     if (ganttContextMenu) {
                         document.querySelectorAll('.context-menu').forEach(m => m.style.display = 'none');
@@ -15430,86 +16128,96 @@ function renderGanttView(project) {
                 leftHandle.className = 'gantt-bar-handle-left';
                 const rightHandle = document.createElement('div');
                 rightHandle.className = 'gantt-bar-handle-right';
+                leftHandle.hidden = ro;
+                rightHandle.hidden = ro;
                 bar.append(leftHandle, rightHandle);
 
-                const startAnchor = ganttColOffset(ganttParseDate(task.startDate), cols, colWidth, zoom);
-                const endAnchor = ganttColOffset(ganttAddDays(ganttParseDate(task.endDate), 1), cols, colWidth, zoom);
-                const trackPointer = (startEvent, onMove, onUp) => {
-                    if (startEvent.pointerType === 'mouse' && startEvent.button !== 0) return;
-                    startEvent.stopPropagation();
-                    startEvent.preventDefault();
-                    const originX = startEvent.clientX;
-                    let lastDelta = 0;
-                    const move = (ev) => {
-                        lastDelta = ev.clientX - originX;
-                        onMove(lastDelta);
+                if (ro) {
+                    bar.onpointerdown = (e) => {
+                        if (e.button && e.button !== 0) return;
+                        e.stopPropagation();
+                        ganttOpenDetail(project, group.id, task.id);
                     };
-                    const up = (ev) => {
-                        document.removeEventListener('pointermove', move);
-                        document.removeEventListener('pointerup', up);
-                        document.removeEventListener('pointercancel', up);
-                        const delta = ev.type === 'pointercancel' ? lastDelta : ev.clientX - originX;
-                        onUp(delta);
+                } else {
+                    const startAnchor = ganttColOffset(ganttParseDate(task.startDate), cols, colWidth, zoom);
+                    const endAnchor = ganttColOffset(ganttAddDays(ganttParseDate(task.endDate), 1), cols, colWidth, zoom);
+                    const trackPointer = (startEvent, onMove, onUp) => {
+                        if (startEvent.pointerType === 'mouse' && startEvent.button !== 0) return;
+                        startEvent.stopPropagation();
+                        startEvent.preventDefault();
+                        const originX = startEvent.clientX;
+                        let lastDelta = 0;
+                        const move = (ev) => {
+                            lastDelta = ev.clientX - originX;
+                            onMove(lastDelta);
+                        };
+                        const up = (ev) => {
+                            document.removeEventListener('pointermove', move);
+                            document.removeEventListener('pointerup', up);
+                            document.removeEventListener('pointercancel', up);
+                            const delta = ev.type === 'pointercancel' ? lastDelta : ev.clientX - originX;
+                            onUp(delta);
+                        };
+                        document.addEventListener('pointermove', move);
+                        document.addEventListener('pointerup', up);
+                        document.addEventListener('pointercancel', up);
                     };
-                    document.addEventListener('pointermove', move);
-                    document.addEventListener('pointerup', up);
-                    document.addEventListener('pointercancel', up);
-                };
 
-                const setupHandleDrag = (handle, isLeft) => {
-                    handle.onpointerdown = (e) => {
-                        const initialLeft = left;
-                        const initialWidth = width;
+                    const setupHandleDrag = (handle, isLeft) => {
+                        handle.onpointerdown = (e) => {
+                            const initialLeft = left;
+                            const initialWidth = width;
+                            trackPointer(e, (delta) => {
+                                if (isLeft) {
+                                    const newWidth = Math.max(10, initialWidth - delta);
+                                    const newLeft = initialLeft + (initialWidth - newWidth);
+                                    bar.style.left = newLeft + 'px';
+                                    bar.style.width = newWidth + 'px';
+                                } else {
+                                    bar.style.width = Math.max(10, initialWidth + delta) + 'px';
+                                }
+                            }, (deltaX) => {
+                                if (isLeft) {
+                                    const previousStart = task.startDate;
+                                    const foundDate = ganttRoundToDay(ganttPixelToDate(startAnchor + deltaX, cols, colWidth, zoom));
+                                    task.startDate = ganttFormatDate(foundDate);
+                                    if (ganttParseDate(task.startDate) > ganttParseDate(task.endDate)) task.startDate = task.endDate;
+                                    const daysShift = Math.round((ganttParseDate(task.startDate).getTime() - ganttParseDate(previousStart).getTime()) / GANTT_MS_DAY);
+                                    if (daysShift) ganttPushDependents(project, task.id, daysShift);
+                                } else {
+                                    const foundDate = ganttRoundToDay(ganttPixelToDate(endAnchor + deltaX, cols, colWidth, zoom));
+                                    task.endDate = ganttFormatDate(ganttAddDays(foundDate, -1));
+                                    if (ganttParseDate(task.endDate) < ganttParseDate(task.startDate)) task.endDate = task.startDate;
+                                }
+                                renderGanttView(project);
+                                scheduleAutoSave();
+                            });
+                        };
+                    };
+
+                    setupHandleDrag(leftHandle, true);
+                    setupHandleDrag(rightHandle, false);
+
+                    bar.onpointerdown = (e) => {
+                        if (e.target.closest('.gantt-bar-handle-left, .gantt-bar-handle-right')) return;
                         trackPointer(e, (delta) => {
-                            if (isLeft) {
-                                const newWidth = Math.max(10, initialWidth - delta);
-                                const newLeft = initialLeft + (initialWidth - newWidth);
-                                bar.style.left = newLeft + 'px';
-                                bar.style.width = newWidth + 'px';
-                            } else {
-                                bar.style.width = Math.max(10, initialWidth + delta) + 'px';
+                            bar.style.left = Math.max(0, left + delta) + 'px';
+                        }, (deltaLeft) => {
+                            if (Math.abs(deltaLeft) < 5) {
+                                ganttOpenDetail(project, group.id, task.id);
+                                bar.style.left = left + 'px';
+                                return;
                             }
-                        }, (deltaX) => {
-                            if (isLeft) {
-                                const previousStart = task.startDate;
-                                const foundDate = ganttRoundToDay(ganttPixelToDate(startAnchor + deltaX, cols, colWidth, zoom));
-                                task.startDate = ganttFormatDate(foundDate);
-                                if (ganttParseDate(task.startDate) > ganttParseDate(task.endDate)) task.startDate = task.endDate;
-                                const daysShift = Math.round((ganttParseDate(task.startDate).getTime() - ganttParseDate(previousStart).getTime()) / GANTT_MS_DAY);
-                                if (daysShift) ganttPushDependents(project, task.id, daysShift);
-                            } else {
-                                const foundDate = ganttRoundToDay(ganttPixelToDate(endAnchor + deltaX, cols, colWidth, zoom));
-                                task.endDate = ganttFormatDate(ganttAddDays(foundDate, -1));
-                                if (ganttParseDate(task.endDate) < ganttParseDate(task.startDate)) task.endDate = task.startDate;
-                            }
+                            const foundDate = ganttRoundToDay(ganttPixelToDate(startAnchor + deltaLeft, cols, colWidth, zoom));
+                            const daysShift = Math.round((foundDate.getTime() - ganttParseDate(task.startDate).getTime()) / GANTT_MS_DAY);
+                            task.startDate = ganttFormatDate(ganttAddDays(ganttParseDate(task.startDate), daysShift));
+                            task.endDate = ganttFormatDate(ganttAddDays(ganttParseDate(task.endDate), daysShift));
+                            if (daysShift) ganttPushDependents(project, task.id, daysShift);
                             renderGanttView(project);
                             scheduleAutoSave();
                         });
                     };
-                };
-                
-                setupHandleDrag(leftHandle, true);
-                setupHandleDrag(rightHandle, false);
-                
-                bar.onpointerdown = (e) => {
-                    if (e.target.closest('.gantt-bar-handle-left, .gantt-bar-handle-right')) return;
-                    trackPointer(e, (delta) => {
-                        bar.style.left = Math.max(0, left + delta) + 'px';
-                    }, (deltaLeft) => {
-                        if (Math.abs(deltaLeft) < 5) {
-                            ganttOpenDetail(project, group.id, task.id);
-                            bar.style.left = left + 'px';
-                            return;
-                        }
-                        const foundDate = ganttRoundToDay(ganttPixelToDate(startAnchor + deltaLeft, cols, colWidth, zoom));
-                        const daysShift = Math.round((foundDate.getTime() - ganttParseDate(task.startDate).getTime()) / GANTT_MS_DAY);
-                        task.startDate = ganttFormatDate(ganttAddDays(ganttParseDate(task.startDate), daysShift));
-                        task.endDate = ganttFormatDate(ganttAddDays(ganttParseDate(task.endDate), daysShift));
-                        if (daysShift) ganttPushDependents(project, task.id, daysShift);
-                        renderGanttView(project);
-                        scheduleAutoSave();
-                    });
-                };
+                }
                 
                 tTrack.appendChild(bar);
                 rowsArea.appendChild(tTrack);
@@ -15525,13 +16233,16 @@ function renderGanttView(project) {
         title.className = 'board-empty-title';
         title.textContent = 'No groups yet';
         const detail = document.createElement('p');
-        detail.textContent = 'Add a group to start a plan.';
-        const addBtn = document.createElement('button');
-        addBtn.id = 'gantt-empty-add';
-        addBtn.type = 'button';
-        addBtn.textContent = 'Add a group';
-        addBtn.onclick = () => ganttAddGroup(project);
-        empty.append(title, detail, addBtn);
+        detail.textContent = window.isShareReadOnly() ? 'No timeline items yet.' : 'Add a group to start a plan.';
+        empty.append(title, detail);
+        if (!window.isShareReadOnly()) {
+            const addBtn = document.createElement('button');
+            addBtn.id = 'gantt-empty-add';
+            addBtn.type = 'button';
+            addBtn.textContent = 'Add a group';
+            addBtn.onclick = () => ganttAddGroup(project);
+            empty.append(addBtn);
+        }
         sidebarBody.appendChild(empty);
     }
 
@@ -15630,6 +16341,7 @@ function ganttDrawDependencies(project, rowsArea) {
 }
 
 function ganttAddGroup(project) {
+    if (window.isShareReadOnly()) return;
     const id = Date.now();
     const colors = ['#D4A359','#2589BD','#7A6E60','#E8A0A0','#58C2F5','#B8AFA0','#C48B3B'];
     const color  = colors[(project.data.groups.length) % colors.length];
@@ -15640,6 +16352,7 @@ function ganttAddGroup(project) {
 }
 
 function ganttAddTask(project, groupId) {
+    if (window.isShareReadOnly()) return;
     const group = project.data.groups.find(g => g.id === groupId);
     if (!group) return;
     const today    = ganttFormatDate(ganttToday());
@@ -15653,6 +16366,7 @@ function ganttAddTask(project, groupId) {
 }
 
 function ganttStartGroupRename(labelEl, group, project) {
+    if (window.isShareReadOnly()) return;
     const input = document.createElement('input');
     input.className = 'gantt-group-rename-input';
     input.value = group.name;
@@ -15687,6 +16401,7 @@ function getSharedWorkers() {
 }
 
 function rememberSharedWorker(name) {
+    if (window.isShareReadOnly()) return false;
     const clean = String(name || '').trim();
     if (!clean) return false;
     if (getSharedWorkers().some(worker => worker.toLowerCase() === clean.toLowerCase())) return false;
@@ -15703,6 +16418,7 @@ function rememberSharedWorker(name) {
 }
 
 function forgetSharedWorker(name) {
+    if (window.isShareReadOnly()) return;
     const key = String(name || '').trim().toLowerCase();
     if (!key) return;
     sharedWorkers = sharedWorkers.filter(worker => worker.toLowerCase() !== key);
@@ -15751,28 +16467,43 @@ function ganttOpenDetail(project, groupId, taskId) {
     if (!task) return;
 
     ganttDetailTarget = { project, groupId, taskId };
+    const ro = window.isShareReadOnly();
 
     const panel = document.getElementById('gantt-detail-panel');
-    document.getElementById('gantt-detail-name').value      = task.name || '';
-    document.getElementById('gantt-detail-start').value     = task.startDate || '';
-    document.getElementById('gantt-detail-end').value       = task.endDate || '';
-    document.getElementById('gantt-detail-progress').value  = task.progress || 0;
+    const nameEl = document.getElementById('gantt-detail-name');
+    const startEl = document.getElementById('gantt-detail-start');
+    const endEl = document.getElementById('gantt-detail-end');
+    const progEl = document.getElementById('gantt-detail-progress');
+    const statusEl = document.getElementById('gantt-detail-status');
+    const assigneeEl = document.getElementById('gantt-detail-assignee');
+    const dependsEl = document.getElementById('gantt-detail-depends');
+    const notesEl = document.getElementById('gantt-detail-notes');
+
+    if (nameEl) { nameEl.value = task.name || ''; nameEl.readOnly = ro; }
+    if (startEl) { startEl.value = task.startDate || ''; startEl.readOnly = ro; }
+    if (endEl) { endEl.value = task.endDate || ''; endEl.readOnly = ro; }
+    if (progEl) { progEl.value = task.progress || 0; progEl.disabled = ro; }
     document.getElementById('gantt-detail-progress-val').textContent = (task.progress || 0) + '%';
-    document.getElementById('gantt-detail-status').value    = task.status || '';
-    
-    fillWorkerSelect(document.getElementById('gantt-detail-assignee'), task.assignee || '');
-    
-    document.getElementById('gantt-detail-notes').value     = task.notes || '';
+    if (statusEl) { statusEl.value = task.status || ''; statusEl.disabled = ro; }
+
+    fillWorkerSelect(assigneeEl, task.assignee || '');
+    if (assigneeEl) assigneeEl.disabled = ro;
+
+    if (notesEl) { notesEl.value = task.notes || ''; notesEl.readOnly = ro; }
     ganttFillDepends(project, task);
+    if (dependsEl) dependsEl.disabled = ro;
 
     // Attachment preview
     const preview = document.getElementById('gantt-detail-attachment-preview');
+    const attachBtn = document.getElementById('gantt-attach-img-btn');
     const clearBtn = document.getElementById('gantt-clear-img-btn');
+    const dupDetailBtn = document.getElementById('gantt-detail-duplicate');
+    const delDetailBtn = document.getElementById('gantt-detail-delete');
     let imgSrc = task.attachment;
     if (task.attachment && globalImageCache[task.attachment]) {
         imgSrc = globalImageCache[task.attachment];
     }
-    
+
     const isSafePreviewSrc = typeof imgSrc === 'string' && /^(data:image\/|https?:\/\/)/i.test(imgSrc.trim());
     if (isSafePreviewSrc) {
         preview.innerHTML = '';
@@ -15781,11 +16512,17 @@ function ganttOpenDetail(project, groupId, taskId) {
         img.alt = 'Task attachment preview';
         img.style.cssText = 'width: 100%; height: 100%; object-fit: cover;';
         preview.appendChild(img);
-        clearBtn.style.display = 'block';
+        if (clearBtn) clearBtn.style.display = ro ? 'none' : 'block';
     } else {
         preview.innerHTML = '<iconify-icon icon="lucide:image" width="16" height="16" style="color: var(--text-color-light);"></iconify-icon>';
-        clearBtn.style.display = 'none';
+        if (clearBtn) clearBtn.style.display = 'none';
     }
+
+    if (attachBtn) { attachBtn.hidden = ro; attachBtn.style.display = ro ? 'none' : ''; }
+    if (clearBtn && ro) { clearBtn.hidden = true; }
+    else if (clearBtn) { clearBtn.hidden = false; }
+    if (dupDetailBtn) { dupDetailBtn.hidden = ro; dupDetailBtn.style.display = ro ? 'none' : ''; }
+    if (delDetailBtn) { delDetailBtn.hidden = ro; delDetailBtn.style.display = ro ? 'none' : ''; }
 
     panel.classList.add('open');
 }
@@ -15797,6 +16534,7 @@ function ganttCloseDetail() {
 }
 
 function ganttSyncDetailToTask() {
+    if (window.isShareReadOnly()) return;
     if (!ganttDetailTarget) return;
     const { project, groupId, taskId } = ganttDetailTarget;
     const group = project.data.groups.find(g => g.id === groupId);
@@ -15825,6 +16563,7 @@ function ganttSyncDetailToTask() {
 }
 
 function ganttDeleteTask(e) {
+    if (window.isShareReadOnly()) return;
     if (!ganttDetailTarget) return;
     const { project, groupId, taskId } = ganttDetailTarget;
     const group = project.data.groups.find(g => g.id === groupId);
@@ -15865,6 +16604,7 @@ function ganttDeleteTask(e) {
 }
 
 function ganttDuplicateTask() {
+    if (window.isShareReadOnly()) return;
     if (!ganttDetailTarget) return;
     const { project, groupId, taskId } = ganttDetailTarget;
     const group = project.data.groups.find(g => g.id === groupId);
@@ -15950,6 +16690,7 @@ function setupGanttListeners() {
     });
 
     document.getElementById('gantt-add-group-btn')?.addEventListener('click', () => {
+        if (window.isShareReadOnly()) return;
         const proj = projects.find(p => p.id === activeProjectId);
         if (proj && proj.type === 'moodgantt') ganttAddGroup(proj);
     });
@@ -15988,6 +16729,7 @@ function setupGanttListeners() {
         document.getElementById(id)?.addEventListener('change', ganttSyncDetailToTask);
     });
     document.getElementById('gantt-detail-notes')?.addEventListener('input', (e) => {
+        if (window.isShareReadOnly()) return;
         if (!ganttDetailTarget) return;
         const { project, groupId, taskId } = ganttDetailTarget;
         const group = project.data.groups.find(g => g.id === groupId);
@@ -15998,6 +16740,7 @@ function setupGanttListeners() {
     });
 
     document.getElementById('gantt-detail-progress')?.addEventListener('input', (e) => {
+        if (window.isShareReadOnly()) return;
         const val = document.getElementById('gantt-detail-progress-val');
         if (val) val.textContent = e.target.value + '%';
         ganttSyncDetailToTask();
@@ -16007,6 +16750,7 @@ function setupGanttListeners() {
     document.getElementById('gantt-detail-delete')?.addEventListener('click', ganttDeleteTask);
 
     document.getElementById('gantt-attach-img-btn')?.addEventListener('click', () => {
+        if (window.isShareReadOnly()) return;
         openAssetLibrary((imgData) => {
             if (!ganttDetailTarget) return;
             const { project, groupId, taskId } = ganttDetailTarget;
@@ -16023,6 +16767,7 @@ function setupGanttListeners() {
     });
 
     document.getElementById('gantt-clear-img-btn')?.addEventListener('click', () => {
+        if (window.isShareReadOnly()) return;
         if (!ganttDetailTarget) return;
         const { project, groupId, taskId } = ganttDetailTarget;
         const group = project.data.groups.find(g => g.id === groupId);
@@ -16035,6 +16780,7 @@ function setupGanttListeners() {
     });
 
     document.getElementById('gantt-copy-link-btn')?.addEventListener('click', () => {
+        if (window.isShareReadOnly()) return;
         if (!ganttContextTarget) return;
         const center = screenToWorld({ x: canvas.width / 2, y: canvas.height / 2 });
         clipboard = [{
@@ -16197,6 +16943,7 @@ function setupGanttListeners() {
 
     if (manageWorkersBtn) {
         manageWorkersBtn.addEventListener('click', () => {
+            if (window.isShareReadOnly()) return;
             workersModal.style.display = 'flex';
             renderWorkersList();
             setTimeout(() => newWorkerInput.focus(), 50);
@@ -16211,6 +16958,7 @@ function setupGanttListeners() {
 
     if (addWorkerBtn) {
         addWorkerBtn.addEventListener('click', () => {
+            if (window.isShareReadOnly()) return;
             const name = newWorkerInput.value.trim();
             if (!name) return;
             if (rememberSharedWorker(name)) {
@@ -16396,6 +17144,7 @@ function commitGenMetaFromPanel(recordUndo = true) {
 }
 
 function openGenMetaPanel(item, opener) {
+    if (window.isShareReadOnly()) return;
     if (!item || item.type !== 'image') return;
     const panel = document.getElementById('gen-meta-panel');
     if (!panel) return;

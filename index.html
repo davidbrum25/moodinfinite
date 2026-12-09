@@ -148,6 +148,12 @@
             <!-- Cloud Sync separator -->
             <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
 
+            <!-- Share Board button -->
+            <button id="share-board-btn" type="button" class="tab-add-btn share-board-btn" title="Compartir tablero" aria-label="Compartir tablero">
+                <iconify-icon icon="lucide:share-2" width="16" height="16"></iconify-icon>
+                <span class="share-status-dot" aria-hidden="true"></span>
+            </button>
+
             <!-- Cloud Login / Avatar button -->
             <div id="cloud-btn-wrapper" style="position: relative;">
                 <button id="cloud-login-btn" class="tab-add-btn cloud-login-btn" title="Sign in to Google Drive" aria-label="Sign in to Google Drive">
@@ -903,6 +909,10 @@
             <iconify-icon icon="lucide:cloud-download" width="16" height="16"></iconify-icon>
             Open from Drive
         </button>
+        <button id="cloud-menu-shares" class="cloud-menu-item">
+            <iconify-icon icon="lucide:link-2" width="16" height="16"></iconify-icon>
+            Links compartidos
+        </button>
         <div class="cloud-menu-divider"></div>
 
         <!-- Autosave Settings -->
@@ -1488,6 +1498,110 @@
         </div>
     </div>
 
+    <!-- Shared Board Viewer Top Bar -->
+    <header id="share-viewer-bar" class="share-viewer-bar" hidden>
+        <div class="share-viewer-brand-group">
+            <span class="share-viewer-brand">Moodinfinite</span>
+            <span id="share-viewer-title" class="share-viewer-title"></span>
+            <span id="share-viewer-type-pill" class="share-viewer-pill"></span>
+            <span id="share-viewer-mode-pill" class="share-viewer-pill"></span>
+        </div>
+        <div class="share-viewer-actions">
+            <span id="share-viewer-status-pill" class="share-status-pill" hidden></span>
+            <button id="share-viewer-fit-btn" type="button" class="share-bar-btn" title="Encuadrar tablero" hidden>
+                <iconify-icon icon="lucide:scan" width="15" height="15"></iconify-icon>
+                <span>Encuadrar</span>
+            </button>
+            <button id="share-viewer-png-btn" type="button" class="share-bar-btn" title="Exportar PNG">
+                <iconify-icon icon="lucide:image-down" width="15" height="15"></iconify-icon>
+                <span>PNG</span>
+            </button>
+            <button id="share-viewer-print-btn" type="button" class="share-bar-btn" title="Imprimir o guardar PDF">
+                <iconify-icon icon="lucide:printer" width="15" height="15"></iconify-icon>
+                <span>Imprimir</span>
+            </button>
+            <button id="share-viewer-review-btn" type="button" class="share-bar-btn share-bar-btn--accent-outline" hidden>
+                <iconify-icon icon="lucide:check-circle-2" width="15" height="15"></iconify-icon>
+                <span>Aprobar / Comentar</span>
+            </button>
+            <button id="share-viewer-clone-btn" type="button" class="share-bar-btn share-bar-btn--primary" hidden>
+                <iconify-icon icon="lucide:copy-plus" width="15" height="15"></iconify-icon>
+                <span>Hacer copia editable</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Shared Board Viewer Loading / PIN / Error Gate -->
+    <section id="share-viewer-gate" class="share-viewer-gate" aria-live="polite" hidden></section>
+
+    <!-- Owner Share Board Dialog -->
+    <dialog id="share-board-dialog" class="share-dialog" closedby="any" aria-labelledby="share-board-dialog-title">
+        <div class="share-dialog-inner">
+            <div class="share-dialog-header">
+                <h2 id="share-board-dialog-title">Compartir tablero</h2>
+                <button type="button" id="share-dialog-close-btn" class="share-dialog-close" aria-label="Cerrar">&times;</button>
+            </div>
+            <div id="share-board-body" class="share-dialog-body"></div>
+        </div>
+    </dialog>
+
+    <!-- Owner Shares Manager Dialog -->
+    <dialog id="share-manager-dialog" class="share-dialog share-dialog--wide" closedby="any" aria-labelledby="share-manager-dialog-title">
+        <div class="share-dialog-inner">
+            <div class="share-dialog-header">
+                <h2 id="share-manager-dialog-title">Links compartidos</h2>
+                <button type="button" id="share-manager-close-btn" class="share-dialog-close" aria-label="Cerrar">&times;</button>
+            </div>
+            <div id="share-manager-status" class="share-live-feedback" role="status" aria-live="polite" hidden></div>
+            <div id="share-manager-list" class="share-manager-list"></div>
+        </div>
+    </dialog>
+
+    <!-- Client Approval / Comment Dialog -->
+    <dialog id="share-review-dialog" class="share-dialog" closedby="any" aria-labelledby="share-review-dialog-title">
+        <div class="share-dialog-inner">
+            <div class="share-dialog-header">
+                <h2 id="share-review-dialog-title">Revisión del proyecto</h2>
+                <button type="button" id="share-review-close-btn" class="share-dialog-close" aria-label="Cerrar">&times;</button>
+            </div>
+            <div id="share-review-meta" class="share-dialog-meta"></div>
+            <form id="share-review-form" class="share-form" novalidate>
+                <div class="share-field">
+                    <label for="share-review-name" class="share-field-label">Tu nombre *</label>
+                    <input id="share-review-name" name="reviewerName" type="text" class="share-text-input" required maxlength="80" autocomplete="name" placeholder="Ej: Ana García">
+                    <span id="share-review-name-error" class="share-field-error" hidden></span>
+                </div>
+                <fieldset class="share-fieldset">
+                    <legend class="share-field-label">Decisión *</legend>
+                    <label class="share-radio-card">
+                        <input type="radio" name="decision" value="approved" checked>
+                        <span class="share-radio-copy">
+                            <strong>Aprobar proyecto</strong>
+                            <small>Está todo listo para avanzar.</small>
+                        </span>
+                    </label>
+                    <label class="share-radio-card">
+                        <input type="radio" name="decision" value="changes_requested">
+                        <span class="share-radio-copy">
+                            <strong>Pedir cambios</strong>
+                            <small>Dejá indicaciones específicas en el comentario para la próxima ronda.</small>
+                        </span>
+                    </label>
+                </fieldset>
+                <div class="share-field">
+                    <label for="share-review-comment" class="share-field-label">Comentarios (obligatorio si pedís cambios)</label>
+                    <textarea id="share-review-comment" name="comment" rows="4" class="share-textarea" maxlength="2000" placeholder="Notas privadas para el autor del tablero..."></textarea>
+                    <span id="share-review-comment-error" class="share-field-error" hidden></span>
+                </div>
+                <div id="share-review-feedback" class="share-live-feedback" role="status" aria-live="polite" hidden></div>
+                <div class="share-dialog-actions">
+                    <button type="submit" id="share-review-submit-btn" class="share-btn share-btn--primary">Enviar revisión</button>
+                    <button type="button" id="share-review-cancel-btn" class="share-btn share-btn--secondary">Cancelar</button>
+                </div>
+            </form>
+        </div>
+    </dialog>
+
     <script type="module" src="modules/gen-meta.js"></script>
     <script type="module" src="modules/comfy-ui.js"></script>
     <script type="module" src="modules/comfy-gen-node.js"></script>
@@ -1495,6 +1609,7 @@
     <script src="script.js"></script>
     <script src="modules/moodtone-node.js"></script>
     <script src="cloud.js"></script>
+    <script type="module" src="modules/share.js"></script>
 </body>
 
 </html>

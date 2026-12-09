@@ -46,6 +46,14 @@ async function runTests() {
         });
 
         const page = await browser.newPage();
+        await page.setRequestInterception(true);
+        page.on('request', (req) => {
+            if (req.url().startsWith('https://accounts.google.com/gsi/client')) {
+                req.respond({ status: 200, contentType: 'application/javascript', body: '' });
+                return;
+            }
+            req.continue();
+        });
         const pageErrors = [];
         page.on('pageerror', (err) => pageErrors.push(err.message));
 

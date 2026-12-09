@@ -1,0 +1,28 @@
+// Plantilla de configuración para Cloudflare Pages Functions + D1.
+// No subas wrangler.jsonc con database_id de ejemplo si desplegás directo desde Git en Cloudflare Dashboard,
+// o copiá este archivo a wrangler.jsonc luego de crear la base D1 real y reemplazar database_id.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "moodinfinite",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "pages_build_output_dir": ".",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "moodinfinite-shares",
+      "database_id": "<REEMPLAZAR_CON_TU_D1_DATABASE_ID>"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.01
+    }
+  }
+}

@@ -1,0 +1,878 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import JSZip from 'jszip';
+import puppeteer from 'puppeteer';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+function findFreePort() {
+    return new Promise((resolve, reject) => {
+        const srv = net.createServer();
+        srv.unref();
+        srv.on('error', reject);
+        srv.listen(0, '127.0.0.1', () => {
+            const addr = srv.address();
+            const port = typeof addr === 'object' && addr ? addr.port : 0;
+            srv.close(() => resolve(port));
+        });
+    });
+}
+
+async function waitForServer(baseUrl, timeoutMs = 10000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+        try {
+            const res = await fetch(`${baseUrl}/index.html`);
+            if (res.ok) return;
+        } catch (_) {}
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`Server did not respond within ${timeoutMs}ms`);
+}
+
+function getChromeExecutable() {
+    const candidates = [
+        process.env.CHROME_PATH,
+        '/usr/bin/google-chrome-stable',
+        '/usr/bin/google-chrome',
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser',
+    ].filter(Boolean);
+    for (const candidate of candidates) {
+        if (fs.existsSync(candidate)) return candidate;
+    }
+    return undefined;
+}
+
+const TINY_PNG_BASE64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+async function buildMoodZipBuffer(boardData, extraImages = {}) {
+    const zip = new JSZip();
+    const folder = zip.folder('board_export');
+    const imagesDir = folder.folder('images');
+    const data = JSON.parse(JSON.stringify(boardData));
+
+    if (extraImages && Object.keys(extraImages).length > 0) {
+        const cacheMap = {};
+        for (const [id, b64] of Object.entries(extraImages)) {
+            imagesDir.file(`${id}.webp`, Buffer.from(b64, 'base64'));
+            cacheMap[id] = `images/${id}.webp`;
+        }
+        data.globalImageCache = cacheMap;
+    }
+
+    folder.file('data.json', JSON.stringify(data));
+    return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+async function seedMock(baseUrl, payload) {
+    const res = await fetch(`${baseUrl}/__test__/share-mock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    assert.equal(res.status, 200, 'seedMock failed');
+}
+
+async function runApiTests(baseUrl) {
+    console.log('1) Running Share API + SQLite + WebCrypto tests...');
+
+    const sampleMoodBuf = await buildMoodZipBuffer({
+        items: [
+            {
+                id: 'img_item_1',
+                type: 'image',
+                imageId: 'img_1',
+                x: 0,
+                y: 0,
+                width: 200,
+                height: 150,
+                rotation: 0,
+                genMeta: { prompt: 'secret prompt', model: 'flux' },
+            },
+        ],
+        cameraOffset: { x: 400, y: 300 },
+        cameraZoom: 1,
+    }, { img_1: TINY_PNG_BASE64 });
+
+    await seedMock(baseUrl, {
+        reset: true,
+        tokens: {
+            tok_owner: { sub: 'owner-1', email: 'owner@example.com', name: 'Owner' },
+            tok_other: { sub: 'other-2', email: 'other@example.com', name: 'Other' },
+        },
+        files: {
+            file_ok_01: {
+                ownerSub: 'owner-1',
+                name: 'Brand Mood.mood',
+                canShare: true,
+                publicReadable: true,
+                bytesBase64: sampleMoodBuf.toString('base64'),
+            },
+            file_no_share: {
+                ownerSub: 'owner-1',
+                name: 'NoShare.mood',
+                canShare: false,
+                publicReadable: false,
+                bytesBase64: sampleMoodBuf.toString('base64'),
+            },
+            file_rate: {
+                ownerSub: 'owner-1',
+                name: 'RateLimit.mood',
+                canShare: true,
+                publicReadable: true,
+                bytesBase64: sampleMoodBuf.toString('base64'),
+            },
+        },
+    });
+
+    // Unauthenticated POST rejected
+    const unauthPost = await fetch(`${baseUrl}/api/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ driveFileId: 'file_ok_01', boardTitle: 'Unauth' }),
+    });
+    assert.equal(unauthPost.status, 401);
+
+    // File with capabilities.canShare=false rejected
+    const forbiddenDrivePost = await fetch(`${baseUrl}/api/share`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer tok_owner',
+        },
+        body: JSON.stringify({ driveFileId: 'file_no_share', boardTitle: 'Blocked' }),
+    });
+    assert.equal(forbiddenDrivePost.status, 403);
+
+    // Owner creates share
+    const createRes = await fetch(`${baseUrl}/api/share`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer tok_owner',
+        },
+        body: JSON.stringify({
+            driveFileId: 'file_ok_01',
+            boardTitle: 'Brand Mood',
+            boardType: 'moodinfinite',
+            accessMode: 'view',
+            allowApproval: true,
+        }),
+    });
+    assert.equal(createRes.status, 201);
+    const createdJson = await createRes.json();
+    const shareId = createdJson.share?.id;
+    assert.ok(shareId && shareId.length >= 8);
+    assert.equal(createdJson.share.driveFileId, 'file_ok_01');
+    assert.equal(createdJson.share.accessMode, 'view');
+
+    // Public GET must NOT leak driveFileId, ownerEmail, or reviews
+    const publicGet = await fetch(`${baseUrl}/api/share/${shareId}`);
+    assert.equal(publicGet.status, 200);
+    const publicJson = await publicGet.json();
+    assert.equal(publicJson.isOwner, false);
+    assert.equal('driveFileId' in publicJson.share, false);
+    assert.equal('ownerEmail' in publicJson.share, false);
+    assert.equal('reviews' in publicJson, false);
+
+    // Non-owner cannot list, patch, read reviews, or delete
+    const otherList = await fetch(`${baseUrl}/api/share`, {
+        headers: { Authorization: 'Bearer tok_other' },
+    });
+    assert.equal(otherList.status, 200);
+    assert.equal((await otherList.json()).shares.length, 0);
+
+    const otherPatch = await fetch(`${baseUrl}/api/share/${shareId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_other' },
+        body: JSON.stringify({ accessMode: 'copy' }),
+    });
+    assert.equal(otherPatch.status, 403);
+
+    const otherReviews = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
+        headers: { Authorization: 'Bearer tok_other' },
+    });
+    assert.equal(otherReviews.status, 403);
+
+    const otherDelete = await fetch(`${baseUrl}/api/share/${shareId}`, {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer tok_other' },
+    });
+    assert.equal(otherDelete.status, 403);
+
+    // File proxy streams bytes & X-Mood-Share-Mode header
+    const fileRes = await fetch(`${baseUrl}/api/share/${shareId}/file`);
+    assert.equal(fileRes.status, 200);
+    assert.equal(fileRes.headers.get('X-Mood-Share-Mode'), 'view');
+    const fetchedBuf = Buffer.from(await fileRes.arrayBuffer());
+    assert.equal(Buffer.compare(fetchedBuf, sampleMoodBuf), 0);
+
+    // Drive missing -> 410 DRIVE_UNAVAILABLE
+    await seedMock(baseUrl, {
+        files: {
+            file_ok_01: {
+                ownerSub: 'owner-1',
+                name: 'Brand Mood.mood',
+                canShare: true,
+                publicReadable: true,
+                driveStatus: 404,
+                bytesBase64: sampleMoodBuf.toString('base64'),
+            },
+        },
+    });
+    const missingDriveFile = await fetch(`${baseUrl}/api/share/${shareId}/file`);
+    assert.equal(missingDriveFile.status, 410);
+
+    await seedMock(baseUrl, {
+        files: {
+            file_ok_01: {
+                ownerSub: 'owner-1',
+                name: 'Brand Mood.mood',
+                canShare: true,
+                publicReadable: true,
+                driveStatus: 200,
+                bytesBase64: sampleMoodBuf.toString('base64'),
+            },
+        },
+    });
+
+    // Live switch to 'copy' keeps slug unchanged
+    const patchCopy = await fetch(`${baseUrl}/api/share/${shareId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
+        body: JSON.stringify({ accessMode: 'copy' }),
+    });
+    assert.equal(patchCopy.status, 200);
+    const patchCopyJson = await patchCopy.json();
+    assert.equal(patchCopyJson.share.id, shareId);
+    assert.equal(patchCopyJson.share.accessMode, 'copy');
+
+    const copyFileHeader = await fetch(`${baseUrl}/api/share/${shareId}/file`);
+    assert.equal(copyFileHeader.headers.get('X-Mood-Share-Mode'), 'copy');
+
+    // PIN protection + token verification + re-key invalidation
+    const setPinRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
+        body: JSON.stringify({ passcode: '1234' }),
+    });
+    assert.equal(setPinRes.status, 200);
+    assert.equal((await setPinRes.json()).share.hasPasscode, true);
+
+    assert.equal((await fetch(`${baseUrl}/api/share/${shareId}/file`)).status, 401);
+    const blockedReview = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reviewerName: 'Anon', decision: 'approved', comment: 'ok' }),
+    });
+    assert.equal(blockedReview.status, 401);
+
+    const wrongUnlock = await fetch(`${baseUrl}/api/share/${shareId}/unlock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: '9999' }),
+    });
+    assert.equal(wrongUnlock.status, 401);
+
+    const unlockRes = await fetch(`${baseUrl}/api/share/${shareId}/unlock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: '1234' }),
+    });
+    assert.equal(unlockRes.status, 200);
+    const { unlockToken } = await unlockRes.json();
+    assert.ok(unlockToken);
+
+    const unlockedFile = await fetch(`${baseUrl}/api/share/${shareId}/file`, {
+        headers: { 'X-Share-Token': unlockToken },
+    });
+    assert.equal(unlockedFile.status, 200);
+
+    // Changing PIN invalidates previous unlock token
+    await fetch(`${baseUrl}/api/share/${shareId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
+        body: JSON.stringify({ passcode: '5678' }),
+    });
+    const staleTokenFile = await fetch(`${baseUrl}/api/share/${shareId}/file`, {
+        headers: { 'X-Share-Token': unlockToken },
+    });
+    assert.equal(staleTokenFile.status, 401);
+
+    // Remove PIN -> accessible without token
+    await fetch(`${baseUrl}/api/share/${shareId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
+        body: JSON.stringify({ passcode: null }),
+    });
+    assert.equal((await fetch(`${baseUrl}/api/share/${shareId}/file`)).status, 200);
+
+    // Rate limiting check (10 failures -> 429 on 11th)
+    const rateCreate = await fetch(`${baseUrl}/api/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
+        body: JSON.stringify({
+            driveFileId: 'file_rate',
+            boardTitle: 'Rate Limit Board',
+            passcode: 'secret1',
+        }),
+    });
+    const rateShareId = (await rateCreate.json()).share.id;
+    for (let i = 0; i < 10; i++) {
+        const failAttempt = await fetch(`${baseUrl}/api/share/${rateShareId}/unlock`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ passcode: 'wrong' }),
+        });
+        assert.equal(failAttempt.status, 401);
+    }
+    const rateLimitedAttempt = await fetch(`${baseUrl}/api/share/${rateShareId}/unlock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: 'secret1' }),
+    });
+    assert.equal(rateLimitedAttempt.status, 429);
+
+    // Client review validation, privacy, status updates, and new_round
+    const emptyCommentChanges = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reviewerName: 'Client', decision: 'changes_requested', comment: '' }),
+    });
+    assert.equal(emptyCommentChanges.status, 400);
+
+    const changesRes = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            reviewerName: 'Client Uno',
+            decision: 'changes_requested',
+            comment: 'Ajustar contraste del bloque B',
+        }),
+    });
+    assert.equal(changesRes.status, 201);
+    const changesJson = await changesRes.json();
+    assert.equal(changesJson.approvalStatus, 'changes_requested');
+    assert.equal(changesJson.currentRound, 1);
+
+    const publicAfterReview = await fetch(`${baseUrl}/api/share/${shareId}`);
+    const publicAfterText = await publicAfterReview.text();
+    assert.equal(publicAfterText.includes('Ajustar contraste del bloque B'), false);
+    assert.equal(JSON.parse(publicAfterText).share.approvalStatus, 'changes_requested');
+
+    const ownerReviews = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
+        headers: { Authorization: 'Bearer tok_owner' },
+    });
+    assert.equal(ownerReviews.status, 200);
+    const ownerReviewsJson = await ownerReviews.json();
+    assert.equal(ownerReviewsJson.reviews.length, 1);
+    assert.equal(ownerReviewsJson.reviews[0].comment, 'Ajustar contraste del bloque B');
+
+    const approveRes = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            reviewerName: 'Director',
+            decision: 'approved',
+            comment: 'Todo perfecto',
+        }),
+    });
+    assert.equal(approveRes.status, 201);
+    assert.equal((await approveRes.json()).approvalStatus, 'approved');
+
+    const roundRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
+        body: JSON.stringify({ action: 'new_round' }),
+    });
+    assert.equal(roundRes.status, 200);
+    const roundJson = await roundRes.json();
+    assert.equal(roundJson.share.currentRound, 2);
+    assert.equal(roundJson.share.approvalStatus, 'pending');
+
+    // Revoke share
+    const delRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer tok_owner' },
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/share/${shareId}`)).status, 404);
+    assert.equal((await fetch(`${baseUrl}/api/share/${shareId}/file`)).status, 404);
+
+    console.log('   OK: Backend Share API tests passed.');
+}
+
+async function runBrowserE2ETests(baseUrl) {
+    console.log('2) Running Puppeteer Share UI & Read-Only Viewer E2E tests...');
+
+    const browser = await puppeteer.launch({
+        headless: true,
+        executablePath: getChromeExecutable(),
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+    });
+
+    const pageErrors = [];
+    const trackErrors = (page) => {
+        page.on('pageerror', (err) => pageErrors.push(err.message || String(err)));
+    };
+
+    try {
+        // Prepare realistic .mood zips for all 4 board types
+        const moodinfiniteBuf = await buildMoodZipBuffer({
+            items: [
+                {
+                    id: 'img_shared_node_1',
+                    type: 'image',
+                    imageId: 'img_shared_1',
+                    x: -140,
+                    y: -90,
+                    width: 240,
+                    height: 160,
+                    rotation: 0,
+                    genMeta: { prompt: 'secret creator prompt', model: 'ComfyUI', loras: ['style:0.8'] },
+                },
+                {
+                    id: 'mt_1',
+                    type: 'moodtone',
+                    x: 130,
+                    y: -90,
+                    width: 340,
+                    height: 220,
+                    rotation: 0,
+                    mode: 'shades',
+                    baseColor: '#D4A359',
+                    colors: ['#D4A359', '#B88940', '#7A6E60', '#24201B', '#F4F1EA'],
+                    lockedColors: [],
+                },
+                {
+                    id: 'lnk_1',
+                    type: 'link',
+                    x: -140,
+                    y: 100,
+                    width: 220,
+                    height: 60,
+                    rotation: 0,
+                    title: 'Brief ref',
+                    url: 'https://example.com/brief',
+                },
+            ],
+            cameraOffset: { x: 400, y: 300 },
+            cameraZoom: 1,
+        }, { img_shared_1: TINY_PNG_BASE64 });
+
+        const storyflowBuf = await buildMoodZipBuffer({
+            frames: [
+                { id: 'f1', title: 'Plano 1', description: 'Intro visual', image: `data:image/png;base64,${TINY_PNG_BASE64}`, meta: { duration: '3s', camera: 'Wide Shot', audio: '' } },
+                { id: 'f2', title: 'Plano 2', description: 'Cierre', image: null, meta: { duration: '2s', camera: 'Close Up', audio: '' } },
+            ],
+        });
+
+        const moodpromptBuf = await buildMoodZipBuffer({
+            prompts: [
+                { id: 'p1', title: 'Hero Shot', platform: 'midjourney', mediaType: 'image', text: 'cinematic mineral architecture --v 6', tags: ['hero'], image1: `data:image/png;base64,${TINY_PNG_BASE64}` },
+                { id: 'p2', title: 'Detail Shot', platform: 'flux', mediaType: 'image', text: 'matte brass hardware macro', tags: ['detail'] },
+            ],
+            variables: {},
+        });
+
+        const moodganttBuf = await buildMoodZipBuffer({
+            viewStartDate: '2026-12-01',
+            viewEndDate: '2026-12-20',
+            zoomLevel: 'week',
+            zoomScale: 1,
+            groups: [
+                {
+                    id: 101,
+                    name: 'Preproducción',
+                    color: '#D4A359',
+                    collapsed: false,
+                    tasks: [
+                        { id: 201, name: 'Moodboard inicial', startDate: '2026-12-02', endDate: '2026-12-06', progress: 50, status: 'review', assignee: 'Ana', notes: 'Revisar paleta', dependsOn: '' },
+                    ],
+                },
+            ],
+        });
+
+        await seedMock(baseUrl, {
+            reset: true,
+            tokens: {
+                tok_owner: { sub: 'owner-e2e', email: 'creator@example.com', name: 'Creator' },
+            },
+            files: {
+                e2e_owner_file: { ownerSub: 'owner-e2e', name: 'Proyecto Cliente.mood', canShare: true, publicReadable: true, bytesBase64: moodinfiniteBuf.toString('base64') },
+                e2e_story: { ownerSub: 'owner-e2e', name: 'Story.mood', canShare: true, publicReadable: true, bytesBase64: storyflowBuf.toString('base64') },
+                e2e_prompt: { ownerSub: 'owner-e2e', name: 'Prompts.mood', canShare: true, publicReadable: true, bytesBase64: moodpromptBuf.toString('base64') },
+                e2e_gantt: { ownerSub: 'owner-e2e', name: 'Crono.mood', canShare: true, publicReadable: true, bytesBase64: moodganttBuf.toString('base64') },
+            },
+        });
+
+        // Create shares for the 4 board types via API cleanly
+        const createViaApi = async (body) => {
+            const r = await fetch(`${baseUrl}/api/share`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
+                body: JSON.stringify(body),
+            });
+            assert.equal(r.status, 201);
+            return (await r.json()).share;
+        };
+
+        const storyShare = await createViaApi({ driveFileId: 'e2e_story', boardTitle: 'Animatic E2E', boardType: 'storyflow', accessMode: 'view', allowApproval: true });
+        const promptShare = await createViaApi({ driveFileId: 'e2e_prompt', boardTitle: 'Prompts E2E', boardType: 'moodprompt', accessMode: 'view', allowApproval: false });
+        const ganttShare = await createViaApi({ driveFileId: 'e2e_gantt', boardTitle: 'Timeline E2E', boardType: 'moodgantt', accessMode: 'view', allowApproval: false });
+
+        // ── A. Owner Flow E2E ──
+        const ownerCtx = await browser.createBrowserContext();
+        const ownerPage = await ownerCtx.newPage();
+        trackErrors(ownerPage);
+        await ownerPage.setViewport({ width: 1280, height: 800 });
+        await ownerPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+        await ownerPage.waitForFunction(() => window.__moodinfiniteBootReady === true);
+
+        await ownerPage.evaluate(() => {
+            window.__drivePermCalls = [];
+            window.CloudSync = {
+                init() {},
+                updateIndicator() {},
+                async getAccessToken() { return 'tok_owner'; },
+                async signIn() { return true; },
+                async ensureSyncedForShare(proj) {
+                    if (proj && proj.data) proj.data._cloudFileId = 'e2e_owner_file';
+                    return { fileId: 'e2e_owner_file', name: proj?.name || 'Proyecto Cliente', type: proj?.type || 'moodinfinite', accessToken: 'tok_owner' };
+                },
+                async setFilePublicReadable(fid) {
+                    window.__drivePermCalls.push({ op: 'grant', fid });
+                    return { id: 'anyoneWithLink' };
+                },
+                async revokeFilePublicReadable(fid) {
+                    window.__drivePermCalls.push({ op: 'revoke', fid });
+                    return true;
+                },
+            };
+        });
+
+        await ownerPage.click('#share-board-btn');
+        await ownerPage.waitForSelector('#share-config-form');
+        await ownerPage.click('#share-config-form input[name="accessMode"][value="copy"]');
+        await ownerPage.type('#share-config-pin', '2026');
+        await ownerPage.click('#share-save-btn');
+        await ownerPage.waitForSelector('#share-link-url');
+
+        const ownerShareUrl = await ownerPage.$eval('#share-link-url', (el) => el.value);
+        const ownerSlug = new URL(ownerShareUrl).searchParams.get('share');
+        assert.ok(ownerSlug, 'Owner share slug missing');
+
+        await ownerPage.click('#share-copy-link-btn');
+        await ownerPage.waitForFunction(() => document.getElementById('share-copy-status')?.textContent?.includes('Copiado'));
+
+        const badgeActive = await ownerPage.$eval('#share-board-btn', (el) => el.classList.contains('has-active-share'));
+        assert.equal(badgeActive, true, 'Share button badge must activate');
+
+        await ownerPage.click('#share-dialog-close-btn');
+
+        // ── B. Visitor Flow with pre-existing IndexedDB board & colliding image key ──
+        const visitorCtx = await browser.createBrowserContext();
+        const visitorPage = await visitorCtx.newPage();
+        trackErrors(visitorPage);
+        await visitorPage.setViewport({ width: 1280, height: 800 });
+        await visitorPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+        await visitorPage.waitForFunction(() => window.__moodinfiniteBootReady === true);
+
+        // Seed private local board + colliding image cache key in IndexedDB
+        await visitorPage.evaluate(async () => {
+            await window.localforage.setItem('moodinfinite_projects', [
+                {
+                    id: 999001,
+                    type: 'moodinfinite',
+                    name: 'Visitor Private Board',
+                    pinned: false,
+                    data: {
+                        items: [],
+                        cameraOffset: { x: 400, y: 300 },
+                        cameraZoom: 1,
+                        historyStack: [],
+                        historyIndex: -1,
+                        canvasBackgroundColor: '#121110',
+                        accentColor: '#D4A359',
+                        gridColor: '#F4F1EA',
+                    },
+                },
+            ]);
+            await window.localforage.setItem('moodinfinite_cache', {
+                img_shared_1: 'data:image/png;base64,VISITOR_KEEP_ME',
+            });
+            await window.localforage.setItem('moodinfinite_active_tab', 999001);
+        });
+
+        // Navigate as visitor to PIN-protected copy share (?share=ownerSlug)
+        await visitorPage.goto(`${baseUrl}/?share=${encodeURIComponent(ownerSlug)}`, { waitUntil: 'domcontentloaded' });
+        await visitorPage.waitForSelector('#share-pin-input');
+
+        // Wrong PIN rejected
+        await visitorPage.type('#share-pin-input', '0000');
+        await visitorPage.click('#share-pin-submit-btn');
+        await visitorPage.waitForFunction(() => {
+            const err = document.getElementById('share-pin-error');
+            return err && !err.hidden && err.textContent.trim().length > 0;
+        });
+
+        // Correct PIN unlocks & loads canvas
+        await visitorPage.$eval('#share-pin-input', (el) => { el.value = ''; });
+        await visitorPage.type('#share-pin-input', '2026');
+        await visitorPage.click('#share-pin-submit-btn');
+        await visitorPage.waitForFunction(() => {
+            const bar = document.getElementById('share-viewer-bar');
+            const gate = document.getElementById('share-viewer-gate');
+            return bar && !bar.hidden && gate && gate.hidden && window.projects.length === 1;
+        });
+
+        // Verify viewer chrome, isolation, genMeta stripped, read-only guards, Print/PNG
+        const moodCheck = await visitorPage.evaluate(() => {
+            const tabsHidden = getComputedStyle(document.getElementById('tabs-bar')).display === 'none';
+            const leftHidden = getComputedStyle(document.getElementById('left-bar')).display === 'none';
+            const cloneBtnVisible = !document.getElementById('share-viewer-clone-btn').hidden;
+            const genSearchHidden = document.getElementById('gen-meta-search').hidden;
+            const hasGenMetaInItems = (window.projects[0]?.data?.items || []).some((it) => Boolean(it.genMeta));
+            return {
+                viewerMode: window.__moodShareViewerMode,
+                tabsHidden,
+                leftHidden,
+                cloneBtnVisible,
+                genSearchHidden,
+                hasGenMetaInItems,
+                itemCount: window.projects[0]?.data?.items?.length || 0,
+            };
+        });
+        assert.equal(moodCheck.viewerMode, true);
+        assert.equal(moodCheck.tabsHidden, true);
+        assert.equal(moodCheck.leftHidden, true);
+        assert.equal(moodCheck.cloneBtnVisible, true);
+        assert.equal(moodCheck.genSearchHidden, true);
+        assert.equal(moodCheck.hasGenMetaInItems, false);
+        assert.equal(moodCheck.itemCount, 3);
+
+        // Verify context menu & Delete key blocked, Print works cleanly
+        await visitorPage.mouse.click(640, 400, { button: 'right' });
+        await visitorPage.keyboard.press('Delete');
+        const readOnlyBehavior = await visitorPage.evaluate(() => {
+            window.__printCount = 0;
+            window.print = () => { window.__printCount++; };
+            document.getElementById('share-viewer-print-btn').click();
+            const ctxDisplay = getComputedStyle(document.getElementById('context-menu')).display;
+            return {
+                ctxDisplay,
+                itemCountAfterDel: window.items.length,
+                printCount: window.__printCount,
+                cloneBtnExists: !document.getElementById('share-viewer-clone-btn').hidden,
+            };
+        });
+        assert.equal(readOnlyBehavior.ctxDisplay, 'none');
+        assert.equal(readOnlyBehavior.itemCountAfterDel, 3);
+        assert.equal(readOnlyBehavior.printCount, 1);
+
+        // Visitor IndexedDB remains untouched before cloning!
+        const untouchedSaved = await visitorPage.evaluate(async () => {
+            const saved = await window.localforage.getItem('moodinfinite_projects');
+            return saved.map((p) => p.name);
+        });
+        assert.deepEqual(untouchedSaved, ['Visitor Private Board']);
+
+        // Client submits changes_requested review via UI
+        await visitorPage.click('#share-viewer-review-btn');
+        await visitorPage.waitForSelector('#share-review-dialog[open]');
+        await visitorPage.type('#share-review-name', 'Cliente E2E');
+        await visitorPage.click('#share-review-form input[name="decision"][value="changes_requested"]');
+        await visitorPage.type('#share-review-comment', 'Cambiar tono dorado a cobre');
+        await visitorPage.click('#share-review-submit-btn');
+        await visitorPage.waitForFunction(() => {
+            const pill = document.getElementById('share-viewer-status-pill');
+            return pill && pill.textContent.includes('Cambios pedidos');
+        });
+        await visitorPage.click('#share-review-close-btn');
+
+        // Verify owner sees private comment, can trigger "Marcar nueva ronda"
+        await ownerPage.evaluate(() => document.getElementById('cloud-user-menu')?.classList.add('open'));
+        await ownerPage.click('#cloud-menu-shares');
+        await ownerPage.waitForSelector('#share-manager-dialog[open] .share-manager-row');
+        await ownerPage.click(`#share-manager-dialog .share-manager-row[data-share-id="${ownerSlug}"] button:nth-of-type(2)`);
+        await ownerPage.waitForSelector('#share-reviews-section .share-review-comment');
+        const ownerCommentText = await ownerPage.$eval('#share-reviews-section .share-review-comment', (el) => el.textContent);
+        assert.equal(ownerCommentText, 'Cambiar tono dorado a cobre');
+
+        await ownerPage.click('#share-new-round-btn');
+        await ownerPage.waitForFunction(() => {
+            const meta = document.querySelector('#share-board-dialog .share-status-pill');
+            return meta && meta.textContent.includes('Ronda 2') && meta.textContent.includes('En revisión');
+        });
+        await ownerPage.click('#share-dialog-close-btn');
+
+        // Test Visitor clicking "Hacer copia editable" (must merge with visitor workspace & remap colliding img_shared_1!)
+        await visitorPage.click('#share-viewer-clone-btn');
+        await visitorPage.waitForFunction(() => {
+            return window.__moodShareViewerMode === false &&
+                !document.body.classList.contains('share-viewer-mode') &&
+                !new URL(window.location.href).searchParams.has('share');
+        });
+        await visitorPage.waitForFunction(async () => {
+            const p = await window.localforage.getItem('moodinfinite_projects');
+            const c = await window.localforage.getItem('moodinfinite_cache');
+            return Array.isArray(p) && p.some((x) => x.name && x.name.includes('(Copia)')) && c && Object.keys(c).length >= 2;
+        });
+
+        const afterClone = await visitorPage.evaluate(async () => {
+            const persistedProjects = await window.localforage.getItem('moodinfinite_projects');
+            const persistedImages = await window.localforage.getItem('moodinfinite_cache');
+            return {
+                projectNames: (persistedProjects || []).map((p) => p.name),
+                visitorOriginalImgIntact: persistedImages?.img_shared_1 === 'data:image/png;base64,VISITOR_KEEP_ME',
+                imageKeyCount: Object.keys(persistedImages || {}).length,
+                clonedItemHasNewImageKey: (window.items || []).some((it) => it.type === 'image' && it.imageId && it.imageId !== 'img_shared_1'),
+            };
+        });
+        assert.ok(afterClone.projectNames.includes('Visitor Private Board'));
+        assert.ok(afterClone.projectNames.some((n) => n.includes('(Copia)')));
+        assert.equal(afterClone.visitorOriginalImgIntact, true, 'Existing visitor media key must not be overwritten');
+        assert.equal(afterClone.clonedItemHasNewImageKey, true, 'Colliding imageId must be remapped on clone');
+        assert.ok(afterClone.imageKeyCount >= 2);
+
+        // Test remaining 3 board types in isolated view-only mode (using fresh viewer tabs)
+        const checkViewBoard = async (slug, boardType, assertFn) => {
+            const tab = await visitorCtx.newPage();
+            trackErrors(tab);
+            await tab.setViewport({ width: 1280, height: 800 });
+            await tab.goto(`${baseUrl}/?share=${encodeURIComponent(slug)}`, { waitUntil: 'domcontentloaded' });
+            try {
+                await tab.waitForFunction(() => {
+                    const bar = document.getElementById('share-viewer-bar');
+                    return bar && !bar.hidden && window.projects.length === 1;
+                }, { timeout: 15000 });
+            } catch (err) {
+                const diag = await tab.evaluate(() => ({
+                    barHidden: document.getElementById('share-viewer-bar')?.hidden,
+                    gateText: document.getElementById('share-viewer-gate')?.textContent?.trim(),
+                    projectsLen: Array.isArray(window.projects) ? window.projects.length : null,
+                })).catch(() => ({}));
+                throw new Error(`${boardType} viewer wait failed: ${err.message}; diag=${JSON.stringify(diag)}; pageErrors=${JSON.stringify(pageErrors)}`);
+            }
+            const cloneBtnHidden = await tab.$eval('#share-viewer-clone-btn', (el) => el.hidden);
+            assert.equal(cloneBtnHidden, true, `${boardType} view-only share must hide clone button`);
+            await assertFn(tab);
+            await tab.close();
+        };
+
+        await checkViewBoard(storyShare.id, 'storyflow', async (tab) => {
+            const state = await tab.evaluate(() => ({
+                addHidden: document.getElementById('storyflow-add-frame-btn')?.hidden,
+                titleReadOnly: document.querySelector('#storyflow-scroll-area .story-title-input')?.readOnly,
+                frameCount: document.querySelectorAll('#storyflow-scroll-area .story-card').length,
+            }));
+            assert.equal(state.addHidden, true);
+            assert.equal(state.titleReadOnly, true);
+            assert.equal(state.frameCount, 2);
+        });
+
+        await checkViewBoard(promptShare.id, 'moodprompt', async (tab) => {
+            const state = await tab.evaluate(() => ({
+                addHidden: document.getElementById('moodprompt-add-btn')?.hidden,
+                varsHidden: document.getElementById('moodprompt-vars-btn')?.hidden,
+                textReadOnly: document.querySelector('#moodprompt-container .prompt-text-area')?.readOnly,
+                promptCount: document.querySelectorAll('#moodprompt-container .prompt-card').length,
+            }));
+            assert.equal(state.addHidden, true);
+            assert.equal(state.varsHidden, true);
+            assert.equal(state.textReadOnly, true);
+            assert.equal(state.promptCount, 2);
+        });
+
+        await checkViewBoard(ganttShare.id, 'moodgantt', async (tab) => {
+            await tab.click('.gantt-task-sidebar-row');
+            const state = await tab.evaluate(() => ({
+                addGroupHidden: document.getElementById('gantt-add-group-btn')?.hidden,
+                detailOpen: document.getElementById('gantt-detail-panel')?.classList.contains('open'),
+                nameReadOnly: document.getElementById('gantt-detail-name')?.readOnly,
+                deleteHidden: document.getElementById('gantt-detail-delete')?.hidden,
+            }));
+            assert.equal(state.addGroupHidden, true);
+            assert.equal(state.detailOpen, true);
+            assert.equal(state.nameReadOnly, true);
+            assert.equal(state.deleteHidden, true);
+        });
+
+        // Owner revokes link -> subsequent open shows unavailable gate cleanly
+        await ownerPage.click('#share-board-btn');
+        await ownerPage.waitForSelector('#share-revoke-btn');
+        await ownerPage.click('#share-revoke-btn');
+        await ownerPage.waitForFunction(() => !document.getElementById('share-board-btn').classList.contains('has-active-share'));
+
+        const revokedCheck = await visitorCtx.newPage();
+        trackErrors(revokedCheck);
+        await revokedCheck.goto(`${baseUrl}/?share=${encodeURIComponent(ownerSlug)}`, { waitUntil: 'domcontentloaded' });
+        await revokedCheck.waitForFunction(() => document.getElementById('share-viewer-gate')?.textContent?.includes('Link no disponible'));
+        await revokedCheck.close();
+
+        const permCalls = await ownerPage.evaluate(() => window.__drivePermCalls);
+        assert.ok(permCalls.some((c) => c.op === 'grant' && c.fid === 'e2e_owner_file'), 'Expected Drive public-read grant call');
+        assert.ok(permCalls.some((c) => c.op === 'revoke' && c.fid === 'e2e_owner_file'), 'Expected Drive public-read revoke call');
+
+        await ownerCtx.close();
+        await visitorCtx.close();
+
+        assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join(' | ')}`);
+        console.log('   OK: Browser Share UI & Read-Only Viewer E2E tests passed with 0 pageerrors.');
+    } finally {
+        await browser.close();
+    }
+}
+
+async function main() {
+    const port = await findFreePort();
+    const dbPath = path.join(os.tmpdir(), `mood-share-test-${Date.now()}-${process.pid}.sqlite`);
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const proc = spawn('node', ['server.js'], {
+        cwd: ROOT,
+        env: {
+            ...process.env,
+            PORT: String(port),
+            HOST: '127.0.0.1',
+            MOOD_SHARE_TEST_MODE: '1',
+            MOOD_SHARE_DB_PATH: dbPath,
+            SHARE_TOKEN_SECRET: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stderr = '';
+    proc.stderr.on('data', (d) => { stderr += d.toString(); });
+
+    try {
+        await waitForServer(baseUrl);
+        await runApiTests(baseUrl);
+        await runBrowserE2ETests(baseUrl);
+        console.log('\nALL SHARE TESTS PASSED!');
+    } finally {
+        proc.kill('SIGTERM');
+        await new Promise((r) => setTimeout(r, 200));
+        for (const ext of ['', '-wal', '-shm']) {
+            try {
+                fs.rmSync(dbPath + ext, { force: true });
+            } catch (_) {}
+        }
+        if (stderr.trim()) {
+            console.error('[server stderr]', stderr.trim());
+        }
+    }
+}
+
+main().catch((err) => {
+    console.error('SHARE TEST FAILED:', err);
+    process.exit(1);
+});

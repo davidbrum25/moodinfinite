@@ -5,3 +5,7 @@ node_modules
 .env.*
 !.env.example
 *.pem
+
+# Base de datos local de desarrollo para links compartidos
+.mood-share-local.sqlite*
+

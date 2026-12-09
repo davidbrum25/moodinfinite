@@ -237,6 +237,7 @@ const CloudSync = (() => {
                 if (_hasSyncableContext() && !_isSuspended) {
                     _scheduleNextPoll();
                 }
+                window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: true } }));
                 _resolvePendingAuth(_accessToken);
             })
             .catch(err => {
@@ -595,6 +596,7 @@ const CloudSync = (() => {
         // Clear persisted session
         localStorage.removeItem('moodinfinite_cloud_user');
         _updateUI_loggedOut();
+        window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: false } }));
         showCloudToast('Signed out from Google Drive.', 'success');
     }
 
@@ -1441,8 +1443,11 @@ const CloudSync = (() => {
         }
     }
 
+    let _menuWired = false;
+
     // ─── INIT ────────────────────────────────────────────────────────────────
     function init() {
+        if (window.__moodShareViewerMode) return;
         // cloud.js is loaded at the bottom of <body>, so the 'load' event has
         // already fired by the time init() runs. Poll immediately instead.
         if (window.google?.accounts?.oauth2) {
@@ -1451,6 +1456,10 @@ const CloudSync = (() => {
             // Poll for up to 15 s (75 × 200 ms) for the async GIS script to load.
             let attempts = 0;
             const poll = setInterval(() => {
+                if (window.__moodShareViewerMode) {
+                    clearInterval(poll);
+                    return;
+                }
                 if (window.google?.accounts?.oauth2) {
                     clearInterval(poll);
                     _initGIS();
@@ -1462,7 +1471,10 @@ const CloudSync = (() => {
         }
 
         // Wire up the user account menu and tab lifecycle listeners
-        _wireMenuEvents();
+        if (!_menuWired) {
+            _menuWired = true;
+            _wireMenuEvents();
+        }
         _wireLifecycleEvents();
     }
 
@@ -1657,6 +1669,98 @@ const CloudSync = (() => {
         }
     }
 
+    // ─── SHARE PERMISSIONS & SYNC HELPERS ───────────────────────────────────
+    async function getAccessToken(interactive = false) {
+        if (_isTokenValid()) return _accessToken;
+        if (!interactive) return null;
+        return _ensureAuth();
+    }
+
+    async function ensureSyncedForShare(project) {
+        await _ensureAuth();
+        if (!project) throw new Error('No hay ningún tablero activo para compartir.');
+        if (!project.data) project.data = {};
+
+        const localMod = project.data._localModified || 0;
+        const cloudSave = project.data._cloudSaved || 0;
+        const needsSave = !project.data._cloudFileId || Boolean(project.data._isDirty) || localMod > cloudSave;
+
+        if (needsSave) {
+            if (typeof window.saveToBrowser === 'function') {
+                await window.saveToBrowser();
+            }
+            if (project.id === window.activeProjectId) {
+                await saveCurrentProject(false);
+            } else {
+                const blob = await _buildProjectBlob(project);
+                if (!blob) throw new Error('No se pudo empaquetar el tablero para subir a Drive.');
+                const fileName = `${(project.name || 'moodboard').replace(/[^a-z0-9 _-]/gi, '_')}.mood`;
+                const result = await uploadFile(
+                    blob,
+                    fileName,
+                    project.type || 'moodinfinite',
+                    false,
+                    project.data._cloudFileId || null,
+                    Boolean(project.data._needsMergeOrReload),
+                    project.data._cloudModifiedTime || null
+                );
+                if (result?.id && !result.keptDrive) {
+                    _applySavedProjectMeta(project, result);
+                    _invalidateStorageCache();
+                }
+            }
+        }
+
+        if (!project.data._cloudFileId) {
+            throw new Error('No se pudo guardar el tablero en Google Drive.');
+        }
+
+        return {
+            fileId: project.data._cloudFileId,
+            name: project.name,
+            type: project.type,
+            accessToken: _accessToken,
+        };
+    }
+
+    async function setFilePublicReadable(fileId) {
+        if (!fileId) throw new Error('Falta el ID de archivo de Drive.');
+        await _ensureAuth();
+        return _fetchJSON(`${DRIVE_API}/files/${encodeURIComponent(fileId)}/permissions?fields=id,type,role`, {
+            method: 'POST',
+            headers: _driveHeaders(),
+            body: JSON.stringify({ role: 'reader', type: 'anyone' }),
+        });
+    }
+
+    async function revokeFilePublicReadable(fileId) {
+        if (!fileId) return true;
+        await _ensureAuth();
+        try {
+            const res = await _fetchJSON(
+                `${DRIVE_API}/files/${encodeURIComponent(fileId)}/permissions?fields=permissions(id,type,role)`,
+                { headers: _driveHeaders() }
+            );
+            const publicPerms = (res.permissions || []).filter(p => p.type === 'anyone');
+            for (const perm of publicPerms) {
+                try {
+                    await _fetchDrive(
+                        `${DRIVE_API}/files/${encodeURIComponent(fileId)}/permissions/${encodeURIComponent(perm.id)}`,
+                        {
+                            method: 'DELETE',
+                            headers: { Authorization: `Bearer ${_accessToken}` },
+                        }
+                    );
+                } catch (delErr) {
+                    if (delErr.status !== 404) throw delErr;
+                }
+            }
+        } catch (err) {
+            if (err.status !== 404) throw err;
+        }
+        return true;
+    }
+
     // ─── PUBLIC API ──────────────────────────────────────────────────────────
     return {
         init,
@@ -1669,6 +1773,10 @@ const CloudSync = (() => {
         setCloudStatus,
         showCloudToast,
         updateIndicator: updateBottomLeftIndicator,
+        getAccessToken,
+        ensureSyncedForShare,
+        setFilePublicReadable,
+        revokeFilePublicReadable,
         get isLoggedIn() { return !!_userInfo; },
         get userInfo() { return _userInfo; },
         get isSuspended() { return _isSuspended; },

@@ -167,7 +167,12 @@ export class ComfyGenNodeManager {
         return node;
     }
 
+    isReadOnly() {
+        return typeof window !== 'undefined' && typeof window.isShareReadOnly === 'function' && window.isShareReadOnly();
+    }
+
     createGenNodeAtCenter(opts = {}) {
+        if (this.isReadOnly()) return null;
         let worldPos = { x: 0, y: 0 };
         const cv = (typeof window !== 'undefined' && window.canvas) || (typeof document !== 'undefined' ? document.getElementById('moodboard-canvas') : null);
         const centerScreen = {
@@ -211,7 +216,7 @@ export class ComfyGenNodeManager {
      * Create connected genNode from an existing image (e.g. for Edit or RemoveBg)
      */
     createNodeFromImage(imageItem, task = 'edit') {
-        if (!imageItem || imageItem.type !== 'image') return null;
+        if (this.isReadOnly() || !imageItem || imageItem.type !== 'image') return null;
 
         const workflowId = task === 'removeBg' ? 'qwen-image-2.1-remove-bg' : 'qwen-image-2.1-edit';
         const nodeX = (imageItem.x || 0) + (imageItem.width || 250) + 120;
@@ -311,7 +316,7 @@ export class ComfyGenNodeManager {
      * Main execution trigger for a genNode
      */
     async executeNode(node) {
-        if (!node || node.type !== 'genNode') return;
+        if (this.isReadOnly() || !node || node.type !== 'genNode') return;
         if (node._runtime?.status === 'queued' || node._runtime?.status === 'running') return;
 
         const controller = new AbortController();
@@ -709,10 +714,11 @@ export class ComfyGenNodeManager {
     syncSingleNodeDom(node) {
         if (!this.container) return;
 
+        const readOnly = this.isReadOnly();
         const stringId = String(node.id);
         let el = document.getElementById(`gen-dom-${stringId}`);
         const connected = this.getConnectedInputs(node);
-        const connSignature = `${connected.refImages.length}_${connected.promptTexts.join('|')}_${connected.seeds.join('|')}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}`;
+        const connSignature = `${connected.refImages.length}_${connected.promptTexts.join('|')}_${connected.seeds.join('|')}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}_${readOnly}`;
 
         if (!el) {
             el = document.createElement('div');
@@ -721,6 +727,7 @@ export class ComfyGenNodeManager {
             el.dataset.nodeId = stringId;
             el.dataset.connSignature = connSignature;
             el.addEventListener('pointerdown', (e) => {
+                if (this.isReadOnly()) return;
                 if (e.target.closest('input, textarea, select, button, .gen-btn-icon, .gen-port-square')) {
                     if (Array.isArray(window.selectedItems) && !window.selectedItems.includes(node)) {
                         window.selectedItems = [node];
@@ -762,14 +769,16 @@ export class ComfyGenNodeManager {
 
         // Keep DOM selection styling in sync with Moodinfinite selection
         el.classList.toggle('selected', !!(window.selectedItems && window.selectedItems.includes(node)));
+        el.classList.toggle('is-readonly', readOnly);
 
         // Update runtime status texts/bars
         this.updateNodeStatusInDom(el, node);
     }
 
     renderNodeDomContent(el, node) {
+        const readOnly = this.isReadOnly();
         const connected = this.getConnectedInputs(node);
-        const connSignature = `${connected.refImages.length}_${connected.promptTexts.join('|')}_${connected.seeds.join('|')}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}`;
+        const connSignature = `${connected.refImages.length}_${connected.promptTexts.join('|')}_${connected.seeds.join('|')}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}_${readOnly}`;
         el.dataset.connSignature = connSignature;
         const hasInputImages = connected.refImages.length > 0;
         const hasPromptConnected = connected.promptTexts.length > 0;
@@ -891,6 +900,13 @@ export class ComfyGenNodeManager {
                 : 'Describe what you want to generate... (Ctrl+Enter to generate)';
         }
 
+        if (readOnly) {
+            el.querySelectorAll('input, textarea').forEach(ctrl => { ctrl.readOnly = true; });
+            el.querySelectorAll('select, button').forEach(ctrl => { ctrl.disabled = true; });
+            el.querySelectorAll('.gen-port-square, .gen-node-tools, .gen-node-footer').forEach(nodeEl => { nodeEl.hidden = true; });
+            return;
+        }
+
         this.bindNodeDomEvents(el, node);
     }
 
@@ -899,6 +915,7 @@ export class ComfyGenNodeManager {
 
         // Drag handler that integrates directly with Moodinfinite's native canvas item move & grid snap
         const handleDragStart = (e) => {
+            if (this.isReadOnly()) return;
             if (e.target.closest('input, textarea, select, button, .gen-btn-icon, .gen-port-square')) {
                 return;
             }
@@ -1006,6 +1023,7 @@ export class ComfyGenNodeManager {
         deleteBtn?.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
+            if (this.isReadOnly()) return;
             if (node._runtime?.abortController) {
                 node._runtime.abortController.abort();
             }
@@ -1061,7 +1079,7 @@ export class ComfyGenNodeManager {
     }
 
     createConnectedNoteForInput(node, portType) {
-        if (!node) return;
+        if (this.isReadOnly() || !node) return;
         const domEl = document.getElementById(`gen-dom-${node.id}`);
         const zoom = window.cameraZoom || 1;
 
