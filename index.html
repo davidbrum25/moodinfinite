@@ -44,10 +44,8 @@
         rel="stylesheet">
 
     <link rel="stylesheet" href="style.css">
-    <script src="https://code.iconify.design/iconify-icon/2.1.0/iconify-icon.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script defer src="vendor/iconify-icon.min.js"></script>
+    <script defer src="vendor/lucide-icons.js"></script>
     <!-- Google Identity Services -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -101,10 +99,10 @@
 
         <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
 
-        <button id="undo-btn" class="tab-add-btn" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)" onclick="undoLastAction()">
+        <button id="undo-btn" class="tab-add-btn" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">
             <iconify-icon icon="lucide:undo-2" width="20" height="20"></iconify-icon>
         </button>
-        <button id="redo-btn" class="tab-add-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo (Ctrl+Shift+Z)" onclick="redoLastAction()">
+        <button id="redo-btn" class="tab-add-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo (Ctrl+Shift+Z)">
             <iconify-icon icon="lucide:redo-2" width="20" height="20"></iconify-icon>
         </button>
 
@@ -159,7 +157,6 @@
                 <button id="cloud-login-btn" class="tab-add-btn cloud-login-btn" title="Sign in to Google Drive" aria-label="Sign in to Google Drive">
                     <!-- Avatar image (shown when logged in) -->
                     <img id="cloud-avatar-img" alt="Google Account avatar" referrerpolicy="no-referrer"
-                        onerror="this.style.display='none'; document.getElementById('cloud-avatar-icon').style.display='flex';"
                         style="display:none; width:24px; height:24px; border-radius:50%; object-fit:cover;">
                     <!-- Default icon (shown when logged out) -->
                     <span id="cloud-avatar-icon" style="display:flex; align-items:center; justify-content:center;">
@@ -207,7 +204,7 @@
                 <div id="canvas-minimap-viewport"></div>
             </div>
             <div id="canvas-snap-indicator" hidden>Snap on</div>
-            <form id="gen-meta-search" class="gen-meta-search" role="search" onsubmit="return false" hidden>
+            <form id="gen-meta-search" class="gen-meta-search" role="search" hidden>
                 <label class="gen-meta-visually-hidden" for="gen-meta-search-input">Buscar en el tablero</label>
                 <iconify-icon icon="lucide:search" width="16" height="16" aria-hidden="true"></iconify-icon>
                 <input id="gen-meta-search-input" type="search" placeholder="Buscar prompt, modelo o LoRA" autocomplete="off" enterkeyhint="search">
@@ -892,7 +889,6 @@
     <div id="cloud-user-menu" class="cloud-user-menu">
         <div class="cloud-menu-profile">
             <img id="cloud-menu-avatar" alt="Google Account avatar" referrerpolicy="no-referrer"
-                onerror="this.src=&quot;data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23B8AFA0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2'/><circle cx='12' cy='7' r='4'/></svg>&quot;;"
                 style="width:36px; height:36px; border-radius:50%; object-fit:cover; flex-shrink:0;">
             <div class="cloud-menu-profile-info">
                 <span id="cloud-menu-name" class="cloud-menu-name">Google Account</span>
@@ -959,9 +955,9 @@
         </button>
         <div class="cloud-menu-divider"></div>
         <div class="cloud-menu-legal">
-            <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a>
+            <a href="privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a>
             <span class="cloud-menu-legal-sep">·</span>
-            <a href="/terms.html" target="_blank" rel="noopener noreferrer">Terms</a>
+            <a href="terms.html" target="_blank" rel="noopener noreferrer">Terms</a>
         </div>
     </div>
 
@@ -1281,9 +1277,9 @@
                             height="16"></iconify-icon></a>
                 </div>
                 <div class="help-modal-legal" style="margin-top:1.25rem; text-align:center; font-size:0.82rem; color:var(--text-color-light);">
-                    <a href="/privacy.html" target="_blank" rel="noopener noreferrer" style="color:var(--switch-bg-checked);text-decoration:none;">Privacy Policy</a>
+                    <a href="privacy.html" target="_blank" rel="noopener noreferrer" style="color:var(--switch-bg-checked);text-decoration:none;">Privacy Policy</a>
                     <span style="margin: 0 0.5rem; opacity: 0.5;">·</span>
-                    <a href="/terms.html" target="_blank" rel="noopener noreferrer" style="color:var(--switch-bg-checked);text-decoration:none;">Terms of Service</a>
+                    <a href="terms.html" target="_blank" rel="noopener noreferrer" style="color:var(--switch-bg-checked);text-decoration:none;">Terms of Service</a>
                 </div>
             </div>
         </div>
@@ -1610,6 +1606,9 @@
     <script type="module" src="modules/comfy-ui.js"></script>
     <script type="module" src="modules/comfy-gen-node.js"></script>
     <script type="module" src="modules/pwa.js"></script>
+    <script src="vendor/jszip.min.js"></script>
+    <script src="modules/storage-shim.js"></script>
+    <script src="vendor/jspdf.umd.min.js"></script>
     <script src="script.js"></script>
     <script src="modules/moodtone-node.js"></script>
     <script src="cloud.js?v=3"></script>

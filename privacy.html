@@ -371,12 +371,12 @@
     <div class="page-container">
         <!-- Header -->
         <header class="header">
-            <a href="/" class="brand-link" title="Moodinfinite Homepage">
-                <img src="_branding/_png/moodinfinite__Logotipo_alpha.png" alt="Moodinfinite Logo" class="brand-logo" onerror="this.style.display='none';">
+            <a href="./" class="brand-link" title="Moodinfinite Homepage">
+                <img src="_branding/_png/moodinfinite__Logotipo_alpha.png" alt="Moodinfinite Logo" class="brand-logo">
                 <span>Moodinfinite</span>
             </a>
             <nav class="header-nav">
-                <a href="/" class="nav-btn primary">&larr; Back to App</a>
+                <a href="./" class="nav-btn primary">&larr; Back to App</a>
                 <a href="terms.html" class="nav-btn">Terms of Service</a>
                 <a href="#es" class="nav-btn">Español</a>
                 <a href="#en" class="nav-btn">English</a>
@@ -396,21 +396,22 @@
             <header class="doc-header">
                 <span class="doc-badge">English</span>
                 <h1>Privacy <span>Policy</span></h1>
-                <p class="meta-date">Last updated: December 9, 2026 · Effective Date: December 9, 2026</p>
+                <p class="meta-date">Last updated: December 10, 2026 · Effective Date: December 10, 2026</p>
             </header>
 
-            <p>Welcome to <strong>Moodinfinite</strong> (<a href="/">https://moodinfinite.pages.dev/</a>). At Moodinfinite, we strongly believe that your creative work, visual boards, thoughts, and personal information belong entirely to you. This Privacy Policy transparently details how Moodinfinite operates, what data is accessed, and how your privacy is protected.</p>
+            <p>Welcome to <strong>Moodinfinite</strong> (<a href="./">https://moodinfinite.pages.dev/</a>). At Moodinfinite, we strongly believe that your creative work, visual boards, thoughts, and personal information belong entirely to you. This Privacy Policy transparently details how Moodinfinite operates, what data is stored locally versus on optional first-party Cloudflare infrastructure, and how your privacy is protected.</p>
 
-            <h2>1. 100% Client-Side Architecture & Data Storage</h2>
-            <p><strong>Moodinfinite is a 100% client-side web application.</strong></p>
+            <h2>1. Local-First Client-Side Core & Optional Cloudflare Backend</h2>
+            <p><strong>Moodinfinite is a local-first, client-side web application with optional first-party Cloudflare Pages Functions &amp; D1 services.</strong></p>
             <ul>
-                <li><strong>No proprietary application servers:</strong> Moodinfinite does not operate backend database servers that collect, store, track, or process your boards, projects, media files, or personal information.</li>
-                <li><strong>Local browser storage:</strong> All your boards, settings, color palettes, and sketches are saved directly on your own device using standard browser storage APIs (<code>IndexedDB</code> and <code>localStorage</code>).</li>
-                <li><strong>No account creation required:</strong> You can use the complete core feature set of Moodinfinite entirely offline and locally without ever providing an email address or creating an account.</li>
+                <li><strong>Local-first creative core:</strong> All your boards, projects, media, prompts, storyboards, timelines, color palettes, and settings are processed client-side and saved directly on your own device using standard browser storage APIs (<code>IndexedDB</code> and <code>localStorage</code>).</li>
+                <li><strong>No account creation required:</strong> You can use the complete offline creative suite without ever signing in or sending board files to any server.</li>
+                <li><strong>Optional Cloudflare D1 backend:</strong> Only when you explicitly use optional online features (persistent Google Drive sessions, Shared Links &amp; Client Approvals, or deployment-enabled privacy-first analytics) do first-party Cloudflare Pages Functions interact with Cloudflare D1 tables (<code>oauth_sessions</code>, <code>shares</code>, <code>share_reviews</code>, <code>metrics_daily_visitors</code>, and <code>metrics_daily_rollup</code>). Your board files themselves are never permanently stored in D1.</li>
+                <li><strong>Optional local ComfyUI integration:</strong> If you connect Moodinfinite to a local, LAN (<code>.local</code>), or Tailscale (<code>.ts.net</code>) ComfyUI server, your browser communicates directly with your configured ComfyUI endpoint. Prompts, workflows, and generated media never pass through Moodinfinite servers.</li>
             </ul>
 
-            <h2>2. Google Identity Services & Drive Integration (cloud.js)</h2>
-            <p>To provide optional cloud backup and cross-device synchronization, Moodinfinite allows you to connect your personal Google Account directly from your browser using Google Identity Services (GIS) and the Google Drive REST API v3.</p>
+            <h2>2. Google Identity Services &amp; Drive Integration (cloud.js)</h2>
+            <p>To provide optional cloud backup and cross-device synchronization, Moodinfinite allows you to connect your personal Google Account using Google Identity Services (GIS) and the Google Drive REST API v3.</p>
             <p>Every Google OAuth scope requested by Moodinfinite (configured in <code>cloud.js</code>) is explicitly enumerated below:</p>
 
             <table class="scope-table">
@@ -418,19 +419,19 @@
                     <tr>
                         <th style="width: 35%;">OAuth Scope</th>
                         <th style="width: 25%;">Sensitivity</th>
-                        <th style="width: 40%;">Purpose & Usage</th>
+                        <th style="width: 40%;">Purpose &amp; Usage</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr>
                         <td><code>openid</code></td>
                         <td>Non-sensitive</td>
-                        <td>Used strictly to authenticate your Google identity client-side.</td>
+                        <td>Used strictly to authenticate your Google identity for cloud sync, share management, and admin verification.</td>
                     </tr>
                     <tr>
                         <td><code>email</code></td>
                         <td>Non-sensitive</td>
-                        <td>Used solely to display your connected account email address in the sync dropdown menu so you know which Google account is active.</td>
+                        <td>Used solely to display your connected account email address in the sync dropdown menu and identify your share ownership.</td>
                     </tr>
                     <tr>
                         <td><code>profile</code></td>
@@ -440,17 +441,17 @@
                     <tr>
                         <td><code>https://www.googleapis.com/auth/drive.file</code></td>
                         <td>Non-sensitive / Limited</td>
-                        <td>Per-file access permission that <strong>only</strong> allows Moodinfinite to create, read, update, and delete files and the specific dedicated folder (<code>Moodinfinite</code>) that Moodinfinite itself created in your Google Drive (specifically <code>.mood</code> files). Moodinfinite has <strong>zero access</strong> to any other file, photo, doc, or folder in your Google Drive.</td>
+                        <td>Per-file access permission that <strong>only</strong> allows Moodinfinite to create, read, update, and delete files and the specific dedicated folder (<code>Moodinfinite</code>) that Moodinfinite itself created in your Google Drive (specifically <code>.mood</code> boards and <code>.moodbundle</code> multi-board project packages). Moodinfinite has <strong>zero access</strong> to any other file, photo, doc, or folder in your Google Drive.</td>
                     </tr>
                 </tbody>
             </table>
 
             <h3>Summary of Google User Data Usage:</h3>
             <ul>
-                <li>The scopes <code>openid</code>, <code>email</code>, and <code>profile</code> are used only to show the connected account's name, email, and avatar in the sync menu.</li>
-                <li>The scope <code>https://www.googleapis.com/auth/drive.file</code> is a non-sensitive, limited permission that only lets Moodinfinite create, read, update and delete the files and the folder (<code>Moodinfinite</code>) that the app itself created in the user's Google Drive (<code>.mood</code> files); it provides no access to any other file or folder in the user's Drive.</li>
-                <li>Your Google OAuth access tokens are held ephemerally in browser session memory and are never transmitted to any third-party server or external recipient.</li>
-                <li><strong>Optional Persistent Sign-In:</strong> When persistent Google Drive sessions are enabled on the deployment, your OAuth refresh token is encrypted using AES-256-GCM before storage in Cloudflare D1 solely so you stay signed in across browser restarts; clicking <em>Sign Out</em> deletes the session record and revokes the token with Google.</li>
+                <li>The scopes <code>openid</code>, <code>email</code>, and <code>profile</code> are used only to show the connected account's name, email, and avatar in the sync menu and verify ownership of shared links you manage.</li>
+                <li>The scope <code>https://www.googleapis.com/auth/drive.file</code> is a non-sensitive, limited permission that only lets Moodinfinite create, read, update and delete the files and the folder (<code>Moodinfinite</code>) that the app itself created in the user's Google Drive (<code>.mood</code> and <code>.moodbundle</code> files); it provides no access to any other file or folder in the user's Drive.</li>
+                <li><strong>Ephemeral access token &amp; first-party APIs:</strong> Your short-lived Google OAuth access token is held ephemerally in browser <code>sessionStorage</code> / memory and sent only to Google APIs and, as an <code>Authorization: Bearer</code> header, to Moodinfinite's first-party Cloudflare Pages Functions (<code>/api/share/*</code>, <code>/api/metrics/*</code>) to authenticate your own share management or admin requests. It is never transmitted to any third-party server or external recipient.</li>
+                <li><strong>Optional Persistent Sign-In (<code>HttpOnly</code> Cookie):</strong> When persistent Google Drive sessions are enabled on the deployment, your opaque session identifier is stored in an <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie (<code>mood_oauth_session</code>, scoped to <code>/api/auth</code>, <code>Secure</code> over HTTPS) inaccessible to client JavaScript, while your OAuth refresh token is encrypted using AES-256-GCM (with a dedicated encryption key) in Cloudflare D1 (<code>oauth_sessions</code>) solely so you stay signed in across browser restarts. Clicking <em>Sign Out</em> clears the cookie, deletes the session record, and revokes the Google refresh token once no other active device session shares it.</li>
             </ul>
 
             <h2>3. Google API Services User Data Policy — Limited Use Disclosure</h2>
@@ -466,30 +467,35 @@
                 <li>No humans read your data unless you explicitly request technical support and share a file directly with us.</li>
             </ul>
 
-            <h2>4. Third-Party Services & Assets</h2>
-            <p>Moodinfinite loads standard client-side assets required for UI rendering, such as open-source icon fonts (Iconify) and font families. These providers may receive standard HTTP requests (such as your IP address and browser User-Agent) necessary to deliver web assets. Moodinfinite does not share your boards or personal data with any advertising networks.</p>
-
-            <h3>Shared Links & Client Approvals (Optional)</h3>
+            <h2>4. Self-Hosted Assets &amp; Third-Party Services</h2>
             <ul>
-                <li><strong>Board Storage Remains in Google Drive:</strong> When you create a shared link, your <code>.mood</code> board file remains in your own Google Drive with view-only link permission applied strictly while the share is active and removed automatically when you revoke the link.</li>
-                <li><strong>Metadata in Cloudflare D1:</strong> Only share configuration metadata (a random short link slug, your Drive file ID, access mode, optional salted PBKDF2 PIN hash, and aggregate round state) plus any client approval reviews (reviewer name, decision, optional comment, and round number) are stored in our Cloudflare D1 database to serve and manage shared links.</li>
+                <li><strong>Self-hosted libraries &amp; offline icons:</strong> Core runtime libraries (JSZip, jsPDF, native IndexedDB storage shim, Iconify web component, and the bundled Lucide icon subset) are self-hosted directly from this origin. Moodinfinite does <strong>not</strong> load scripts from <code>cdnjs</code> and does <strong>not</strong> send Link Card URLs to <code>google.com/s2/favicons</code> (Link Cards display locally generated domain monograms instead).</li>
+                <li><strong>Web fonts &amp; Google Identity:</strong> Moodinfinite loads UI typography from Google Fonts (<code>fonts.googleapis.com</code> / <code>fonts.gstatic.com</code>) and the Google Identity Services script (<code>accounts.google.com</code>) for optional Drive sign-in. These providers receive standard HTTP request metadata (IP address and User-Agent) strictly required to serve those assets. Moodinfinite does not share your boards or personal data with any advertising networks.</li>
+            </ul>
+
+            <h3>Shared Links &amp; Client Approvals (Optional)</h3>
+            <ul>
+                <li><strong>Board Storage Remains in Google Drive:</strong> When you create a shared link, your <code>.mood</code> board or <code>.moodbundle</code> multi-board project package remains in your own Google Drive with view-only link permission applied strictly while the share is active. When you revoke a link, Moodinfinite deletes the share's active status in D1 and attempts to remove the public link permission in Google Drive automatically; if that Drive permission call fails (for example due to network interruption or an expired token), Moodinfinite warns you explicitly with a retry button so you can verify or remove public sharing directly in Google Drive.</li>
+                <li><strong>Server-Side <code>genMeta</code> Stripping:</strong> Before serving or caching any shared <code>.mood</code> or <code>.moodbundle</code> archive through <code>/api/share/:id/file</code>, our Pages Function strips AI generation metadata (<code>genMeta</code> — prompts, negative prompts, models, seeds, LoRAs, tool notes) server-side prior to writing to Cloudflare Edge Cache (10-minute TTL), ensuring stripped metadata never travels over the network to guests.</li>
+                <li><strong>Metadata in Cloudflare D1:</strong> Only share configuration metadata (random short link slug, Drive file ID, board type, access mode, optional salted PBKDF2 PIN hash, and aggregate round state in <code>shares</code>) plus client approval reviews (reviewer name, optional contact, decision, optional comment, and round number in <code>share_reviews</code>) are stored in Cloudflare D1.</li>
                 <li><strong>Private Review Comments:</strong> Full review comments are visible only to the authenticated board owner. Guests opening a shared link do not receive access to other guests' comments or to stripped generation metadata (<code>genMeta</code>).</li>
             </ul>
 
-            <h3>Privacy-First Usage Analytics (Optional)</h3>
+            <h3>Privacy-First Usage Analytics &amp; Opt-Out (Optional)</h3>
             <ul>
-                <li><strong>Cookie-Free Aggregate Telemetry:</strong> When enabled on the deployment, Moodinfinite records minimal, aggregated usage metrics in Cloudflare D1 (session count, coarse edge country/city inferred from Cloudflare request headers, device/browser category, board type, export/share counts, and up to 3 normalized JavaScript errors per session).</li>
-                <li><strong>No Tracking Cookies or Content Inspection:</strong> Moodinfinite never sets analytics cookies, never stores raw IP addresses or full User-Agent strings, never logs your Google email or Drive file IDs inside analytics tables, and never reads board contents or images. Unique visitor counts rely on an irreversible monthly rotating cryptographic hash (pruned after 90 days; daily aggregate rollups pruned after 365 days).</li>
+                <li><strong>Cookie-Free Aggregate Telemetry:</strong> When enabled on the deployment, Moodinfinite records minimal, aggregated usage metrics in Cloudflare D1 (<code>metrics_daily_visitors</code> and <code>metrics_daily_rollup</code>: session count, coarse edge country/city inferred from Cloudflare request headers, device/browser category, board type, export/share counts, and up to 3 normalized JavaScript errors per session).</li>
+                <li><strong>No Tracking Cookies or Content Inspection:</strong> Moodinfinite never sets analytics cookies, never stores raw IP addresses or full User-Agent strings, never logs your Google email or Drive file IDs inside analytics tables, and never reads board contents or images. Unique visitor counts rely on an irreversible monthly rotating cryptographic hash keyed with a dedicated pepper (pruned after 90 days; daily aggregate rollups pruned after 365 days).</li>
                 <li><strong>Cloudflare Web Analytics:</strong> Deployments may optionally enable Cloudflare's cookieless Web Analytics beacon solely to measure aggregate traffic and Core Web Vitals performance without cross-site tracking or advertising profiles.</li>
+                <li><strong>Honor DNT / GPC &amp; In-App Opt-Out:</strong> Moodinfinite automatically respects browser <code>Do Not Track</code> (DNT) and <code>Global Privacy Control</code> (GPC) signals, and provides an in-app telemetry opt-out toggle stored locally in <code>localStorage</code>. When opted out (or when DNT/GPC is enabled), both first-party D1 metrics events and the Cloudflare Web Analytics beacon are completely disabled.</li>
             </ul>
 
-            <h2>5. How to Revoke Access & Control Your Data</h2>
+            <h2>5. How to Revoke Access &amp; Control Your Data</h2>
             <p>You have full, autonomous control over your data at any time:</p>
             <ul>
-                <li><strong>Disconnect from Moodinfinite:</strong> Click the Google account menu in Moodinfinite and select <em>Sign Out</em>. This immediately clears all authentication tokens from your local session.</li>
+                <li><strong>Disconnect from Moodinfinite:</strong> Click the Google account menu in Moodinfinite and select <em>Sign Out</em>. This immediately clears your <code>HttpOnly</code> session cookie, removes local session tokens, and deletes the server session record.</li>
                 <li><strong>Revoke Google Account Permissions:</strong> You can completely revoke Moodinfinite's access to your Google Account at any time directly through Google's security management console at <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">https://myaccount.google.com/permissions</a>.</li>
                 <li><strong>Delete Local Data:</strong> Clear your browser storage (IndexedDB and localStorage) for this website at any time via your browser developer tools or settings to permanently wipe all local boards.</li>
-                <li><strong>Delete Cloud Backups:</strong> Open your Google Drive and delete any <code>.mood</code> files or the <code>Moodinfinite</code> folder whenever you desire.</li>
+                <li><strong>Delete Cloud Backups:</strong> Open your Google Drive and delete any <code>.mood</code> or <code>.moodbundle</code> files or the <code>Moodinfinite</code> folder whenever you desire.</li>
             </ul>
 
             <h2>6. Terms of Service</h2>
@@ -511,21 +517,22 @@
             <header class="doc-header">
                 <span class="doc-badge">Español</span>
                 <h1>Política de <span>Privacidad</span></h1>
-                <p class="meta-date">Última actualización: 9 de diciembre de 2026 · Fecha de entrada en vigor: 9 de diciembre de 2026</p>
+                <p class="meta-date">Última actualización: 10 de diciembre de 2026 · Fecha de entrada en vigor: 10 de diciembre de 2026</p>
             </header>
 
-            <p>Bienvenido a <strong>Moodinfinite</strong> (<a href="/">https://moodinfinite.pages.dev/</a>). En Moodinfinite creemos firmemente que tu trabajo creativo, tableros visuales, notas e información personal te pertenecen al 100%. Esta Política de Privacidad describe de manera transparente cómo opera Moodinfinite, a qué datos accede y cómo se protege tu privacidad.</p>
+            <p>Bienvenido a <strong>Moodinfinite</strong> (<a href="./">https://moodinfinite.pages.dev/</a>). En Moodinfinite creemos firmemente que tu trabajo creativo, tableros visuales, notas e información personal te pertenecen al 100%. Esta Política de Privacidad describe de manera transparente cómo opera Moodinfinite, qué datos permanecen localmente frente a los servicios opcionales en infraestructura propia de Cloudflare y cómo se protege tu privacidad.</p>
 
-            <h2>1. Arquitectura 100% del lado del cliente y almacenamiento local</h2>
-            <p><strong>Moodinfinite es una aplicación web que se ejecuta al 100% en el navegador del usuario (client-side).</strong></p>
+            <h2>1. Núcleo local-first del lado del cliente y backend opcional en Cloudflare</h2>
+            <p><strong>Moodinfinite es una aplicación web local-first que ejecuta su núcleo creativo del lado del cliente (client-side), con servicios opcionales propios en Cloudflare Pages Functions y D1.</strong></p>
             <ul>
-                <li><strong>Sin servidores propios de almacenamiento:</strong> Moodinfinite no cuenta con servidores ni bases de datos propietarias donde se alojen, recopilen o rastreen tus tableros, proyectos, archivos multimedia o datos personales.</li>
-                <li><strong>Almacenamiento local en tu navegador:</strong> Todos tus tableros, configuraciones, paletas de color y bocetos se almacenan directamente en tu propio dispositivo mediante las APIs nativas del navegador (<code>IndexedDB</code> y <code>localStorage</code>).</li>
-                <li><strong>Sin necesidad de registro ni cuenta:</strong> Puedes utilizar las funciones principales de Moodinfinite de forma totalmente local y sin conexión, sin tener que proporcionar un correo electrónico ni crear una cuenta.</li>
+                <li><strong>Almacenamiento local en tu navegador:</strong> Todos tus tableros, proyectos, prompts, guiones, cronogramas, configuraciones, paletas de color y bocetos se procesan del lado del cliente y se almacenan directamente en tu dispositivo mediante las APIs nativas del navegador (<code>IndexedDB</code> y <code>localStorage</code>).</li>
+                <li><strong>Sin necesidad de registro ni cuenta:</strong> Puedes utilizar la suite creativa completa de forma totalmente local y sin conexión, sin proporcionar un correo electrónico ni enviar archivos de tablero a ningún servidor.</li>
+                <li><strong>Backend opcional en Cloudflare D1:</strong> Solo cuando activas funciones online opcionales (sesión persistente de Google Drive, Enlaces Compartidos y Aprobaciones, o analíticas agregadas habilitadas en el despliegue), las Cloudflare Pages Functions propias interactúan con las tablas de Cloudflare D1 (<code>oauth_sessions</code>, <code>shares</code>, <code>share_reviews</code>, <code>metrics_daily_visitors</code> y <code>metrics_daily_rollup</code>). Tus archivos de tablero nunca se almacenan de forma permanente en D1.</li>
+                <li><strong>Integración opcional con ComfyUI local:</strong> Si conectas Moodinfinite a tu propio servidor ComfyUI local, de red local (<code>.local</code>) o Tailscale (<code>.ts.net</code>), el navegador se comunica directamente con tu servidor configurado; los prompts, flujos e imágenes generadas nunca pasan por los servidores de Moodinfinite.</li>
             </ul>
 
             <h2>2. Servicios de Google Identity e integración con Google Drive (cloud.js)</h2>
-            <p>Para ofrecer una función opcional de respaldo en la nube y sincronización entre dispositivos, Moodinfinite te permite conectar tu cuenta personal de Google directamente desde tu navegador utilizando Google Identity Services (GIS) y la API REST de Google Drive v3.</p>
+            <p>Para ofrecer una función opcional de respaldo en la nube y sincronización entre dispositivos, Moodinfinite te permite conectar tu cuenta personal de Google utilizando Google Identity Services (GIS) y la API REST de Google Drive v3.</p>
             <p>A continuación se declaran de forma explícita todos los permisos (scopes) solicitados en el código de <code>cloud.js</code>:</p>
 
             <table class="scope-table">
@@ -540,12 +547,12 @@
                     <tr>
                         <td><code>openid</code></td>
                         <td>No sensible</td>
-                        <td>Se utiliza estrictamente para autenticar tu identidad de Google de forma local en el navegador.</td>
+                        <td>Se utiliza estrictamente para autenticar tu identidad de Google en la sincronización, gestión de enlaces compartidos y verificación de administración.</td>
                     </tr>
                     <tr>
                         <td><code>email</code></td>
                         <td>No sensible</td>
-                        <td>Se utiliza exclusivamente para mostrar la dirección de correo electrónico de la cuenta conectada en el menú desplegable de sincronización.</td>
+                        <td>Se utiliza exclusivamente para mostrar la dirección de correo electrónico de la cuenta conectada en el menú de sincronización e identificar la propiedad de tus enlaces compartidos.</td>
                     </tr>
                     <tr>
                         <td><code>profile</code></td>
@@ -555,17 +562,17 @@
                     <tr>
                         <td><code>https://www.googleapis.com/auth/drive.file</code></td>
                         <td>No sensible / Limitado</td>
-                        <td>Permiso específico por archivo que <strong>únicamente</strong> permite a Moodinfinite crear, leer, actualizar y eliminar los archivos y la carpeta específica (<code>Moodinfinite</code>) creados por la propia aplicación en tu Google Drive (archivos <code>.mood</code>). Moodinfinite <strong>no tiene acceso</strong> a ningún otro archivo, foto, documento o carpeta de tu Google Drive.</td>
+                        <td>Permiso específico por archivo que <strong>únicamente</strong> permite a Moodinfinite crear, leer, actualizar y eliminar los archivos y la carpeta específica (<code>Moodinfinite</code>) creados por la propia aplicación en tu Google Drive (archivos <code>.mood</code> y paquetes de proyecto multi-tablero <code>.moodbundle</code>). Moodinfinite <strong>no tiene acceso</strong> a ningún otro archivo, foto, documento o carpeta de tu Google Drive.</td>
                     </tr>
                 </tbody>
             </table>
 
             <h3>Resumen del uso de los datos de Google:</h3>
             <ul>
-                <li>Los permisos <code>openid</code>, <code>email</code> y <code>profile</code> se utilizan únicamente para mostrar el nombre, correo electrónico y avatar de la cuenta conectada en el menú de sincronización.</li>
-                <li>El permiso <code>https://www.googleapis.com/auth/drive.file</code> es un permiso limitado y no sensible que únicamente permite a Moodinfinite crear, leer, actualizar y eliminar los archivos y la carpeta (<code>Moodinfinite</code>) que la propia aplicación creó en el Google Drive del usuario (archivos <code>.mood</code>); no tiene acceso a ningún otro archivo o carpeta del Drive del usuario.</li>
-                <li>Los tokens de acceso de Google OAuth se mantienen de forma efímera en la memoria de la sesión de tu navegador y nunca se transmiten a servidores de terceros ni a destinatarios externos.</li>
-                <li><strong>Sesión persistente opcional:</strong> Cuando el despliegue tiene habilitada la sesión persistente de Google Drive, tu refresh token OAuth se cifra con AES-256-GCM en Cloudflare D1 únicamente para mantener tu sesión iniciada al cerrar el navegador o reiniciar el equipo; al hacer clic en <em>Sign Out</em> se elimina el registro y se revoca el token en Google.</li>
+                <li>Los permisos <code>openid</code>, <code>email</code> y <code>profile</code> se utilizan únicamente para mostrar el nombre, correo electrónico y avatar de la cuenta conectada en el menú de sincronización y verificar la titularidad de los enlaces compartidos que administras.</li>
+                <li>El permiso <code>https://www.googleapis.com/auth/drive.file</code> es un permiso limitado y no sensible que únicamente permite a Moodinfinite crear, leer, actualizar y eliminar los archivos y la carpeta (<code>Moodinfinite</code>) que la propia aplicación creó en el Google Drive del usuario (archivos <code>.mood</code> y <code>.moodbundle</code>); no tiene acceso a ningún otro archivo o carpeta del Drive del usuario.</li>
+                <li><strong>Token de acceso efímero y funciones propias:</strong> Tu token de acceso de Google OAuth de corta duración se mantiene de forma efímera en <code>sessionStorage</code> / memoria de sesión y se envía únicamente a las APIs de Google y, mediante la cabecera <code>Authorization: Bearer</code>, a las Cloudflare Pages Functions propias de Moodinfinite (<code>/api/share/*</code>, <code>/api/metrics/*</code>) para autenticar tu gestión de enlaces o acceso de administración. Nunca se transmite a servidores de terceros ni a destinatarios externos.</li>
+                <li><strong>Sesión persistente opcional (Cookie <code>HttpOnly</code>):</strong> Cuando el despliegue tiene habilitada la sesión persistente de Google Drive, el identificador opaco de sesión se guarda en una cookie <code>HttpOnly</code> y <code>SameSite=Lax</code> (<code>mood_oauth_session</code>, restringida a <code>/api/auth</code> y con atributo <code>Secure</code> en HTTPS) inaccesible desde JavaScript del cliente, mientras tu refresh token OAuth se cifra con AES-256-GCM (mediante una clave de cifrado dedicada) en Cloudflare D1 (<code>oauth_sessions</code>) únicamente para mantener tu sesión iniciada al reiniciar el navegador. Al hacer clic en <em>Sign Out</em> se limpia la cookie, se elimina el registro de sesión y se revoca el token en Google cuando ninguna otra sesión activa en otro dispositivo lo comparte.</li>
             </ul>
 
             <h2>3. Política de datos del usuario de los servicios API de Google — Cláusula de Uso Limitado</h2>
@@ -582,30 +589,35 @@
                 <li>Ningún ser humano lee tus datos a menos que solicites asistencia técnica explícitamente y decidas compartir un archivo con nosotros.</li>
             </ul>
 
-            <h2>4. Servicios de terceros y recursos externos</h2>
-            <p>Moodinfinite carga recursos visuales estándar como fuentes e iconos de código abierto (Iconify) para su interfaz. Estos servicios reciben únicamente solicitudes HTTP técnicas habituales (como dirección IP y User-Agent) necesarias para entregar dichos recursos. Moodinfinite no comparte datos con redes publicitarias.</p>
+            <h2>4. Recursos auto-hospedados y servicios de terceros</h2>
+            <ul>
+                <li><strong>Librerías auto-hospedadas e iconos sin conexión:</strong> Las librerías principales en tiempo de ejecución (JSZip, jsPDF, capa nativa de almacenamiento IndexedDB, componente Iconify y el subconjunto de iconos Lucide) se sirven directamente desde este mismo origen. Moodinfinite <strong>no</strong> carga scripts desde <code>cdnjs</code> y <strong>no</strong> envía URLs de tarjetas de enlace a <code>google.com/s2/favicons</code> (las tarjetas Link muestran monogramas de dominio generados localmente).</li>
+                <li><strong>Tipografías web y Google Identity:</strong> Moodinfinite carga tipografías desde Google Fonts (<code>fonts.googleapis.com</code> / <code>fonts.gstatic.com</code>) y el script de Google Identity Services (<code>accounts.google.com</code>) para el inicio de sesión opcional en Drive. Dichos servicios reciben únicamente los metadatos HTTP técnicos habituales (dirección IP y User-Agent) necesarios para entregar esos recursos. Moodinfinite no comparte datos con redes publicitarias.</li>
+            </ul>
 
             <h3>Links compartidos y aprobaciones de clientes (opcional)</h3>
             <ul>
-                <li><strong>Tu tablero permanece en Google Drive:</strong> Al crear un enlace compartido, el archivo <code>.mood</code> sigue almacenado en tu Google Drive con permiso de solo lectura por enlace activo únicamente mientras compartís el tablero, y dicho permiso se elimina automáticamente al revocar el enlace.</li>
-                <li><strong>Metadatos en Cloudflare D1:</strong> En nuestra base de datos Cloudflare D1 solo se guardan los metadatos del enlace (código aleatorio del link, ID de archivo en Drive, modo de acceso, hash PBKDF2 salado opcional si activás un PIN y estado agregado de ronda) junto con las revisiones enviadas (nombre del revisor, decisión, comentario opcional y número de ronda).</li>
+                <li><strong>Tu tablero permanece en Google Drive:</strong> Al crear un enlace compartido, tu tablero <code>.mood</code> o paquete de proyecto multi-tablero <code>.moodbundle</code> sigue almacenado en tu Google Drive con permiso de solo lectura por enlace activo únicamente mientras compartes el recurso. Al revocar un enlace, Moodinfinite desactiva el enlace en D1 e intenta eliminar automáticamente el permiso público en Google Drive; si esa solicitud a Drive falla (por ejemplo por error de red o token vencido), la aplicación muestra una advertencia explícita con botón de reintento para que puedas verificar o retirar el permiso directamente en Google Drive.</li>
+                <li><strong>Eliminación de <code>genMeta</code> en el servidor:</strong> Antes de entregar o guardar en Cloudflare Edge Cache (TTL de 10 minutos) cualquier archivo compartido <code>.mood</code> o <code>.moodbundle</code> mediante <code>/api/share/:id/file</code>, nuestra Pages Function elimina en el servidor todos los metadatos de generación IA (<code>genMeta</code>: prompts, prompts negativos, modelos, semillas, LoRAs y notas), garantizando que nunca viajan por la red hacia invitados.</li>
+                <li><strong>Metadatos en Cloudflare D1:</strong> En nuestra base de datos Cloudflare D1 solo se guardan los metadatos del enlace (código aleatorio del link, ID de archivo en Drive, tipo de tablero, modo de acceso, hash PBKDF2 salado opcional si activas un PIN y estado agregado de ronda en <code>shares</code>) junto con las revisiones enviadas (nombre del revisor, contacto opcional, decisión, comentario opcional y número de ronda en <code>share_reviews</code>).</li>
                 <li><strong>Comentarios privados para el autor:</strong> El historial completo de comentarios solo es visible para la persona propietaria autenticada. Quienes abren un enlace compartido no acceden a los comentarios de otros revisores ni a los metadatos de generación eliminados (<code>genMeta</code>).</li>
             </ul>
 
-            <h3>Analíticas de uso respetuosas con la privacidad (opcional)</h3>
+            <h3>Analíticas de uso respetuosas con la privacidad y exclusión (opcional)</h3>
             <ul>
-                <li><strong>Telemetría agregada sin cookies:</strong> Cuando el despliegue tiene habilitadas las analíticas, Moodinfinite registra conteos agregados mínimos en Cloudflare D1 (inicio de sesión de app, país/ciudad aproximados inferidos en el edge de Cloudflare, categoría de dispositivo/navegador, tipo de tablero, conteo de exportaciones/enlaces y hasta 3 errores JavaScript normalizados por sesión).</li>
-                <li><strong>Sin cookies de rastreo ni lectura de contenido:</strong> Moodinfinite nunca instala cookies de analíticas, nunca guarda direcciones IP ni el User-Agent completo, nunca almacena tu correo ni IDs de archivos de Drive en las tablas de métricas, ni inspecciona imágenes o el contenido de tus tableros. Los visitantes únicos se cuentan mediante un hash criptográfico irreversible que rota cada mes (eliminación automática a los 90 días; resúmenes diarios a los 365 días).</li>
+                <li><strong>Telemetría agregada sin cookies:</strong> Cuando el despliegue tiene habilitadas las analíticas, Moodinfinite registra conteos agregados mínimos en Cloudflare D1 (<code>metrics_daily_visitors</code> y <code>metrics_daily_rollup</code>: inicio de sesión de app, país/ciudad aproximados inferidos en el edge de Cloudflare, categoría de dispositivo/navegador, tipo de tablero, conteo de exportaciones/enlaces y hasta 3 errores JavaScript normalizados por sesión).</li>
+                <li><strong>Sin cookies de rastreo ni lectura de contenido:</strong> Moodinfinite nunca instala cookies de analíticas, nunca guarda direcciones IP ni el User-Agent completo, nunca almacena tu correo ni IDs de archivos de Drive en las tablas de métricas, ni inspecciona imágenes o el contenido de tus tableros. Los visitantes únicos se cuentan mediante un hash criptográfico irreversible que rota cada mes con una sal dedicada (eliminación automática a los 90 días; resúmenes diarios a los 365 días).</li>
                 <li><strong>Cloudflare Web Analytics:</strong> El sitio puede cargar el script sin cookies de Cloudflare Web Analytics únicamente para medir tiempos de carga y Core Web Vitals agregados sin rastreo entre sitios ni perfiles publicitarios.</li>
+                <li><strong>Respeto a DNT / GPC y botón de exclusión (opt-out):</strong> Moodinfinite respeta automáticamente las señales del navegador <code>Do Not Track</code> (DNT) y <code>Global Privacy Control</code> (GPC), además de ofrecer un interruptor local de exclusión guardado en <code>localStorage</code>. Cuando está activo, se deshabilitan tanto los eventos agregados en D1 como el script de Cloudflare Web Analytics.</li>
             </ul>
 
             <h2>5. Cómo revocar el acceso y gestionar tus datos</h2>
             <p>Tienes el control total de tu información en todo momento:</p>
             <ul>
-                <li><strong>Cerrar sesión en Moodinfinite:</strong> Haz clic en el menú de cuenta de Google en Moodinfinite y selecciona <em>Sign Out</em>. Esto eliminará de inmediato las credenciales de tu sesión local.</li>
+                <li><strong>Cerrar sesión en Moodinfinite:</strong> Haz clic en el menú de cuenta de Google en Moodinfinite y selecciona <em>Sign Out</em>. Esto eliminará de inmediato tu cookie de sesión <code>HttpOnly</code>, las credenciales locales y el registro de sesión del servidor.</li>
                 <li><strong>Revocar permisos desde Google:</strong> Puedes revocar el acceso de Moodinfinite a tu cuenta de Google en cualquier momento desde la página de seguridad de tu cuenta de Google en <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">https://myaccount.google.com/permissions</a>.</li>
                 <li><strong>Eliminar datos locales:</strong> Puedes borrar los datos locales (IndexedDB y localStorage) en cualquier momento desde las herramientas de tu navegador para eliminar permanentemente tus tableros almacenados en el dispositivo.</li>
-                <li><strong>Eliminar respaldos en Google Drive:</strong> Puedes ingresar a tu Google Drive y eliminar la carpeta <code>Moodinfinite</code> o cualquiera de tus archivos <code>.mood</code> cuando lo desees.</li>
+                <li><strong>Eliminar respaldos en Google Drive:</strong> Puedes ingresar a tu Google Drive y eliminar la carpeta <code>Moodinfinite</code> o cualquiera de tus archivos <code>.mood</code> o <code>.moodbundle</code> cuando lo desees.</li>
             </ul>
 
             <h2>6. Términos del Servicio</h2>
@@ -622,7 +634,7 @@
 
         <!-- Footer -->
         <footer class="footer">
-            <p>&copy; 2026 Moodinfinite · <a href="/">Moodinfinite App</a> · <a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a></p>
+            <p>&copy; 2026 Moodinfinite · <a href="./">Moodinfinite App</a> · <a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a></p>
         </footer>
     </div>
 </body>

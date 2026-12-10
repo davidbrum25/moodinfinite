@@ -6,6 +6,7 @@
 
 const GOOGLE_CLIENT_ID = '437663034251-o3spsku9k6ud9p6un3og7s97vklt9vas.apps.googleusercontent.com';
 const CLOUD_SESSION_KEY = 'moodinfinite_cloud_session';
+const CLOUD_SESSION_HINT_KEY = 'moodinfinite_cloud_session_hint';
 const METRICS_REMOTE_ORIGIN = 'https://moodinfinite.pages.dev';
 const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -37,6 +38,7 @@ const BOARD_LABELS = {
     storyflow: 'Storyflow / Moodflow',
     moodprompt: 'Moodprompt',
     moodgantt: 'Moodgantt',
+    moodbundle: 'Proyecto (.moodbundle)',
 };
 
 const MODE_LABELS = {
@@ -116,30 +118,87 @@ function showAuthError(message) {
 async function trySilentSessionRefresh() {
     let raw = '';
     try {
-        raw = localStorage.getItem(CLOUD_SESSION_KEY) || '';
+        raw = (localStorage.getItem(CLOUD_SESSION_KEY) || '').trim();
     } catch {
-        return '';
+        raw = '';
     }
-    if (!raw) return '';
-    let parsed = null;
-    try {
-        parsed = JSON.parse(raw);
-    } catch {
-        return '';
+
+    let legacySessionToken = '';
+    if (raw) {
+        if (raw.startsWith('{')) {
+            try {
+                const parsed = JSON.parse(raw);
+                if (typeof parsed?.sessionToken === 'string') {
+                    legacySessionToken = parsed.sessionToken.trim();
+                }
+            } catch {
+                legacySessionToken = '';
+            }
+        } else {
+            legacySessionToken = raw;
+        }
     }
-    const sessionToken = typeof parsed?.sessionToken === 'string' ? parsed.sessionToken.trim() : '';
-    if (!sessionToken) return '';
+
+    if (!legacySessionToken) {
+        try {
+            const statusRes = await fetch(resolveMetricsApiUrl('/api/auth/status'), {
+                method: 'GET',
+                credentials: 'include',
+                headers: { 'X-Requested-With': 'XmlHttpRequest' },
+                cache: 'no-store',
+            });
+            if (!statusRes.ok) return '';
+            const statusData = await statusRes.json().catch(() => null);
+            if (!statusData?.persistentAuth || !statusData?.hasSession) {
+                try {
+                    localStorage.removeItem(CLOUD_SESSION_HINT_KEY);
+                } catch {
+                    // ignore storage errors
+                }
+                return '';
+            }
+        } catch {
+            return '';
+        }
+    }
+
+    const headers = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XmlHttpRequest',
+    };
+    if (legacySessionToken) {
+        headers['X-Auth-Session'] = legacySessionToken;
+    }
 
     try {
         const res = await fetch(resolveMetricsApiUrl('/api/auth/refresh'), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sessionToken }),
+            credentials: 'include',
+            headers,
+            body: '{}',
             cache: 'no-store',
         });
+        if (res.status === 401) {
+            try {
+                localStorage.removeItem(CLOUD_SESSION_KEY);
+                localStorage.removeItem(CLOUD_SESSION_HINT_KEY);
+            } catch {
+                // ignore storage errors
+            }
+            return '';
+        }
         if (!res.ok) return '';
         const data = await res.json().catch(() => null);
-        return typeof data?.accessToken === 'string' ? data.accessToken.trim() : '';
+        const token = typeof data?.accessToken === 'string' ? data.accessToken.trim() : '';
+        if (token) {
+            try {
+                localStorage.removeItem(CLOUD_SESSION_KEY);
+                localStorage.setItem(CLOUD_SESSION_HINT_KEY, '1');
+            } catch {
+                // ignore storage errors
+            }
+        }
+        return token;
     } catch {
         return '';
     }

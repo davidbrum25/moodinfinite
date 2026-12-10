@@ -5,16 +5,59 @@
 
 const METRICS_REMOTE_ORIGIN = 'https://moodinfinite.pages.dev';
 const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
-const ALLOWED_BOARD_TYPES = new Set(['moodinfinite', 'storyflow', 'moodprompt', 'moodgantt']);
+const ALLOWED_BOARD_TYPES = new Set(['moodinfinite', 'storyflow', 'moodprompt', 'moodgantt', 'moodbundle']);
+const METRICS_OPTOUT_KEY = 'moodinfinite_metrics_optout';
 
 let _enabled = false;
 let _configLoaded = false;
 let _configPromise = null;
 let _sessionSent = false;
+let _errorTrackingWired = false;
 let _errorCount = 0;
 let _lastDriveSyncTrackAt = 0;
 const _seenBoardViews = new Set();
 const _adminCache = new Map();
+
+function isTrackingOptedOut() {
+    try {
+        if (typeof localStorage !== 'undefined' && localStorage.getItem(METRICS_OPTOUT_KEY) === '1') {
+            return true;
+        }
+    } catch {
+        // Ignore restricted storage contexts
+    }
+    try {
+        if (typeof navigator !== 'undefined' && navigator.doNotTrack === '1') return true;
+        if (typeof window !== 'undefined' && window.doNotTrack === '1') return true;
+        if (typeof navigator !== 'undefined' && navigator.globalPrivacyControl === true) return true;
+    } catch {
+        // Ignore restricted navigator contexts
+    }
+    return false;
+}
+
+function setOptOut(optOut) {
+    const enabled = Boolean(optOut);
+    try {
+        if (enabled) {
+            localStorage.setItem(METRICS_OPTOUT_KEY, '1');
+        } else {
+            localStorage.removeItem(METRICS_OPTOUT_KEY);
+        }
+    } catch {
+        // Ignore restricted storage contexts
+    }
+    if (enabled) {
+        try {
+            document.querySelectorAll('script[src*="cloudflareinsights.com/beacon"]').forEach((el) => el.remove());
+        } catch {
+            // Ignore DOM errors
+        }
+    } else if (_enabled && !isTrackingOptedOut()) {
+        wireErrorTracking();
+    }
+    return isTrackingOptedOut();
+}
 
 function resolveMetricsApiUrl(apiPath) {
     const cleanPath = String(apiPath || '').replace(/^\/+/, '');
@@ -38,6 +81,7 @@ function resolveMetricsApiUrl(apiPath) {
 }
 
 function injectCloudflareBeacon(token) {
+    if (isTrackingOptedOut()) return;
     if (typeof token !== 'string' || !token.trim()) return;
     if (document.querySelector('script[src*="cloudflareinsights.com/beacon"]')) return;
     const script = document.createElement('script');
@@ -80,14 +124,18 @@ function isStandalonePwa() {
 
 function hasStoredLoginHint() {
     try {
-        return Boolean(window.CloudSync?.isLoggedIn || localStorage.getItem('moodinfinite_cloud_session'));
+        return Boolean(
+            window.CloudSync?.isLoggedIn
+            || localStorage.getItem('moodinfinite_cloud_session_hint') === '1'
+            || localStorage.getItem('moodinfinite_cloud_session')
+        );
     } catch {
         return Boolean(window.CloudSync?.isLoggedIn);
     }
 }
 
 function postMetricEvent(payload) {
-    if (!_enabled) return;
+    if (!_enabled || isTrackingOptedOut()) return;
     try {
         void fetch(resolveMetricsApiUrl('/api/metrics/event'), {
             method: 'POST',
@@ -112,8 +160,10 @@ function formatErrorKey(message, source) {
 }
 
 function wireErrorTracking() {
+    if (_errorTrackingWired || isTrackingOptedOut()) return;
+    _errorTrackingWired = true;
     window.addEventListener('error', (event) => {
-        if (!_enabled || _errorCount >= 3) return;
+        if (!_enabled || _errorCount >= 3 || isTrackingOptedOut()) return;
         _errorCount += 1;
         postMetricEvent({
             type: 'js_error',
@@ -122,7 +172,7 @@ function wireErrorTracking() {
     });
 
     window.addEventListener('unhandledrejection', (event) => {
-        if (!_enabled || _errorCount >= 3) return;
+        if (!_enabled || _errorCount >= 3 || isTrackingOptedOut()) return;
         _errorCount += 1;
         const reason = event?.reason;
         const msg = reason instanceof Error ? reason.message : String(reason || 'unhandledrejection');
@@ -134,7 +184,7 @@ function wireErrorTracking() {
 }
 
 function sendInitialSession() {
-    if (!_enabled || _sessionSent) return;
+    if (!_enabled || _sessionSent || isTrackingOptedOut()) return;
     _sessionSent = true;
     postMetricEvent({
         type: 'session_start',
@@ -146,11 +196,11 @@ function sendInitialSession() {
 }
 
 async function track(type, details = {}) {
-    if (!type) return;
+    if (!type || isTrackingOptedOut()) return;
     if (!_configLoaded) {
         await loadConfig();
     }
-    if (!_enabled) return;
+    if (!_enabled || isTrackingOptedOut()) return;
 
     if (type === 'drive_sync') {
         const now = Date.now();
@@ -242,7 +292,7 @@ async function loadConfig() {
             }
             const cfg = await res.json().catch(() => null);
             _enabled = Boolean(cfg?.enabled);
-            if (cfg?.cfBeaconToken) {
+            if (cfg?.cfBeaconToken && !isTrackingOptedOut()) {
                 injectCloudflareBeacon(cfg.cfBeaconToken);
             }
             return cfg;
@@ -259,8 +309,10 @@ async function loadConfig() {
 async function init() {
     await loadConfig();
     if (_enabled) {
-        sendInitialSession();
-        wireErrorTracking();
+        if (!isTrackingOptedOut()) {
+            sendInitialSession();
+            wireErrorTracking();
+        }
         if (window.CloudSync?.isLoggedIn) {
             void refreshAdminMenu();
         }
@@ -270,6 +322,8 @@ async function init() {
 window.MoodMetrics = {
     track,
     refreshAdminMenu,
+    isOptedOut: isTrackingOptedOut,
+    setOptOut,
 };
 
 if (document.readyState === 'loading') {

@@ -4,9 +4,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "moodinfinite",
-  "compatibility_date": "2026-12-09",
+  "compatibility_date": "2026-12-10",
   "compatibility_flags": ["nodejs_compat"],
-  "pages_build_output_dir": ".",
+  "pages_build_output_dir": "dist",
   "d1_databases": [
     {
       "binding": "DB",

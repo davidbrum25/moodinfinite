@@ -3,6 +3,7 @@ const BOARD_TYPE_LABELS = {
     storyflow: 'Moodflow',
     moodprompt: 'Moodprompt',
     moodgantt: 'Moodgantt',
+    moodbundle: 'Proyecto',
 };
 
 const APPROVAL_LABELS = {
@@ -204,6 +205,10 @@ async function apiFetch(path, options = {}) {
     return { res, payload };
 }
 
+function isShareActive(share) {
+    return Boolean(share && share.active !== false && share.active !== 0);
+}
+
 async function fetchOwnerShares(token, { force = false } = {}) {
     if (!token) {
         _sharesCache = [];
@@ -217,7 +222,7 @@ async function fetchOwnerShares(token, { force = false } = {}) {
         try {
             const { res, payload } = await apiFetch('/api/share', { token });
             if (res.ok && payload && Array.isArray(payload.shares)) {
-                _sharesCache = payload.shares;
+                _sharesCache = payload.shares.filter(isShareActive);
                 _sharesFetchedAt = Date.now();
                 return _sharesCache;
             }
@@ -236,7 +241,49 @@ async function fetchOwnerShares(token, { force = false } = {}) {
 
 function findShareByDriveId(driveFileId) {
     if (!driveFileId || !Array.isArray(_sharesCache)) return null;
-    return _sharesCache.find((s) => s && s.active && s.driveFileId === driveFileId) || null;
+    return _sharesCache.find((s) => isShareActive(s) && s.driveFileId === driveFileId) || null;
+}
+
+function renderDriveRevokeWarning(containerEl, driveFileId, boardTitle, errorDetail = '') {
+    if (!containerEl) return;
+    clearEl(containerEl);
+    containerEl.className = 'share-live-feedback is-error';
+    containerEl.setAttribute('role', 'alert');
+    containerEl.hidden = false;
+
+    const msg = document.createElement('p');
+    msg.style.margin = '0 0 8px 0';
+    const detailSuffix = errorDetail ? ` (${errorDetail})` : '';
+    msg.textContent = `El enlace de "${boardTitle || 'Tablero'}" fue revocado en Moodinfinite, pero no se pudo quitar el permiso público en Google Drive${detailSuffix}. El archivo en Drive puede seguir siendo accesible con su enlace directo.`;
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'share-btn share-btn--secondary share-btn--sm';
+    retryBtn.dataset.retryDriveRevoke = '1';
+    retryBtn.textContent = 'Reintentar quitar permiso en Drive';
+    retryBtn.addEventListener('click', async () => {
+        retryBtn.disabled = true;
+        retryBtn.textContent = 'Quitando permiso en Drive...';
+        try {
+            if (!window.CloudSync?.revokeFilePublicReadable) {
+                throw new Error('CloudSync no disponible.');
+            }
+            await window.CloudSync.revokeFilePublicReadable(driveFileId);
+            clearEl(containerEl);
+            containerEl.className = 'share-live-feedback is-success';
+            containerEl.setAttribute('role', 'status');
+            containerEl.textContent = `Permiso público eliminado en Google Drive para "${boardTitle || 'Tablero'}".`;
+            window.showToast?.('Permiso público eliminado en Google Drive.', 'success');
+        } catch (retryErr) {
+            retryBtn.disabled = false;
+            retryBtn.textContent = 'Reintentar quitar permiso en Drive';
+            const errSuffix = retryErr?.message ? ` (${retryErr.message})` : '';
+            msg.textContent = `Sigue sin poder quitarse el permiso público en Google Drive para "${boardTitle || 'Tablero'}"${errSuffix}. Reintentá o revisá el archivo directamente en Drive.`;
+            window.showToast?.('No se pudo quitar el permiso público en Google Drive.', 'error');
+        }
+    });
+
+    containerEl.append(msg, retryBtn);
 }
 
 function updateTopBarBadgeForProject(project) {
@@ -377,7 +424,7 @@ function renderReviewsSection(container, share, reviews, onNewRound) {
 
     const byRound = new Map();
     reviews.forEach((rev) => {
-        const roundNum = Number(rev.round) || 1;
+        const roundNum = Number(rev.roundNumber ?? rev.round) || 1;
         if (!byRound.has(roundNum)) byRound.set(roundNum, []);
         byRound.get(roundNum).push(rev);
     });
@@ -799,25 +846,53 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                 if (!res.ok) {
                     throw new Error(payload?.error || 'No se pudo revocar el link.');
                 }
+                let driveRevokeFailed = false;
+                let driveRevokeError = '';
                 if (share.driveFileId && window.CloudSync?.revokeFilePublicReadable) {
                     try {
                         await window.CloudSync.revokeFilePublicReadable(share.driveFileId);
-                    } catch (_) {}
+                    } catch (driveErr) {
+                        driveRevokeFailed = true;
+                        driveRevokeError = driveErr?.message || '';
+                    }
                 }
                 _sharesCache = _sharesCache.filter((item) => item.id !== share.id);
                 updateTopBarBadgeForProject(getActiveProject());
-                window.showToast?.('Link revocado.', 'info');
-                if (project) {
-                    renderShareDialogContent({
-                        dialog,
-                        body,
-                        project,
-                        share: null,
-                        reviews: [],
-                        token,
-                    });
+                if (driveRevokeFailed) {
+                    window.showToast?.(
+                        'Link revocado en Moodinfinite, pero no se pudo quitar el permiso público en Google Drive.',
+                        'error'
+                    );
+                    if (project) {
+                        renderShareDialogContent({
+                            dialog,
+                            body,
+                            project,
+                            share: null,
+                            reviews: [],
+                            token,
+                        });
+                        const nextStatus = document.getElementById('share-dialog-status');
+                        renderDriveRevokeWarning(nextStatus, share.driveFileId, boardTitle, driveRevokeError);
+                    } else {
+                        renderDriveRevokeWarning(liveStatus, share.driveFileId, boardTitle, driveRevokeError);
+                        revokeBtn.disabled = true;
+                        saveBtn.disabled = true;
+                    }
                 } else {
-                    closeDialogSafely(dialog);
+                    window.showToast?.('Link revocado.', 'info');
+                    if (project) {
+                        renderShareDialogContent({
+                            dialog,
+                            body,
+                            project,
+                            share: null,
+                            reviews: [],
+                            token,
+                        });
+                    } else {
+                        closeDialogSafely(dialog);
+                    }
                 }
             } catch (err) {
                 announceStatus(err.message || 'Error al revocar el enlace.', true);
@@ -925,6 +1000,15 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
         renderReviewsSection(reviewsContainer, share, reviews, async (btn) => {
             btn.disabled = true;
             try {
+                const targetProject = project
+                    || (share.driveFileId
+                        ? (window.projects || []).find((p) => p && p.data && p.data._cloudFileId === share.driveFileId)
+                        : null);
+                if (targetProject && typeof window.CloudSync?.ensureSyncedForShare === 'function') {
+                    announceStatus('Sincronizando últimos cambios con Google Drive...');
+                    await window.CloudSync.ensureSyncedForShare(targetProject);
+                }
+                announceStatus('Abriendo nueva ronda de revisión...');
                 const { res, payload } = await apiFetch(`/api/share/${encodeURIComponent(share.id)}`, {
                     method: 'PATCH',
                     token,
@@ -996,7 +1080,8 @@ async function openSharesManager() {
 
 function renderSharesManagerList(dialog, listEl, statusEl, shares, token) {
     clearEl(listEl);
-    if (!Array.isArray(shares) || shares.length === 0) {
+    const activeShares = Array.isArray(shares) ? shares.filter(isShareActive) : [];
+    if (activeShares.length === 0) {
         const empty = document.createElement('p');
         empty.className = 'share-muted-note';
         empty.textContent = 'Todavía no tenés tableros compartidos activos.';
@@ -1004,7 +1089,7 @@ function renderSharesManagerList(dialog, listEl, statusEl, shares, token) {
         return;
     }
 
-    shares.forEach((share) => {
+    activeShares.forEach((share) => {
         const row = document.createElement('div');
         row.className = 'share-manager-row';
         row.dataset.shareId = share.id;
@@ -1089,15 +1174,31 @@ function renderSharesManagerList(dialog, listEl, statusEl, shares, token) {
                 revokeBtn.disabled = false;
                 return;
             }
+            let driveRevokeFailed = false;
+            let driveRevokeError = '';
             if (share.driveFileId && window.CloudSync?.revokeFilePublicReadable) {
                 try {
                     await window.CloudSync.revokeFilePublicReadable(share.driveFileId);
-                } catch (_) {}
+                } catch (driveErr) {
+                    driveRevokeFailed = true;
+                    driveRevokeError = driveErr?.message || '';
+                }
             }
             const refreshed = await fetchOwnerShares(token, { force: true });
             updateTopBarBadgeForProject(getActiveProject());
             renderSharesManagerList(dialog, listEl, statusEl, refreshed, token);
-            if (statusEl) {
+            if (driveRevokeFailed) {
+                window.showToast?.(
+                    'Link revocado en Moodinfinite, pero no se pudo quitar el permiso público en Google Drive.',
+                    'error'
+                );
+                if (statusEl) {
+                    renderDriveRevokeWarning(statusEl, share.driveFileId, share.boardTitle || 'Tablero', driveRevokeError);
+                }
+            } else if (statusEl) {
+                clearEl(statusEl);
+                statusEl.className = 'share-live-feedback is-success';
+                statusEl.setAttribute('role', 'status');
                 statusEl.textContent = `Link de "${share.boardTitle}" revocado.`;
                 statusEl.hidden = false;
             }
@@ -1284,64 +1385,111 @@ function updateViewerBar(share) {
     bar.hidden = false;
 }
 
+function showRetryableViewerError(shareId, message) {
+    const actions = document.createElement('div');
+    actions.className = 'share-dialog-actions';
+    actions.style.justifyContent = 'center';
+
+    const retryBtn = document.createElement('button');
+    retryBtn.id = 'share-viewer-retry-btn';
+    retryBtn.type = 'button';
+    retryBtn.className = 'share-btn share-btn--primary';
+    retryBtn.textContent = 'Reintentar';
+    retryBtn.addEventListener('click', () => {
+        _viewerBooted = false;
+        void bootViewer(shareId);
+    });
+
+    const homeLink = document.createElement('a');
+    homeLink.href = getAppBaseUrl().toString();
+    homeLink.className = 'share-btn share-btn--secondary';
+    homeLink.textContent = 'Ir a Moodinfinite';
+
+    actions.append(retryBtn, homeLink);
+    renderViewerGateCard('Error al cargar el tablero', message, actions);
+}
+
 async function bootViewer(shareId) {
     if (!shareId || _viewerBooted) return;
     _viewerBooted = true;
 
-    renderViewerGateCard('Cargando tablero compartido...', 'Obteniendo el archivo desde Google Drive.');
+    try {
+        renderViewerGateCard('Cargando tablero compartido...', 'Obteniendo el archivo desde Google Drive.');
 
-    const unlockToken = getStoredUnlockToken(shareId);
-    const metaResp = await apiFetch(`/api/share/${encodeURIComponent(shareId)}`, {
-        unlockToken,
-    });
+        const unlockToken = getStoredUnlockToken(shareId);
+        const metaResp = await apiFetch(`/api/share/${encodeURIComponent(shareId)}`, {
+            unlockToken,
+        });
 
-    if (metaResp.res.status === 404 || !metaResp.payload?.share) {
-        showRevokedOrMissingGate();
-        return;
+        if (metaResp.res.status === 404) {
+            showRevokedOrMissingGate();
+            return;
+        }
+        if (!metaResp.res.ok || !metaResp.payload?.share) {
+            _viewerBooted = false;
+            showRetryableViewerError(
+                shareId,
+                metaResp.payload?.error || `No pudimos obtener la información del enlace compartido (HTTP ${metaResp.res.status}).`
+            );
+            return;
+        }
+
+        const share = metaResp.payload.share;
+        _currentViewerShare = share;
+
+        if (share.hasPasscode && !share.unlocked) {
+            showPasscodeGate(share.id, share.boardTitle);
+            return;
+        }
+
+        const fileHeaders = new Headers();
+        if (unlockToken) fileHeaders.set('X-Share-Token', unlockToken);
+        const fileRes = await fetch(resolveShareApiUrl(`/api/share/${encodeURIComponent(share.id)}/file`), {
+            headers: fileHeaders,
+            cache: 'no-store',
+        });
+
+        if (fileRes.status === 401) {
+            setStoredUnlockToken(share.id, '');
+            showPasscodeGate(share.id, share.boardTitle);
+            return;
+        }
+        if (fileRes.status === 404) {
+            showRevokedOrMissingGate();
+            return;
+        }
+        if (!fileRes.ok) {
+            _viewerBooted = false;
+            showRetryableViewerError(
+                shareId,
+                `No pudimos descargar el archivo del tablero desde Google Drive (HTTP ${fileRes.status}).`
+            );
+            return;
+        }
+
+        const blob = await fileRes.blob();
+        if (typeof window.loadSharedProjectFromBlob !== 'function') {
+            _viewerBooted = false;
+            showRetryableViewerError(shareId, 'Error al inicializar el visor de tableros.');
+            return;
+        }
+
+        await window.loadSharedProjectFromBlob(blob, share);
+        window.MoodMetrics?.track?.('board_view', { boardType: share?.boardType, projectId: share?.id });
+
+        const gate = document.getElementById('share-viewer-gate');
+        if (gate) gate.hidden = true;
+
+        updateViewerBar(share);
+    } catch (err) {
+        _viewerBooted = false;
+        console.error('[MoodShare] bootViewer failed:', err);
+        const detail = err?.message ? ` (${err.message})` : '';
+        showRetryableViewerError(
+            shareId,
+            `No se pudo cargar el tablero compartido${detail}. Revisá tu conexión e intentá nuevamente.`
+        );
     }
-
-    const share = metaResp.payload.share;
-    _currentViewerShare = share;
-
-    if (share.hasPasscode && !share.unlocked) {
-        showPasscodeGate(share.id, share.boardTitle);
-        return;
-    }
-
-    const fileHeaders = new Headers();
-    if (unlockToken) fileHeaders.set('X-Share-Token', unlockToken);
-    const fileRes = await fetch(resolveShareApiUrl(`/api/share/${encodeURIComponent(share.id)}/file`), {
-        headers: fileHeaders,
-        cache: 'no-store',
-    });
-
-    if (fileRes.status === 401) {
-        setStoredUnlockToken(share.id, '');
-        showPasscodeGate(share.id, share.boardTitle);
-        return;
-    }
-    if (fileRes.status === 404) {
-        showRevokedOrMissingGate();
-        return;
-    }
-    if (!fileRes.ok) {
-        showRevokedOrMissingGate('No pudimos descargar el archivo del tablero desde Google Drive.');
-        return;
-    }
-
-    const blob = await fileRes.blob();
-    if (typeof window.loadSharedProjectFromBlob !== 'function') {
-        showRevokedOrMissingGate('Error al inicializar el visor de tableros.');
-        return;
-    }
-
-    await window.loadSharedProjectFromBlob(blob, share);
-    window.MoodMetrics?.track?.('board_view', { boardType: share?.boardType, projectId: share?.id });
-
-    const gate = document.getElementById('share-viewer-gate');
-    if (gate) gate.hidden = true;
-
-    updateViewerBar(share);
 }
 
 function openClientReviewDialog() {
@@ -1564,12 +1712,41 @@ function init() {
     }
 }
 
+async function notifyDriveFileSaved(driveFileId) {
+    if (!driveFileId || window.__moodShareViewerMode) return false;
+    try {
+        const token = await getQuietAuthToken();
+        if (!token) return false;
+        let share = findShareByDriveId(driveFileId);
+        if (!share) {
+            await fetchOwnerShares(token);
+            share = findShareByDriveId(driveFileId);
+        }
+        if (!share || !share.id) return false;
+        const { res, payload } = await apiFetch(`/api/share/${encodeURIComponent(share.id)}`, {
+            method: 'PATCH',
+            token,
+            jsonBody: { action: 'reset_cache' },
+        });
+        if (res.ok && payload?.share) {
+            const idx = _sharesCache.findIndex((s) => s && s.id === share.id);
+            if (idx >= 0) _sharesCache[idx] = payload.share;
+            updateTopBarBadgeForProject(getActiveProject());
+            return true;
+        }
+        return false;
+    } catch (_) {
+        return false;
+    }
+}
+
 window.MoodShare = {
     bootViewer,
     openShareDialog,
     openSharesManager,
     onActiveTabChanged,
     refreshBadgeSilently,
+    notifyDriveFileSaved,
 };
 
 if (document.readyState === 'loading') {

@@ -1,12 +1,12 @@
 /**
  * Moodinfinite dev server
  * -----------------------
- * Sets Cross-Origin-Opener-Policy: same-origin-allow-popups so that the
- * Google Identity Services OAuth popup can communicate with this page
- * without Chrome blocking window.closed calls (COOP warning).
+ * Mirrors Cloudflare Pages production headers (CSP, COOP, XCTO, XFO,
+ * Referrer-Policy, Permissions-Policy), strict static asset allowlisting,
+ * /vendor/* self-hosted library resolution, and 404.html fallback.
  *
- * Also mounts /api/share/* locally using lib/share-api.js + lib/local-d1.js
- * for parity with Cloudflare Pages Functions + D1.
+ * Also mounts /api/auth/*, /api/share/*, and /api/metrics/* locally using
+ * lib/*-api.js + lib/local-d1.js for parity with Cloudflare Pages Functions + D1.
  *
  * Usage: node server.js   (default port 3000)
  *        PORT=8080 node server.js
@@ -22,13 +22,94 @@ import { handleShareRequest } from './lib/share-api.js';
 import { handleAuthRequest } from './lib/auth-api.js';
 import { handleMetricsRequest } from './lib/metrics-api.js';
 import { createLocalD1 } from './lib/local-d1.js';
+import { buildLucideIconsBundle } from './scripts/build.mjs';
 
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const ROOT = path.dirname(url.fileURLToPath(import.meta.url));
 const IS_TEST_MODE = process.env.MOOD_SHARE_TEST_MODE === '1';
 
-const BLOCKED_TOP_DIRS = new Set(['functions', 'lib', 'migrations']);
+const ALLOWED_ROOT_FILES = new Set([
+    'index.html',
+    'analytics.html',
+    'privacy.html',
+    'terms.html',
+    '404.html',
+    'google5b7d05c5585301d3.html',
+    'manifest.webmanifest',
+    'sw.js',
+    'style.css',
+    'script.js',
+    'cloud.js',
+    'fav_icon.png',
+    'fav_icon_alternative.png',
+]);
+
+const ALLOWED_TOP_DIRS = new Set([
+    'modules',
+    'styles',
+    'workflows',
+    'icons',
+    '_branding',
+    '_screenshots',
+    'vendor',
+]);
+
+const SENSITIVE_TOP_ENTRIES = new Set([
+    'server.js',
+    'package.json',
+    'package-lock.json',
+    'lib',
+    'functions',
+    'migrations',
+    'tests',
+    'scripts',
+    'node_modules',
+    '_media',
+    'core',
+    'dist',
+    'coverage',
+    '_headers',
+    'LICENSE',
+    'README.md',
+    'ROADMAP.md',
+    'SHARE_SETUP.md',
+    'eslint.config.mjs',
+    'jsconfig.json',
+]);
+
+const VENDOR_NODE_MODULES_MAP = new Map([
+    ['jszip.min.js', path.join(ROOT, 'node_modules', 'jszip', 'dist', 'jszip.min.js')],
+    ['jspdf.umd.min.js', path.join(ROOT, 'node_modules', 'jspdf', 'dist', 'jspdf.umd.min.js')],
+    ['iconify-icon.min.js', path.join(ROOT, 'node_modules', 'iconify-icon', 'dist', 'iconify-icon.min.js')],
+]);
+
+let _cachedDevLucideIconsBuf = null;
+
+// Synced with _headers for local <-> Cloudflare Pages parity
+const HTML_CSP = [
+    "default-src 'self'",
+    "script-src 'self' https://accounts.google.com https://static.cloudflareinsights.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https://*.googleusercontent.com",
+    "media-src 'self' blob: data:",
+    "connect-src 'self' data: blob: https://moodinfinite.pages.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://fonts.googleapis.com https://fonts.gstatic.com https://api.iconify.design https://cloudflareinsights.com https://*.cloudflareinsights.com http://127.0.0.1:* https://127.0.0.1:* http://localhost:* https://localhost:* ws://127.0.0.1:* wss://127.0.0.1:* ws://localhost:* wss://localhost:* http://*.local:* https://*.local:* ws://*.local:* wss://*.local:* https://*.ts.net wss://*.ts.net",
+    "frame-src 'self' https://accounts.google.com",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+].join('; ');
+
+const STATIC_SECURITY_HEADERS = {
+    'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+};
 
 const MIME = {
     '.html' : 'text/html; charset=utf-8',
@@ -50,6 +131,7 @@ const MIME = {
     '.webm' : 'video/webm',
     '.zip'  : 'application/zip',
     '.mood' : 'application/octet-stream',
+    '.moodbundle': 'application/octet-stream',
 };
 
 const dbPath = process.env.MOOD_SHARE_DB_PATH || path.join(ROOT, '.mood-share-local.sqlite');
@@ -59,6 +141,11 @@ const localEnv = {
     GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
     GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || (IS_TEST_MODE ? 'test-google-client-secret' : ''),
     GOOGLE_DRIVE_API_KEY: process.env.GOOGLE_DRIVE_API_KEY || (IS_TEST_MODE ? 'test-drive-api-key' : ''),
+    OAUTH_ENC_KEY: process.env.OAUTH_ENC_KEY || '',
+    OAUTH_ENC_KEY_PREV: process.env.OAUTH_ENC_KEY_PREV || '',
+    SHARE_HMAC_SECRET: process.env.SHARE_HMAC_SECRET || '',
+    SHARE_HMAC_SECRET_PREV: process.env.SHARE_HMAC_SECRET_PREV || '',
+    METRICS_PEPPER: process.env.METRICS_PEPPER || '',
     SHARE_TOKEN_SECRET: process.env.SHARE_TOKEN_SECRET || crypto.randomBytes(32).toString('hex'),
     SHARE_ALLOWED_ORIGINS: process.env.SHARE_ALLOWED_ORIGINS || (IS_TEST_MODE ? 'https://proxy.example.test' : ''),
     SHARE_PUBLIC_BASE_URL: process.env.SHARE_PUBLIC_BASE_URL || '',
@@ -66,6 +153,7 @@ const localEnv = {
     METRICS_ADMIN_SUBS: process.env.METRICS_ADMIN_SUBS || '',
     METRICS_ADMIN_EMAILS: process.env.METRICS_ADMIN_EMAILS || '',
     CF_WEB_ANALYTICS_TOKEN: process.env.CF_WEB_ANALYTICS_TOKEN || '',
+    TRUST_PROXY_XFF: process.env.TRUST_PROXY_XFF || '0',
 };
 
 function createLocalFileCache(maxEntries = 32) {
@@ -356,6 +444,7 @@ async function handleApiNodeRequest(req, res, rawUrl, handlerFn = handleShareReq
     const webRes = await handlerFn(webReq, localEnv, {
         fetchFn: IS_TEST_MODE ? createTestFetch() : globalThis.fetch.bind(globalThis),
         cache: localFileCache,
+        clientIp: req.socket?.remoteAddress || '127.0.0.1',
         pruneThrottleMs: IS_TEST_MODE ? 0 : undefined,
         awaitCleanup: IS_TEST_MODE,
         allowTestGeoHeaders: IS_TEST_MODE,
@@ -364,8 +453,19 @@ async function handleApiNodeRequest(req, res, rawUrl, handlerFn = handleShareReq
 
     const outHeaders = {};
     webRes.headers.forEach((val, key) => {
+        if (key.toLowerCase() === 'set-cookie') return;
         outHeaders[key] = val;
     });
+    const setCookies = typeof webRes.headers.getSetCookie === 'function'
+        ? webRes.headers.getSetCookie()
+        : [];
+    if (setCookies.length > 0) {
+        outHeaders['set-cookie'] = setCookies;
+    } else {
+        const singleCookie = webRes.headers.get('set-cookie');
+        if (singleCookie) outHeaders['set-cookie'] = [singleCookie];
+    }
+
     res.writeHead(webRes.status, outHeaders);
     if (!webRes.body) {
         res.end();
@@ -374,22 +474,88 @@ async function handleApiNodeRequest(req, res, rawUrl, handlerFn = handleShareReq
     Readable.fromWeb(webRes.body).pipe(res);
 }
 
-const server = http.createServer(async (req, res) => {
-    // Security / COOP / Cache headers
-    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+function applyStaticSecurityHeaders(res, { cacheControl = 'no-cache, must-revalidate' } = {}) {
+    for (const [k, v] of Object.entries(STATIC_SECURITY_HEADERS)) {
+        res.setHeader(k, v);
+    }
+    res.setHeader('Cache-Control', cacheControl);
+    // Match Cloudflare Pages _headers `/*` rule 1:1 across HTML, /sw.js, and static assets
+    res.setHeader('Content-Security-Policy', HTML_CSP);
+}
 
+function serveNotFound(req, res, pathname) {
+    const accept = String(req.headers.accept || '');
+    if (accept.includes('text/html')) {
+        const notFoundPath = path.join(ROOT, '404.html');
+        fs.readFile(notFoundPath, (err, data) => {
+            if (err) {
+                applyStaticSecurityHeaders(res, { isHtml: false });
+                res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+                return res.end('Not found: ' + pathname);
+            }
+            applyStaticSecurityHeaders(res, { isHtml: true });
+            res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(data);
+        });
+        return;
+    }
+    applyStaticSecurityHeaders(res, { isHtml: false });
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found: ' + pathname);
+}
+
+function serveVendorAsset(vendorName, req, res, pathname) {
+    if (!vendorName || vendorName.includes('/') || vendorName.includes('\\') || vendorName.includes('..')) {
+        applyStaticSecurityHeaders(res, { isHtml: false });
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('Forbidden');
+    }
+
+    // 1. Prefer built dist/vendor/<file> if present
+    const distVendorPath = path.join(ROOT, 'dist', 'vendor', vendorName);
+    if (fs.existsSync(distVendorPath)) {
+        return serveFile(distVendorPath, res, { cacheControl: 'public, max-age=86400' });
+    }
+
+    // 2. Fallback to node_modules/ for core vendor libraries
+    const nmPath = VENDOR_NODE_MODULES_MAP.get(vendorName);
+    if (nmPath && fs.existsSync(nmPath)) {
+        return serveFile(nmPath, res, { cacheControl: 'public, max-age=86400' });
+    }
+
+    // 3. Dynamically generate & cache lucide-icons.js if dist/ has not been built yet
+    if (vendorName === 'lucide-icons.js') {
+        try {
+            if (!_cachedDevLucideIconsBuf) {
+                const built = buildLucideIconsBundle(ROOT);
+                _cachedDevLucideIconsBuf = Buffer.from(built.code, 'utf8');
+            }
+            applyStaticSecurityHeaders(res, { isHtml: false, cacheControl: 'no-cache, must-revalidate' });
+            res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+            return res.end(_cachedDevLucideIconsBuf);
+        } catch (err) {
+            console.error('[Server] Failed to build lucide-icons.js on demand:', err?.message || err);
+            res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+            return res.end('Server error');
+        }
+    }
+
+    return serveNotFound(req, res, pathname);
+}
+
+const server = http.createServer(async (req, res) => {
+    const rawUrlPath = (req.url || '/').split('?')[0].split('#')[0];
     let pathname;
     try {
-        const rawPath = (req.url || '/').split('?')[0].split('#')[0];
-        pathname = decodeURIComponent(rawPath);
+        pathname = decodeURIComponent(rawUrlPath);
     } catch {
+        applyStaticSecurityHeaders(res, { isHtml: false });
         res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end('Bad request');
     }
 
     if (pathname.includes('\0')) {
+        applyStaticSecurityHeaders(res, { isHtml: false });
         res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end('Bad request');
     }
@@ -504,47 +670,83 @@ const server = http.createServer(async (req, res) => {
     // Default to index.html
     if (pathname === '/' || pathname === '') pathname = '/index.html';
 
-    // pathname is absolute ("/index.html"). Join against ROOT, then reject anything that escapes it,
-    // accesses dotfiles, or tries to read server-side function/db/config sources.
-    const filePath = path.resolve(ROOT, pathname.replace(/^\/+/, ''));
-    const rel = path.relative(ROOT, filePath);
-    const segments = rel.split(path.sep).filter(Boolean);
+    // Reject path traversal attempts or backslashes outright with 403
+    const rawSegments = pathname.split('/').filter(Boolean);
     if (
-        rel.startsWith('..')
-        || path.isAbsolute(rel)
-        || segments.some((seg) => seg.startsWith('.'))
-        || (segments.length > 0 && (BLOCKED_TOP_DIRS.has(segments[0]) || segments[0].startsWith('wrangler')))
+        pathname.includes('\\')
+        || rawSegments.some((seg) => seg === '..' || seg === '.' || seg.startsWith('.'))
     ) {
+        applyStaticSecurityHeaders(res, { isHtml: false });
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end('Forbidden');
     }
 
+    const filePath = path.resolve(ROOT, pathname.replace(/^\/+/, ''));
+    const rel = path.relative(ROOT, filePath);
+    const segments = rel.split(path.sep).filter(Boolean);
+
+    if (
+        rel.startsWith('..')
+        || path.isAbsolute(rel)
+        || segments.length === 0
+        || segments.some((seg) => seg.startsWith('.'))
+    ) {
+        applyStaticSecurityHeaders(res, { isHtml: false });
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('Forbidden');
+    }
+
+    const top = segments[0];
+
+    // Sensitive repository/backend paths ALWAYS return 403 Forbidden (even with Accept: text/html)
+    if (SENSITIVE_TOP_ENTRIES.has(top) || top.startsWith('wrangler')) {
+        applyStaticSecurityHeaders(res, { isHtml: false });
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('Forbidden');
+    }
+
+    // Self-hosted /vendor/* resolver (dist/vendor -> node_modules -> dynamic lucide-icons.js)
+    if (top === 'vendor') {
+        if (segments.length !== 2) {
+            return serveNotFound(req, res, pathname);
+        }
+        return serveVendorAsset(segments[1], req, res, pathname);
+    }
+
+    const isAllowedRootFile = segments.length === 1 && ALLOWED_ROOT_FILES.has(top);
+    const isAllowedSubpath = segments.length >= 2 && ALLOWED_TOP_DIRS.has(top);
+
+    if (!isAllowedRootFile && !isAllowedSubpath) {
+        // Any non-whitelisted path that actually exists on disk is blocked with 403;
+        // genuinely nonexistent routes return 404 (with 404.html for HTML navigations).
+        if (fs.existsSync(filePath)) {
+            applyStaticSecurityHeaders(res, { isHtml: false });
+            res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+            return res.end('Forbidden');
+        }
+        return serveNotFound(req, res, pathname);
+    }
+
     fs.stat(filePath, (err, stat) => {
         if (err || !stat.isFile()) {
-            // Try index.html inside the requested directory
-            const indexPath = path.join(filePath, 'index.html');
-            fs.stat(indexPath, (err2, stat2) => {
-                if (err2 || !stat2.isFile()) {
-                    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-                    return res.end('Not found: ' + pathname);
-                }
-                serveFile(indexPath, res);
-            });
-            return;
+            return serveNotFound(req, res, pathname);
         }
         serveFile(filePath, res);
     });
 });
 
-function serveFile(filePath, res) {
-    const ext      = path.extname(filePath).toLowerCase();
+function serveFile(filePath, res, { cacheControl = 'no-cache, must-revalidate' } = {}) {
+    const ext = path.extname(filePath).toLowerCase();
     const mimeType = MIME[ext] || 'application/octet-stream';
+    const isHtml = ext === '.html';
 
     fs.readFile(filePath, (err, data) => {
         if (err) {
+            applyStaticSecurityHeaders(res, { isHtml: false });
             res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
             return res.end('Server error');
         }
+        applyStaticSecurityHeaders(res, { isHtml, cacheControl });
         res.writeHead(200, { 'Content-Type': mimeType });
         res.end(data);
     });
@@ -564,4 +766,3 @@ function shutdown() {
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
-

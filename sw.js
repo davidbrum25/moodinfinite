@@ -1,21 +1,28 @@
-const CACHE_VERSION = 'v1.4.0-metrics-1';
+const CACHE_VERSION = 'v1.5.0-r3-1';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
 const PRECACHE_PATHS = [
     './',
     './index.html',
+    './404.html',
     './style.css',
     './script.js',
     './cloud.js',
     './manifest.webmanifest',
     './fav_icon_alternative.png',
     './_branding/_png/moodinfinite__Logotipo_alpha.png',
+    './_branding/_png/moodinfinite__Iso_small.png',
     './icons/icon-192.png',
     './icons/icon-512.png',
     './icons/icon-192-maskable.png',
     './icons/icon-512-maskable.png',
     './icons/apple-touch-icon.png',
+    './vendor/iconify-icon.min.js',
+    './vendor/lucide-icons.js',
+    './vendor/jszip.min.js',
+    './vendor/jspdf.umd.min.js',
+    './modules/storage-shim.js',
     './modules/gen-meta.js',
     './modules/comfy-client.js',
     './modules/comfy-workflows.js',
@@ -37,8 +44,6 @@ const PRECACHE_PATHS = [
 ];
 
 const STATIC_CDN_HOSTS = new Set([
-    'cdnjs.cloudflare.com',
-    'code.iconify.design',
     'api.iconify.design',
     'fonts.googleapis.com',
     'fonts.gstatic.com',
@@ -67,6 +72,12 @@ self.addEventListener('activate', (event) => {
         );
         await self.clients.claim();
     })());
+});
+
+self.addEventListener('message', (event) => {
+    if (event?.data && event.data.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    }
 });
 
 async function handleNavigation(request, url) {
@@ -132,13 +143,14 @@ async function handleNetworkFirst(request) {
     }
 }
 
-async function handleStaticCdn(request, event) {
+async function handleStaticCdn(request, event, url) {
     const cache = await caches.open(RUNTIME_CACHE);
     const cached = await cache.match(request);
 
     const networkPromise = fetch(request)
         .then((response) => {
-            if (response && (response.ok || response.type === 'opaque')) {
+            const allowOpaque = url.hostname === 'fonts.gstatic.com' && response?.type === 'opaque';
+            if (response && (response.ok || allowOpaque)) {
                 return cache.put(request, response.clone()).then(() => response).catch(() => response);
             }
             return response;
@@ -185,6 +197,6 @@ self.addEventListener('fetch', (event) => {
     }
 
     if (STATIC_CDN_HOSTS.has(url.hostname)) {
-        event.respondWith(handleStaticCdn(request, event));
+        event.respondWith(handleStaticCdn(request, event, url));
     }
 });

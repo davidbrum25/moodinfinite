@@ -333,12 +333,12 @@
     <div class="page-container">
         <!-- Header -->
         <header class="header">
-            <a href="/" class="brand-link" title="Moodinfinite Homepage">
-                <img src="_branding/_png/moodinfinite__Logotipo_alpha.png" alt="Moodinfinite Logo" class="brand-logo" onerror="this.style.display='none';">
+            <a href="./" class="brand-link" title="Moodinfinite Homepage">
+                <img src="_branding/_png/moodinfinite__Logotipo_alpha.png" alt="Moodinfinite Logo" class="brand-logo">
                 <span>Moodinfinite</span>
             </a>
             <nav class="header-nav">
-                <a href="/" class="nav-btn primary">&larr; Back to App</a>
+                <a href="./" class="nav-btn primary">&larr; Back to App</a>
                 <a href="privacy.html" class="nav-btn">Privacy Policy</a>
                 <a href="#es" class="nav-btn">Español</a>
                 <a href="#en" class="nav-btn">English</a>
@@ -358,26 +358,26 @@
             <header class="doc-header">
                 <span class="doc-badge">English</span>
                 <h1>Terms of <span>Service</span></h1>
-                <p class="meta-date">Last updated: October 29, 2026 · Effective Date: October 29, 2026</p>
+                <p class="meta-date">Last updated: December 10, 2026 · Effective Date: December 10, 2026</p>
             </header>
 
             <p>Welcome to <strong>Moodinfinite</strong> (<a href="index.html">https://moodinfinite.pages.dev/</a>). By accessing, browsing, or using this web application, you agree to these Terms of Service. If you do not agree with any part of these terms, please do not use the application.</p>
 
             <h2>1. Use of the Free Web Application</h2>
-            <p>Moodinfinite is provided as a free, open, client-side digital canvas and moodboard application designed to organize creative ideas, images, notes, tasks, and visual concepts. There are no mandatory subscriptions, paywalls, or fees to access the core application features.</p>
+            <p>Moodinfinite is provided as a free, open, local-first client-side visual creative suite designed to organize moodboards, global AI prompt collections, storyboards, timelines, notes, and visual concepts. There are no mandatory subscriptions, paywalls, or fees to access the core application features.</p>
 
-            <h2>2. User Content & Intellectual Property Ownership</h2>
+            <h2>2. User Content &amp; Intellectual Property Ownership</h2>
             <div class="highlight-callout">
                 <p><strong>You retain 100% of all rights, ownership, and copyright over your boards, images, files, sketches, and content.</strong></p>
             </div>
-            <p>Moodinfinite claims <strong>zero ownership or rights</strong> over any content you create, paste, upload, or arrange in the application. Because Moodinfinite runs 100% client-side directly in your browser, your content remains entirely on your personal device and/or in your private Google Drive account.</p>
+            <p>Moodinfinite claims <strong>zero ownership or rights</strong> over any content you create, paste, upload, or arrange in the application. Your creative content is stored locally in your browser and, if you opt in to cloud sync, in your private Google Drive account.</p>
 
-            <h2>3. Optional Google Drive Synchronization</h2>
-            <p>Moodinfinite provides an optional integration with Google Drive for backup and cross-device synchronization:</p>
+            <h2>3. Optional Online Services, Google Drive Sync &amp; Local ComfyUI</h2>
+            <p>Moodinfinite provides optional integrations for cloud backup, client sharing, and local AI generation:</p>
             <ul>
-                <li>Google Drive integration is strictly optional. You are free to use Moodinfinite entirely locally and export/import project files manually.</li>
-                <li>When enabled, Google Drive sync is used at your own discretion and responsibility. You are responsible for maintaining the security of your Google Account and ensuring you have adequate Google Drive storage space.</li>
-                <li>Moodinfinite creates and manages only its dedicated folder (<code>Moodinfinite</code>) and its project files (<code>.mood</code> files), as described in our <a href="privacy.html">Privacy Policy</a>.</li>
+                <li><strong>Google Drive synchronization:</strong> Strictly optional. You are free to use Moodinfinite entirely locally and export/import <code>.mood</code> or <code>.moodbundle</code> project files manually. When enabled, Google Drive sync is used at your own discretion and responsibility; Moodinfinite manages only its dedicated folder (<code>Moodinfinite</code>) and project files (<code>.mood</code> and <code>.moodbundle</code>), as described in our <a href="privacy.html">Privacy Policy</a>.</li>
+                <li><strong>Optional Cloudflare D1 backend &amp; Shared Links:</strong> Persistent OAuth sessions (secured via <code>HttpOnly</code> cookie and AES-256-GCM encrypted refresh tokens), Shared Links &amp; Client Approvals (including server-side stripping of <code>genMeta</code> before delivery/caching), and optional cookie-free aggregate telemetry (with DNT/GPC and in-app opt-out) operate on first-party Cloudflare Pages Functions &amp; D1. When revoking a shared link, if automatic removal of Google Drive's public view-only permission fails, Moodinfinite alerts you so you can retry or verify permissions directly in Google Drive.</li>
+                <li><strong>Optional local ComfyUI connection:</strong> Connecting Moodinfinite to your own local, LAN (<code>.local</code>), or Tailscale (<code>.ts.net</code>) ComfyUI server is entirely under your control and responsibility.</li>
                 <li>You may disconnect your Google Account from Moodinfinite or revoke permissions at any time via <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">https://myaccount.google.com/permissions</a>.</li>
             </ul>
 
@@ -387,15 +387,15 @@
             <p><a href="https://github.com/davidbrum25/moodinfinite" target="_blank" rel="noopener noreferrer"><strong>https://github.com/davidbrum25/moodinfinite</strong></a></p>
             <p>Under the GPLv3 license, you are free to run, study, share, and modify the software in accordance with the terms of the GNU General Public License as published by the Free Software Foundation.</p>
 
-            <h2>5. Disclaimer of Warranties ("As-Is") & Limitation of Liability</h2>
+            <h2>5. Disclaimer of Warranties ("As-Is") &amp; Limitation of Liability</h2>
             <div class="highlight-callout">
                 <p><strong>MOODINFINITE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.</strong></p>
             </div>
             <p>In no event shall the author, copyright holders, or contributors be liable for any claim, damages, data loss, interruption of service, or other liability, whether in an action of contract, tort or otherwise, arising from, out of or in connection with the software or the use or other dealings in the software.</p>
-            <p>Because Moodinfinite stores data locally in your browser (IndexedDB / localStorage), you are encouraged to periodically export backup copies of your important boards using the "Save Project" (Ctrl+S / .mood file export) feature.</p>
+            <p>Because Moodinfinite stores data locally in your browser (IndexedDB / localStorage), you are encouraged to periodically export backup copies of your important boards and multi-board projects using the "Save Project" (Ctrl/Cmd+S / <code>.mood</code> and <code>.moodbundle</code> export) feature.</p>
 
             <h2>6. Privacy Policy</h2>
-            <p>Your privacy is important to us. Please review our <a href="privacy.html">Privacy Policy</a> to understand how client-side storage and optional Google OAuth permissions are handled.</p>
+            <p>Your privacy is important to us. Please review our <a href="privacy.html">Privacy Policy</a> to understand how local-first storage, optional Cloudflare D1 metadata, Google OAuth permissions, and telemetry opt-out are handled.</p>
 
             <h2>7. Contact Information</h2>
             <p>If you have any questions, feedback, or inquiries regarding these Terms of Service, please contact the developer:</p>
@@ -413,26 +413,26 @@
             <header class="doc-header">
                 <span class="doc-badge">Español</span>
                 <h1>Términos del <span>Servicio</span></h1>
-                <p class="meta-date">Última actualización: 29 de octubre de 2026 · Fecha de entrada en vigor: 29 de octubre de 2026</p>
+                <p class="meta-date">Última actualización: 10 de diciembre de 2026 · Fecha de entrada en vigor: 10 de diciembre de 2026</p>
             </header>
 
             <p>Bienvenido a <strong>Moodinfinite</strong> (<a href="index.html">https://moodinfinite.pages.dev/</a>). Al acceder, navegar o utilizar esta aplicación web, aceptas los presentes Términos del Servicio. Si no estás de acuerdo con alguna parte de estos términos, te solicitamos no utilizar la aplicación.</p>
 
             <h2>1. Uso de la aplicación web gratuita</h2>
-            <p>Moodinfinite se ofrece como una aplicación web libre y gratuita, ejecutada del lado del cliente, diseñada como lienzo digital y herramienta de moodboards para organizar ideas creativas, imágenes, notas, tareas y conceptos visuales. No requiere suscripciones, pagos ni tarifas para acceder a sus funciones principales.</p>
+            <p>Moodinfinite se ofrece como una suite creativa web libre, gratuita y local-first ejecutada del lado del cliente, diseñada para organizar moodboards, paneles globales de prompts de IA, storyboards, cronogramas, notas y conceptos visuales. No requiere suscripciones, pagos ni tarifas para acceder a sus funciones principales.</p>
 
             <h2>2. Propiedad intelectual y derechos sobre el contenido del usuario</h2>
             <div class="highlight-callout">
                 <p><strong>El usuario conserva el 100% de los derechos, propiedad y autoría sobre sus tableros, imágenes, archivos, notas y contenidos.</strong></p>
             </div>
-            <p>Moodinfinite <strong>no reclama ninguna propiedad ni derecho</strong> sobre el material que crees, pegues, subas o enlaces dentro de la aplicación. Al ser una aplicación 100% del lado del cliente, todo tu contenido permanece únicamente en tu dispositivo local y/o en tu cuenta privada de Google Drive.</p>
+            <p>Moodinfinite <strong>no reclama ninguna propiedad ni derecho</strong> sobre el material que crees, pegues, subas o enlaces dentro de la aplicación. Tu contenido creativo se almacena localmente en tu dispositivo y, si activas la sincronización opcional, en tu cuenta privada de Google Drive.</p>
 
-            <h2>3. Sincronización opcional con Google Drive</h2>
-            <p>Moodinfinite incluye una integración opcional con Google Drive para respaldo y sincronización entre dispositivos:</p>
+            <h2>3. Servicios opcionales en línea, sincronización con Google Drive y ComfyUI local</h2>
+            <p>Moodinfinite incluye integraciones opcionales para respaldo en la nube, enlaces compartidos y generación IA local:</p>
             <ul>
-                <li>La sincronización con Google Drive es totalmente opcional. Puedes usar Moodinfinite de forma 100% local y exportar o importar tus archivos de proyecto manualmente.</li>
-                <li>El uso de la sincronización en la nube se realiza bajo la propia responsabilidad y discreción del usuario. El usuario es responsable de mantener la seguridad de su cuenta de Google y de disponer de espacio de almacenamiento suficiente.</li>
-                <li>Moodinfinite únicamente crea y gestiona su propia carpeta designada (<code>Moodinfinite</code>) y sus propios archivos de proyecto (<code>.mood</code>), tal como se detalla en nuestra <a href="privacy.html">Política de Privacidad</a>.</li>
+                <li><strong>Sincronización con Google Drive:</strong> Totalmente opcional. Puedes usar Moodinfinite de forma 100% local y exportar o importar manualmente archivos <code>.mood</code> o paquetes multi-tablero <code>.moodbundle</code>. Cuando se habilita, su uso es bajo tu propia responsabilidad y Moodinfinite gestiona únicamente su carpeta designada (<code>Moodinfinite</code>) y sus propios archivos (<code>.mood</code> y <code>.moodbundle</code>), según se detalla en nuestra <a href="privacy.html">Política de Privacidad</a>.</li>
+                <li><strong>Backend opcional en Cloudflare D1 y Enlaces Compartidos:</strong> Las sesiones OAuth persistentes (protegidas mediante cookie <code>HttpOnly</code> y tokens cifrados con AES-256-GCM), los Enlaces Compartidos y Aprobaciones (con eliminación de <code>genMeta</code> en el servidor antes de entregar o cachear) y la telemetría agregada sin cookies (con respeto a DNT/GPC e interruptor de exclusión) operan sobre Cloudflare Pages Functions y D1 propios. Al revocar un enlace compartido, si falla la eliminación automática del permiso público en Google Drive, la aplicación te avisará para reintentar o verificar permisos directamente en Drive.</li>
+                <li><strong>Conexión opcional a ComfyUI local:</strong> Conectar Moodinfinite a tu propio servidor ComfyUI local, de red local (<code>.local</code>) o Tailscale (<code>.ts.net</code>) queda íntegramente bajo tu control y responsabilidad.</li>
                 <li>Puedes desconectar tu cuenta o revocar el acceso en cualquier momento desde <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">https://myaccount.google.com/permissions</a>.</li>
             </ul>
 
@@ -447,10 +447,10 @@
                 <p><strong>MOODINFINITE SE PROPORCIONA "TAL CUAL" Y "SEGÚN DISPONIBILIDAD", SIN GARANTÍAS DE NINGÚN TIPO, EXPRESAS O IMPLÍCITAS, INCLUYENDO PERO SIN LIMITARSE A GARANTÍAS DE COMERCIABILIDAD, ADECUACIÓN PARA UN PROPÓSITO PARTICULAR O NO INFRACCIÓN.</strong></p>
             </div>
             <p>En ningún caso el autor, los titulares de derechos o los colaboradores serán responsables por reclamos, pérdidas de datos, daños o interrupciones que surjan del uso o la imposibilidad de uso del software.</p>
-            <p>Dado que Moodinfinite almacena tus datos de forma local en el navegador (IndexedDB / localStorage), se recomienda realizar respaldos periódicos de tus tableros importantes mediante la función "Guardar Proyecto" (Ctrl+S / descarga de archivos .mood).</p>
+            <p>Dado que Moodinfinite almacena tus datos de forma local en el navegador (IndexedDB / localStorage), se recomienda realizar respaldos periódicos de tus tableros y proyectos importantes mediante la función "Guardar Proyecto" (Ctrl/Cmd+S / descarga de archivos <code>.mood</code> y <code>.moodbundle</code>).</p>
 
             <h2>6. Política de Privacidad</h2>
-            <p>Tu privacidad es fundamental. Te invitamos a consultar nuestra <a href="privacy.html">Política de Privacidad</a> para conocer todos los detalles sobre el almacenamiento local y los permisos de Google OAuth.</p>
+            <p>Tu privacidad es fundamental. Te invitamos a consultar nuestra <a href="privacy.html">Política de Privacidad</a> para conocer todos los detalles sobre el almacenamiento local, los metadatos opcionales en Cloudflare D1, los permisos de Google OAuth y la exclusión de analíticas.</p>
 
             <h2>7. Contacto</h2>
             <p>Para cualquier duda, comentario o consulta referente a estos Términos del Servicio, puedes contactar al desarrollador:</p>

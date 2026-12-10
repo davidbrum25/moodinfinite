@@ -56,7 +56,8 @@ const CloudSync = (() => {
     const BACKOFF_MAX_MS = 1_800_000;
     const STORAGE_CACHE_TTL_MS = 300_000;
     const ACTIVITY_THROTTLE_MS = 10_000;
-    const SESSION_STORAGE_KEY = 'moodinfinite_cloud_session';
+    const SESSION_STORAGE_KEY = 'moodinfinite_cloud_session'; // Legacy read-only key for automatic migration
+    const SESSION_HINT_KEY = 'moodinfinite_cloud_session_hint'; // Non-sensitive boolean hint ('1')
     const TOKEN_CACHE_KEY = 'moodinfinite_cloud_token_cache';
     const AUTH_API_REMOTE_ORIGIN = 'https://moodinfinite.pages.dev';
     const LOCAL_DEV_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -91,6 +92,8 @@ const CloudSync = (() => {
 
     // Pending callback queues after auth
     let _pendingAuthQueue = [];
+    // Active modal cancellation handlers for clean Escape dismissal (M-15)
+    const _activeModalCancels = new Map();
 
     // ─── HELPERS ────────────────────────────────────────────────────────────
     function _resolveAuthApiUrl(apiPath) {
@@ -112,18 +115,47 @@ const CloudSync = (() => {
         return new URL(cleanPath, baseUrl).toString();
     }
 
-    function _getStoredSessionToken() {
+    function _getLegacySessionToken() {
         try {
-            return localStorage.getItem(SESSION_STORAGE_KEY) || '';
+            const raw = (localStorage.getItem(SESSION_STORAGE_KEY) || '').trim();
+            if (!raw) return '';
+            if (raw.startsWith('{')) {
+                try {
+                    const parsed = JSON.parse(raw);
+                    return typeof parsed?.sessionToken === 'string' ? parsed.sessionToken.trim() : '';
+                } catch (_) {
+                    return '';
+                }
+            }
+            return raw;
         } catch (_) {
             return '';
         }
     }
 
-    function _setStoredSessionToken(token) {
+    function _clearLegacySessionToken() {
         try {
-            if (token) localStorage.setItem(SESSION_STORAGE_KEY, String(token));
-            else localStorage.removeItem(SESSION_STORAGE_KEY);
+            localStorage.removeItem(SESSION_STORAGE_KEY);
+        } catch (_) {}
+    }
+
+    function _hasSessionHint() {
+        try {
+            return Boolean(localStorage.getItem(SESSION_HINT_KEY) === '1' || _getLegacySessionToken());
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function _setSessionHint(active) {
+        try {
+            if (active) {
+                localStorage.setItem(SESSION_HINT_KEY, '1');
+                localStorage.removeItem(SESSION_STORAGE_KEY);
+            } else {
+                localStorage.removeItem(SESSION_HINT_KEY);
+                localStorage.removeItem(SESSION_STORAGE_KEY);
+            }
         } catch (_) {}
     }
 
@@ -216,7 +248,7 @@ const CloudSync = (() => {
     }
 
     function _hasSyncableContext() {
-        return Boolean(_userInfo && (_isTokenValid() || _getStoredSessionToken()) && _getActiveLinkedProject() && navigator.onLine !== false);
+        return Boolean(_userInfo && (_isTokenValid() || _hasSessionHint()) && _getActiveLinkedProject() && navigator.onLine !== false);
     }
 
     function _clearSyncTimer() {
@@ -257,7 +289,11 @@ const CloudSync = (() => {
         }
         if (_persistentAuthCapable !== null) return _persistentAuthCapable;
         try {
-            const res = await fetch(_resolveAuthApiUrl('/api/auth/status'), { cache: 'no-store' });
+            const res = await fetch(_resolveAuthApiUrl('/api/auth/status'), {
+                credentials: 'include',
+                headers: { 'X-Requested-With': 'XmlHttpRequest' },
+                cache: 'no-store',
+            });
             if (!res.ok) return false;
             const data = await res.json().catch(() => null);
             _persistentAuthCapable = Boolean(data?.persistentAuth);
@@ -267,20 +303,24 @@ const CloudSync = (() => {
         }
     }
 
-    async function _refreshFromSession({ silent = false } = {}) {
-        const sessionToken = _getStoredSessionToken();
-        if (!sessionToken) return null;
+    async function _refreshFromSession({ silent = false, force = false } = {}) {
+        const legacyToken = _getLegacySessionToken();
+        if (!force && !_hasSessionHint()) return null;
         if (_refreshInFlight) return _refreshInFlight;
 
         _refreshInFlight = (async () => {
             try {
+                const headers = {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XmlHttpRequest',
+                };
+                if (legacyToken) {
+                    headers['X-Auth-Session'] = legacyToken;
+                }
                 const res = await fetch(_resolveAuthApiUrl('/api/auth/refresh'), {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Auth-Session': sessionToken,
-                        'X-Requested-With': 'XmlHttpRequest',
-                    },
+                    credentials: 'include',
+                    headers,
                     body: '{}',
                     cache: 'no-store',
                 });
@@ -290,6 +330,8 @@ const CloudSync = (() => {
                     _accessToken = data.accessToken;
                     _tokenExpiry = Date.now() + ((Number(data.expiresIn) || 3600) * 1000);
                     _saveTokenCache(_accessToken, _tokenExpiry);
+                    // Upgrade legacy localStorage session to HttpOnly cookie + non-sensitive hint
+                    _setSessionHint(true);
                     if (data.user && (data.user.email || data.user.name)) {
                         _userInfo = {
                             name: data.user.name || '',
@@ -310,7 +352,7 @@ const CloudSync = (() => {
                     return _accessToken;
                 }
                 if (res.status === 401) {
-                    _setStoredSessionToken('');
+                    _setSessionHint(false);
                     _clearTokenCache();
                     _accessToken = null;
                     _tokenExpiry = 0;
@@ -339,6 +381,7 @@ const CloudSync = (() => {
         try {
             const res = await fetch(_resolveAuthApiUrl('/api/auth/exchange'), {
                 method: 'POST',
+                credentials: 'include',
                 headers: {
                     'Content-Type': 'application/json',
                     'X-Requested-With': 'XmlHttpRequest',
@@ -354,8 +397,10 @@ const CloudSync = (() => {
             _accessToken = data.accessToken;
             _tokenExpiry = Date.now() + ((Number(data.expiresIn) || 3600) * 1000);
             _saveTokenCache(_accessToken, _tokenExpiry);
-            if (data.sessionToken) {
-                _setStoredSessionToken(data.sessionToken);
+            if (data.persistent || data.cookieSet || data.sessionToken) {
+                _setSessionHint(true);
+            } else {
+                _clearLegacySessionToken();
             }
             _userInfo = {
                 name: data.user?.name || '',
@@ -421,7 +466,7 @@ const CloudSync = (() => {
             _tokenExpiry = cachedToken.expiry;
         }
 
-        if (_getStoredSessionToken()) {
+        if (_hasSessionHint()) {
             if (_isTokenValid()) {
                 window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: true } }));
                 if (_hasSyncableContext() && !_isSuspended) {
@@ -488,7 +533,7 @@ const CloudSync = (() => {
     async function _ensureAuth() {
         if (_isTokenValid()) return _accessToken;
 
-        if (_getStoredSessionToken()) {
+        if (_hasSessionHint()) {
             const refreshed = await _refreshFromSession({ silent: false });
             if (refreshed) return refreshed;
         }
@@ -771,16 +816,25 @@ const CloudSync = (() => {
             driveDateEl.textContent = driveDate;
             overlay.style.display = 'flex';
 
+            let settled = false;
             function cleanup() {
                 overlay.style.display = 'none';
                 keepLocalBtn.removeEventListener('click', onLocal);
                 keepDriveBtn.removeEventListener('click', onDrive);
                 cancelBtn.removeEventListener('click', onCancel);
+                _activeModalCancels.delete('cloud-conflict-overlay');
             }
-            function onLocal() { cleanup(); resolve('keep-local'); }
-            function onDrive() { cleanup(); resolve('keep-drive'); }
-            function onCancel() { cleanup(); resolve('cancel'); }
+            function finish(val) {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(val);
+            }
+            function onLocal() { finish('keep-local'); }
+            function onDrive() { finish('keep-drive'); }
+            function onCancel() { finish('cancel'); }
 
+            _activeModalCancels.set('cloud-conflict-overlay', onCancel);
             keepLocalBtn.addEventListener('click', onLocal);
             keepDriveBtn.addEventListener('click', onDrive);
             cancelBtn.addEventListener('click', onCancel);
@@ -798,42 +852,82 @@ const CloudSync = (() => {
             if (descEl) descEl.textContent = `Are you sure you want to permanently delete "${fileName}" from Google Drive? This action cannot be undone.`;
             overlay.style.display = 'flex';
 
+            let settled = false;
             function cleanup() {
                 overlay.style.display = 'none';
                 confirmBtn.removeEventListener('click', onConfirm);
                 cancelBtn.removeEventListener('click', onCancel);
                 overlay.removeEventListener('click', onOverlay);
+                _activeModalCancels.delete('cloud-delete-confirm-overlay');
             }
-            function onConfirm() { cleanup(); resolve(true); }
-            function onCancel()  { cleanup(); resolve(false); }
-            function onOverlay(e) { if (e.target === overlay) { cleanup(); resolve(false); } }
+            function finish(val) {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(val);
+            }
+            function onConfirm() { finish(true); }
+            function onCancel()  { finish(false); }
+            function onOverlay(e) { if (e.target === overlay) finish(false); }
 
+            _activeModalCancels.set('cloud-delete-confirm-overlay', onCancel);
             confirmBtn.addEventListener('click', onConfirm);
             cancelBtn.addEventListener('click', onCancel);
             overlay.addEventListener('click', onOverlay);
         });
     }
 
+    function cancelActiveModal(overlayId) {
+        if (overlayId) {
+            const cancelFn = _activeModalCancels.get(overlayId);
+            if (typeof cancelFn === 'function') {
+                cancelFn();
+                return true;
+            }
+            const el = document.getElementById(overlayId);
+            if (el) el.style.display = 'none';
+            return false;
+        }
+        const order = ['cloud-delete-confirm-overlay', 'cloud-conflict-overlay', 'cloud-picker-overlay'];
+        for (const id of order) {
+            const cancelFn = _activeModalCancels.get(id);
+            if (typeof cancelFn === 'function') {
+                cancelFn();
+                return true;
+            }
+        }
+        return false;
+    }
+
     // ─── SIGN OUT ────────────────────────────────────────────────────────────
-    function _revokeServerSession() {
-        const sessionToken = _getStoredSessionToken();
-        _setStoredSessionToken('');
+    function _revokeServerSession(hadPersistentHint = null, legacyTokenOverride = null) {
+        const hadHint = hadPersistentHint !== null ? Boolean(hadPersistentHint) : _hasSessionHint();
+        const legacyToken = legacyTokenOverride !== null ? legacyTokenOverride : _getLegacySessionToken();
+        _setSessionHint(false);
         _clearTokenCache();
-        if (!sessionToken) return;
+        if (!hadHint && !legacyToken) return;
+        const headers = {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XmlHttpRequest',
+        };
+        if (legacyToken) {
+            headers['X-Auth-Session'] = legacyToken;
+        }
         fetch(_resolveAuthApiUrl('/api/auth/logout'), {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-Auth-Session': sessionToken,
-                'X-Requested-With': 'XmlHttpRequest',
-            },
+            credentials: 'include',
+            headers,
             body: '{}',
             keepalive: true,
         }).catch(() => {});
     }
 
     function signOut() {
-        if (_accessToken) {
+        const hadPersistentSession = _hasSessionHint();
+        const legacyToken = _getLegacySessionToken();
+        // Do NOT revoke Google access token client-side when a persistent backend session is active,
+        // so logging out on Device 1 never kills Device 2's refresh grant at Google (M-21).
+        if (_accessToken && !hadPersistentSession) {
             window.google?.accounts?.oauth2?.revoke(_accessToken, () => { });
         }
         _accessToken = null;
@@ -846,7 +940,7 @@ const CloudSync = (() => {
         _backoffUntil = 0;
         _pollStep = 0;
         _pendingAutoSave = false;
-        _revokeServerSession();
+        _revokeServerSession(hadPersistentSession, legacyToken);
         // Clear persisted session
         localStorage.removeItem('moodinfinite_cloud_user');
         _updateUI_loggedOut();
@@ -856,7 +950,9 @@ const CloudSync = (() => {
 
     // ─── SWITCH ACCOUNT ─────────────────────────────────────────────────────
     async function switchAccount() {
-        if (_accessToken) {
+        const hadPersistentSession = _hasSessionHint();
+        const legacyToken = _getLegacySessionToken();
+        if (_accessToken && !hadPersistentSession) {
             window.google?.accounts?.oauth2?.revoke(_accessToken, () => { });
         }
         _accessToken = null;
@@ -869,7 +965,7 @@ const CloudSync = (() => {
         _backoffUntil = 0;
         _pollStep = 0;
         _pendingAutoSave = false;
-        _revokeServerSession();
+        _revokeServerSession(hadPersistentSession, legacyToken);
         // Clear persisted session so we show the account picker freshly
         localStorage.removeItem('moodinfinite_cloud_user');
         _updateUI_loggedOut();
@@ -966,6 +1062,7 @@ const CloudSync = (() => {
                 setCloudStatus('synced');
                 _scheduleNextPoll();
                 window.MoodMetrics?.track?.('drive_sync');
+                window.MoodShare?.notifyDriveFileSaved?.(result.id);
             } else {
                 setCloudStatus('idle');
             }
@@ -1139,9 +1236,62 @@ const CloudSync = (() => {
             _renderList(currentFiles);
             overlay.style.display = 'flex';
             if (sortSel) sortSel.onchange = () => { currentSort = sortSel.value; _renderList(currentFiles); };
-            function cleanup() { overlay.style.display = 'none'; }
-            cancelBtn.onclick = () => { cleanup(); resolve(null); };
+            let settled = false;
+            function cleanup() {
+                overlay.style.display = 'none';
+                cancelBtn.onclick = null;
+                _activeModalCancels.delete('cloud-picker-overlay');
+            }
+            function onCancel() {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(null);
+            }
+            _activeModalCancels.set('cloud-picker-overlay', onCancel);
+            cancelBtn.onclick = onCancel;
         });
+    }
+
+    function _stripCloudSyncKeys(dataObj) {
+        if (!dataObj || typeof dataObj !== 'object') return;
+        if (typeof window._stripSyncMetadata === 'function') {
+            window._stripSyncMetadata(dataObj);
+            return;
+        }
+        delete dataObj.globalImageCache;
+        delete dataObj.globalVideoCache;
+        delete dataObj._cloudFileId;
+        delete dataObj._cloudFileName;
+        delete dataObj._cloudModifiedTime;
+        delete dataObj._cloudVersion;
+        delete dataObj._cloudSaved;
+        delete dataObj._cloudSynced;
+        delete dataObj._localModified;
+        delete dataObj._isDirty;
+        delete dataObj._needsMergeOrReload;
+        delete dataObj._shareId;
+    }
+
+    function _parseDataImageUri(dataUrl) {
+        if (typeof dataUrl !== 'string') return null;
+        const match = /^data:image\/([a-z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+        if (!match) return null;
+        const subtype = match[1].toLowerCase();
+        const extMap = {
+            png: 'png',
+            jpeg: 'jpg',
+            jpg: 'jpg',
+            webp: 'webp',
+            gif: 'gif',
+            avif: 'avif',
+            bmp: 'bmp',
+            'svg+xml': 'svg',
+        };
+        return {
+            ext: extMap[subtype] || 'png',
+            base64: match[2].replace(/\s+/g, ''),
+        };
     }
 
     // ─── BUILD PROJECT BLOB ──────────────────────────────────────────────────
@@ -1152,6 +1302,10 @@ const CloudSync = (() => {
     function _buildProjectBlob(t) {
         return new Promise((resolve, reject) => {
             if (!t) { resolve(null); return; }
+
+            if (t.type === 'moodinfinite' && t.id === window.activeProjectId && typeof window.syncActiveMoodboard === 'function') {
+                window.syncActiveMoodboard();
+            }
 
             const zip = new window.JSZip();
             const folderName = t.name.replace(/[^a-z0-9]/gi, '_').toLowerCase() || 'moodboard';
@@ -1238,6 +1392,7 @@ const CloudSync = (() => {
                 }));
 
                 Promise.all([...promises, ...videoPromises]).then(() => {
+                    _stripCloudSyncKeys(eJSON);
                     eJSON.globalImageCache = localCache;
                     eJSON.globalVideoCache = localVideoCache;
                     rootDir.file('data.json', JSON.stringify(eJSON, null, 2));
@@ -1245,7 +1400,42 @@ const CloudSync = (() => {
                 }).catch(reject);
 
             } else if (t.type === 'moodprompt' || t.type === 'storyflow' || t.type === 'moodgantt') {
-                rootDir.file('data.json', JSON.stringify(t.data, null, 2));
+                const cleanData = JSON.parse(JSON.stringify(t.data || {}));
+                _stripCloudSyncKeys(cleanData);
+                if (t.type === 'moodgantt' && Array.isArray(cleanData.groups)) {
+                    const cache = window.globalImageCache || {};
+                    const imgFolder = rootDir.folder('images');
+                    const localCache = {};
+                    let inlineIdx = 0;
+                    for (const g of cleanData.groups) {
+                        for (const task of g?.tasks || []) {
+                            if (!task || typeof task.attachment !== 'string' || !task.attachment.trim()) continue;
+                            const att = task.attachment.trim();
+                            let cacheId = null;
+                            let dataUrl = null;
+                            if (cache[att] && typeof cache[att] === 'string') {
+                                cacheId = att;
+                                dataUrl = cache[att];
+                            } else if (/^data:image\//i.test(att)) {
+                                const existingKey = Object.keys(cache).find(k => cache[k] === att);
+                                cacheId = existingKey || `gantt_att_${Date.now()}_${inlineIdx++}`;
+                                dataUrl = att;
+                                task.attachment = cacheId;
+                            }
+                            if (cacheId && dataUrl && !localCache[cacheId]) {
+                                const parsed = _parseDataImageUri(dataUrl);
+                                if (parsed) {
+                                    imgFolder.file(`${cacheId}.${parsed.ext}`, parsed.base64, { base64: true });
+                                    localCache[cacheId] = `images/${cacheId}.${parsed.ext}`;
+                                }
+                            }
+                        }
+                    }
+                    if (Object.keys(localCache).length > 0) {
+                        cleanData.globalImageCache = localCache;
+                    }
+                }
+                rootDir.file('data.json', JSON.stringify(cleanData, null, 2));
                 zip.generateAsync({ type: 'blob' }).then(resolve).catch(reject);
             } else {
                 resolve(null);
@@ -1533,7 +1723,7 @@ const CloudSync = (() => {
             try {
                 meta = await fetchMeta();
             } catch (firstErr) {
-                if (firstErr.status === 401 && _getStoredSessionToken()) {
+                if (firstErr.status === 401 && _hasSessionHint()) {
                     _accessToken = null;
                     _tokenExpiry = 0;
                     _clearTokenCache();
@@ -1847,11 +2037,30 @@ const CloudSync = (() => {
             }
         });
 
+        // Avatar fallback handlers (CSP-safe replacement for inline onerror in index.html)
+        const avatarImg = document.getElementById('cloud-avatar-img');
+        if (avatarImg) {
+            avatarImg.addEventListener('error', () => {
+                avatarImg.style.display = 'none';
+                const icon = document.getElementById('cloud-avatar-icon');
+                if (icon) icon.style.display = 'flex';
+            });
+        }
+        const menuAvatar = document.getElementById('cloud-menu-avatar');
+        if (menuAvatar) {
+            const fallbackAvatarSvg = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23B8AFA0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2'/><circle cx='12' cy='7' r='4'/></svg>";
+            menuAvatar.addEventListener('error', () => {
+                if (menuAvatar.src !== fallbackAvatarSvg) {
+                    menuAvatar.src = fallbackAvatarSvg;
+                }
+            });
+        }
+
         // Conflict dialog buttons handled inside _showConflictDialog
 
-        // Drive file picker cancel
+        // Drive file picker cancel (settles pending promise if active)
         document.getElementById('cloud-picker-cancel')?.addEventListener('click', () => {
-            document.getElementById('cloud-picker-overlay').style.display = 'none';
+            cancelActiveModal('cloud-picker-overlay');
         });
 
         // Autosave UI
@@ -1913,7 +2122,7 @@ const CloudSync = (() => {
 
     async function runAutoSave() {
         if (!_userInfo || _isAutoSaving) return;
-        if (!_isTokenValid() && !_getStoredSessionToken()) return;
+        if (!_isTokenValid() && !_hasSessionHint()) return;
         if (_isSuspended || navigator.onLine === false) {
             _pendingAutoSave = true;
             return;
@@ -1944,6 +2153,7 @@ const CloudSync = (() => {
                     const result = await uploadFile(blob, fileName, proj.type, true, proj.data._cloudFileId);
                     if (result?.id) {
                         _applySavedProjectMeta(proj, result);
+                        window.MoodShare?.notifyDriveFileSaved?.(result.id);
                         savedAny = true;
                     } else {
                         proj.data._cloudSaved = oldCloudSaved;
@@ -1972,7 +2182,7 @@ const CloudSync = (() => {
     // ─── SHARE PERMISSIONS & SYNC HELPERS ───────────────────────────────────
     async function getAccessToken(interactive = false) {
         if (_isTokenValid()) return _accessToken;
-        if (_getStoredSessionToken()) {
+        if (_hasSessionHint()) {
             const refreshed = await _refreshFromSession({ silent: !interactive });
             if (refreshed) return refreshed;
         }
@@ -2011,6 +2221,7 @@ const CloudSync = (() => {
                 if (result?.id && !result.keptDrive) {
                     _applySavedProjectMeta(project, result);
                     _invalidateStorageCache();
+                    window.MoodShare?.notifyDriveFileSaved?.(result.id);
                 }
             }
         }
@@ -2081,6 +2292,7 @@ const CloudSync = (() => {
         ensureSyncedForShare,
         setFilePublicReadable,
         revokeFilePublicReadable,
+        cancelActiveModal,
         get isLoggedIn() { return !!_userInfo; },
         get userInfo() { return _userInfo; },
         get isSuspended() { return _isSuspended; },

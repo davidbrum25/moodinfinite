@@ -9,3 +9,6 @@ node_modules
 # Base de datos local de desarrollo para links compartidos
 .mood-share-local.sqlite*
 
+# Build output & coverage
+dist/
+coverage/

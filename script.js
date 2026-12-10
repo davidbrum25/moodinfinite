@@ -1,6 +1,8 @@
 // --- TABS & PROJECT MANAGEMENT ---
 let projects = [];
 let activeProjectId = null;
+let storyflowAnimaticTimer = 0;
+let storyflowFullscreenTimer = 0;
 
 const tabsBar = document.getElementById('tabs-bar');
 const tabsList = document.getElementById('tabs-list');
@@ -42,7 +44,11 @@ const imageLazyObserver = new IntersectionObserver((entries, observer) => {
     });
 }, { rootMargin: '200px' });
 
+const PENDING_AUTOSAVE_KEY = 'moodinfinite_pending_autosave_v1';
 let autoSaveTimeout = null;
+let _hasPendingAutoSave = false;
+let _pendingAutosaveSeq = 0;
+let _lastFlushedAutosaveSeq = 0;
 let _lastSavedImageCacheSig = '';
 let _lastSavedVideoCacheSig = '';
 let _mediaCacheDirty = { image: false, video: false };
@@ -64,11 +70,237 @@ window.isShareReadOnly = () => Boolean(window.__moodShareViewerMode);
 function scheduleAutoSave() {
     if (window.isShareReadOnly()) return;
     clearTimeout(autoSaveTimeout);
+    _hasPendingAutoSave = true;
+    _pendingAutosaveSeq++;
     const activeProject = projects.find(p => p.id === activeProjectId);
     if (activeProject && activeProject.data) {
         activeProject.data._isDirty = true;
     }
     autoSaveTimeout = setTimeout(saveToBrowser, 1500);
+}
+
+function _cloneProjectForPendingSnapshot(proj) {
+    const clone = JSON.parse(JSON.stringify(proj, storageReplacer));
+    if (clone && clone.data && typeof clone.data === 'object') {
+        clone.data.historyStack = [];
+        clone.data.historyIndex = -1;
+    }
+    return clone;
+}
+
+function _writePendingAutosaveSnapshot(seq, workersList, savedAt) {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        const projectsToSave = projects.map(_cloneProjectForPendingSnapshot);
+        const serialized = JSON.stringify({
+            savedAt,
+            seq,
+            activeProjectId,
+            projects: projectsToSave,
+            workers: workersList,
+        });
+        localStorage.setItem(PENDING_AUTOSAVE_KEY, serialized);
+        return;
+    } catch {
+        // QuotaExceededError or storage limit; fall back to persisting active project only
+    }
+    try {
+        const activeProj = projects.find(p => p.id === activeProjectId) || projects[0] || null;
+        if (!activeProj) return;
+        const activeProjectToSave = _cloneProjectForPendingSnapshot(activeProj);
+        const fallbackSerialized = JSON.stringify({
+            savedAt,
+            seq,
+            activeProjectId: activeProj.id,
+            activeOnly: true,
+            project: activeProjectToSave,
+            workers: workersList,
+        });
+        localStorage.setItem(PENDING_AUTOSAVE_KEY, fallbackSerialized);
+    } catch {
+        // localStorage unavailable or still over quota; IndexedDB write below still executes
+    }
+}
+
+function flushPendingAutoSave() {
+    if (window.isShareReadOnly?.()) return;
+    if (autoSaveTimeout === null && !_hasPendingAutoSave) return;
+    if (autoSaveTimeout === null && _lastFlushedAutosaveSeq === _pendingAutosaveSeq) return;
+    if (autoSaveTimeout !== null) {
+        clearTimeout(autoSaveTimeout);
+        autoSaveTimeout = null;
+    }
+    const savedAt = Date.now();
+    const currentProject = projects.find(p => p.id === activeProjectId);
+    if (currentProject) {
+        if (!currentProject.data) currentProject.data = {};
+        currentProject.data._localModified = savedAt;
+        if (currentProject.type === 'moodinfinite') {
+            if (typeof syncActiveMoodboard === 'function') syncActiveMoodboard();
+            currentProject.data.cameraOffset = cameraOffset;
+            currentProject.data.cameraZoom = cameraZoom;
+        }
+    }
+    const flushSeq = ++_pendingAutosaveSeq;
+    const workersList = typeof getSharedWorkers === 'function' ? getSharedWorkers() : [];
+    _writePendingAutosaveSnapshot(flushSeq, workersList, savedAt);
+    saveToBrowser();
+    _lastFlushedAutosaveSeq = _pendingAutosaveSeq;
+}
+
+window.addEventListener('pagehide', flushPendingAutoSave);
+window.addEventListener('beforeunload', flushPendingAutoSave);
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+        flushPendingAutoSave();
+    }
+});
+
+function _isSafeImportedImageRef(val, allowedCache = null) {
+    if (typeof val !== 'string') return false;
+    const trimmed = val.trim();
+    if (!trimmed) return false;
+    // Allow strict base64 data:image/* URIs only (base64 alphabet cannot contain CSS/HTML injection chars)
+    if (/^data:image\/(png|jpeg|jpg|webp|gif|avif|bmp|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+        return true;
+    }
+    // Block CSS injection characters, HTML/script tokens, multi-layer url() tricks, and all URI schemes
+    if (/["'()<>\\;]/.test(trimmed) || /url\s*\(/i.test(trimmed)) return false;
+    if (trimmed.includes(':') || trimmed.startsWith('//')) return false;
+    // Allow clean internal cache IDs only
+    if (/^[a-zA-Z0-9._-]+$/.test(trimmed)) {
+        if (allowedCache && typeof allowedCache === 'object') {
+            return Object.prototype.hasOwnProperty.call(allowedCache, trimmed);
+        }
+        return true;
+    }
+    return false;
+}
+window._isSafeImportedImageRef = _isSafeImportedImageRef;
+
+function _isSafeInlineImageDataUrl(val) {
+    return typeof val === 'string' && _isSafeImportedImageRef(val) && val.trim().toLowerCase().startsWith('data:image/');
+}
+
+function _isSafeInlineVideoDataUrl(val) {
+    return typeof val === 'string' && /^data:video\/(mp4|webm|ogg);base64,[A-Za-z0-9+/=\s]+$/i.test(val.trim());
+}
+
+function _isSafeImportedCacheKey(val, allowedCache = null) {
+    if (typeof val !== 'string') return false;
+    const trimmed = val.trim();
+    if (!trimmed) return false;
+    if (trimmed === '__proto__' || trimmed === 'constructor' || trimmed === 'prototype') return false;
+    if (!/^[a-zA-Z0-9._-]+$/.test(trimmed)) return false;
+    if (allowedCache && typeof allowedCache === 'object') {
+        return Object.prototype.hasOwnProperty.call(allowedCache, trimmed);
+    }
+    return true;
+}
+
+function _isUnsafeExternalMediaUrl(val) {
+    if (typeof val !== 'string') return true;
+    const trimmed = val.trim();
+    if (!trimmed) return true;
+    return !_isSafeInlineVideoDataUrl(trimmed);
+}
+
+function _sanitizeImportedItems(list, allowedImageCache = null, allowedVideoCache = null) {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        if (item.type === 'image') {
+            if (item.imgSrc !== undefined && !_isSafeInlineImageDataUrl(item.imgSrc)) delete item.imgSrc;
+            if (item.imageSrc !== undefined && !_isSafeInlineImageDataUrl(item.imageSrc)) delete item.imageSrc;
+            if (item.src !== undefined && !_isSafeInlineImageDataUrl(item.src)) delete item.src;
+            if (typeof item.img === 'string' && !_isSafeInlineImageDataUrl(item.img)) delete item.img;
+            if (item.imageId !== undefined && !_isSafeImportedImageRef(item.imageId, allowedImageCache)) delete item.imageId;
+        } else if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
+            for (const cell of Object.values(item.cells)) {
+                if (!cell || typeof cell !== 'object') continue;
+                if (cell.imgSrc !== undefined && !_isSafeInlineImageDataUrl(cell.imgSrc)) delete cell.imgSrc;
+                if (cell.imageId !== undefined && !_isSafeImportedImageRef(cell.imageId, allowedImageCache)) delete cell.imageId;
+            }
+        } else if (item.type === 'video') {
+            if (item.videoSrc !== undefined) {
+                if (_isSafeInlineVideoDataUrl(item.videoSrc)) {
+                    item.videoSrc = item.videoSrc.trim();
+                } else {
+                    delete item.videoSrc;
+                }
+            }
+            if (item.videoId !== undefined) {
+                if (_isSafeImportedCacheKey(item.videoId, allowedVideoCache)) {
+                    item.videoId = item.videoId.trim();
+                } else {
+                    delete item.videoId;
+                }
+            }
+        } else if (item.type === 'group' && Array.isArray(item.items)) {
+            _sanitizeImportedItems(item.items, allowedImageCache, allowedVideoCache);
+        }
+    }
+}
+
+function _sanitizeImportedBoardData(data, allowedImageCache = null, allowedVideoCache = null) {
+    if (!data || typeof data !== 'object') return;
+    if (Array.isArray(data.items)) {
+        _sanitizeImportedItems(data.items, allowedImageCache, allowedVideoCache);
+    }
+    if (data.data && Array.isArray(data.data.items)) {
+        _sanitizeImportedItems(data.data.items, allowedImageCache, allowedVideoCache);
+    }
+    if (Array.isArray(data.frames)) {
+        for (const frame of data.frames) {
+            if (frame && frame.image != null && !_isSafeImportedImageRef(frame.image, allowedImageCache)) {
+                frame.image = null;
+            }
+        }
+    }
+    if (Array.isArray(data.prompts)) {
+        for (const prompt of data.prompts) {
+            if (!prompt || typeof prompt !== 'object') continue;
+            if (prompt.image1 != null && !_isSafeImportedImageRef(prompt.image1, allowedImageCache)) prompt.image1 = null;
+            if (prompt.image2 != null && !_isSafeImportedImageRef(prompt.image2, allowedImageCache)) prompt.image2 = null;
+        }
+    }
+    if (Array.isArray(data.groups)) {
+        for (const group of data.groups) {
+            if (!group || !Array.isArray(group.tasks)) continue;
+            for (const task of group.tasks) {
+                if (task && task.attachment != null && !_isSafeImportedImageRef(task.attachment, allowedImageCache)) {
+                    delete task.attachment;
+                }
+            }
+        }
+    }
+    if (Array.isArray(data.cards)) {
+        for (const card of data.cards) {
+            if (card && card.image != null && !_isSafeImportedImageRef(card.image, allowedImageCache)) {
+                card.image = null;
+            }
+        }
+    }
+}
+
+function _parseDataImageUri(dataUrl) {
+    if (typeof dataUrl !== 'string') return null;
+    const match = /^data:image\/([a-z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+    if (!match) return null;
+    const subtype = match[1].toLowerCase();
+    const extMap = {
+        png: 'png',
+        jpeg: 'jpg',
+        jpg: 'jpg',
+        webp: 'webp',
+        gif: 'gif',
+        avif: 'avif',
+        bmp: 'bmp',
+        'svg+xml': 'svg',
+    };
+    const ext = extMap[subtype] || 'png';
+    const base64 = match[2].replace(/\s+/g, '');
+    return { ext, base64 };
 }
 
 function storageReplacer(key, val) {
@@ -119,7 +351,7 @@ function createGridCellImageElement(imageId, fallbackSrc = '') {
     const img = new Image();
     img.onload = () => requestUpdate();
     const src = (imageId && globalImageCache[imageId]) || fallbackSrc || '';
-    if (src) img.src = src;
+    if (_isSafeInlineImageDataUrl(src)) img.src = src.trim();
     return img;
 }
 
@@ -141,8 +373,12 @@ function restoreImages(itemArray) {
         if (t.type === 'image') {
             const img = new Image();
             img.onload = () => requestUpdate();
-            if (t.imageId && globalImageCache[t.imageId]) img.src = globalImageCache[t.imageId];
-            else if (t.imgSrc || (typeof t.img === 'string' && t.img)) img.src = t.imgSrc || t.img;
+            const candidateSrc = (t.imageId && globalImageCache[t.imageId])
+                ? globalImageCache[t.imageId]
+                : (t.imgSrc || (typeof t.img === 'string' && t.img) || '');
+            if (_isSafeInlineImageDataUrl(candidateSrc)) {
+                img.src = candidateSrc.trim();
+            }
             t.img = img;
             sanitizeStoredGenMeta(t);
         } else if (t.type === 'video') {
@@ -175,10 +411,20 @@ function releaseVideoSrc(video) {
 
 function ensureVideoSrc(item) {
     if (!item || !item.video || item.video.src) return;
-    if (item.videoId && globalVideoCache[item.videoId]) {
+    if (item.videoId && typeof item.videoId === 'string' && Object.prototype.hasOwnProperty.call(globalVideoCache, item.videoId)) {
         const videoData = globalVideoCache[item.videoId];
-        item.video.src = videoData instanceof Blob ? URL.createObjectURL(videoData) : videoData;
-    } else if (item.videoSrc) {
+        if (typeof Blob !== 'undefined' && videoData instanceof Blob) {
+            item.video.src = URL.createObjectURL(videoData);
+            return;
+        }
+        if (_isSafeInlineVideoDataUrl(videoData)) {
+            item.video.src = videoData.trim();
+            return;
+        }
+    }
+    if (_isSafeInlineVideoDataUrl(item.videoSrc)) {
+        item.video.src = item.videoSrc.trim();
+    } else if (typeof item.videoSrc === 'string' && item.videoSrc.startsWith('blob:')) {
         item.video.src = item.videoSrc;
     }
 }
@@ -251,9 +497,11 @@ function pruneUnusedMediaCaches() {
 }
 
 function saveToBrowser() {
-    if (window.isShareReadOnly()) return;
+    if (window.isShareReadOnly()) return Promise.resolve();
     clearTimeout(autoSaveTimeout);
     autoSaveTimeout = null;
+    _hasPendingAutoSave = true;
+    const saveSeq = ++_pendingAutosaveSeq;
     if (activeProjectId) {
         const currentProject = projects.find(p => p.id === activeProjectId);
         if (currentProject) {
@@ -276,6 +524,9 @@ function saveToBrowser() {
         return Promise.resolve();
     }
 
+    if (!window.localforage || typeof window.localforage.setItem !== 'function') {
+        return Promise.resolve();
+    }
     const imgSig = getCacheSignature(globalImageCache);
     const vidSig = getCacheSignature(globalVideoCache);
     const writes = [
@@ -299,7 +550,16 @@ function saveToBrowser() {
             })
         );
     }
-    return Promise.all(writes).catch(err => {
+    return Promise.all(writes).then(() => {
+        if (_pendingAutosaveSeq === saveSeq && autoSaveTimeout === null) {
+            _hasPendingAutoSave = false;
+            try {
+                localStorage.removeItem(PENDING_AUTOSAVE_KEY);
+            } catch {
+                // ignore storage errors
+            }
+        }
+    }).catch(err => {
         console.error('saveToBrowser IndexedDB write failed', err);
         if (typeof showToast === 'function') {
             showToast('Failed to save locally (storage full or unavailable).', 'error');
@@ -817,6 +1077,7 @@ function switchTab(projectId, options) {
     scheduleAutoSave();
     requestUpdate();
     syncGenMetaSearchVisibility();
+    updateUndoRedoButtonState();
 
     if (window.CloudSync && typeof window.CloudSync.updateIndicator === 'function') {
         window.CloudSync.updateIndicator();
@@ -910,6 +1171,7 @@ function duplicateProject(projectId) {
         source.data.historyIndex = historyIndex;
     }
     const copy = JSON.parse(JSON.stringify(source, storageReplacer));
+    _stripSyncMetadata(copy.data);
     if (copy.type === 'moodinfinite' && copy.data && copy.data.items) {
         restoreImages(copy.data.items);
     }
@@ -1077,28 +1339,8 @@ function resolveMoodpromptDropTarget(promptList, e) {
     return { targetCard: lastCard, targetId: lastCard.dataset.promptId, position: 'after' };
 }
 
-function showToastDeprecated(message) {
-    let container = document.getElementById('toast-container');
-    if (!container) {
-        container = document.createElement('div');
-        container.id = 'toast-container';
-        document.body.appendChild(container);
-    }
-    const toast = document.createElement('div');
-    toast.className = 'toast';
-    toast.innerHTML = `<iconify-icon icon="lucide:check-circle" style="color: var(--switch-bg-checked);"></iconify-icon> <span>${message}</span>`;
-    container.appendChild(toast);
-    
-    toast.offsetHeight;
-    toast.classList.add('show');
-    
-    setTimeout(() => {
-        toast.classList.remove('show');
-        setTimeout(() => toast.remove(), 300);
-    }, 3000);
-}
-
 function openLightbox(src) {
+    if (!_isSafeInlineImageDataUrl(src)) return;
     let overlay = document.getElementById('image-lightbox-overlay');
     if (!overlay) {
         overlay = document.createElement('div');
@@ -1114,7 +1356,7 @@ function openLightbox(src) {
         overlay.querySelector('#close-lightbox-btn').onclick = () => overlay.style.display = 'none';
         overlay.onclick = (e) => { if (e.target === overlay) overlay.style.display = 'none'; };
     }
-    overlay.querySelector('#lightbox-img').src = src;
+    overlay.querySelector('#lightbox-img').src = src.trim();
     overlay.style.display = 'flex';
 }
 
@@ -1989,10 +2231,15 @@ function createImageSlot(project, prompt, slotNumber) {
     const slot = document.createElement('div');
     slot.className = 'image-upload-slot';
     const prop = `image${slotNumber}`;
-    if (prompt[prop]) {
+    const resolvedImg = (typeof prompt[prop] === 'string' && globalImageCache[prompt[prop]])
+        ? globalImageCache[prompt[prop]]
+        : prompt[prop];
+    const hasValidImg = _isSafeInlineImageDataUrl(resolvedImg);
+    if (hasValidImg) {
+        const safeImgSrc = resolvedImg.trim();
         const img = document.createElement('img');
         img.alt = prompt.title ? `Image for ${prompt.title}` : `Slot ${slotNumber} image`;
-        img.dataset.src = prompt[prop];
+        img.dataset.src = safeImgSrc;
         img.className = 'lazy-load';
         imageLazyObserver.observe(img);
         slot.appendChild(img);
@@ -2001,7 +2248,7 @@ function createImageSlot(project, prompt, slotNumber) {
         zoomBtn.className = 'slot-action-btn zoom-btn';
         zoomBtn.title = 'Zoom';
         zoomBtn.innerHTML = '<iconify-icon icon="lucide:zoom-in"></iconify-icon>';
-        zoomBtn.onclick = (e) => { e.stopPropagation(); openLightbox(prompt[prop]); };
+        zoomBtn.onclick = (e) => { e.stopPropagation(); openLightbox(safeImgSrc); };
         
         const replaceBtn = document.createElement('div');
         replaceBtn.className = 'slot-action-btn replace-btn';
@@ -2046,7 +2293,7 @@ function createImageSlot(project, prompt, slotNumber) {
     slot.onclick = (e) => {
         if (e.target.closest('.slot-action-btn')) return;
         if (ro) {
-            if (prompt[prop]) openLightbox(prompt[prop]);
+            if (hasValidImg) openLightbox(resolvedImg.trim());
             return;
         }
         choosePromptImage((dataUrl) => {
@@ -3240,6 +3487,12 @@ canvas.addEventListener('mouseleave', clearHoverStates);
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('keyup', handleKeyUp);
 
+    document.getElementById('undo-btn')?.addEventListener('click', () => undoLastAction());
+    document.getElementById('redo-btn')?.addEventListener('click', () => redoLastAction());
+    document.getElementById('gen-meta-search')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+    });
+
     document.addEventListener('click', e => {
         if (contextMenu && !contextMenu.contains(e.target)) contextMenu.style.display = 'none';
         if (tabContextMenu && !tabContextMenu.contains(e.target)) tabContextMenu.style.display = 'none';
@@ -3355,16 +3608,29 @@ canvas.addEventListener('mouseleave', clearHoverStates);
             ganttWorkersModal.style.display = 'none';
             closed = true;
         }
-        if (cloudPickerOverlay && cloudPickerOverlay.style.display !== 'none') {
-            cloudPickerOverlay.style.display = 'none';
-            closed = true;
-        }
-        if (cloudConflictOverlay && cloudConflictOverlay.style.display !== 'none') {
-            cloudConflictOverlay.style.display = 'none';
-            closed = true;
-        }
         if (cloudDeleteOverlay && cloudDeleteOverlay.style.display !== 'none') {
-            cloudDeleteOverlay.style.display = 'none';
+            if (window.CloudSync?.cancelActiveModal) {
+                window.CloudSync.cancelActiveModal('cloud-delete-confirm-overlay');
+            } else {
+                document.getElementById('cloud-delete-cancel-btn')?.click();
+                cloudDeleteOverlay.style.display = 'none';
+            }
+            closed = true;
+        } else if (cloudConflictOverlay && cloudConflictOverlay.style.display !== 'none') {
+            if (window.CloudSync?.cancelActiveModal) {
+                window.CloudSync.cancelActiveModal('cloud-conflict-overlay');
+            } else {
+                document.getElementById('cloud-conflict-cancel')?.click();
+                cloudConflictOverlay.style.display = 'none';
+            }
+            closed = true;
+        } else if (cloudPickerOverlay && cloudPickerOverlay.style.display !== 'none') {
+            if (window.CloudSync?.cancelActiveModal) {
+                window.CloudSync.cancelActiveModal('cloud-picker-overlay');
+            } else {
+                document.getElementById('cloud-picker-cancel')?.click();
+                cloudPickerOverlay.style.display = 'none';
+            }
             closed = true;
         }
         if (noteEditorOverlay && noteEditorOverlay.style.display === 'flex') {
@@ -3801,7 +4067,7 @@ canvas.addEventListener('mouseleave', clearHoverStates);
         textEditor.addEventListener('input', autoResizeTextEditor);
         textEditor.addEventListener('keydown', e => {
             const commitBoxOrCircle = (e.key === 'Enter' && !e.shiftKey && currentlyEditingText && (currentlyEditingText.type === 'box' || currentlyEditingText.type === 'circle'));
-            if (e.key === 'Escape' || (e.key === 'Enter' && e.ctrlKey) || commitBoxOrCircle) {
+            if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) || commitBoxOrCircle) {
                 e.preventDefault();
                 finishEditingText();
             }
@@ -3961,14 +4227,7 @@ canvas.addEventListener('mouseleave', clearHoverStates);
     if (downloadImageBtn) downloadImageBtn.addEventListener('click', downloadSourceImage);
 
     // Modal confirmation is handled at the end of the file
-
-    window.addEventListener('keydown', e => {
-        if (window.isShareReadOnly()) return;
-        if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'o') {
-            e.preventDefault();
-            groupOrderedItems();
-        }
-    });
+    // Ctrl/Cmd+Shift+O (Group Ordered) is handled safely inside handleKeyDown()
 
 
     const iconOptions = ['none', 'star', 'eyedropper', 'sparkles', 'cursor', 'info'];
@@ -7901,15 +8160,16 @@ function handleKeyDown(e) {
             if (helpModalOverlay && helpModalOverlay.style.display === 'flex') { helpModalOverlay.style.display = 'none'; return; }
             return;
         }
+        const noMod = !e.ctrlKey && !e.metaKey && !e.altKey;
         if (activeProject && activeProject.type === 'moodgantt') {
             if (key === 'home') { e.preventDefault(); ganttJumpToToday(activeProject); return; }
-            if (key === '+' || key === '=') { e.preventDefault(); document.getElementById('gantt-zoom-in-btn')?.click(); return; }
-            if (key === '-' || key === '_') { e.preventDefault(); document.getElementById('gantt-zoom-out-btn')?.click(); return; }
+            if (noMod && (key === '+' || key === '=')) { e.preventDefault(); document.getElementById('gantt-zoom-in-btn')?.click(); return; }
+            if (noMod && (key === '-' || key === '_')) { e.preventDefault(); document.getElementById('gantt-zoom-out-btn')?.click(); return; }
             if (key === 'arrowleft') { e.preventDefault(); ganttShiftView(activeProject, -1); return; }
             if (key === 'arrowright') { e.preventDefault(); ganttShiftView(activeProject, 1); return; }
         }
         if (activeProject && activeProject.type === 'moodinfinite') {
-            if (key === '+' || key === '=') {
+            if (noMod && (key === '+' || key === '=')) {
                 e.preventDefault();
                 if (canvas) {
                     const rect = canvas.getBoundingClientRect();
@@ -7917,7 +8177,7 @@ function handleKeyDown(e) {
                 }
                 return;
             }
-            if (key === '-' || key === '_') {
+            if (noMod && (key === '-' || key === '_')) {
                 e.preventDefault();
                 if (canvas) {
                     const rect = canvas.getBoundingClientRect();
@@ -7925,8 +8185,8 @@ function handleKeyDown(e) {
                 }
                 return;
             }
-            if (key === '0' || key === 'home') { e.preventDefault(); centerView(); return; }
-            if (key === '.') { e.preventDefault(); focusOnSelection(); return; }
+            if ((noMod && key === '0') || key === 'home') { e.preventDefault(); centerView(); return; }
+            if (noMod && key === '.') { e.preventDefault(); focusOnSelection(); return; }
         }
         return;
     }
@@ -7969,10 +8229,11 @@ function handleKeyDown(e) {
     }
 
     const key = e.key.toLowerCase();
+    const mod = e.ctrlKey || e.metaKey;
 
     const activeProject = projects.find(p => p.id === activeProjectId);
-    // Moodgantt global keys intercept
-    if (activeProject && activeProject.type === 'moodgantt') {
+    // Moodgantt global keys intercept (never hijack Ctrl/Cmd/Alt browser shortcuts)
+    if (activeProject && activeProject.type === 'moodgantt' && !mod && !e.altKey) {
         if (key === 'home') {
             e.preventDefault();
             ganttJumpToToday(activeProject);
@@ -8047,15 +8308,15 @@ function handleKeyDown(e) {
         else if (selectedItems.length > 0) { selectedItems = []; updateSelectionToolbar(); updateLeftBarState(); clearHoverStates(); }
         return;
     }
-    if (e.ctrlKey) {
+    if (mod) {
         if (e.altKey && key === 's') { e.preventDefault(); if (typeof CloudSync !== 'undefined') CloudSync.saveCurrentProject(false); return; }
         if (e.altKey && key === 'o') { e.preventDefault(); if (typeof CloudSync !== 'undefined') CloudSync.openFromDrive(); return; }
-        if (key === 's' && !e.shiftKey) { e.preventDefault(); saveProject(); return; }
-        if (key === 'o' && !e.shiftKey) { e.preventDefault(); projectInput.click(); return; }
+        if (!e.altKey && !e.shiftKey && key === 's') { e.preventDefault(); saveProject(); return; }
+        if (!e.altKey && !e.shiftKey && key === 'o') { e.preventDefault(); projectInput.click(); return; }
     }
     if (!activeProject || activeProject.type !== 'moodinfinite') return;
 
-    if (selectedItems.length === 1 && selectedItems[0] && selectedItems[0].type === 'moodtone' && !e.ctrlKey && !e.metaKey && !e.altKey && window.MoodtoneNodeManager) {
+    if (selectedItems.length === 1 && selectedItems[0] && selectedItems[0].type === 'moodtone' && !mod && !e.altKey && window.MoodtoneNodeManager) {
         const mtNode = selectedItems[0];
         if (e.code === 'Space' && !e.shiftKey && !pointerHeld && !isDragging) {
             e.preventDefault();
@@ -8073,33 +8334,38 @@ function handleKeyDown(e) {
         }
     }
 
-    if (e.key === 'Enter' && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {
+    if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey) {
         if (selectedItems.length === 1 && (selectedItems[0].type === 'box' || selectedItems[0].type === 'circle') && !selectedItems[0].isPinned) {
             e.preventDefault();
             editText(selectedItems[0]);
             return;
         }
     }
-    if (e.shiftKey && key === 'n') { e.preventDefault(); confirmNewBoard(); return; }
-    if (e.shiftKey && key === 'c') { e.preventDefault(); copyToClipboard(); return; }
-    if (e.altKey && key === 'g') { e.preventDefault(); setCurrentTool('grid'); return; }
-    if (e.ctrlKey) {
+    if (!mod && !e.altKey && e.shiftKey && key === 'n') { e.preventDefault(); confirmNewBoard(); return; }
+    if (!mod && !e.altKey && e.shiftKey && key === 'c') { e.preventDefault(); copyToClipboard(); return; }
+    if (!mod && e.altKey && !e.shiftKey && key === 'g') { e.preventDefault(); setCurrentTool('grid'); return; }
+    if (mod && !e.altKey) {
         if (e.shiftKey && key === 'a') { e.preventDefault(); autoAlignSelection(); return; }
         if (e.shiftKey && key === 'z') { e.preventDefault(); redoLastAction(); return; }
         if (e.shiftKey && key === 'g') { e.preventDefault(); ungroupSelectedItems(); return; }
-        if (key === 'z') { e.preventDefault(); undoLastAction(); return; }
-        if (key === 'a' && !e.shiftKey) { e.preventDefault(); selectedItems = [...items]; updateSelectionToolbar(); updateLeftBarState(); return; }
-        if (key === 'i') { e.preventDefault(); const selectedIds = new Set(selectedItems.map(item => item.id)); selectedItems = items.filter(item => !selectedIds.has(item.id)); updateSelectionToolbar(); updateLeftBarState(); showToast(`Selection inverted (${selectedItems.length} items selected).`); return; }
-        if (key === 'c') { e.preventDefault(); copyItems(); return; }
-        if (key === 'x') { e.preventDefault(); cutItems(); return; }
-        if (key === 'v') { return; }
-        if (key === 'd') { e.preventDefault(); duplicateItems(); return; }
-        if (key === 'g') { e.preventDefault(); groupSelectedItems(); return; }
+        if (e.shiftKey && key === 'o') { e.preventDefault(); groupOrderedItems(); return; }
+        if (!e.shiftKey && key === 'z') { e.preventDefault(); undoLastAction(); return; }
+        if (!e.shiftKey && key === 'y') { e.preventDefault(); redoLastAction(); return; }
+        if (!e.shiftKey && key === 'a') { e.preventDefault(); selectedItems = [...items]; updateSelectionToolbar(); updateLeftBarState(); return; }
+        if (!e.shiftKey && key === 'i') { e.preventDefault(); const selectedIds = new Set(selectedItems.map(item => item.id)); selectedItems = items.filter(item => !selectedIds.has(item.id)); updateSelectionToolbar(); updateLeftBarState(); showToast(`Selection inverted (${selectedItems.length} items selected).`); return; }
+        if (!e.shiftKey && key === 'c') { e.preventDefault(); copyItems(); return; }
+        if (!e.shiftKey && key === 'x') { e.preventDefault(); cutItems(); return; }
+        if (!e.shiftKey && key === 'v') { return; }
+        if (!e.shiftKey && key === 'd') { e.preventDefault(); duplicateItems(); return; }
+        if (!e.shiftKey && key === 'g') { e.preventDefault(); groupSelectedItems(); return; }
+        // Never intercept native browser shortcuts (Cmd/Ctrl+T, N, L, R, W, etc.) or fall through to single-key tools
+        return;
     }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.shiftKey && key === 's') { e.preventDefault(); saveAsPng(); return; }
-    if (e.shiftKey && key.toLowerCase() === 'a') { e.preventDefault(); setCurrentTool('arrow'); return; }
-    if (key === 'a' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setCurrentTool(null); return; }
-    if (key === 'g' && !e.altKey) {
+    if (e.shiftKey && key === 'a') { e.preventDefault(); setCurrentTool('arrow'); return; }
+    if (key === 'a' && !e.shiftKey) { e.preventDefault(); setCurrentTool(null); return; }
+    if (key === 'g' && !e.shiftKey) {
         e.preventDefault();
         if (window.ComfyGenNodeManager) {
             window.ComfyGenNodeManager.createGenNodeAtCenter();
@@ -8108,7 +8374,7 @@ function handleKeyDown(e) {
     }
     if (key === 't') { e.preventDefault(); setCurrentTool('text'); return; }
     if (key === 'n') { e.preventDefault(); setCurrentTool('comment'); return; }
-    if (key === 'k' && !e.ctrlKey) { e.preventDefault(); setCurrentTool('link'); return; }
+    if (key === 'k') { e.preventDefault(); setCurrentTool('link'); return; }
     if (key === 'l') { e.preventDefault(); setCurrentTool('textList'); return; }
     if (key === 'i') { e.preventDefault(); imageInput.click(); return; }
     if (key === 'b') { e.preventDefault(); setCurrentTool('box'); return; }
@@ -9622,6 +9888,7 @@ function saveProject(options) {
         });
 
         Promise.all([...promises, ...videoPromises]).then(() => {
+            _stripSyncMetadata(eJSON);
             eJSON.globalImageCache = localCache;
             eJSON.globalVideoCache = localVideoCache;
             rootDir.file("data.json", JSON.stringify(eJSON, null, 2));
@@ -9644,7 +9911,40 @@ function saveProject(options) {
             showToast("Failed to export project.", "error");
         });
     } else if (t.type === 'moodprompt' || t.type === 'storyflow' || t.type === 'moodgantt') {
-        eJSON = t.data;
+        eJSON = JSON.parse(JSON.stringify(t.data || {}, storageReplacer));
+        _stripSyncMetadata(eJSON);
+        if (t.type === 'moodgantt' && Array.isArray(eJSON.groups)) {
+            const localCache = {};
+            let inlineIdx = 0;
+            for (const g of eJSON.groups) {
+                for (const task of g?.tasks || []) {
+                    if (!task || typeof task.attachment !== 'string' || !task.attachment.trim()) continue;
+                    const att = task.attachment.trim();
+                    let cacheId = null;
+                    let dataUrl = null;
+                    if (globalImageCache[att] && typeof globalImageCache[att] === 'string') {
+                        cacheId = att;
+                        dataUrl = globalImageCache[att];
+                    } else if (_isSafeInlineImageDataUrl(att)) {
+                        const existingKey = Object.keys(globalImageCache).find(k => globalImageCache[k] === att);
+                        cacheId = existingKey || `gantt_att_${Date.now()}_${inlineIdx++}`;
+                        dataUrl = att;
+                        task.attachment = cacheId;
+                    }
+                    if (cacheId && dataUrl && !localCache[cacheId]) {
+                        const parsed = _parseDataImageUri(dataUrl);
+                        if (parsed) {
+                            const relPath = `images/${cacheId}.${parsed.ext}`;
+                            imgFolder.file(`${cacheId}.${parsed.ext}`, parsed.base64, { base64: true });
+                            localCache[cacheId] = relPath;
+                        }
+                    }
+                }
+            }
+            if (Object.keys(localCache).length > 0) {
+                eJSON.globalImageCache = localCache;
+            }
+        }
         rootDir.file("data.json", JSON.stringify(eJSON, null, 2));
         zip.generateAsync({ type: "blob" }).then(function (content) {
             const n = document.createElement('a');
@@ -9682,6 +9982,28 @@ function loadFileAsNewTab(fileContent, fileName) {
             showToast("Failed to load project. Unknown format.", "error");
             return null;
         }
+        if (data.globalImageCache && typeof data.globalImageCache === 'object') {
+            for (const [id, val] of Object.entries(data.globalImageCache)) {
+                if (_isSafeImportedCacheKey(id) && _isSafeInlineImageDataUrl(val)) {
+                    globalImageCache[id] = val.trim();
+                    markMediaCacheDirty('image');
+                }
+            }
+        }
+        if (data.globalVideoCache && typeof data.globalVideoCache === 'object') {
+            for (const [id, val] of Object.entries(data.globalVideoCache)) {
+                if (!_isSafeImportedCacheKey(id)) continue;
+                if (_isSafeInlineVideoDataUrl(val)) {
+                    globalVideoCache[id] = val.trim();
+                    markMediaCacheDirty('video');
+                } else if (typeof Blob !== 'undefined' && val instanceof Blob) {
+                    globalVideoCache[id] = val;
+                    markMediaCacheDirty('video');
+                }
+            }
+        }
+        _stripSyncMetadata(data);
+        _sanitizeImportedBoardData(data, globalImageCache, globalVideoCache);
         const rawName = (fileName && fileName.includes('.') ? fileName.split('.').slice(0, -1).join('.') : (fileName || '')) || 'Loaded Project';
         const name = getDeduplicatedTabName(rawName);
         if (data.prompts && Array.isArray(data.prompts)) {
@@ -9755,6 +10077,27 @@ function loadProject(e) {
         const t = typeof e === 'string' ? JSON.parse(e) : e;
         const o = projects.find(e => e.id === activeProjectId);
         if (!o || o.type !== 'moodinfinite' || !t) return;
+        if (t.globalImageCache && typeof t.globalImageCache === 'object') {
+            for (const [id, val] of Object.entries(t.globalImageCache)) {
+                if (_isSafeImportedCacheKey(id) && _isSafeInlineImageDataUrl(val)) {
+                    globalImageCache[id] = val.trim();
+                    markMediaCacheDirty('image');
+                }
+            }
+        }
+        if (t.globalVideoCache && typeof t.globalVideoCache === 'object') {
+            for (const [id, val] of Object.entries(t.globalVideoCache)) {
+                if (!_isSafeImportedCacheKey(id)) continue;
+                if (_isSafeInlineVideoDataUrl(val)) {
+                    globalVideoCache[id] = val.trim();
+                    markMediaCacheDirty('video');
+                } else if (typeof Blob !== 'undefined' && val instanceof Blob) {
+                    globalVideoCache[id] = val;
+                    markMediaCacheDirty('video');
+                }
+            }
+        }
+        _sanitizeImportedBoardData(t, globalImageCache, globalVideoCache);
         o.data.cameraOffset = t.cameraOffset || (t.data && t.data.cameraOffset) || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
         o.data.cameraZoom = t.cameraZoom || (t.data && t.data.cameraZoom) || 1;
         canvasBackgroundColor = t.canvasBackgroundColor || (t.data && t.data.canvasBackgroundColor) || '#121110';
@@ -9768,10 +10111,6 @@ function loadProject(e) {
         showDropShadow = t.showDropShadow ?? (t.data && t.data.showDropShadow) ?? true;
         gridSize = t.gridSize || (t.data && t.data.gridSize) || 50;
         gridOpacity = t.gridOpacity || (t.data && t.data.gridOpacity) || .05;
-        if (t.globalImageCache) {
-            globalImageCache = { ...globalImageCache, ...t.globalImageCache };
-            markMediaCacheDirty('image');
-        }
         const processedItems = t.items || (t.data && t.data.items) || [];
         restoreImages(processedItems);
         o.data.items = [
@@ -9794,33 +10133,35 @@ function loadFileFromObject(t) {
             return zip.file(rootKey).async("string").then(jsonStr => {
                 const data = JSON.parse(jsonStr);
                 const promises = Object.keys(data.globalImageCache || {}).map(id => {
+                    if (!_isSafeImportedCacheKey(id)) return Promise.resolve();
                     const relativePath = data.globalImageCache[id];
                     if (typeof relativePath === 'string' && relativePath.startsWith('images/')) {
-                        const file = zip.file(rootDirName + relativePath);
+                        const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
                         if (file) {
                             return file.async("base64").then(b64 => {
-                                globalImageCache[id] = "data:image/webp;base64," + b64;
+                                globalImageCache[id] = `data:${_detectImageMimeFromPath(relativePath)};base64,${b64}`;
                                 markMediaCacheDirty('image');
                             });
                         }
-                    } else if (relativePath != null) {
-                        globalImageCache[id] = relativePath;
+                    } else if (_isSafeInlineImageDataUrl(relativePath)) {
+                        globalImageCache[id] = relativePath.trim();
                         markMediaCacheDirty('image');
                     }
                     return Promise.resolve();
                 });
                 const videoPromises = Object.keys(data.globalVideoCache || {}).map(id => {
+                    if (!_isSafeImportedCacheKey(id)) return Promise.resolve();
                     const relativePath = data.globalVideoCache[id];
                     if (typeof relativePath === 'string' && relativePath.startsWith('videos/')) {
-                        const file = zip.file(rootDirName + relativePath);
+                        const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
                         if (file) {
                             return file.async("blob").then(videoBlob => {
                                 globalVideoCache[id] = videoBlob;
                                 markMediaCacheDirty('video');
                             });
                         }
-                    } else if (relativePath != null) {
-                        globalVideoCache[id] = relativePath;
+                    } else if (_isSafeInlineVideoDataUrl(relativePath)) {
+                        globalVideoCache[id] = relativePath.trim();
                         markMediaCacheDirty('video');
                     }
                     return Promise.resolve();
@@ -9828,6 +10169,8 @@ function loadFileFromObject(t) {
                 return Promise.all([...promises, ...videoPromises]).then(() => {
                     delete data.globalImageCache;
                     delete data.globalVideoCache;
+                    _stripSyncMetadata(data);
+                    _sanitizeImportedBoardData(data, globalImageCache, globalVideoCache);
                     const created = loadFileAsNewTab(data, t.name);
                     scheduleAutoSave();
                     return created;
@@ -9874,36 +10217,39 @@ window.reloadCurrentProjectFromBlob = async function(blob, targetProjectId = nul
 
         // Update image cache
         const promises = Object.keys(data.globalImageCache || {}).map(async id => {
+            if (!_isSafeImportedCacheKey(id)) return;
             const relativePath = data.globalImageCache[id];
             if (typeof relativePath === 'string' && relativePath.startsWith('images/')) {
                 const rootDirName = rootKey.split('data.json')[0];
-                const file = zip.file(rootDirName + relativePath);
+                const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
                 if (file) {
                     const b64 = await file.async("base64");
-                    globalImageCache[id] = "data:image/webp;base64," + b64;
+                    globalImageCache[id] = `data:${_detectImageMimeFromPath(relativePath)};base64,${b64}`;
                     markMediaCacheDirty('image');
                 }
-            } else if (relativePath != null) {
-                globalImageCache[id] = relativePath;
+            } else if (_isSafeInlineImageDataUrl(relativePath)) {
+                globalImageCache[id] = relativePath.trim();
                 markMediaCacheDirty('image');
             }
         });
         const videoPromises = Object.keys(data.globalVideoCache || {}).map(async id => {
+            if (!_isSafeImportedCacheKey(id)) return;
             const relativePath = data.globalVideoCache[id];
             if (typeof relativePath === 'string' && relativePath.startsWith('videos/')) {
                 const rootDirName = rootKey.split('data.json')[0];
-                const file = zip.file(rootDirName + relativePath);
+                const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
                 if (file) {
                     const videoBlob = await file.async("blob");
                     globalVideoCache[id] = videoBlob;
                     markMediaCacheDirty('video');
                 }
-            } else if (relativePath != null) {
-                globalVideoCache[id] = relativePath;
+            } else if (_isSafeInlineVideoDataUrl(relativePath)) {
+                globalVideoCache[id] = relativePath.trim();
                 markMediaCacheDirty('video');
             }
         });
         await Promise.all([...promises, ...videoPromises]);
+        _sanitizeImportedBoardData(data, globalImageCache, globalVideoCache);
 
         // Update project data
         if (targetProject.type === 'moodinfinite') {
@@ -9950,8 +10296,7 @@ window.reloadCurrentProjectFromBlob = async function(blob, targetProjectId = nul
                 requestUpdate();
             }
         } else {
-            delete data.globalImageCache;
-            delete data.globalVideoCache;
+            _stripSyncMetadata(data);
             targetProject.data = { ...targetProject.data, ...data };
             if (activeProjectId === targetProject.id) {
                 switchTab(activeProjectId, { force: true });
@@ -11252,50 +11597,7 @@ function editText(e) {
     if (activeQuickAddList) closeTextListQuickAdd({ restoreToolbar: false, commitTitle: true });
     if (activeInlineListEdit) finishTextListInlineEdit(false);
     if (e.type === 'text') {
-        if (e.type === 'box' || e.type === 'circle') {
         currentlyEditingText = e;
-        hoveredFlowNode = null;
-        isPointerOnFlowOverlay = false;
-        syncFlowNodeOverlay();
-        const center = worldToScreen({ x: e.x + e.width / 2, y: e.y + e.height / 2 });
-        const zoom = cameraZoom || 1;
-        const widthFactor = e.shape === 'diamond' ? 0.68 : (e.type === 'circle' ? 0.76 : 0.86);
-        const editorW = Math.max(96, Math.abs(e.width * zoom) * widthFactor);
-        const isFilled = !e.style || e.style === 'fill';
-        const textColor = isFilled
-            ? getDarkMineralInk(e.color || accentColor)
-            : getDarkMineralInk(canvasBackgroundColor);
-        Object.assign(textEditor.style, {
-            display: 'block',
-            left: `${center.x}px`,
-            top: `${center.y}px`,
-            width: `${editorW}px`,
-            height: 'auto',
-            transform: `translate(-50%, -50%) rotate(${e.rotation || 0}rad)`,
-            transformOrigin: 'center center',
-            color: textColor,
-            backgroundColor: 'transparent',
-            borderRadius: '0px',
-            padding: '4px 6px',
-            fontSize: `${(e.fontSize || 15) * zoom}px`,
-            fontFamily: e.fontFamily || 'Nunito',
-            textAlign: 'center',
-            fontWeight: e.fontWeight || 'bold',
-            fontStyle: e.fontStyle || 'normal',
-            lineHeight: '1.3'
-        });
-        textEditor.placeholder = 'Label...';
-        textEditor.value = e.text || '';
-        textEditor.focus();
-        textEditor.select();
-        autoResizeTextEditor();
-        selectedItems = [];
-        updateSelectionToolbar();
-        updateLeftBarState();
-        requestUpdate();
-        return;
-    }
-    currentlyEditingText = e;
         e.isHidden = true;
         noteEditorOverlay.style.display = 'flex';
         noteBodyInput.style.height = 'auto';
@@ -11580,7 +11882,28 @@ function loadStateFromHistory(e) {
     syncGenMetaSearchVisibility();
 }
 
+function updateUndoRedoButtonState() {
+    const activeProject = projects.find(p => p.id === activeProjectId);
+    const readOnly = Boolean(window.isShareReadOnly?.());
+    const disabled = Boolean(readOnly || !activeProject || activeProject.type !== 'moodinfinite');
+    const undoBtn = document.getElementById('undo-btn');
+    const redoBtn = document.getElementById('redo-btn');
+    if (undoBtn) {
+        undoBtn.disabled = disabled;
+        undoBtn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+        undoBtn.hidden = readOnly;
+    }
+    if (redoBtn) {
+        redoBtn.disabled = disabled;
+        redoBtn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+        redoBtn.hidden = readOnly;
+    }
+}
+window.updateUndoRedoButtonState = updateUndoRedoButtonState;
+
 function undoLastAction() {
+    const activeProject = projects.find(p => p.id === activeProjectId);
+    if (window.isShareReadOnly?.() || !activeProject || activeProject.type !== 'moodinfinite') return;
     const currentState = JSON.stringify(items, historyReplacer);
     if (historyIndex >= 0 && currentState !== historyStack[historyIndex]) {
         saveStateForUndo();
@@ -11595,7 +11918,11 @@ function undoLastAction() {
         }
     }
 }
-function redoLastAction() { if (historyIndex < historyStack.length - 1) { historyIndex++; const e = historyStack[historyIndex]; loadStateFromHistory(e) } }
+function redoLastAction() {
+    const activeProject = projects.find(p => p.id === activeProjectId);
+    if (window.isShareReadOnly?.() || !activeProject || activeProject.type !== 'moodinfinite') return;
+    if (historyIndex < historyStack.length - 1) { historyIndex++; const e = historyStack[historyIndex]; loadStateFromHistory(e); }
+}
 function groupSelectedItems() {
     if (selectedItems.length <= 1) return; 
     
@@ -12482,6 +12809,7 @@ if (_bootShareId) {
     sharedWorkers = [];
     activeProjectId = null;
     renderTabs();
+    updateUndoRedoButtonState();
     resizeCanvas();
     if (!window.__moodGameLoopStarted) {
         window.__moodGameLoopStarted = true;
@@ -12493,12 +12821,15 @@ if (_bootShareId) {
         window.MoodShare.bootViewer(_bootShareId);
     }
 } else {
+    const safeLocalForage = (window.localforage && typeof window.localforage.getItem === 'function')
+        ? window.localforage
+        : { getItem: () => Promise.resolve(null), setItem: () => Promise.resolve() };
     Promise.allSettled([
-        window.localforage.getItem('moodinfinite_video_cache'),
-        window.localforage.getItem('moodinfinite_cache'),
-        window.localforage.getItem('moodinfinite_workers'),
-        window.localforage.getItem('moodinfinite_projects'),
-        window.localforage.getItem('moodinfinite_active_tab'),
+        safeLocalForage.getItem('moodinfinite_video_cache'),
+        safeLocalForage.getItem('moodinfinite_cache'),
+        safeLocalForage.getItem('moodinfinite_workers'),
+        safeLocalForage.getItem('moodinfinite_projects'),
+        safeLocalForage.getItem('moodinfinite_active_tab'),
     ]).then(([vidRes, imgRes, workersRes, projRes, tabRes]) => {
         if (vidRes.status === 'fulfilled' && vidRes.value) {
             globalVideoCache = vidRes.value;
@@ -12528,6 +12859,7 @@ if (_bootShareId) {
             }
         };
         const markBootReady = () => {
+            updateUndoRedoButtonState();
             window.__moodinfiniteBootReady = true;
             window.dispatchEvent(new CustomEvent('moodinfinite:ready'));
         };
@@ -12559,7 +12891,58 @@ if (_bootShareId) {
             return;
         }
 
-        const savedProjects = projRes.value;
+        let savedProjects = Array.isArray(projRes.value) ? projRes.value : [];
+        let savedActiveTabId = tabRes.status === 'fulfilled' ? tabRes.value : null;
+        let recoveredFromPendingSnapshot = false;
+
+        let rawPendingSnapshot = null;
+        try {
+            rawPendingSnapshot = localStorage.getItem(PENDING_AUTOSAVE_KEY);
+        } catch {
+            rawPendingSnapshot = null;
+        }
+        if (rawPendingSnapshot) {
+            try {
+                const snapshot = JSON.parse(rawPendingSnapshot);
+                const snapSavedAt = typeof snapshot?.savedAt === 'number' && Number.isFinite(snapshot.savedAt)
+                    ? snapshot.savedAt
+                    : 0;
+                const maxIdbModified = savedProjects.reduce((max, p) => {
+                    const ts = Number(p?.data?._localModified) || 0;
+                    return ts > max ? ts : max;
+                }, 0);
+                const snapshotIsFresh = !maxIdbModified || (snapSavedAt > 0 && snapSavedAt >= maxIdbModified);
+                if (snapshot && typeof snapshot === 'object' && snapshotIsFresh) {
+                    if (snapshot.activeOnly && snapshot.project && typeof snapshot.project === 'object') {
+                        const nextList = savedProjects.slice();
+                        const existingIdx = nextList.findIndex(p => p && p.id === snapshot.project.id);
+                        if (existingIdx >= 0) nextList[existingIdx] = snapshot.project;
+                        else nextList.push(snapshot.project);
+                        savedProjects = nextList;
+                        if (snapshot.activeProjectId != null) savedActiveTabId = snapshot.activeProjectId;
+                        else if (snapshot.project.id != null) savedActiveTabId = snapshot.project.id;
+                        if (Array.isArray(snapshot.workers)) {
+                            sharedWorkers = snapshot.workers.filter(name => typeof name === 'string' && name.trim());
+                        }
+                        recoveredFromPendingSnapshot = true;
+                    } else if (Array.isArray(snapshot.projects) && snapshot.projects.length > 0) {
+                        savedProjects = snapshot.projects;
+                        if (snapshot.activeProjectId != null) savedActiveTabId = snapshot.activeProjectId;
+                        if (Array.isArray(snapshot.workers)) {
+                            sharedWorkers = snapshot.workers.filter(name => typeof name === 'string' && name.trim());
+                        }
+                        recoveredFromPendingSnapshot = true;
+                    } else {
+                        try { localStorage.removeItem(PENDING_AUTOSAVE_KEY); } catch (_) {}
+                    }
+                } else {
+                    try { localStorage.removeItem(PENDING_AUTOSAVE_KEY); } catch (_) {}
+                }
+            } catch {
+                try { localStorage.removeItem(PENDING_AUTOSAVE_KEY); } catch (_) {}
+            }
+        }
+
         if (savedProjects && savedProjects.length > 0) {
             let migratedLegacy = false;
             savedProjects.forEach(p => {
@@ -12571,10 +12954,10 @@ if (_bootShareId) {
             projects = savedProjects;
             sharedWorkers = getSharedWorkers();
             renderTabs();
-            const actId = tabRes.status === 'fulfilled' ? tabRes.value : null;
-            if (actId && projects.find(p => p.id === actId)) switchTab(actId);
+            if (savedActiveTabId && projects.find(p => p.id === savedActiveTabId)) switchTab(savedActiveTabId);
             else switchTab(projects[0].id);
-            if (migratedLegacy) scheduleAutoSave();
+            if (recoveredFromPendingSnapshot) saveToBrowser();
+            else if (migratedLegacy) scheduleAutoSave();
             if (ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard)) {
                 createNewProject(requestedNewBoard);
             }
@@ -12786,7 +13169,29 @@ confirmInputBtn.onclick = () => {
     setCurrentTool(null);
 };
 
-const faviconCache = {};
+const LINK_MONOGRAM_COLORS = [
+    '#D4A359', '#2589BD', '#E06C75', '#3FB978',
+    '#9B7EDE', '#2EB8AC', '#E67EB3', '#C98A4B',
+];
+
+function _getLinkDomainMonogram(url, title) {
+    let host = '';
+    try {
+        host = new URL(url).hostname.replace(/^www\./i, '');
+    } catch (_) {
+        host = String(title || url || '').replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0];
+    }
+    const clean = (host || String(title || '') || 'L').trim();
+    const initialMatch = /[A-Za-z0-9]/.exec(clean);
+    const letter = initialMatch ? initialMatch[0].toUpperCase() : 'L';
+    let hash = 0;
+    for (let i = 0; i < clean.length; i++) {
+        hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0;
+    }
+    const bg = LINK_MONOGRAM_COLORS[Math.abs(hash) % LINK_MONOGRAM_COLORS.length];
+    return { letter, bg };
+}
+
 function drawLinkItem(ctx, item) {
     ctx.save();
     const cx = item.x + item.width / 2;
@@ -12806,52 +13211,23 @@ function drawLinkItem(ctx, item) {
     ctx.fillRect(x, y, item.width, item.height);
     ctx.strokeRect(x, y, item.width, item.height);
 
-    // Icon handling
-    if (!item.iconImage && !item.iconLoading) {
-        item.iconLoading = true;
-        try {
-            const domain = new URL(item.url).hostname;
-            const iconUrl = `https://www.google.com/s2/favicons?domain=${domain}&sz=64`;
-
-            if (faviconCache[domain]) {
-                item.iconImage = faviconCache[domain];
-                item.iconLoading = false;
-            } else {
-                const img = new Image();
-                img.crossOrigin = 'anonymous';
-                img.onload = () => {
-                    faviconCache[domain] = img;
-                    item.iconImage = img;
-                    item.iconLoading = false;
-                    requestUpdate();
-                };
-                img.onerror = () => {
-                    item.iconLoading = false;
-                    item.iconError = true;
-                };
-                img.src = iconUrl;
-            }
-        } catch (e) {
-            item.iconLoading = false;
-            item.iconError = true;
-        }
-    }
-
     const padding = 12 / cameraZoom;
     const iconSize = 24 / cameraZoom;
 
-    if (item.iconImage instanceof HTMLImageElement) {
+    if (item.iconImage instanceof HTMLImageElement && !item.iconError && item.iconImage.complete && item.iconImage.naturalWidth > 0) {
         ctx.drawImage(item.iconImage, x + padding, y + (item.height - iconSize) / 2, iconSize, iconSize);
     } else {
-        // Fallback info icon
-        ctx.fillStyle = item.color || accentColor;
-        ctx.beginPath();
-        ctx.arc(x + padding + iconSize / 2, y + item.height / 2, 8 / cameraZoom, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = contrastInk(item.color || accentColor);
-        ctx.font = `bold ${10 / cameraZoom}px 'Plus Jakarta Sans', sans-serif`;
+        // Local deterministic domain monogram badge (zero outbound favicon requests / zero CORS errors)
+        const monogram = _getLinkDomainMonogram(item.url, item.title);
+        const badgeX = x + padding;
+        const badgeY = y + (item.height - iconSize) / 2;
+        ctx.fillStyle = monogram.bg;
+        ctx.fillRect(badgeX, badgeY, iconSize, iconSize);
+        ctx.fillStyle = contrastInk(monogram.bg);
+        ctx.font = `700 ${12 / cameraZoom}px 'Plus Jakarta Sans', sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText('L', x + padding + iconSize / 2, y + item.height / 2 + 3 / cameraZoom);
+        ctx.textBaseline = 'middle';
+        ctx.fillText(monogram.letter, badgeX + iconSize / 2, badgeY + iconSize / 2 + 0.5 / cameraZoom);
     }
 
     // Text handling
@@ -13149,8 +13525,7 @@ function getContrastTextColor(hex) {
 window.getContrastTextColor = getContrastTextColor;
 
 // --- STORYFLOW ---
-
-let storyflowAnimaticTimer = 0;
+// storyflowAnimaticTimer & storyflowFullscreenTimer declared at top of script.js (TDZ-safe)
 
 function setStoryflowIcon(btn, name) {
     if (!btn) return;
@@ -13219,8 +13594,6 @@ if (storyflowPlayBtn) {
     });
 }
 
-let storyflowFullscreenTimer = 0;
-
 function stopStoryflowFullscreen() {
     if (storyflowFullscreenTimer) {
         clearTimeout(storyflowFullscreenTimer);
@@ -13246,8 +13619,11 @@ function showStoryflowFullscreenFrame(project, index) {
     const title = document.getElementById('storyflow-fullscreen-title');
     const text = document.getElementById('storyflow-fullscreen-text');
     if (img) {
-        if (frame.image) {
-            img.src = frame.image;
+        const safeImg = (typeof frame.image === 'string' && globalImageCache[frame.image])
+            ? globalImageCache[frame.image]
+            : frame.image;
+        if (_isSafeInlineImageDataUrl(safeImg)) {
+            img.src = safeImg.trim();
             img.hidden = false;
             if (empty) empty.hidden = true;
         } else {
@@ -13506,9 +13882,6 @@ function renderStoryflowView(project) {
         project.data.frames.forEach((frame, index) => {
             const miniframe = document.createElement('div');
             miniframe.className = 'minimap-frame';
-            if (frame.image) {
-                miniframe.style.backgroundImage = `url(${frame.image})`;
-            }
             const status = frame && frame.meta ? frame.meta.status : null;
             const isApproved = status === 'approved';
             const isWip = status === 'wip';
@@ -13522,8 +13895,18 @@ function renderStoryflowView(project) {
 
             const thumb = document.createElement('div');
             thumb.className = 'minimap-frame-thumb';
-            if (frame.image) {
-                thumb.style.backgroundImage = `url(${frame.image})`;
+            const resolvedMinimapSrc = (typeof frame.image === 'string' && globalImageCache[frame.image])
+                ? globalImageCache[frame.image]
+                : frame.image;
+            if (_isSafeInlineImageDataUrl(resolvedMinimapSrc)) {
+                const thumbImg = document.createElement('img');
+                thumbImg.src = resolvedMinimapSrc.trim();
+                thumbImg.alt = '';
+                thumbImg.decoding = 'async';
+                thumbImg.loading = 'lazy';
+                thumbImg.draggable = false;
+                thumbImg.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;';
+                thumb.appendChild(thumbImg);
             }
 
             const lightsGroup = document.createElement('div');
@@ -14040,7 +14423,8 @@ function createStoryCard(project, frame, index) {
 
     window.openStoryLightbox = function (src) {
         if (!lightbox || !lightboxImg) return;
-        lightboxImg.src = src;
+        if (!_isSafeInlineImageDataUrl(src)) return;
+        lightboxImg.src = src.trim();
         lightbox.classList.add('open');
     };
     window.closeStoryLightbox = closeLightbox;
@@ -14061,10 +14445,15 @@ function createStoryImageSlot(project, frame) {
     const slot = document.createElement('div');
     slot.className = 'story-image-slot';
 
-    if (frame.image) {
+    const resolvedSlotImage = (typeof frame.image === 'string' && globalImageCache[frame.image])
+        ? globalImageCache[frame.image]
+        : frame.image;
+    const hasValidSlotImage = _isSafeInlineImageDataUrl(resolvedSlotImage);
+    if (hasValidSlotImage) {
+        const safeSlotSrc = resolvedSlotImage.trim();
         const img = document.createElement('img');
         img.alt = frame.description || (frame.title ? `Frame: ${frame.title}` : 'Story frame image');
-        img.dataset.src = frame.image;
+        img.dataset.src = safeSlotSrc;
         img.className = 'lazy-load';
         imageLazyObserver.observe(img);
         slot.appendChild(img);
@@ -14073,7 +14462,7 @@ function createStoryImageSlot(project, frame) {
         // Click on the image itself opens the lightbox
         img.addEventListener('click', (e) => {
             e.stopPropagation();
-            window.openStoryLightbox(frame.image);
+            window.openStoryLightbox(safeSlotSrc);
         });
     } else {
         slot.innerHTML = `<iconify-icon icon="${ro ? 'lucide:image' : 'lucide:plus'}" width="24" height="24" style="color:var(--text-color-light)"></iconify-icon>`;
@@ -14081,7 +14470,7 @@ function createStoryImageSlot(project, frame) {
 
     const overlay = document.createElement('div');
     overlay.className = 'story-image-overlay';
-    if (ro && !frame.image) overlay.hidden = true;
+    if (ro && !hasValidSlotImage) overlay.hidden = true;
 
     const uploadBtn = document.createElement('button');
     uploadBtn.className = 'story-image-overlay-btn';
@@ -14107,11 +14496,11 @@ function createStoryImageSlot(project, frame) {
     const zoomBtn = document.createElement('button');
     zoomBtn.className = 'story-image-overlay-btn';
     zoomBtn.title = 'Preview full size';
-    zoomBtn.style.display = frame.image ? '' : 'none';
+    zoomBtn.style.display = hasValidSlotImage ? '' : 'none';
     zoomBtn.innerHTML = `<iconify-icon icon="lucide:zoom-in" width="20" height="20"></iconify-icon>`;
     zoomBtn.onclick = (e) => {
         e.stopPropagation();
-        if (frame.image) window.openStoryLightbox(frame.image);
+        if (hasValidSlotImage) window.openStoryLightbox(resolvedSlotImage.trim());
     };
 
     // Drag & Drop
@@ -14301,8 +14690,21 @@ if (!window._storySlotPasteListenerAttached) {
 function openAssetLibrary(callback) {
     if (!assetLibraryOverlay || !assetLibraryGrid) return;
     
-    // Gather all images from global cache as base
-    let allImages = new Set(Object.values(globalImageCache));
+    const addSafeAssetRef = (ref, outSet) => {
+        if (typeof ref !== 'string') return;
+        const resolved = Object.prototype.hasOwnProperty.call(globalImageCache, ref)
+            ? globalImageCache[ref]
+            : ref;
+        if (_isSafeInlineImageDataUrl(resolved)) {
+            outSet.add(resolved.trim());
+        }
+    };
+
+    // Gather all safe images from global cache as base
+    let allImages = new Set();
+    Object.values(globalImageCache).forEach(val => {
+        if (_isSafeInlineImageDataUrl(val)) allImages.add(val.trim());
+    });
     const imagesByProject = {
         'all': new Set()
     };
@@ -14312,12 +14714,12 @@ function openAssetLibrary(callback) {
         if (!Array.isArray(arr)) return;
         arr.forEach(item => {
             if (!item) return;
-            if (item.type === 'image' && item.imageId && globalImageCache[item.imageId]) {
-                outSet.add(globalImageCache[item.imageId]);
+            if (item.type === 'image' && item.imageId) {
+                addSafeAssetRef(item.imageId, outSet);
             } else if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
                 Object.values(item.cells).forEach(cell => {
-                    if (cell && cell.imageId && globalImageCache[cell.imageId]) {
-                        outSet.add(globalImageCache[cell.imageId]);
+                    if (cell && cell.imageId) {
+                        addSafeAssetRef(cell.imageId, outSet);
                     }
                 });
             } else if (item.type === 'group' && Array.isArray(item.items)) {
@@ -14333,12 +14735,20 @@ function openAssetLibrary(callback) {
             collectCanvasImages(sourceItems, projectImages);
         } else if (p.type === 'storyflow' && p.data && p.data.frames) {
             p.data.frames.forEach(frame => {
-                if (frame.image) projectImages.add(frame.image);
+                if (frame && frame.image) addSafeAssetRef(frame.image, projectImages);
             });
         } else if (p.type === 'moodprompt' && p.data && p.data.prompts) {
             p.data.prompts.forEach(prompt => {
-                if (prompt.image1) projectImages.add(prompt.image1);
-                if (prompt.image2) projectImages.add(prompt.image2);
+                if (!prompt) return;
+                if (prompt.image1) addSafeAssetRef(prompt.image1, projectImages);
+                if (prompt.image2) addSafeAssetRef(prompt.image2, projectImages);
+            });
+        } else if (p.type === 'moodgantt' && p.data && Array.isArray(p.data.groups)) {
+            p.data.groups.forEach(group => {
+                if (!group || !Array.isArray(group.tasks)) return;
+                group.tasks.forEach(task => {
+                    if (task && task.attachment) addSafeAssetRef(task.attachment, projectImages);
+                });
             });
         }
         
@@ -14378,7 +14788,9 @@ function renderAssetGrid(imagesSet, callback) {
     }
     
     assetLibraryGrid.innerHTML = '';
-    const images = Array.from(imagesSet || []);
+    const images = Array.from(imagesSet || [])
+        .filter(_isSafeInlineImageDataUrl)
+        .map(src => src.trim());
 
     if (images.length === 0) {
         assetLibraryEmpty.style.display = 'flex';
@@ -15132,6 +15544,8 @@ function _detectImageMimeFromPath(path) {
     if (lower.endsWith('.png')) return 'image/png';
     if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
     if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.avif')) return 'image/avif';
+    if (lower.endsWith('.bmp')) return 'image/bmp';
     if (lower.endsWith('.svg')) return 'image/svg+xml';
     return 'image/webp';
 }
@@ -15143,6 +15557,7 @@ function _stripSyncMetadata(dataObj) {
     delete dataObj._cloudFileId;
     delete dataObj._cloudFileName;
     delete dataObj._cloudModifiedTime;
+    delete dataObj._cloudVersion;
     delete dataObj._cloudSaved;
     delete dataObj._cloudSynced;
     delete dataObj._localModified;
@@ -15150,6 +15565,7 @@ function _stripSyncMetadata(dataObj) {
     delete dataObj._needsMergeOrReload;
     delete dataObj._shareId;
 }
+window._stripSyncMetadata = _stripSyncMetadata;
 
 window.loadSharedProjectFromBlob = async function(blob, meta = {}) {
     if (!blob) throw new Error('Shared project payload is empty');
@@ -15171,26 +15587,28 @@ window.loadSharedProjectFromBlob = async function(blob, meta = {}) {
 
             const imgEntries = Object.entries(data.globalImageCache || {});
             await Promise.all(imgEntries.map(async ([id, rel]) => {
+                if (!_isSafeImportedCacheKey(id)) return;
                 if (typeof rel === 'string' && rel.startsWith('images/')) {
                     const entry = zip.file(rootDirName + rel) || zip.file(rel);
                     if (entry) {
                         const b64 = await entry.async('base64');
                         extractedImages[id] = `data:${_detectImageMimeFromPath(rel)};base64,${b64}`;
                     }
-                } else if (rel != null) {
-                    extractedImages[id] = rel;
+                } else if (_isSafeInlineImageDataUrl(rel)) {
+                    extractedImages[id] = rel.trim();
                 }
             }));
 
             const vidEntries = Object.entries(data.globalVideoCache || {});
             await Promise.all(vidEntries.map(async ([id, rel]) => {
+                if (!_isSafeImportedCacheKey(id)) return;
                 if (typeof rel === 'string' && rel.startsWith('videos/')) {
                     const entry = zip.file(rootDirName + rel) || zip.file(rel);
                     if (entry) {
                         extractedVideos[id] = await entry.async('blob');
                     }
-                } else if (rel != null) {
-                    extractedVideos[id] = rel;
+                } else if (_isSafeInlineVideoDataUrl(rel)) {
+                    extractedVideos[id] = rel.trim();
                 }
             }));
         } catch (zipErr) {
@@ -15202,10 +15620,18 @@ window.loadSharedProjectFromBlob = async function(blob, meta = {}) {
         const text = typeof blob.text === 'function' ? await blob.text() : String(blob);
         data = JSON.parse(text);
         if (data && data.globalImageCache && typeof data.globalImageCache === 'object') {
-            Object.assign(extractedImages, data.globalImageCache);
+            for (const [id, val] of Object.entries(data.globalImageCache)) {
+                if (_isSafeImportedCacheKey(id) && _isSafeInlineImageDataUrl(val)) {
+                    extractedImages[id] = val.trim();
+                }
+            }
         }
         if (data && data.globalVideoCache && typeof data.globalVideoCache === 'object') {
-            Object.assign(extractedVideos, data.globalVideoCache);
+            for (const [id, val] of Object.entries(data.globalVideoCache)) {
+                if (_isSafeImportedCacheKey(id) && _isSafeInlineVideoDataUrl(val)) {
+                    extractedVideos[id] = val.trim();
+                }
+            }
         }
     }
 
@@ -15222,6 +15648,7 @@ window.loadSharedProjectFromBlob = async function(blob, meta = {}) {
     delete data._envelopeName;
 
     _stripSyncMetadata(data);
+    _sanitizeImportedBoardData(data, extractedImages, extractedVideos);
 
     let boardType = envelopeType || '';
     if (Array.isArray(data.prompts)) boardType = 'moodprompt';
@@ -15279,6 +15706,7 @@ window.loadSharedProjectFromBlob = async function(blob, meta = {}) {
     projects.push(proj);
     renderTabs();
     switchTab(proj.id, { force: true });
+    updateUndoRedoButtonState();
     resizeCanvas();
     updateUIColors();
 
@@ -15288,6 +15716,7 @@ window.loadSharedProjectFromBlob = async function(blob, meta = {}) {
             else centerView();
         }
         syncGenMetaSearchVisibility();
+        updateUndoRedoButtonState();
         requestUpdate();
     });
 
@@ -15348,11 +15777,14 @@ window.cloneSharedBoardToLocalWorkspace = async function() {
 
     pauseAndReleaseVideos(items);
 
+    const safeLocalForage = (window.localforage && typeof window.localforage.getItem === 'function')
+        ? window.localforage
+        : { getItem: () => Promise.resolve(null), setItem: () => Promise.resolve() };
     const [vidRes, imgRes, workersRes, projRes] = await Promise.allSettled([
-        window.localforage.getItem('moodinfinite_video_cache'),
-        window.localforage.getItem('moodinfinite_cache'),
-        window.localforage.getItem('moodinfinite_workers'),
-        window.localforage.getItem('moodinfinite_projects'),
+        safeLocalForage.getItem('moodinfinite_video_cache'),
+        safeLocalForage.getItem('moodinfinite_cache'),
+        safeLocalForage.getItem('moodinfinite_workers'),
+        safeLocalForage.getItem('moodinfinite_projects'),
     ]);
 
     window.__moodShareViewerMode = false;
@@ -16515,7 +16947,7 @@ function ganttOpenDetail(project, groupId, taskId) {
         imgSrc = globalImageCache[task.attachment];
     }
 
-    const isSafePreviewSrc = typeof imgSrc === 'string' && /^(data:image\/|https?:\/\/)/i.test(imgSrc.trim());
+    const isSafePreviewSrc = _isSafeInlineImageDataUrl(imgSrc);
     if (isSafePreviewSrc) {
         preview.innerHTML = '';
         const img = document.createElement('img');
