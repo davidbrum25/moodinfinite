@@ -288,6 +288,38 @@ async function runBackendAuthTests(baseUrl, dbPath) {
     const remainingStale2 = db.prepare("SELECT COUNT(*) AS cnt FROM oauth_sessions WHERE token_hash = 'stale_old_session_3'").get();
     assert.equal(Number(remainingStale2.cnt), 0, 'Refresh must also prune >180d stale sessions');
 
+    // Origin retry on redirect_uri_mismatch & googleError surface on failure
+    await seedMock(baseUrl, {
+        authCodes: {
+            code_origin_redirect_test: {
+                accessToken: 'tok_origin_retry_1',
+                refreshToken: 'rt_origin_retry_1',
+                expiresIn: 3600,
+                expectedRedirectUri: 'https://proxy.example.test',
+                user: { sub: 'sub-origin-1', name: 'Origin Retry', email: 'origin@example.com', picture: '' },
+            },
+        },
+    });
+    const originRetryRes = await fetch(`${baseUrl}/api/auth/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://proxy.example.test' },
+        body: JSON.stringify({ code: 'code_origin_redirect_test' }),
+    });
+    assert.equal(originRetryRes.status, 200, 'Exchange should retry with Origin on redirect_uri_mismatch');
+    const originRetryJson = await originRetryRes.json();
+    assert.equal(originRetryJson.accessToken, 'tok_origin_retry_1');
+    assert.equal(originRetryJson.persistent, true);
+
+    const invalidExchangeRes = await fetch(`${baseUrl}/api/auth/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://proxy.example.test' },
+        body: JSON.stringify({ code: 'code_does_not_exist_123' }),
+    });
+    assert.equal(invalidExchangeRes.status, 401);
+    const invalidExchangeJson = await invalidExchangeRes.json();
+    assert.equal(invalidExchangeJson.code, 'CODE_EXCHANGE_FAILED');
+    assert.equal(invalidExchangeJson.googleError, 'invalid_grant');
+
     db.close();
     console.log('   OK: Backend Auth API + AES-GCM + SQLite tests passed.');
 }

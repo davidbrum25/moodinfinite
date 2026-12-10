@@ -116,24 +116,31 @@ function showAuthError(message) {
 async function trySilentSessionRefresh() {
     let raw = '';
     try {
-        raw = localStorage.getItem(CLOUD_SESSION_KEY) || '';
+        raw = (localStorage.getItem(CLOUD_SESSION_KEY) || '').trim();
     } catch {
         return '';
     }
     if (!raw) return '';
-    let parsed = null;
-    try {
-        parsed = JSON.parse(raw);
-    } catch {
-        return '';
+
+    let sessionToken = raw;
+    if (raw.startsWith('{')) {
+        try {
+            const parsed = JSON.parse(raw);
+            sessionToken = typeof parsed?.sessionToken === 'string' ? parsed.sessionToken.trim() : '';
+        } catch {
+            sessionToken = '';
+        }
     }
-    const sessionToken = typeof parsed?.sessionToken === 'string' ? parsed.sessionToken.trim() : '';
     if (!sessionToken) return '';
 
     try {
         const res = await fetch(resolveMetricsApiUrl('/api/auth/refresh'), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Auth-Session': sessionToken,
+                'X-Requested-With': 'XmlHttpRequest',
+            },
             body: JSON.stringify({ sessionToken }),
             cache: 'no-store',
         });

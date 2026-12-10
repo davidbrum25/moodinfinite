@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.4.0-metrics-1';
+const CACHE_VERSION = 'v1.4.0-authfix-1';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 

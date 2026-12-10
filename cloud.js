@@ -348,7 +348,11 @@ const CloudSync = (() => {
             });
             const data = await res.json().catch(() => null);
             if (!res.ok || !data || typeof data.accessToken !== 'string' || !data.accessToken) {
-                throw new Error(data?.error || `OAuth code exchange failed (${res.status})`);
+                const err = new Error(data?.error || `OAuth code exchange failed (${res.status})`);
+                err.status = res.status;
+                err.code = data?.code || null;
+                err.googleError = data?.googleError || null;
+                throw err;
             }
             const hadUser = Boolean(_userInfo);
             _accessToken = data.accessToken;
@@ -375,8 +379,20 @@ const CloudSync = (() => {
             window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: true } }));
             _resolvePendingAuth(_accessToken);
         } catch (err) {
-            console.error('[CloudSync] Failed to exchange OAuth code:', err);
-            showCloudToast('Sign-in failed. Please try again.', 'error');
+            console.error('[CloudSync] Failed to exchange OAuth code:', err?.message || err, {
+                status: err?.status || null,
+                code: err?.code || null,
+                googleError: err?.googleError || null,
+            });
+            const serverMisconfigured = err?.googleError === 'invalid_client'
+                || err?.code === 'AUTH_NOT_CONFIGURED'
+                || (typeof err?.status === 'number' && err.status >= 500);
+            if (serverMisconfigured) {
+                _persistentAuthCapable = false;
+                showCloudToast('Persistent sign-in unavailable. Click again to sign in.', 'error');
+            } else {
+                showCloudToast('Sign-in failed. Please try again.', 'error');
+            }
             _rejectPendingAuth(err);
         }
     }
@@ -403,6 +419,7 @@ const CloudSync = (() => {
             });
         }
         _ready = true;
+        void _isPersistentAuthEnabled();
 
         // ── Restore UI from cached session ──
         const cached = localStorage.getItem('moodinfinite_cloud_user');
