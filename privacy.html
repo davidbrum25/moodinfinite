@@ -396,7 +396,7 @@
             <header class="doc-header">
                 <span class="doc-badge">English</span>
                 <h1>Privacy <span>Policy</span></h1>
-                <p class="meta-date">Last updated: October 29, 2026 · Effective Date: October 29, 2026</p>
+                <p class="meta-date">Last updated: December 9, 2026 · Effective Date: December 9, 2026</p>
             </header>
 
             <p>Welcome to <strong>Moodinfinite</strong> (<a href="/">https://moodinfinite.pages.dev/</a>). At Moodinfinite, we strongly believe that your creative work, visual boards, thoughts, and personal information belong entirely to you. This Privacy Policy transparently details how Moodinfinite operates, what data is accessed, and how your privacy is protected.</p>
@@ -476,6 +476,13 @@
                 <li><strong>Private Review Comments:</strong> Full review comments are visible only to the authenticated board owner. Guests opening a shared link do not receive access to other guests' comments or to stripped generation metadata (<code>genMeta</code>).</li>
             </ul>
 
+            <h3>Privacy-First Usage Analytics (Optional)</h3>
+            <ul>
+                <li><strong>Cookie-Free Aggregate Telemetry:</strong> When enabled on the deployment, Moodinfinite records minimal, aggregated usage metrics in Cloudflare D1 (session count, coarse edge country/city inferred from Cloudflare request headers, device/browser category, board type, export/share counts, and up to 3 normalized JavaScript errors per session).</li>
+                <li><strong>No Tracking Cookies or Content Inspection:</strong> Moodinfinite never sets analytics cookies, never stores raw IP addresses or full User-Agent strings, never logs your Google email or Drive file IDs inside analytics tables, and never reads board contents or images. Unique visitor counts rely on an irreversible monthly rotating cryptographic hash (pruned after 90 days; daily aggregate rollups pruned after 365 days).</li>
+                <li><strong>Cloudflare Web Analytics:</strong> Deployments may optionally enable Cloudflare's cookieless Web Analytics beacon solely to measure aggregate traffic and Core Web Vitals performance without cross-site tracking or advertising profiles.</li>
+            </ul>
+
             <h2>5. How to Revoke Access & Control Your Data</h2>
             <p>You have full, autonomous control over your data at any time:</p>
             <ul>
@@ -504,7 +511,7 @@
             <header class="doc-header">
                 <span class="doc-badge">Español</span>
                 <h1>Política de <span>Privacidad</span></h1>
-                <p class="meta-date">Última actualización: 29 de octubre de 2026 · Fecha de entrada en vigor: 29 de octubre de 2026</p>
+                <p class="meta-date">Última actualización: 9 de diciembre de 2026 · Fecha de entrada en vigor: 9 de diciembre de 2026</p>
             </header>
 
             <p>Bienvenido a <strong>Moodinfinite</strong> (<a href="/">https://moodinfinite.pages.dev/</a>). En Moodinfinite creemos firmemente que tu trabajo creativo, tableros visuales, notas e información personal te pertenecen al 100%. Esta Política de Privacidad describe de manera transparente cómo opera Moodinfinite, a qué datos accede y cómo se protege tu privacidad.</p>
@@ -583,6 +590,13 @@
                 <li><strong>Tu tablero permanece en Google Drive:</strong> Al crear un enlace compartido, el archivo <code>.mood</code> sigue almacenado en tu Google Drive con permiso de solo lectura por enlace activo únicamente mientras compartís el tablero, y dicho permiso se elimina automáticamente al revocar el enlace.</li>
                 <li><strong>Metadatos en Cloudflare D1:</strong> En nuestra base de datos Cloudflare D1 solo se guardan los metadatos del enlace (código aleatorio del link, ID de archivo en Drive, modo de acceso, hash PBKDF2 salado opcional si activás un PIN y estado agregado de ronda) junto con las revisiones enviadas (nombre del revisor, decisión, comentario opcional y número de ronda).</li>
                 <li><strong>Comentarios privados para el autor:</strong> El historial completo de comentarios solo es visible para la persona propietaria autenticada. Quienes abren un enlace compartido no acceden a los comentarios de otros revisores ni a los metadatos de generación eliminados (<code>genMeta</code>).</li>
+            </ul>
+
+            <h3>Analíticas de uso respetuosas con la privacidad (opcional)</h3>
+            <ul>
+                <li><strong>Telemetría agregada sin cookies:</strong> Cuando el despliegue tiene habilitadas las analíticas, Moodinfinite registra conteos agregados mínimos en Cloudflare D1 (inicio de sesión de app, país/ciudad aproximados inferidos en el edge de Cloudflare, categoría de dispositivo/navegador, tipo de tablero, conteo de exportaciones/enlaces y hasta 3 errores JavaScript normalizados por sesión).</li>
+                <li><strong>Sin cookies de rastreo ni lectura de contenido:</strong> Moodinfinite nunca instala cookies de analíticas, nunca guarda direcciones IP ni el User-Agent completo, nunca almacena tu correo ni IDs de archivos de Drive en las tablas de métricas, ni inspecciona imágenes o el contenido de tus tableros. Los visitantes únicos se cuentan mediante un hash criptográfico irreversible que rota cada mes (eliminación automática a los 90 días; resúmenes diarios a los 365 días).</li>
+                <li><strong>Cloudflare Web Analytics:</strong> El sitio puede cargar el script sin cookies de Cloudflare Web Analytics únicamente para medir tiempos de carga y Core Web Vitals agregados sin rastreo entre sitios ni perfiles publicitarios.</li>
             </ul>
 
             <h2>5. Cómo revocar el acceso y gestionar tus datos</h2>

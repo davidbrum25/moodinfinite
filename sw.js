@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.4.0-cache-1';
+const CACHE_VERSION = 'v1.4.0-metrics-1';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
@@ -24,6 +24,7 @@ const PRECACHE_PATHS = [
     './modules/moodtone-node.js',
     './modules/pwa.js',
     './modules/share.js',
+    './modules/metrics.js',
     './workflows/index.json',
     './workflows/moss-image-t2i.api.json',
     './workflows/moss-image-t2i.moodinfinite.json',

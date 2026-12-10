@@ -542,6 +542,9 @@ function createNewProject(type) {
     projects.push(newProject);
     renderTabs();
     switchTab(newId);
+    if (window.__moodinfiniteBootReady === true) {
+        window.MoodMetrics?.track?.('board_create', { boardType: newProject.type });
+    }
 }
 
 function migrateLegacyProject(project) {
@@ -768,6 +771,7 @@ function switchTab(projectId, options) {
     if (window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.syncAllNodes === 'function') {
         window.MoodtoneNodeManager.syncAllNodes();
     }
+    window.MoodMetrics?.track?.('board_view', { boardType: newActiveProject.type, projectId: newActiveProject.id });
 
     if (savePngBtn) {
         if (newActiveProject.type === 'storyflow') {
@@ -9348,6 +9352,7 @@ function downloadStructuredBoardPng(project) {
     link.download = `${project.name || 'board'}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
+    window.MoodMetrics?.track?.('export_png', { boardType: project?.type });
     showToast("Image exported as PNG.");
 }
 
@@ -9460,6 +9465,7 @@ function saveAsPng() {
     l.download = fileName;
     l.href = s.toDataURL('image/png');
     l.click();
+    window.MoodMetrics?.track?.('export_png', { boardType: activeProject?.type });
     showToast("Image exported as PNG.")
 }
 function exportSelectionAsPng() {
@@ -9498,6 +9504,7 @@ function exportSelectionAsPng() {
     l.download = fileName;
     l.href = s.toDataURL('image/png');
     l.click();
+    window.MoodMetrics?.track?.('export_png', { boardType: activeProject?.type });
     showToast("Selection exported as PNG.");
 }
 function saveProject(options) {
@@ -9626,6 +9633,7 @@ function saveProject(options) {
                 n.click();
                 document.body.removeChild(n);
                 URL.revokeObjectURL(n.href);
+                window.MoodMetrics?.track?.('export_mood', { boardType: t?.type });
                 showToast(shareExport ? "Export listo para compartir." : "Project exported successfully.");
             }).catch((err) => {
                 console.error('saveProject export failed:', err);
@@ -9646,6 +9654,7 @@ function saveProject(options) {
             n.click();
             document.body.removeChild(n);
             URL.revokeObjectURL(n.href);
+            window.MoodMetrics?.track?.('export_mood', { boardType: t?.type });
             showToast("Project exported successfully.");
         }).catch((err) => {
             console.error('saveProject export failed:', err);
@@ -14859,6 +14868,7 @@ function saveStoryflowAsPdf(project) {
     const doc = buildStoryflowPdf(project);
     const fileName = `${project.name || 'storyflow'}.pdf`;
     doc.save(fileName);
+    window.MoodMetrics?.track?.('export_pdf', { boardType: project?.type });
     showToast("StoryFlow exported as PDF.");
 }
 
@@ -15060,6 +15070,7 @@ function prepareAndPrint() {
 
         // Stamp the active tab type so CSS print rules only show the correct container
         document.body.dataset.printTab = activeProject.type;
+        window.MoodMetrics?.track?.('export_pdf', { boardType: activeProject?.type });
         if (activeProject.type === 'storyflow') {
             document.querySelectorAll('#storyflow-scroll-area img[data-src]').forEach((img) => {
                 img.src = img.dataset.src;

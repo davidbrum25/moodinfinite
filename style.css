@@ -4592,7 +4592,12 @@
             font-family: var(--font-body);
             cursor: pointer;
             text-align: left;
+            text-decoration: none;
             transition: background 0.15s ease;
+        }
+
+        .cloud-menu-item[hidden] {
+            display: none;
         }
 
         .cloud-menu-item:hover {

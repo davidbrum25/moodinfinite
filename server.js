@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { handleShareRequest } from './lib/share-api.js';
 import { handleAuthRequest } from './lib/auth-api.js';
+import { handleMetricsRequest } from './lib/metrics-api.js';
 import { createLocalD1 } from './lib/local-d1.js';
 
 const PORT = process.env.PORT || 3000;
@@ -61,6 +62,10 @@ const localEnv = {
     SHARE_TOKEN_SECRET: process.env.SHARE_TOKEN_SECRET || crypto.randomBytes(32).toString('hex'),
     SHARE_ALLOWED_ORIGINS: process.env.SHARE_ALLOWED_ORIGINS || (IS_TEST_MODE ? 'https://proxy.example.test' : ''),
     SHARE_PUBLIC_BASE_URL: process.env.SHARE_PUBLIC_BASE_URL || '',
+    METRICS_ENABLED: process.env.METRICS_ENABLED || (IS_TEST_MODE ? '1' : '0'),
+    METRICS_ADMIN_SUBS: process.env.METRICS_ADMIN_SUBS || '',
+    METRICS_ADMIN_EMAILS: process.env.METRICS_ADMIN_EMAILS || '',
+    CF_WEB_ANALYTICS_TOKEN: process.env.CF_WEB_ANALYTICS_TOKEN || '',
 };
 
 function createLocalFileCache(maxEntries = 32) {
@@ -353,6 +358,8 @@ async function handleApiNodeRequest(req, res, rawUrl, handlerFn = handleShareReq
         cache: localFileCache,
         pruneThrottleMs: IS_TEST_MODE ? 0 : undefined,
         awaitCleanup: IS_TEST_MODE,
+        allowTestGeoHeaders: IS_TEST_MODE,
+        allowBotUa: IS_TEST_MODE,
     });
 
     const outHeaders = {};
@@ -460,6 +467,19 @@ const server = http.createServer(async (req, res) => {
             await handleApiNodeRequest(req, res, req.url || pathname, handleAuthRequest);
         } catch (err) {
             console.error('[Server] Auth API error:', err);
+            if (!res.headersSent) {
+                res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ error: 'Internal server error', code: 'INTERNAL_ERROR' }));
+            }
+        }
+        return;
+    }
+
+    if (pathname === '/api/metrics' || pathname.startsWith('/api/metrics/')) {
+        try {
+            await handleApiNodeRequest(req, res, req.url || pathname, handleMetricsRequest);
+        } catch (err) {
+            console.error('[Server] Metrics API error:', err);
             if (!res.headersSent) {
                 res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
                 res.end(JSON.stringify({ error: 'Internal server error', code: 'INTERNAL_ERROR' }));

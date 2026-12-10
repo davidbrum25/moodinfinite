@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#121110">
+    <meta name="color-scheme" content="dark">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Analytics Interno — Moodinfinite</title>
+    <link rel="icon" type="image/png" href="_branding/_png/moodinfinite__Iso_small.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <style>
+        :root {
+            --bg-page: #121110;
+            --bg-card: #24201B;
+            --bg-card-subtle: #1E1B17;
+            --border-color: rgba(244, 241, 234, 0.08);
+            --border-control: #7A6E60;
+            --border-highlight: rgba(212, 163, 89, 0.40);
+            --accent: #D4A359;
+            --accent-hover: #E5BD7B;
+            --accent-bg: rgba(212, 163, 89, 0.12);
+            --secondary: #2589BD;
+            --text-strong: #F4F1EA;
+            --text-body: #F4F1EA;
+            --text-muted: rgba(244, 241, 234, 0.65);
+            --text-dim: rgba(244, 241, 234, 0.55);
+            --success: #5EA876;
+            --danger: #D96B52;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        html {
+            color-scheme: dark;
+            scrollbar-color: #7A6E60 #24201B;
+        }
+
+        ::selection {
+            background: #2589BD;
+            color: #FFFFFF;
+        }
+
+        :focus-visible {
+            outline: 2px solid #2589BD;
+            outline-offset: 2px;
+        }
+
+        body {
+            font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 15px;
+            background-color: var(--bg-page);
+            color: var(--text-body);
+            line-height: 1.5;
+            min-height: 100vh;
+            padding: 1.5rem 1rem 3rem;
+        }
+
+        a {
+            color: var(--accent);
+            text-decoration: none;
+        }
+
+        a:hover {
+            color: var(--accent-hover);
+            text-decoration: underline;
+        }
+
+        .page-shell {
+            max-width: 1180px;
+            margin: 0 auto;
+        }
+
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 1rem;
+            padding: 1rem 1.25rem;
+            background: var(--bg-card);
+            border: 1px solid var(--border-control);
+            border-radius: 0;
+            margin-bottom: 1.5rem;
+        }
+
+        .brand-wrap {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .brand-wrap img {
+            width: 28px;
+            height: 28px;
+            object-fit: contain;
+        }
+
+        .brand-title {
+            font-family: "Outfit", sans-serif;
+            font-size: 1.15rem;
+            font-weight: 700;
+            color: var(--text-strong);
+            letter-spacing: -0.015em;
+        }
+
+        .brand-badge {
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
+            color: var(--accent);
+            background: var(--accent-bg);
+            border: 1px solid var(--border-highlight);
+            padding: 0.2rem 0.5rem;
+        }
+
+        .topbar-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.65rem;
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.45rem;
+            font-family: inherit;
+            font-size: 0.85rem;
+            font-weight: 600;
+            padding: 0.5rem 0.9rem;
+            border: 1px solid var(--border-control);
+            background: var(--bg-card-subtle);
+            color: var(--text-strong);
+            cursor: pointer;
+            border-radius: 0;
+            transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+        }
+
+        .btn:hover:not(:disabled) {
+            background: #2C2721;
+            border-color: var(--accent);
+            text-decoration: none;
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .btn-primary {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: #121110;
+        }
+
+        .btn-primary:hover:not(:disabled) {
+            background: var(--accent-hover);
+            border-color: var(--accent-hover);
+            color: #121110;
+        }
+
+        .btn[aria-pressed="true"] {
+            background: var(--accent-bg);
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+
+        .panel {
+            background: var(--bg-card);
+            border: 1px solid var(--border-control);
+            border-radius: 0;
+            padding: 1.35rem;
+            margin-bottom: 1.25rem;
+        }
+
+        .panel-muted {
+            background: var(--bg-card-subtle);
+            border-color: var(--border-color);
+        }
+
+        .gate-panel {
+            max-width: 560px;
+            margin: 3rem auto;
+            text-align: left;
+        }
+
+        .gate-panel h1,
+        .dash-header h1 {
+            font-family: "Outfit", sans-serif;
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: var(--text-strong);
+            margin-bottom: 0.5rem;
+        }
+
+        .gate-desc {
+            color: var(--text-muted);
+            margin-bottom: 1.25rem;
+        }
+
+        .status-banner {
+            padding: 0.75rem 1rem;
+            border: 1px solid var(--border-control);
+            background: var(--bg-card-subtle);
+            margin-bottom: 1rem;
+            font-size: 0.9rem;
+        }
+
+        .status-banner.is-error {
+            border-color: var(--danger);
+            color: #F3B3A5;
+        }
+
+        .toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 1rem;
+            margin-bottom: 1.25rem;
+            padding-bottom: 1rem;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .meta-line {
+            font-size: 0.85rem;
+            color: var(--text-dim);
+        }
+
+        .range-group {
+            display: inline-flex;
+            flex-wrap: wrap;
+            gap: 0.35rem;
+        }
+
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+            gap: 0.85rem;
+            margin-bottom: 1.25rem;
+        }
+
+        .kpi-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-control);
+            padding: 1rem 1.1rem;
+        }
+
+        .kpi-label {
+            font-size: 0.78rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--text-muted);
+            margin-bottom: 0.35rem;
+        }
+
+        .kpi-value {
+            font-family: "Outfit", sans-serif;
+            font-size: 1.85rem;
+            font-weight: 700;
+            color: var(--text-strong);
+            line-height: 1.1;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .kpi-sub {
+            margin-top: 0.3rem;
+            font-size: 0.8rem;
+            color: var(--text-dim);
+        }
+
+        .section-heading {
+            font-family: "Outfit", sans-serif;
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: var(--text-strong);
+            margin-bottom: 0.35rem;
+        }
+
+        .section-sub {
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            margin-bottom: 1rem;
+        }
+
+        .chart-frame {
+            background: var(--bg-card-subtle);
+            border: 1px solid var(--border-color);
+            padding: 0.9rem;
+            overflow-x: auto;
+        }
+
+        .chart-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1rem;
+            margin-top: 0.75rem;
+            font-size: 0.82rem;
+            color: var(--text-muted);
+        }
+
+        .legend-swatch {
+            display: inline-block;
+            width: 11px;
+            height: 11px;
+            margin-right: 0.4rem;
+            vertical-align: middle;
+        }
+
+        .tables-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+            gap: 1.1rem;
+            margin-bottom: 1.25rem;
+        }
+
+        /* Responsive accessible table (Modern Web Guidance) */
+        .table-wrapper {
+            overflow: auto;
+            max-inline-size: 100%;
+            max-block-size: min(420px, 70vh);
+            container-type: inline-size;
+            border: 1px solid var(--border-color);
+            background: var(--bg-card-subtle);
+        }
+
+        .metrics-table {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            font-size: 0.9rem;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .metrics-table caption {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+        }
+
+        .metrics-table thead {
+            position: sticky;
+            inset-block-start: 0;
+            z-index: 2;
+            background: #2C2721;
+        }
+
+        .metrics-table th,
+        .metrics-table td {
+            padding: 0.65rem 0.85rem;
+            border-bottom: 1px solid var(--border-color);
+            text-align: left;
+            vertical-align: middle;
+        }
+
+        .metrics-table thead th {
+            font-family: "Outfit", sans-serif;
+            font-size: 0.78rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.07em;
+            color: var(--accent);
+            border-bottom: 1px solid var(--border-control);
+            white-space: nowrap;
+        }
+
+        .metrics-table tbody th {
+            position: sticky;
+            inset-inline-start: 0;
+            z-index: 1;
+            background: var(--bg-card-subtle);
+            font-weight: 600;
+            color: var(--text-strong);
+            max-width: 240px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .metrics-table td.num,
+        .metrics-table th.num {
+            text-align: right;
+            white-space: nowrap;
+        }
+
+        @container (width < 460px) {
+            .metrics-table,
+            .metrics-table thead,
+            .metrics-table tbody,
+            .metrics-table tr,
+            .metrics-table th,
+            .metrics-table td {
+                display: block;
+            }
+
+            .metrics-table thead {
+                display: none;
+            }
+
+            .metrics-table tr {
+                margin-block-end: 0.75rem;
+                border: 1px solid var(--border-control);
+                background: var(--bg-card);
+            }
+
+            .metrics-table tbody th {
+                position: sticky;
+                inset-block-start: 0;
+                z-index: 2;
+                max-width: none;
+                background: #2C2721;
+                border-bottom: 1px solid var(--border-control);
+            }
+
+            .metrics-table td {
+                display: flex;
+                justify-content: space-between;
+                gap: 0.75rem;
+                text-align: right;
+                border-bottom: 1px solid var(--border-color);
+            }
+
+            .metrics-table td:last-child {
+                border-bottom: 0;
+            }
+
+            .metrics-table td:nth-child(2)::before {
+                content: var(--label-2) ": ";
+                color: var(--text-muted);
+                font-weight: 600;
+                text-align: left;
+            }
+
+            .metrics-table td:nth-child(3)::before {
+                content: var(--label-3) ": ";
+                color: var(--text-muted);
+                font-weight: 600;
+                text-align: left;
+            }
+        }
+
+        .cwv-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 1rem;
+        }
+
+        .empty-state {
+            padding: 1.25rem;
+            text-align: center;
+            color: var(--text-dim);
+            font-size: 0.9rem;
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+    <div class="page-shell">
+        <header class="topbar">
+            <div class="brand-wrap">
+                <img src="_branding/_png/moodinfinite__Iso_small.png" alt="Moodinfinite" width="28" height="28">
+                <span class="brand-title">Moodinfinite</span>
+                <span class="brand-badge">Analytics Interno</span>
+            </div>
+            <div class="topbar-actions">
+                <a class="btn" href="./">Volver al editor</a>
+                <button id="export-json-btn" class="btn" type="button" hidden>Exportar JSON</button>
+                <button id="admin-signout-btn" class="btn" type="button" hidden>Cerrar sesión</button>
+            </div>
+        </header>
+
+        <main id="analytics-main">
+            <section id="loading-panel" class="panel gate-panel" aria-live="polite">
+                <h1>Verificando acceso...</h1>
+                <p class="gate-desc">Comprobando tu sesión de Google autorizada.</p>
+            </section>
+
+            <section id="auth-gate" class="panel gate-panel" hidden>
+                <h1>Panel privado de métricas</h1>
+                <p id="gate-message" class="gate-desc">Iniciá sesión con la cuenta de Google administradora de Moodinfinite para ver estadísticas agregadas, países, uso de tableros y estado en Cloudflare D1.</p>
+                <div id="auth-error-banner" class="status-banner is-error" hidden></div>
+                <button id="admin-signin-btn" class="btn btn-primary" type="button">Iniciar sesión con Google</button>
+            </section>
+
+            <section id="dashboard-content" hidden>
+                <div class="toolbar">
+                    <div class="dash-header">
+                        <h1>Control interno de uso</h1>
+                        <p id="summary-meta" class="meta-line">Sin datos aún</p>
+                    </div>
+                    <div class="topbar-actions">
+                        <div class="range-group" role="group" aria-label="Período de métricas">
+                            <button class="btn range-btn" type="button" data-days="1" aria-pressed="false">24 h</button>
+                            <button class="btn range-btn" type="button" data-days="7" aria-pressed="false">7 d</button>
+                            <button class="btn range-btn" type="button" data-days="30" aria-pressed="true">30 d</button>
+                            <button class="btn range-btn" type="button" data-days="90" aria-pressed="false">90 d</button>
+                        </div>
+                        <button id="refresh-metrics-btn" class="btn" type="button">Actualizar</button>
+                    </div>
+                </div>
+
+                <section aria-label="Indicadores principales" class="kpi-grid" id="kpi-grid"></section>
+
+                <section class="panel" aria-labelledby="trend-heading">
+                    <h2 id="trend-heading" class="section-heading">Actividad diaria</h2>
+                    <p class="section-sub">Visitantes únicos estimados (hash rotativo mensual) vs. sesiones totales en el período seleccionado.</p>
+                    <figure class="chart-frame">
+                        <svg id="daily-trend-chart" viewBox="0 0 860 220" width="100%" height="220" role="img" aria-labelledby="trend-heading"></svg>
+                        <figcaption class="chart-legend" id="chart-legend"></figcaption>
+                    </figure>
+                </section>
+
+                <section class="panel cwv-bar" aria-labelledby="cwv-heading">
+                    <div>
+                        <h2 id="cwv-heading" class="section-heading">Cloudflare Web Analytics (Core Web Vitals)</h2>
+                        <p id="cwv-status-text" class="section-sub" style="margin-bottom: 0;">Comprobando configuración de RUM...</p>
+                    </div>
+                    <a id="cf-dashboard-link" class="btn" href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Abrir Cloudflare Web Analytics</a>
+                </section>
+
+                <section class="tables-grid" aria-label="Desglose geográfico y de uso">
+                    <div class="panel">
+                        <h2 id="countries-heading" class="section-heading">Países</h2>
+                        <p class="section-sub">Ubicación aproximada inferida en el edge de Cloudflare (sin guardar IPs).</p>
+                        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="countries-heading">
+                            <table id="countries-table" class="metrics-table">
+                                <caption>Países con visitantes únicos y sesiones</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">País</th>
+                                        <th scope="col" class="num">Visitantes</th>
+                                        <th scope="col" class="num">Sesiones</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <h2 id="cities-heading" class="section-heading">Ciudades / Regiones</h2>
+                        <p class="section-sub">Top ubicaciones agregadas en el período.</p>
+                        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="cities-heading">
+                            <table id="cities-table" class="metrics-table">
+                                <caption>Ciudades y regiones por cantidad de sesiones</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Ciudad / Región</th>
+                                        <th scope="col" class="num">Sesiones</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <h2 id="boards-heading" class="section-heading">Tableros</h2>
+                        <p class="section-sub">Creaciones y vistas por tipo de tablero.</p>
+                        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="boards-heading">
+                            <table id="boards-table" class="metrics-table">
+                                <caption>Uso por tipo de tablero</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Tipo de tablero</th>
+                                        <th scope="col" class="num">Eventos</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <h2 id="events-heading" class="section-heading">Acciones clave</h2>
+                        <p class="section-sub">Exportaciones, compartidos, sincronizaciones y generación.</p>
+                        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="events-heading">
+                            <table id="events-table" class="metrics-table">
+                                <caption>Conteo agregado de acciones</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Acción</th>
+                                        <th scope="col" class="num">Cantidad</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <h2 id="tech-heading" class="section-heading">Dispositivos, SO y navegadores</h2>
+                        <p class="section-sub">Distribución técnica gruesa (User-Agent no almacenado).</p>
+                        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="tech-heading">
+                            <table id="tech-table" class="metrics-table">
+                                <caption>Dispositivos, sistemas operativos y navegadores</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Segmento</th>
+                                        <th scope="col" class="num">Sesiones</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <h2 id="referrers-heading" class="section-heading">Origen y modo de uso</h2>
+                        <p class="section-sub">Dominio de referencia externo y modo editor / viewer.</p>
+                        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="referrers-heading">
+                            <table id="referrers-table" class="metrics-table">
+                                <caption>Fuentes de tráfico y modos</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Fuente / Modo</th>
+                                        <th scope="col" class="num">Sesiones</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="tables-grid" aria-label="Salud técnica y totales en base de datos">
+                    <div class="panel">
+                        <h2 id="d1-heading" class="section-heading">Estado actual en Cloudflare D1</h2>
+                        <p class="section-sub">Conteos en tiempo real sobre enlaces compartidos, revisiones y sesiones activas.</p>
+                        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="d1-heading">
+                            <table id="d1-table" class="metrics-table">
+                                <caption>Totales actuales de Cloudflare D1</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Métrica D1</th>
+                                        <th scope="col" class="num">Valor</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <h2 id="errors-heading" class="section-heading">Errores JS agrupados</h2>
+                        <p class="section-sub">Hasta 3 errores por sesión, sanitizados sin tokens ni correos.</p>
+                        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="errors-heading">
+                            <table id="errors-table" class="metrics-table">
+                                <caption>Errores JavaScript normalizados</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Error normalizado</th>
+                                        <th scope="col" class="num">Ocurrencias</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+            </section>
+        </main>
+    </div>
+
+    <script type="module" src="modules/analytics-dashboard.js?v=1"></script>
+</body>
+</html>

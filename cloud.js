@@ -965,6 +965,7 @@ const CloudSync = (() => {
                 showCloudToast(`Saved "${fileName}" to Drive ✓`, 'success');
                 setCloudStatus('synced');
                 _scheduleNextPoll();
+                window.MoodMetrics?.track?.('drive_sync');
             } else {
                 setCloudStatus('idle');
             }
@@ -1653,6 +1654,7 @@ const CloudSync = (() => {
         if (menuName) menuName.textContent = _userInfo.name;
         if (loginBtn) loginBtn.title = `Signed in as ${_userInfo.email}`;
         updateBottomLeftIndicator();
+        window.MoodMetrics?.refreshAdminMenu?.(_accessToken);
     }
 
     // Loads the storage meter — cached in memory for 5 min to avoid redundant API calls
@@ -1718,6 +1720,7 @@ const CloudSync = (() => {
         if (menuEmail) menuEmail.textContent = '';
         if (menuName) menuName.textContent = '';
         if (storageMeter) { storageMeter.innerHTML = ''; storageMeter.style.display = 'none'; }
+        window.MoodMetrics?.refreshAdminMenu?.(null);
         updateBottomLeftIndicator();
     }
 

@@ -899,6 +899,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                 if (!res.ok) throw new Error(payload?.error || 'No se pudo crear el link.');
                 await fetchOwnerShares(token, { force: true });
                 updateTopBarBadgeForProject(getActiveProject());
+                window.MoodMetrics?.track?.('share_create', { boardType: postBody.boardType });
                 window.showToast?.('Link compartido listo.', 'success');
                 renderShareDialogContent({
                     dialog,
@@ -1335,6 +1336,7 @@ async function bootViewer(shareId) {
     }
 
     await window.loadSharedProjectFromBlob(blob, share);
+    window.MoodMetrics?.track?.('board_view', { boardType: share?.boardType, projectId: share?.id });
 
     const gate = document.getElementById('share-viewer-gate');
     if (gate) gate.hidden = true;
@@ -1422,6 +1424,7 @@ function wireStaticListeners() {
             cloneBtn.disabled = true;
             try {
                 await window.cloneSharedBoardToLocalWorkspace();
+                window.MoodMetrics?.track?.('share_copy', { boardType: _currentViewerShare?.boardType });
                 window.showToast?.('Copia editable guardada en tu workspace.', 'success');
                 void refreshBadgeSilently();
             } catch (err) {
@@ -1519,6 +1522,7 @@ function wireStaticListeners() {
                 _currentViewerShare.approvalStatus = payload.approvalStatus;
                 _currentViewerShare.currentRound = payload.currentRound;
                 updateViewerBar(_currentViewerShare);
+                window.MoodMetrics?.track?.('share_review', { boardType: _currentViewerShare?.boardType });
 
                 if (feedback) {
                     feedback.textContent = decision === 'approved'

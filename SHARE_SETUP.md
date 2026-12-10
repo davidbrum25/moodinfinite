@@ -78,9 +78,28 @@ Para reducir descargas repetidas a Google Drive en enlaces muy visitados (con bo
 
 ---
 
+## 6. Analytics interno y Cloudflare Web Analytics (opcional)
+
+Moodinfinite permanece bajo licencia **GNU GPLv3** (`LICENSE`) con telemetría anónima opcional y desactivada por defecto en forks:
+
+1. **Aplicar la migración en D1 (`migrations/0004_metrics_analytics.sql`)**:
+   - Desde **D1 → `moodinfinite-shares` → Console** ejecutá [`migrations/0004_metrics_analytics.sql`](migrations/0004_metrics_analytics.sql), o con Wrangler:
+     ```bash
+     npx wrangler d1 execute moodinfinite-shares --remote --file=migrations/0004_metrics_analytics.sql
+     ```
+2. **Variables en Cloudflare Pages → `moodinfinite` → Settings → Variables and Secrets (Production)**:
+   - `METRICS_ENABLED`: `1`
+   - `METRICS_ADMIN_SUBS`: tu Google `sub` numérico de cuenta administradora (o separado por comas).
+   - `METRICS_ADMIN_EMAILS`: correo(s) administradores separados por comas (opcional como respaldo del `sub`).
+   - `CF_WEB_ANALYTICS_TOKEN`: token del sitio dedicado en **Cloudflare Dashboard → Web Analytics** (para `moodinfinite.pages.dev` con inyección dinámica sin cookies).
+3. **Acceso al tablero privado**:
+   - Abrí [`/analytics.html`](analytics.html) (o elegí **Analytics Interno** desde el menú de cuenta en la barra superior cuando estés logueado como administrador).
+
+---
+
 ## Notas sobre desarrollo local
 
-Al ejecutar `npm run dev` (`node server.js`), el servidor crea automáticamente una base SQLite local (`.mood-share-local.sqlite`, ignorada por git) y sirve `/api/share/*` y `/api/auth/*` localmente. Si querés probar descargas reales desde Google Drive en local, exportá `GOOGLE_DRIVE_API_KEY` (y opcionalmente `GOOGLE_CLIENT_SECRET` + `SHARE_TOKEN_SECRET`) antes de correr `npm run dev`:
+Al ejecutar `npm run dev` (`node server.js`), el servidor crea automáticamente una base SQLite local (`.mood-share-local.sqlite`, ignorada por git) y sirve `/api/share/*`, `/api/auth/*` y `/api/metrics/*` localmente. Si querés probar descargas reales desde Google Drive en local, exportá `GOOGLE_DRIVE_API_KEY` (y opcionalmente `GOOGLE_CLIENT_SECRET` + `SHARE_TOKEN_SECRET`) antes de correr `npm run dev`:
 
 ```bash
 export GOOGLE_DRIVE_API_KEY="tu-api-key"

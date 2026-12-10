@@ -441,6 +441,7 @@ export class ComfyGenNodeManager {
                 const queueRes = await this.client.queuePrompt(finalPrompt);
                 const promptId = queueRes.prompt_id;
                 node._runtime.currentPromptId = promptId;
+                window.MoodMetrics?.track?.('comfy_run');
 
                 if (controller.signal.aborted) {
                     await this.client.deleteQueueItem(promptId);
