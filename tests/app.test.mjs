@@ -2004,6 +2004,7 @@ try {
     await assertInteractiveFlowchart(page);
     await assertNewBoardMenuAndTemplates(page);
     await assertTextListCanvasQoL(page);
+    await assertVideoControlsAndPerformance(page);
 
     const lateErrors = pageErrors.filter(isFirstParty);
     assert.deepEqual(lateErrors, [], `first-party errors:\n${lateErrors.join('\n')}`);
@@ -9690,4 +9691,356 @@ async function assertTextListCanvasQoL(page) {
     assert.equal(afterTitleEscape, '', 'Escape must cancel #textlist-title-form without saving title');
 
     console.log('TextList canvas QoL passed.');
+}
+
+async function assertVideoControlsAndPerformance(page) {
+    console.log('Testing Video Controls, Clickable Play Overlay, Frame Extract, and Performance...');
+    await page.setViewport({ width: 1280, height: 800 });
+
+    const setup = await page.evaluate(async () => {
+        const board = projects.find((p) => p.type === 'moodinfinite');
+        if (board) switchTab(board.id);
+        items.length = 0;
+        selectedItems = [];
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+
+        const resp = await fetch('/_media/app_showcase_0.6.5.mp4');
+        if (!resp.ok) throw new Error(`Failed to fetch test video: HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        globalVideoCache['vid-e2e-blob'] = blob;
+
+        const videoEl = document.createElement('video');
+        const vidItem = {
+            id: 'vid-e2e-1',
+            type: 'video',
+            videoId: 'vid-e2e-blob',
+            videoSrc: '',
+            video: videoEl,
+            x: 100,
+            y: 100,
+            width: 320.5,
+            height: 180.25,
+            originalWidth: 320.5,
+            originalHeight: 180.25,
+            rotation: 0,
+            isPinned: false,
+            opacity: 1,
+            scaleX: 1,
+            scaleY: 1,
+            isPlaying: false,
+            isMuted: true,
+        };
+        configureVideoElement(videoEl, vidItem);
+        ensureVideoSrc(vidItem);
+
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('Timed out loading MP4 video metadata/data')), 15000);
+            const check = () => {
+                if (videoEl.readyState >= 2 && Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+                    clearTimeout(timer);
+                    resolve();
+                }
+            };
+            videoEl.addEventListener('loadeddata', check);
+            videoEl.addEventListener('canplay', check);
+            videoEl.addEventListener('error', () => {
+                clearTimeout(timer);
+                reject(new Error(`Video load error: ${videoEl.error?.message || videoEl.error?.code || 'unknown'}`));
+            });
+            check();
+        });
+
+        items.push(vidItem);
+        pauseVideoItem(vidItem);
+        selectedItems = [vidItem];
+        updateSelectionToolbar();
+        draw();
+
+        const tb = document.getElementById('selection-toolbar');
+        const isShown = (id) => {
+            const el = document.getElementById(id);
+            if (!el) return false;
+            const cs = getComputedStyle(el);
+            return cs.display !== 'none' && el.offsetWidth > 0 && el.offsetHeight > 0;
+        };
+        const slider = document.getElementById('video-seek-slider');
+        const canvasRect = canvas.getBoundingClientRect();
+        const center = worldToScreen({ x: vidItem.x + vidItem.width / 2, y: vidItem.y + vidItem.height / 2 });
+
+        return {
+            duration: videoEl.duration,
+            toolbarDisplay: getComputedStyle(tb).display,
+            shown: {
+                container: isShown('video-tools-container'),
+                prevFrame: isShown('video-prev-frame-btn'),
+                playPause: isShown('video-play-pause-btn'),
+                nextFrame: isShown('video-next-frame-btn'),
+                slider: isShown('video-seek-slider'),
+                timeDisplay: isShown('video-time-display'),
+                mute: isShown('video-mute-btn'),
+                extractFrame: isShown('video-extract-frame-btn'),
+                scale: isShown('scale-btn'),
+                pin: isShown('pin-btn'),
+                duplicate: isShown('duplicate-selection-btn'),
+                del: isShown('delete-selection-btn'),
+            },
+            hidden: {
+                rotate: getComputedStyle(document.getElementById('rotate-btn')).display === 'none',
+                resetTransform: getComputedStyle(document.getElementById('reset-transform-btn')).display === 'none',
+                flipH: getComputedStyle(document.getElementById('flip-horizontal-btn')).display === 'none',
+                flipV: getComputedStyle(document.getElementById('flip-vertical-btn')).display === 'none',
+                exportPng: getComputedStyle(document.getElementById('export-selection-png-btn')).display === 'none',
+            },
+            sliderBorderRadius: getComputedStyle(slider).borderRadius,
+            playOverlayBefore: isVideoShowingPlayOverlay(vidItem),
+            centerClient: { x: canvasRect.left + center.x, y: canvasRect.top + center.y },
+        };
+    });
+
+    assert.equal(setup.toolbarDisplay, 'flex', '#selection-toolbar must be visible for video');
+    for (const [k, v] of Object.entries(setup.shown)) {
+        assert.equal(v, true, `expected video toolbar control "${k}" to be visible`);
+    }
+    for (const [k, v] of Object.entries(setup.hidden)) {
+        assert.equal(v, true, `expected unnecessary control "${k}" to be hidden for video`);
+    }
+    assert.equal(setup.sliderBorderRadius, '0px', '#video-seek-slider must keep Dark Mineral square corners');
+    assert.equal(setup.playOverlayBefore, true, 'paused video must show big PLAY overlay');
+
+    await settleForHitTest(page);
+
+    // Click the big PLAY button overlay at the center of the paused video
+    await page.mouse.click(setup.centerClient.x, setup.centerClient.y);
+    await page.waitForFunction(() => {
+        const v = items.find((i) => i.id === 'vid-e2e-1');
+        return v && v.video && !v.video.paused;
+    }, { timeout: 5000 });
+
+    const afterPlayOverlayClick = await page.evaluate(() => {
+        const v = items.find((i) => i.id === 'vid-e2e-1');
+        draw();
+        const icon = document.querySelector('#video-play-pause-btn iconify-icon');
+        return {
+            paused: v.video.paused,
+            isPlaying: v.isPlaying,
+            playOverlayShowing: isVideoShowingPlayOverlay(v),
+            btnIcon: icon ? icon.getAttribute('icon') : null,
+        };
+    });
+    assert.equal(afterPlayOverlayClick.paused, false, 'clicking big PLAY button must start video playback');
+    assert.equal(afterPlayOverlayClick.isPlaying, true);
+    assert.equal(afterPlayOverlayClick.playOverlayShowing, false, 'playing video must NOT leave an extra big PAUSE button overlay');
+    assert.equal(afterPlayOverlayClick.btnIcon, 'lucide:pause');
+
+    // Scrub timeline slider to ~50% duration
+    const targetScrubTime = Math.min(setup.duration * 0.5, Math.max(0.5, setup.duration - 0.5));
+    await page.evaluate(async (targetTime) => {
+        const slider = document.getElementById('video-seek-slider');
+        const v = items.find((i) => i.id === 'vid-e2e-1');
+        slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        slider.value = String(targetTime);
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        slider.dispatchEvent(new Event('change', { bubbles: true }));
+        slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        if (v.video.seeking) {
+            await new Promise((res) => {
+                const done = () => res();
+                v.video.addEventListener('seeked', done, { once: true });
+                setTimeout(done, 2000);
+            });
+        }
+    }, targetScrubTime);
+
+    const afterScrub = await page.evaluate(() => {
+        const v = items.find((i) => i.id === 'vid-e2e-1');
+        const slider = document.getElementById('video-seek-slider');
+        return {
+            currentTime: v.video.currentTime,
+            paused: v.video.paused,
+            timeText: document.getElementById('video-time-display').textContent,
+            cssVal: parseFloat(slider.style.getPropertyValue('--control-value')),
+        };
+    });
+    assert.ok(afterScrub.currentTime >= targetScrubTime - 0.35 && afterScrub.currentTime <= targetScrubTime + 1.5, `scrubbed time (${afterScrub.currentTime}) should match target (${targetScrubTime})`);
+    assert.equal(afterScrub.paused, false, 'video should resume playing after scrubbing finishes');
+    assert.ok(!afterScrub.timeText.startsWith('0:00 /'), `time readout should advance past 0:00, got "${afterScrub.timeText}"`);
+    assert.ok(afterScrub.cssVal >= targetScrubTime - 0.35 && afterScrub.cssVal <= targetScrubTime + 1.5, `slider --control-value (${afterScrub.cssVal}) should match scrubbed time`);
+
+    // Pause and step forward / backward by frame
+    const beforeStep = await page.evaluate(() => {
+        const v = items.find((i) => i.id === 'vid-e2e-1');
+        pauseVideoItem(v);
+        return v.video.currentTime;
+    });
+
+    await page.click('#video-next-frame-btn');
+    await page.waitForFunction((prevT) => {
+        const v = items.find((i) => i.id === 'vid-e2e-1');
+        return v && v.video && !v.video.seeking && v.video.currentTime > prevT + 0.005;
+    }, { timeout: 5000 }, beforeStep);
+    const afterNextFrame = await page.evaluate(() => {
+        const v = items.find((i) => i.id === 'vid-e2e-1');
+        return { t: v.video.currentTime, paused: v.video.paused };
+    });
+    assert.equal(afterNextFrame.paused, true);
+    assert.ok(afterNextFrame.t > beforeStep, `next frame (${afterNextFrame.t}) must advance past ${beforeStep}`);
+
+    await page.click('#video-prev-frame-btn');
+    await page.waitForFunction((prevT) => {
+        const v = items.find((i) => i.id === 'vid-e2e-1');
+        return v && v.video && !v.video.seeking && v.video.currentTime < prevT - 0.005;
+    }, { timeout: 5000 }, afterNextFrame.t);
+    const afterPrevFrame = await page.evaluate(() => {
+        const v = items.find((i) => i.id === 'vid-e2e-1');
+        return { t: v.video.currentTime, paused: v.video.paused };
+    });
+    assert.equal(afterPrevFrame.paused, true);
+    assert.ok(afterPrevFrame.t < afterNextFrame.t, `prev frame (${afterPrevFrame.t}) must rewind before ${afterNextFrame.t}`);
+
+    // Extract Frame -> places PNG image beside selected video without overlapping on repeat
+    await page.click('#video-extract-frame-btn');
+    await page.waitForFunction(() => items.some((i) => i && i.type === 'image' && i.img && i.img.complete && i.img.naturalWidth > 0), { timeout: 5000 });
+    const firstExtract = await page.evaluate(() => {
+        const vid = items.find((i) => i.id === 'vid-e2e-1');
+        const imgs = items.filter((i) => i && i.type === 'image');
+        const imgItem = imgs[imgs.length - 1];
+        const cached = globalImageCache[imgItem.imageId] || '';
+        const sampleCanvas = document.createElement('canvas');
+        sampleCanvas.width = 16;
+        sampleCanvas.height = 16;
+        const sctx = sampleCanvas.getContext('2d');
+        sctx.drawImage(imgItem.img, 0, 0, 16, 16);
+        const data = sctx.getImageData(0, 0, 16, 16).data;
+        let nonZeroAlpha = 0;
+        let nonZeroRgb = 0;
+        for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] > 0) nonZeroAlpha++;
+            if (data[i] + data[i + 1] + data[i + 2] > 0) nonZeroRgb++;
+        }
+        return {
+            imgCount: imgs.length,
+            imgId: imgItem.id,
+            imgX: imgItem.x,
+            imgY: imgItem.y,
+            vidRight: vid.x + vid.width,
+            vidY: vid.y,
+            isPng: cached.startsWith('data:image/png;base64,'),
+            nonZeroAlpha,
+            nonZeroRgb,
+            selectedId: selectedItems.length === 1 ? selectedItems[0].id : null,
+        };
+    });
+    assert.equal(firstExtract.imgCount, 1);
+    assert.ok(firstExtract.imgX >= firstExtract.vidRight, `extracted image (${firstExtract.imgX}) must sit beside video right edge (${firstExtract.vidRight})`);
+    assert.ok(Math.abs(firstExtract.imgY - firstExtract.vidY) < 2, 'extracted image should align vertically beside the video');
+    assert.equal(firstExtract.isPng, true, 'extracted frame must be stored as PNG data URL');
+    assert.ok(firstExtract.nonZeroAlpha > 0 && firstExtract.nonZeroRgb > 0, 'extracted frame image must contain rendered pixels');
+    assert.equal(firstExtract.selectedId, 'vid-e2e-1', 'selectedItems should remain on the video after extracting a frame');
+
+    await page.click('#video-extract-frame-btn');
+    await page.waitForFunction(() => items.filter((i) => i && i.type === 'image').length === 2, { timeout: 5000 });
+    const secondExtract = await page.evaluate(() => {
+        const imgs = items.filter((i) => i && i.type === 'image');
+        return {
+            firstRight: imgs[0].x + imgs[0].width,
+            secondX: imgs[1].x,
+        };
+    });
+    assert.ok(secondExtract.secondX >= secondExtract.firstRight, `second extracted frame (${secondExtract.secondX}) must not overlap first (${secondExtract.firstRight})`);
+
+    await page.evaluate(() => undoLastAction());
+    const afterUndoExtract = await page.evaluate(() => items.filter((i) => i && i.type === 'image').length);
+    assert.equal(afterUndoExtract, 1, 'undoLastAction must remove the second extracted frame');
+
+    // Verify video performance invariants
+    const perfChecks = await page.evaluate(async () => {
+        const vid = items.find((i) => i.id === 'vid-e2e-1');
+        ensureVideoSrc(vid);
+        if (vid.video.readyState < 2) {
+            await new Promise((res) => {
+                const done = () => res();
+                vid.video.addEventListener('loadeddata', done, { once: true });
+                vid.video.addEventListener('canplay', done, { once: true });
+                setTimeout(done, 5000);
+            });
+        }
+        pauseVideoItem(vid);
+        selectedItems = [vid];
+        updateSelectionToolbar();
+        draw();
+
+        // 1. videoTickOnly skips syncCanvasMinimap & updateToolbarPosition
+        let minimapCalls = 0;
+        let toolbarPosCalls = 0;
+        const origMinimap = syncCanvasMinimap;
+        const origToolbarPos = updateToolbarPosition;
+        syncCanvasMinimap = () => { minimapCalls++; };
+        updateToolbarPosition = () => { toolbarPosCalls++; };
+        draw({ videoTickOnly: true });
+        const tickCounts = { minimapCalls, toolbarPosCalls };
+        draw();
+        const fullCounts = { minimapCalls, toolbarPosCalls };
+        syncCanvasMinimap = origMinimap;
+        updateToolbarPosition = origToolbarPos;
+
+        // 2. Paused video with fractional size preserves integer _offscreenCanvas without reallocation
+        const offRef = vid._offscreenCanvas;
+        const offW = offRef.width;
+        const offH = offRef.height;
+        draw();
+        draw();
+        const sameOffscreenRef = vid._offscreenCanvas === offRef && Number.isInteger(offW) && Number.isInteger(offH);
+
+        // 3. Cached toolbar dimensions avoid repeated getBoundingClientRect() during pan frames
+        const tbEl = document.getElementById('selection-toolbar');
+        const origGetRect = tbEl.getBoundingClientRect.bind(tbEl);
+        let rectCalls = 0;
+        tbEl.getBoundingClientRect = () => {
+            rectCalls++;
+            return origGetRect();
+        };
+        cameraOffset.x += 12;
+        draw();
+        cameraOffset.x += 12;
+        draw();
+        tbEl.getBoundingClientRect = origGetRect;
+
+        // 4. Far off-screen pan pauses playback without synchronously clearing video.src inside draw()
+        cameraOffset.x = 0;
+        cameraOffset.y = 0;
+        const srcBeforePan = vid.video.src;
+        cameraOffset.x -= 50000;
+        draw();
+        const srcRightAfterDraw = vid.video.src;
+        const offscreenTimestampSet = vid._offscreenSince > 0;
+
+        // Cleanup
+        pauseAndReleaseVideos(items);
+        delete globalVideoCache['vid-e2e-blob'];
+        items.length = 0;
+        selectedItems = [];
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        updateSelectionToolbar();
+        draw();
+
+        return {
+            tickCounts,
+            fullCounts,
+            sameOffscreenRef,
+            rectCalls,
+            srcPreservedDuringDraw: Boolean(srcBeforePan && srcRightAfterDraw === srcBeforePan),
+            offscreenTimestampSet,
+        };
+    });
+
+    assert.deepEqual(perfChecks.tickCounts, { minimapCalls: 0, toolbarPosCalls: 0 }, 'videoTickOnly draw must skip syncCanvasMinimap and updateToolbarPosition');
+    assert.ok(perfChecks.fullCounts.minimapCalls > 0 && perfChecks.fullCounts.toolbarPosCalls > 0, 'full draw must still update minimap and toolbar position');
+    assert.equal(perfChecks.sameOffscreenRef, true, 'paused video _offscreenCanvas must keep integer dimensions and avoid reallocation on fractional item size');
+    assert.equal(perfChecks.rectCalls, 0, 'updateToolbarPosition must reuse cached toolbar dimensions during pan frames');
+    assert.equal(perfChecks.srcPreservedDuringDraw, true, 'off-screen video src cleanup must be deferred out of synchronous draw()');
+    assert.equal(perfChecks.offscreenTimestampSet, true, 'off-screen draw must record _offscreenSince for deferred release');
+
+    console.log('Video Controls, Clickable Play Overlay, Frame Extract, and Performance passed.');
 }

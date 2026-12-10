@@ -506,13 +506,25 @@
                         </button>
                     </div>
                 </div>
-                <div id="video-tools-container"
-                    style="display: none; align-items: center; gap: 0.35rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;">
-                    <button id="video-play-pause-btn" class="selection-tool-btn" title="Play / Pause" aria-label="Play / Pause">
-                        <iconify-icon icon="lucide:play" width="18" height="18"></iconify-icon>
+                <div id="video-tools-container" class="video-tools-container" style="display: none;">
+                    <button id="video-prev-frame-btn" type="button" class="selection-tool-btn" title="Previous Frame (←)" aria-label="Previous Frame">
+                        <iconify-icon icon="lucide:step-back" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
-                    <button id="video-mute-btn" class="selection-tool-btn" title="Mute / Unmute" aria-label="Mute / Unmute">
-                        <iconify-icon icon="lucide:volume-x" width="18" height="18"></iconify-icon>
+                    <button id="video-play-pause-btn" type="button" class="selection-tool-btn" title="Play / Pause (Space)" aria-label="Play / Pause">
+                        <iconify-icon icon="lucide:play" width="18" height="18" aria-hidden="true"></iconify-icon>
+                    </button>
+                    <button id="video-next-frame-btn" type="button" class="selection-tool-btn" title="Next Frame (→)" aria-label="Next Frame">
+                        <iconify-icon icon="lucide:step-forward" width="18" height="18" aria-hidden="true"></iconify-icon>
+                    </button>
+                    <div class="video-scrubber-wrap">
+                        <input type="range" id="video-seek-slider" class="video-seek-slider" min="0" max="100" step="any" value="0" aria-label="Video timeline" aria-valuetext="0:00">
+                        <span id="video-time-display" class="video-time-display" aria-live="off">0:00 / 0:00</span>
+                    </div>
+                    <button id="video-mute-btn" type="button" class="selection-tool-btn" title="Mute / Unmute" aria-label="Mute / Unmute">
+                        <iconify-icon icon="lucide:volume-x" width="18" height="18" aria-hidden="true"></iconify-icon>
+                    </button>
+                    <button id="video-extract-frame-btn" type="button" class="selection-tool-btn" title="Extract Frame" aria-label="Extract Frame">
+                        <iconify-icon icon="lucide:camera" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
                 </div>
                 <div id="measure-tools-container"
