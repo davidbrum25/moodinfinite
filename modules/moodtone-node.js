@@ -18,6 +18,7 @@
         { value: 'triadic', label: 'Triadic' },
         { value: 'tetradic', label: 'Tetradic' },
     ];
+    const VALID_MODES = new Set(MODES.map(m => m.value));
 
     class MoodtoneNodeManager {
         constructor() {
@@ -40,30 +41,81 @@
             return overlay;
         }
 
+        /**
+         * Pure read-only view normalizer used by all render, DOM-sync, export, and copy paths.
+         * NEVER mutates `node` (zero Undo-trap risk even on legacy/unnormalized nodes).
+         */
+        _resolveDisplayData(node) {
+            const raw = (node && typeof node === 'object') ? node : {};
+            const mode = (typeof raw.mode === 'string' && VALID_MODES.has(raw.mode)) ? raw.mode : 'shades';
+            const baseColor = (typeof raw.baseColor === 'string' && /^#[0-9a-f]{6}$/i.test(raw.baseColor))
+                ? raw.baseColor
+                : ((typeof window !== 'undefined' && typeof window.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(window.accentColor))
+                    ? window.accentColor
+                    : '#d4a359');
+            const width = (Number.isFinite(raw.width) && raw.width >= MIN_WIDTH) ? raw.width : DEFAULT_WIDTH;
+            const height = (Number.isFinite(raw.height) && raw.height >= MIN_HEIGHT) ? raw.height : DEFAULT_HEIGHT;
+            const x = Number.isFinite(raw.x) ? raw.x : 0;
+            const y = Number.isFinite(raw.y) ? raw.y : 0;
+            const opacity = Number.isFinite(raw.opacity) ? raw.opacity : 1;
+            const rawLocks = Array.isArray(raw.lockedColors)
+                ? raw.lockedColors.map(entry => (typeof entry === 'string' && entry.trim() ? entry : null))
+                : [];
+            const rawColors = Array.isArray(raw.colors)
+                ? raw.colors.filter(c => typeof c === 'string' && c.trim() !== '')
+                : [];
+            let colors;
+            if (rawColors.length >= 2) {
+                colors = rawColors.slice();
+            } else {
+                const generated = (typeof window !== 'undefined' && typeof window.generatePalette === 'function')
+                    ? window.generatePalette(baseColor, mode, rawLocks.slice())
+                    : null;
+                colors = (Array.isArray(generated) && generated.length >= 2)
+                    ? generated.slice()
+                    : [baseColor, '#3a342c', '#2589bd', '#b8afa0', '#f4f1ea'];
+            }
+            const lockedColors = colors.map((_, idx) => (idx < rawLocks.length && rawLocks[idx]) ? rawLocks[idx] : null);
+            return { mode, baseColor, width, height, x, y, opacity, colors, lockedColors };
+        }
+
         ensureLocks(item) {
             if (!Array.isArray(item.colors)) item.colors = [];
             if (!Array.isArray(item.lockedColors)) item.lockedColors = [];
+            item.lockedColors = item.lockedColors.map(entry => (typeof entry === 'string' && entry.trim() ? entry : null));
             while (item.lockedColors.length < item.colors.length) item.lockedColors.push(null);
             if (item.lockedColors.length > item.colors.length) item.lockedColors.length = item.colors.length;
         }
 
         ensureData(item) {
             if (!item || typeof item !== 'object') return item;
-            if (!item.mode) item.mode = 'shades';
-            if (!item.baseColor || !/^#[0-9a-f]{6}$/i.test(item.baseColor)) {
-                item.baseColor = (typeof window.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(window.accentColor))
+            if (typeof item.mode !== 'string' || !VALID_MODES.has(item.mode)) item.mode = 'shades';
+            if (typeof item.baseColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(item.baseColor)) {
+                item.baseColor = (typeof window !== 'undefined' && typeof window.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(window.accentColor))
                     ? window.accentColor
                     : '#d4a359';
             }
+            if (!Number.isFinite(item.x)) item.x = 0;
+            if (!Number.isFinite(item.y)) item.y = 0;
             if (!Number.isFinite(item.width) || item.width < MIN_WIDTH) item.width = DEFAULT_WIDTH;
             if (!Number.isFinite(item.height) || item.height < MIN_HEIGHT) item.height = DEFAULT_HEIGHT;
+            if (!Number.isFinite(item.rotation)) item.rotation = 0;
+            if (!Number.isFinite(item.scaleX)) item.scaleX = 1;
+            if (!Number.isFinite(item.scaleY)) item.scaleY = 1;
+            if (!Number.isFinite(item.opacity)) item.opacity = 1;
             if (!Array.isArray(item.lockedColors)) item.lockedColors = [];
-            if (!Array.isArray(item.colors) || item.colors.length < 2) {
-                if (typeof window.generatePalette === 'function') {
-                    item.colors = window.generatePalette(item.baseColor, item.mode, item.lockedColors);
-                } else {
-                    item.colors = [item.baseColor, '#3a342c', '#2589bd', '#b8afa0', '#f4f1ea'];
-                }
+            const validColors = Array.isArray(item.colors)
+                ? item.colors.filter(c => typeof c === 'string' && c.trim() !== '')
+                : [];
+            if (validColors.length >= 2) {
+                item.colors = validColors;
+            } else {
+                const generated = (typeof window !== 'undefined' && typeof window.generatePalette === 'function')
+                    ? window.generatePalette(item.baseColor, item.mode, item.lockedColors.slice())
+                    : null;
+                item.colors = (Array.isArray(generated) && generated.length >= 2)
+                    ? generated.slice()
+                    : [item.baseColor, '#3a342c', '#2589bd', '#b8afa0', '#f4f1ea'];
             }
             this.ensureLocks(item);
             return item;
@@ -175,8 +227,9 @@
         }
 
         removeSwatch(node, index) {
-            if (this.isReadOnly() || !node || !Array.isArray(node.colors) || node.colors.length <= 2) return;
-            this.ensureLocks(node);
+            if (this.isReadOnly() || !node) return;
+            this.ensureData(node);
+            if (node.colors.length <= 2) return;
             node.colors.splice(index, 1);
             node.lockedColors.splice(index, 1);
             if (this.focused && String(this.focused.nodeId) === String(node.id)) {
@@ -186,8 +239,8 @@
         }
 
         moveSwatch(node, from, to) {
-            if (this.isReadOnly() || !node || !Array.isArray(node.colors)) return;
-            this.ensureLocks(node);
+            if (this.isReadOnly() || !node) return;
+            this.ensureData(node);
             const len = node.colors.length;
             if (from === to || from < 0 || to < 0 || from >= len || to >= len) return;
             const [color] = node.colors.splice(from, 1);
@@ -201,8 +254,9 @@
         }
 
         reverse(node) {
-            if (this.isReadOnly() || !node || !Array.isArray(node.colors) || node.colors.length <= 1) return;
-            this.ensureLocks(node);
+            if (this.isReadOnly() || !node) return;
+            this.ensureData(node);
+            if (node.colors.length <= 1) return;
             node.colors.reverse();
             node.lockedColors.reverse();
             this.commitChange(node);
@@ -210,8 +264,9 @@
         }
 
         toggleLock(node, index) {
-            if (this.isReadOnly() || !node || !Array.isArray(node.colors) || index < 0 || index >= node.colors.length) return;
-            this.ensureLocks(node);
+            if (this.isReadOnly() || !node) return;
+            this.ensureData(node);
+            if (index < 0 || index >= node.colors.length) return;
             const cHex = node.colors[index];
             node.lockedColors[index] = node.lockedColors[index] ? null : cHex;
             this.commitChange(node);
@@ -221,8 +276,8 @@
         }
 
         toggleAllLocks(node) {
-            if (this.isReadOnly() || !node || !Array.isArray(node.colors)) return;
-            this.ensureLocks(node);
+            if (this.isReadOnly() || !node) return;
+            this.ensureData(node);
             const anyLocked = node.lockedColors.some(Boolean);
             node.lockedColors = anyLocked ? node.colors.map(() => null) : node.colors.slice();
             this.commitChange(node);
@@ -243,9 +298,10 @@
 
         moveFocusedSwatch(node, delta) {
             if (this.isReadOnly() || !node || !this.hasFocusedSwatch(node.id)) return false;
+            const d = this._resolveDisplayData(node);
             const from = this.focused.swatchIndex;
             const to = from + delta;
-            if (to < 0 || to >= (node.colors || []).length) return false;
+            if (to < 0 || to >= d.colors.length) return false;
             this.moveSwatch(node, from, to);
             return true;
         }
@@ -263,27 +319,63 @@
             }, 1500);
         }
 
-        writeClipboard(text) {
+        async writeClipboard(text) {
+            const str = String(text ?? '');
+            if (!str) return false;
+            if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                try {
+                    await navigator.clipboard.writeText(str);
+                    return true;
+                } catch (_) {
+                    return false;
+                }
+            }
+            if (typeof document === 'undefined' || typeof document.execCommand !== 'function') {
+                return false;
+            }
+            const previousFocus = document.activeElement;
+            const field = document.createElement('textarea');
+            field.value = str;
+            field.setAttribute('readonly', '');
+            field.style.cssText = 'position:fixed;inset-block-start:0;inset-inline-start:-9999px;opacity:0;pointer-events:none;';
+            document.body.appendChild(field);
+            field.select();
             try {
-                const pending = navigator.clipboard && navigator.clipboard.writeText(text);
-                if (pending && typeof pending.catch === 'function') pending.catch(() => {});
-            } catch (_) {}
+                return Boolean(document.execCommand('copy'));
+            } catch (_) {
+                return false;
+            } finally {
+                field.remove();
+                if (previousFocus && typeof previousFocus.focus === 'function') {
+                    try { previousFocus.focus({ preventScroll: true }); } catch (_) {}
+                }
+            }
         }
 
-        copyCss(node, btnEl) {
-            this.ensureData(node);
-            const cssLines = node.colors.map((c, i) => `  --color-${i + 1}: ${c.toUpperCase()};`).join('\n');
-            this.writeClipboard(`:root {\n${cssLines}\n}`);
-            this.flashBadge(btnEl, 'CSS Copied');
-            if (typeof window.showToast === 'function') window.showToast('Copied CSS variables to clipboard!');
+        async copyCss(node, btnEl) {
+            const d = this._resolveDisplayData(node);
+            const cssLines = d.colors.map((c, i) => `  --color-${i + 1}: ${String(c).toUpperCase()};`).join('\n');
+            const ok = await this.writeClipboard(`:root {\n${cssLines}\n}`);
+            if (ok) {
+                this.flashBadge(btnEl, 'CSS Copied');
+                if (typeof window.showToast === 'function') window.showToast('Copied CSS variables to clipboard!');
+            } else {
+                if (typeof window.showToast === 'function') window.showToast('Could not copy CSS variables to clipboard.', 'error');
+            }
+            return ok;
         }
 
-        copyHex(node, btnEl) {
-            this.ensureData(node);
-            const hexString = node.colors.map(c => c.toUpperCase()).join(', ');
-            this.writeClipboard(hexString);
-            this.flashBadge(btnEl, 'Hex Copied', 'moodtone-hex-copied');
-            if (typeof window.showToast === 'function') window.showToast('Hex codes copied to clipboard!');
+        async copyHex(node, btnEl) {
+            const d = this._resolveDisplayData(node);
+            const hexString = d.colors.map(c => String(c).toUpperCase()).join(', ');
+            const ok = await this.writeClipboard(hexString);
+            if (ok) {
+                this.flashBadge(btnEl, 'Hex Copied', 'moodtone-hex-copied');
+                if (typeof window.showToast === 'function') window.showToast('Hex codes copied to clipboard!');
+            } else {
+                if (typeof window.showToast === 'function') window.showToast('Could not copy hex codes to clipboard.', 'error');
+            }
+            return ok;
         }
 
         collectCanvasImages() {
@@ -327,20 +419,21 @@
             node.baseColor = colors[0];
             node.lockedColors = colors.map(() => null);
             this._pickerOpenIds.delete(String(node.id));
+            this.ensureData(node);
             this.commitChange(node);
             if (typeof window.showToast === 'function') window.showToast('Palette built from the canvas image.');
         }
 
         sendToCanvas(node) {
             if (this.isReadOnly() || !node) return;
-            this.ensureData(node);
-            const colors = node.colors.slice();
+            const d = this._resolveDisplayData(node);
+            const colors = d.colors.slice();
             if (!colors.length) return;
             const size = 80;
             const gap = 16;
             const total = colors.length * size + Math.max(0, colors.length - 1) * gap;
-            const startX = (node.x + node.width / 2) - total / 2;
-            const y = node.y + node.height + 24;
+            const startX = (d.x + d.width / 2) - total / 2;
+            const y = d.y + d.height + 24;
             const stamp = Date.now();
             colors.forEach((color, i) => {
                 const swatchBox = {
@@ -373,7 +466,7 @@
 
         downloadPng(node) {
             if (!node) return;
-            this.ensureData(node);
+            const d = this._resolveDisplayData(node);
             if (typeof window.showToast === 'function') window.showToast('Generating palette image...');
             const w = 1920;
             const h = 1080;
@@ -381,9 +474,10 @@
             off.width = w;
             off.height = h;
             const g = off.getContext('2d');
-            const barW = w / (node.colors.length || 5);
+            if (!g) return;
+            const barW = w / (d.colors.length || 5);
             const contrastFn = window.getContrastTextColor || (() => '#ffffff');
-            node.colors.forEach((color, i) => {
+            d.colors.forEach((color, i) => {
                 g.fillStyle = color;
                 g.fillRect(i * barW, 0, barW, h);
                 g.fillStyle = contrastFn(color);
@@ -401,38 +495,41 @@
             if (typeof window.showToast === 'function') window.showToast('Palette downloaded.');
         }
 
-        isBaseSwatchIndex(node, index) {
-            const normBase = (node.baseColor || '').toLowerCase();
-            const firstMatch = node.colors.findIndex(c => c && c.toLowerCase() === normBase);
+        isBaseSwatchIndex(nodeOrDisplay, index) {
+            const d = (nodeOrDisplay && Array.isArray(nodeOrDisplay.colors) && nodeOrDisplay.colors.length > 0 && typeof nodeOrDisplay.baseColor === 'string')
+                ? nodeOrDisplay
+                : this._resolveDisplayData(nodeOrDisplay);
+            const normBase = (d.baseColor || '').toLowerCase();
+            const firstMatch = d.colors.findIndex(c => typeof c === 'string' && c.toLowerCase() === normBase);
             if (firstMatch !== -1) return index === firstMatch;
             const bHsl = typeof window.hexToHsl === 'function'
-                ? window.hexToHsl(node.baseColor || '#ffffff')
+                ? window.hexToHsl(d.baseColor || '#ffffff')
                 : { h: 0, s: 0, l: 50 };
-            if (node.mode === 'shades') {
+            if (d.mode === 'shades') {
                 if (bHsl.l === 0) return index === 0;
-                if (bHsl.l === 100) return index === node.colors.length - 1;
+                if (bHsl.l === 100) return index === d.colors.length - 1;
                 return index === 2;
             }
-            if (node.mode === 'tones') {
+            if (d.mode === 'tones') {
                 if (bHsl.s === 0) return index === 0;
-                if (bHsl.s === 100) return index === node.colors.length - 1;
+                if (bHsl.s === 100) return index === d.colors.length - 1;
                 return index === 2;
             }
-            if (node.mode === 'complementary' || node.mode === 'tetradic') {
+            if (d.mode === 'complementary' || d.mode === 'tetradic') {
                 return index === 0;
             }
             return index === 2;
         }
 
-        buildRenderSignature(node) {
-            this.ensureData(node);
+        buildRenderSignature(node, display = null) {
+            const d = display || this._resolveDisplayData(node);
             return JSON.stringify({
-                colors: node.colors,
-                locked: node.lockedColors,
-                mode: node.mode,
-                baseColor: node.baseColor,
-                pickerOpen: this._pickerOpenIds.has(String(node.id)),
-                pinned: !!node.isPinned,
+                colors: d.colors,
+                locked: d.lockedColors,
+                mode: d.mode,
+                baseColor: d.baseColor,
+                pickerOpen: this._pickerOpenIds.has(String(node?.id ?? '')),
+                pinned: !!node?.isPinned,
                 readOnly: this.isReadOnly(),
             });
         }
@@ -491,11 +588,14 @@
             e.preventDefault();
             e.stopPropagation();
             this.selectNode(node, false);
+            const d = this._resolveDisplayData(node);
             const startX = e.clientX;
             const startY = e.clientY;
-            const startW = node.width || DEFAULT_WIDTH;
-            const startH = node.height || DEFAULT_HEIGHT;
+            const startW = d.width;
+            const startH = d.height;
+            let moved = false;
             const onMove = (ev) => {
+                moved = true;
                 const zoom = window.cameraZoom || 1;
                 node.width = Math.max(MIN_WIDTH, Math.round(startW + (ev.clientX - startX) / zoom));
                 node.height = Math.max(MIN_HEIGHT, Math.round(startH + (ev.clientY - startY) / zoom));
@@ -508,7 +608,10 @@
                 window.removeEventListener('pointermove', onMove);
                 window.removeEventListener('pointerup', onUp);
                 window.removeEventListener('pointercancel', onUp);
-                this.commitChange(node);
+                if (moved) {
+                    this.ensureData(node);
+                    this.commitChange(node);
+                }
             };
             window.addEventListener('pointermove', onMove);
             window.addEventListener('pointerup', onUp);
@@ -516,11 +619,11 @@
         }
 
         syncSingleNodeDom(node) {
-            if (!this.container) return;
-            this.ensureData(node);
+            if (!this.container || !node) return;
+            const d = this._resolveDisplayData(node);
             const stringId = String(node.id);
             let el = document.getElementById(`moodtone-dom-${stringId}`);
-            const sig = this.buildRenderSignature(node);
+            const sig = this.buildRenderSignature(node, d);
 
             if (!el) {
                 el = document.createElement('div');
@@ -544,28 +647,28 @@
                     }
                 });
                 this.container.appendChild(el);
-                this.renderNodeDomContent(el, node);
+                this.renderNodeDomContent(el, node, d);
             } else if (el.dataset.renderSig !== sig) {
                 const activeEl = document.activeElement;
                 const isEditingBase = activeEl && el.contains(activeEl) && activeEl.classList.contains('moodtone-base-picker');
                 if (!isEditingBase) {
                     el.dataset.renderSig = sig;
-                    this.renderNodeDomContent(el, node);
+                    this.renderNodeDomContent(el, node, d);
                 }
             }
 
             if (typeof window.worldToScreen === 'function') {
-                const screenPos = window.worldToScreen({ x: node.x, y: node.y });
+                const screenPos = window.worldToScreen({ x: d.x, y: d.y });
                 const zoom = window.cameraZoom || 1;
                 el.style.left = `${screenPos.x}px`;
                 el.style.top = `${screenPos.y}px`;
-                el.style.width = `${node.width}px`;
-                el.style.height = `${node.height}px`;
+                el.style.width = `${d.width}px`;
+                el.style.height = `${d.height}px`;
                 el.style.transform = `scale(${zoom})`;
                 el.style.transformOrigin = 'top left';
-                const nodeOpacity = Number.isFinite(node.opacity) ? node.opacity : 1;
-                el.style.opacity = zoom < 0.25 ? '0' : String(nodeOpacity);
-                el.style.pointerEvents = zoom < 0.25 ? 'none' : 'auto';
+                el.style.opacity = zoom < 0.25 ? '0' : String(d.opacity);
+                // Leave inline pointerEvents empty at normal zoom so .tool-active CSS on #moodtone-nodes-overlay is never overridden
+                el.style.pointerEvents = zoom < 0.25 ? 'none' : '';
             }
 
             el.classList.toggle('selected', !!(Array.isArray(window.selectedItems) && window.selectedItems.includes(node)));
@@ -573,8 +676,8 @@
             el.classList.toggle('is-readonly', this.isReadOnly());
         }
 
-        renderNodeDomContent(el, node) {
-            this.ensureData(node);
+        renderNodeDomContent(el, node, display = null) {
+            const d = display || this._resolveDisplayData(node);
             const stringId = String(node.id);
             const readOnly = this.isReadOnly();
             el.innerHTML = '';
@@ -599,7 +702,7 @@
                 const opt = document.createElement('option');
                 opt.value = m.value;
                 opt.textContent = m.label;
-                if (node.mode === m.value) opt.selected = true;
+                if (d.mode === m.value) opt.selected = true;
                 modeSelect.appendChild(opt);
             });
             modeSelect.disabled = readOnly;
@@ -616,7 +719,7 @@
             const basePicker = document.createElement('input');
             basePicker.type = 'color';
             basePicker.className = 'moodtone-base-picker';
-            basePicker.value = node.baseColor;
+            basePicker.value = d.baseColor;
             basePicker.title = 'Base Color';
             basePicker.setAttribute('aria-label', 'Base Color');
             basePicker.disabled = readOnly;
@@ -690,7 +793,7 @@
             // Swatches container
             const swatchesEl = document.createElement('div');
             swatchesEl.className = 'moodtone-swatches';
-            this.renderSwatchesSection(swatchesEl, node);
+            this.renderSwatchesSection(swatchesEl, node, d);
             el.appendChild(swatchesEl);
 
             // Footer: clickable hex summary + resize handle
@@ -701,13 +804,16 @@
             hexListEl.type = 'button';
             hexListEl.className = 'moodtone-hex-list';
             hexListEl.title = 'Click to copy all HEX values';
-            hexListEl.textContent = node.colors.map(c => c.toUpperCase()).join(',');
-            hexListEl.addEventListener('click', (ev) => {
+            hexListEl.textContent = d.colors.map(c => String(c).toUpperCase()).join(',');
+            hexListEl.addEventListener('click', async (ev) => {
                 ev.stopPropagation();
                 const text = hexListEl.textContent.trim();
                 if (!text) return;
-                this.writeClipboard(text);
-                if (typeof window.showToast === 'function') window.showToast('Copied palette to clipboard!');
+                const ok = await this.writeClipboard(text);
+                if (typeof window.showToast === 'function') {
+                    if (ok) window.showToast('Copied palette to clipboard!');
+                    else window.showToast('Could not copy palette to clipboard.', 'error');
+                }
             });
             footer.appendChild(hexListEl);
 
@@ -777,15 +883,16 @@
             });
         }
 
-        renderSwatchesSection(swatchesEl, node) {
+        renderSwatchesSection(swatchesEl, node, display = null) {
             swatchesEl.innerHTML = '';
+            const d = display || this._resolveDisplayData(node);
             const readOnly = this.isReadOnly();
             const contrastFn = window.getContrastTextColor || (() => '#ffffff');
             const hexToHslFn = window.hexToHsl || (() => ({ h: 0, s: 0, l: 0 }));
             const hexToRgbFn = window.hexToRgb || (() => '');
             const hexToCmykFn = window.hexToCmyk || (() => '');
 
-            node.colors.forEach((cHex, i) => {
+            d.colors.forEach((cHex, i) => {
                 const stringId = String(node.id);
                 const swatch = document.createElement('div');
                 swatch.className = 'moodtone-swatch';
@@ -793,8 +900,8 @@
                 swatch.draggable = !readOnly;
                 swatch.style.backgroundColor = cHex;
 
-                const isLocked = !!node.lockedColors[i];
-                const isBase = this.isBaseSwatchIndex(node, i);
+                const isLocked = !!d.lockedColors[i];
+                const isBase = this.isBaseSwatchIndex(d, i);
                 const fgColor = contrastFn(cHex);
 
                 // Top actions inside swatch: Remove + Set Base
@@ -804,7 +911,7 @@
                 removeBtn.title = 'Remove swatch';
                 removeBtn.textContent = 'Remove';
                 removeBtn.hidden = readOnly;
-                removeBtn.disabled = readOnly || node.colors.length <= 2;
+                removeBtn.disabled = readOnly || d.colors.length <= 2;
                 removeBtn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     ev.preventDefault();
@@ -830,7 +937,8 @@
                     const live = this.getLiveNode(stringId);
                     if (!live) return;
                     this.selectNode(live, false);
-                    live.baseColor = (live.colors && live.colors[i]) || cHex;
+                    this.ensureData(live);
+                    live.baseColor = (Array.isArray(live.colors) && live.colors[i]) || cHex;
                     this.regenerate(live);
                     this.commitChange(live);
                     if (typeof window.showToast === 'function') window.showToast('Base color set.');
@@ -915,7 +1023,7 @@
                 moveRightBtn.className = 'moodtone-move-btn moodtone-move-right';
                 moveRightBtn.title = 'Move right';
                 moveRightBtn.setAttribute('aria-label', 'Move swatch right');
-                moveRightBtn.disabled = readOnly || i === node.colors.length - 1;
+                moveRightBtn.disabled = readOnly || i === d.colors.length - 1;
                 moveRightBtn.innerHTML = '<iconify-icon icon="lucide:chevron-right" width="12" height="12" aria-hidden="true"></iconify-icon>';
                 moveRightBtn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
@@ -969,14 +1077,15 @@
                     });
                 }
 
-                swatch.addEventListener('click', (ev) => {
+                swatch.addEventListener('click', async (ev) => {
                     if (ev.target.closest('button')) return;
                     const live = this.getLiveNode(stringId);
                     if (!live) return;
-                    const curHex = (live.colors && live.colors[i]) || cHex;
+                    const curHex = (Array.isArray(live.colors) && live.colors[i]) || cHex;
                     if (!this.isReadOnly()) {
                         this.selectNode(live, !!ev.shiftKey);
                         if (ev.shiftKey) {
+                            this.ensureData(live);
                             live.baseColor = curHex;
                             this.regenerate(live);
                             this.commitChange(live);
@@ -985,9 +1094,13 @@
                         }
                     }
                     const upper = String(curHex).toUpperCase();
-                    this.writeClipboard(upper);
-                    this.flashBadge(swatch, 'Copied');
-                    if (typeof window.showToast === 'function') window.showToast(`Copied ${upper}`);
+                    const ok = await this.writeClipboard(upper);
+                    if (ok) {
+                        this.flashBadge(swatch, 'Copied');
+                        if (typeof window.showToast === 'function') window.showToast(`Copied ${upper}`);
+                    } else if (typeof window.showToast === 'function') {
+                        window.showToast(`Could not copy ${upper} to clipboard.`, 'error');
+                    }
                 });
 
                 swatchesEl.appendChild(swatch);
@@ -998,9 +1111,10 @@
          * Canvas 2D fallback renderer (PNG exports & zoomed-out overview)
          */
         drawMoodtoneOnCanvas(ctx, node) {
-            this.ensureData(node);
-            const w = node.width || DEFAULT_WIDTH;
-            const h = node.height || DEFAULT_HEIGHT;
+            if (!ctx || !node) return;
+            const d = this._resolveDisplayData(node);
+            const w = d.width;
+            const h = d.height;
             const headerH = 44;
             const footerH = 34;
             const pad = 10;
@@ -1011,61 +1125,63 @@
             const contrastFn = window.getContrastTextColor || (() => '#ffffff');
 
             ctx.save();
-            ctx.translate(node.x, node.y);
-            ctx.globalAlpha = Number.isFinite(node.opacity) ? node.opacity : 1;
+            try {
+                ctx.translate(d.x, d.y);
+                ctx.globalAlpha = d.opacity;
 
-            // Card container
-            ctx.fillStyle = '#24201B';
-            ctx.strokeStyle = isSelected ? accent : '#7A6E60';
-            ctx.lineWidth = isSelected ? 2 : 1;
-            ctx.fillRect(0, 0, w, h);
-            ctx.strokeRect(0, 0, w, h);
+                // Card container
+                ctx.fillStyle = '#24201B';
+                ctx.strokeStyle = isSelected ? accent : '#7A6E60';
+                ctx.lineWidth = isSelected ? 2 : 1;
+                ctx.fillRect(0, 0, w, h);
+                ctx.strokeRect(0, 0, w, h);
 
-            // Header bar
-            ctx.fillStyle = '#1E1B17';
-            ctx.fillRect(0, 0, w, headerH);
-            ctx.fillStyle = '#7A6E60';
-            ctx.fillRect(0, headerH - 1, w, 1);
+                // Header bar
+                ctx.fillStyle = '#1E1B17';
+                ctx.fillRect(0, 0, w, headerH);
+                ctx.fillStyle = '#7A6E60';
+                ctx.fillRect(0, headerH - 1, w, 1);
 
-            ctx.fillStyle = '#F4F1EA';
-            ctx.font = 'bold 14px "Outfit", sans-serif';
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(`Moodtone  ·  ${String(node.mode || 'shades').toUpperCase()}`, pad + 4, headerH / 2);
+                ctx.fillStyle = '#F4F1EA';
+                ctx.font = 'bold 14px "Outfit", sans-serif';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(`Moodtone  ·  ${String(d.mode).toUpperCase()}`, pad + 4, headerH / 2);
 
-            // Swatches
-            const count = node.colors.length || 1;
-            const innerW = w - pad * 2;
-            const colW = innerW / count;
-            node.colors.forEach((cHex, i) => {
-                const sx = pad + i * colW;
-                ctx.fillStyle = cHex;
-                ctx.fillRect(sx, swatchY, colW, swatchH);
-                const fg = contrastFn(cHex);
-                ctx.fillStyle = fg;
-                ctx.font = 'bold 12px "Plus Jakarta Sans", sans-serif';
+                // Swatches
+                const count = d.colors.length || 1;
+                const innerW = w - pad * 2;
+                const colW = innerW / count;
+                d.colors.forEach((cHex, i) => {
+                    const sx = pad + i * colW;
+                    ctx.fillStyle = cHex;
+                    ctx.fillRect(sx, swatchY, colW, swatchH);
+                    const fg = contrastFn(cHex);
+                    ctx.fillStyle = fg;
+                    ctx.font = 'bold 12px "Plus Jakarta Sans", sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(String(cHex).toUpperCase(), sx + colW / 2, swatchY + swatchH - 22);
+                    if (d.lockedColors[i]) {
+                        ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
+                        ctx.fillText('LOCK', sx + colW / 2, swatchY + 18);
+                    }
+                });
+
+                // Footer HEX list
+                ctx.fillStyle = '#121110';
+                ctx.fillRect(pad, h - footerH + 4, innerW, footerH - 12);
+                ctx.strokeStyle = '#7A6E60';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(pad, h - footerH + 4, innerW, footerH - 12);
+                ctx.fillStyle = '#B8AFA0';
+                ctx.font = '11px monospace';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(String(cHex).toUpperCase(), sx + colW / 2, swatchY + swatchH - 22);
-                if (node.lockedColors[i]) {
-                    ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
-                    ctx.fillText('LOCK', sx + colW / 2, swatchY + 18);
-                }
-            });
-
-            // Footer HEX list
-            ctx.fillStyle = '#121110';
-            ctx.fillRect(pad, h - footerH + 4, innerW, footerH - 12);
-            ctx.strokeStyle = '#7A6E60';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(pad, h - footerH + 4, innerW, footerH - 12);
-            ctx.fillStyle = '#B8AFA0';
-            ctx.font = '11px monospace';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(node.colors.map(c => String(c).toUpperCase()).join(', '), w / 2, h - footerH / 2 - 2);
-
-            ctx.restore();
+                ctx.fillText(d.colors.map(c => String(c).toUpperCase()).join(', '), w / 2, h - footerH / 2 - 2);
+            } finally {
+                ctx.restore();
+            }
         }
     }
 

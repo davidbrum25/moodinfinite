@@ -1314,6 +1314,7 @@ const CloudSync = (() => {
             if (t.type === 'moodinfinite') {
                 const items = t.data.items;
                 const imgFolder = rootDir.folder('images');
+                const canvasSettings = (typeof window.getCanvasSettings === 'function' ? window.getCanvasSettings() : {}) || {};
                 const eJSON = {
                     items: window.serializeItems(items),
                     cameraOffset: t.data.cameraOffset,
@@ -1321,11 +1322,11 @@ const CloudSync = (() => {
                     canvasBackgroundColor: t.data.canvasBackgroundColor,
                     accentColor: t.data.accentColor,
                     gridColor: t.data.gridColor,
-                    showGrid: t.data.showGrid,
-                    snapToGrid: t.data.snapToGrid,
-                    showDropShadow: t.data.showDropShadow,
-                    gridSize: t.data.gridSize,
-                    gridOpacity: t.data.gridOpacity,
+                    showGrid: t.data.showGrid ?? canvasSettings.showGrid ?? true,
+                    snapToGrid: t.data.snapToGrid ?? canvasSettings.snapToGrid ?? true,
+                    showDropShadow: t.data.showDropShadow ?? canvasSettings.showDropShadow ?? true,
+                    gridSize: t.data.gridSize ?? canvasSettings.gridSize ?? 50,
+                    gridOpacity: t.data.gridOpacity ?? canvasSettings.gridOpacity ?? 0.05,
                 };
 
                 const cache = window.globalImageCache || {};

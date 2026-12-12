@@ -327,7 +327,10 @@ async function refreshBadgeSilently() {
 }
 
 function onActiveTabChanged(project) {
-    if (window.__moodShareViewerMode) return;
+    if (window.__moodShareViewerMode) {
+        if (_currentViewerShare) updateViewerBar(_currentViewerShare);
+        return;
+    }
     updateTopBarBadgeForProject(project || getActiveProject());
     void (async () => {
         const token = await getQuietAuthToken();
@@ -460,7 +463,15 @@ function renderReviewsSection(container, share, reviews, onNewRound) {
             when.className = 'share-review-date';
             when.textContent = formatShortDate(rev.createdAt);
 
-            top.append(who, badge, when);
+            top.appendChild(who);
+            const contactText = typeof rev.reviewerContact === 'string' ? rev.reviewerContact.trim() : '';
+            if (contactText) {
+                const contactEl = document.createElement('span');
+                contactEl.className = 'share-review-contact share-muted-note';
+                contactEl.textContent = contactText;
+                top.appendChild(contactEl);
+            }
+            top.append(badge, when);
             card.appendChild(top);
 
             if (rev.comment) {
@@ -1374,11 +1385,31 @@ function updateViewerBar(share) {
         }
     }
 
+    const activeProj = getActiveProject();
+    const effectiveBoardType = (activeProj && activeProj.type) ? activeProj.type : share.boardType;
+
     if (fitBtn) {
-        const activeProj = getActiveProject();
-        const isCanvas = (activeProj ? activeProj.type : share.boardType) === 'moodinfinite';
-        fitBtn.hidden = !isCanvas;
+        fitBtn.hidden = effectiveBoardType !== 'moodinfinite';
     }
+
+    const exportBtn = document.getElementById('share-viewer-png-btn');
+    if (exportBtn) {
+        const isStoryflow = effectiveBoardType === 'storyflow';
+        const exportIcon = exportBtn.querySelector('iconify-icon');
+        const exportLabel = exportBtn.querySelector('span');
+        if (isStoryflow) {
+            if (exportIcon) exportIcon.setAttribute('icon', 'lucide:file-text');
+            if (exportLabel) exportLabel.textContent = 'PDF';
+            exportBtn.title = 'Exportar PDF';
+            exportBtn.setAttribute('aria-label', 'Exportar PDF');
+        } else {
+            if (exportIcon) exportIcon.setAttribute('icon', 'lucide:image-down');
+            if (exportLabel) exportLabel.textContent = 'PNG';
+            exportBtn.title = 'Exportar PNG';
+            exportBtn.setAttribute('aria-label', 'Exportar PNG');
+        }
+    }
+
     if (reviewBtn) reviewBtn.hidden = !share.allowApproval;
     if (cloneBtn) cloneBtn.hidden = share.accessMode !== 'copy';
 
@@ -1586,6 +1617,7 @@ function wireStaticListeners() {
     if (reviewForm) {
         const nameInput = document.getElementById('share-review-name');
         const nameErr = document.getElementById('share-review-name-error');
+        const contactInput = document.getElementById('share-review-contact');
         const commentInput = document.getElementById('share-review-comment');
         const commentErr = document.getElementById('share-review-comment-error');
         const feedback = document.getElementById('share-review-feedback');
@@ -1634,6 +1666,7 @@ function wireStaticListeners() {
             if (!share) return;
 
             const reviewerName = (nameInput?.value || '').trim();
+            const reviewerContact = (contactInput?.value || '').trim().slice(0, 120);
             const decision = reviewForm.querySelector('input[name="decision"]:checked')?.value === 'changes_requested'
                 ? 'changes_requested'
                 : 'approved';
@@ -1657,16 +1690,20 @@ function wireStaticListeners() {
                 return;
             }
 
+            const reviewPayload = { reviewerName, decision, comment };
+            if (reviewerContact) reviewPayload.reviewerContact = reviewerContact;
+
             if (submitBtn) submitBtn.disabled = true;
             try {
                 const { res, payload } = await apiFetch(`/api/share/${encodeURIComponent(share.id)}/reviews`, {
                     method: 'POST',
                     unlockToken: getStoredUnlockToken(share.id),
-                    jsonBody: { reviewerName, decision, comment },
+                    jsonBody: reviewPayload,
                 });
                 if (!res.ok || !payload) {
                     throw new Error(payload?.error || 'No se pudo enviar tu revisión.');
                 }
+                if (contactInput) contactInput.value = '';
                 _currentViewerShare.approvalStatus = payload.approvalStatus;
                 _currentViewerShare.currentRound = payload.currentRound;
                 updateViewerBar(_currentViewerShare);

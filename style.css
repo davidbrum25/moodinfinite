@@ -1399,28 +1399,111 @@
             pointer-events: none;
         }
 
-        .story-sketch-done {
+        .story-sketch-overlay {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 3;
+        }
+
+        .story-sketch-overlay[hidden] {
+            display: none !important;
+        }
+
+        .story-sketch-toolbar {
             display: none;
             position: absolute;
-            top: 0.45rem;
-            right: 0.45rem;
-            z-index: 4;
-            padding: 0.25rem 0.6rem;
-            border-radius: 999px;
-            border: 1px solid var(--border-color);
-            background: var(--bg-ui);
-            color: var(--text-color);
-            font: 600 0.75rem/1 var(--font-body);
+            top: 0.35rem;
+            left: 0.35rem;
+            right: 0.35rem;
+            z-index: 5;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 0.3rem;
+            padding: 0.25rem 0.35rem;
+            background: rgba(36, 32, 27, 0.94);
+            border: 1px solid #7A6E60;
+        }
+
+        .story-sketch-group {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.2rem;
+        }
+
+        .story-sketch-swatch {
+            min-width: 24px;
+            min-height: 24px;
+            width: 24px;
+            height: 24px;
+            padding: 0;
+            border: 2px solid rgba(244, 241, 234, 0.35);
+            cursor: pointer;
+            box-sizing: border-box;
+        }
+
+        .story-sketch-swatch.is-active,
+        .story-sketch-swatch[aria-pressed="true"] {
+            border-color: #F4F1EA;
+            outline: 2px solid #D4A359;
+            outline-offset: -1px;
+        }
+
+        .story-sketch-width,
+        .story-sketch-action {
+            min-width: 24px;
+            min-height: 24px;
+            padding: 0 0.3rem;
+            border: 1px solid #7A6E60;
+            background: #121110;
+            color: #F4F1EA;
+            font: 600 0.7rem/1 var(--font-body);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+
+        .story-sketch-width.is-active,
+        .story-sketch-width[aria-pressed="true"] {
+            background: var(--accent-control-bg, #D4A359);
+            color: var(--accent-control-ink, #121110);
+            border-color: var(--accent-control-bg, #D4A359);
+        }
+
+        .story-sketch-action:hover,
+        .story-sketch-width:hover {
+            background: #3A342C;
+            color: #F4F1EA;
+        }
+
+        .story-sketch-done {
+            display: none;
+            min-height: 24px;
+            padding: 0.25rem 0.55rem;
+            border: 1px solid #7A6E60;
+            background: var(--accent-control-bg, #D4A359);
+            color: var(--accent-control-ink, #121110);
+            font: 700 0.72rem/1 var(--font-body);
             cursor: pointer;
         }
 
         .story-image-slot.is-sketching .story-sketch {
             pointer-events: auto;
             cursor: crosshair;
+            touch-action: none;
+        }
+
+        .story-image-slot.is-sketching .story-sketch-toolbar {
+            display: flex;
         }
 
         .story-image-slot.is-sketching .story-sketch-done {
-            display: block;
+            display: inline-flex;
+            align-items: center;
         }
 
         .story-image-slot.is-sketching .story-image-overlay {
@@ -1954,6 +2037,7 @@
         }
 
         .storyflow-fullscreen-still {
+            position: relative;
             flex: 1 1 auto;
             min-height: 0;
             display: flex;
@@ -2178,6 +2262,10 @@
             height: 100%;
             background-color: var(--bg-canvas);
             cursor: grab;
+        }
+
+        #moodboard-canvas {
+            touch-action: none;
         }
 
         canvas.grabbing {
@@ -3289,6 +3377,10 @@
         /* --- MOBILE & TABLET RESPONSIVENESS --- */
         @media (max-width: 768px) {
 
+            :root {
+                --bottom-toolbar-height: 66px;
+            }
+
             #tabs-bar > .h-scroll-track {
                 overflow-x: auto;
                 scrollbar-width: none;
@@ -3325,7 +3417,7 @@
             #left-bar {
                 flex-direction: row;
                 top: auto;
-                bottom: calc(1rem + var(--safe-area-inset-bottom, 0px));
+                bottom: calc(1rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
                 left: 50%;
                 transform: translateX(-50%);
                 width: auto;
@@ -3493,8 +3585,12 @@
                 flex-wrap: wrap;
                 /* Allow wrapping */
                 justify-content: center;
-                position: fixed !important; top: auto !important; bottom: 80px !important; left: 50% !important; transform: translateX(-50%) !important; z-index: 1001 !important;
-                /* Add more space from item */
+                position: fixed !important;
+                top: auto !important;
+                bottom: calc(var(--bottom-toolbar-height, 66px) + 1.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))) !important;
+                left: 50% !important;
+                transform: translateX(-50%) !important;
+                z-index: 1001 !important;
             }
 
             .selection-tool-btn {
@@ -3908,20 +4004,39 @@
             pointer-events: all;
         }
 
-        #storyflow-lightbox-img {
+        .storyflow-lightbox-media {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             max-width: 100%;
             max-height: 100%;
+            transform: scale(0.95);
+            transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1);
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .storyflow-lightbox-media {
+                transform: none;
+                transition: none;
+            }
+        }
+
+        #storyflow-lightbox.open .storyflow-lightbox-media {
+            transform: scale(1);
+        }
+
+        #storyflow-lightbox-img {
+            display: block;
+            max-width: calc(100vw - 4rem);
+            max-height: calc(100vh - var(--tabs-bar-height) - 5rem);
+            width: auto;
+            height: auto;
             object-fit: contain;
             border-radius: 0.75rem;
             box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
-            transform: scale(0.95);
-            transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1);
             cursor: zoom-out;
             user-select: none;
-        }
-
-        #storyflow-lightbox.open #storyflow-lightbox-img {
-            transform: scale(1);
         }
 
         #storyflow-lightbox-close {
@@ -3976,11 +4091,15 @@
             #toast-container, .scroll-indicator, #add-prompt-btn, .modal-overlay,
             .story-drag-handle, .story-image-overlay, .selection-tool-btn,
             .story-card-actions, .prompt-controls, .platform-select-wrapper,
-            .media-type-toggle, .story-duration-slider,
+            .media-type-toggle, .story-duration-slider, .story-sketch-toolbar, .story-sketch-done,
             #storyflow-scroll-start-btn, #storyflow-add-frame-btn,
             #storyflow-stats-bar, #storyflow-fullscreen, #storyflow-script-view,
             .story-manage-artists, .story-apply-artist-all, .story-card-duplicate-btn,
             .story-card-move-left-btn, .story-card-move-right-btn,
+            .moodprompt-top-bar, #canvas-empty-guide,
+            #gantt-bottom-bar, #gantt-stats-bar, #gantt-detail-panel,
+            #gantt-add-group-btn, #gantt-toggle-collapse-btn,
+            .gantt-group-del-btn, .gantt-group-add-task-btn, .gantt-task-del-btn,
             #legal-links-pill, .legal-links-pill, #canvas-fit-view-btn, #canvas-zoom-readout, #canvas-minimap,
             #cloud-sync-indicator, #cloud-user-menu, #gen-meta-search, #gen-meta-panel {
                 display: none !important;
@@ -4324,6 +4443,67 @@
                 background: transparent !important;
                 border-color: #1C6A96 !important;
                 color: #121110 !important;
+            }
+
+            /* MOODGANTT PRINT LAYOUT — only when printing a moodgantt tab */
+            body[data-print-tab="moodgantt"] #gantt-container {
+                display: block !important;
+                position: static !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                height: auto !important;
+                width: 100% !important;
+                overflow: visible !important;
+                background: #fff !important;
+                color: #121110 !important;
+            }
+
+            body[data-print-tab="moodgantt"] #gantt-main {
+                display: flex !important;
+                flex-direction: row !important;
+                height: auto !important;
+                overflow: visible !important;
+                border: 1px solid #121110 !important;
+                background: #fff !important;
+            }
+
+            body[data-print-tab="moodgantt"] #gantt-sidebar {
+                width: 210px !important;
+                flex-shrink: 0 !important;
+                height: auto !important;
+                overflow: visible !important;
+                background: #F8F6F0 !important;
+                border-right: 1px solid #121110 !important;
+            }
+
+            body[data-print-tab="moodgantt"] #gantt-sidebar-header,
+            body[data-print-tab="moodgantt"] #gantt-date-header {
+                background: #EFEBE0 !important;
+                color: #121110 !important;
+                border-bottom: 1px solid #121110 !important;
+            }
+
+            body[data-print-tab="moodgantt"] #gantt-sidebar-body,
+            body[data-print-tab="moodgantt"] #gantt-timeline,
+            body[data-print-tab="moodgantt"] #gantt-timeline-inner,
+            body[data-print-tab="moodgantt"] #gantt-rows-area {
+                height: auto !important;
+                overflow: visible !important;
+                background: #fff !important;
+            }
+
+            body[data-print-tab="moodgantt"] .gantt-group-sidebar-row,
+            body[data-print-tab="moodgantt"] .gantt-task-sidebar-row,
+            body[data-print-tab="moodgantt"] .gantt-group-track,
+            body[data-print-tab="moodgantt"] .gantt-task-track {
+                break-inside: avoid !important;
+                page-break-inside: avoid !important;
+                border-bottom-color: #d6d0c4 !important;
+            }
+
+            body[data-print-tab="moodgantt"] .gantt-bar {
+                box-shadow: none !important;
+                border: 1px solid #121110 !important;
             }
         }
 
@@ -7091,6 +7271,74 @@ dialog.comfy-modal-dialog::backdrop {
     transition: width 0.25s ease-out;
 }
 
+#comfy-import-wf-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: #121110;
+    color: #F4F1EA;
+    border: 1px solid #7A6E60;
+    border-radius: 0;
+    cursor: pointer;
+}
+
+#comfy-import-wf-btn:hover {
+    background: #3A342C;
+    border-color: var(--switch-bg-checked, #D4A359);
+}
+
+#comfy-import-wf-status {
+    font-size: 0.78rem;
+    line-height: 1.4;
+    padding: 4px 0;
+}
+
+#comfy-import-wf-status[hidden] {
+    display: none !important;
+}
+
+#comfy-user-workflows-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 180px;
+    overflow-y: auto;
+}
+
+.comfy-user-workflow-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    background: #121110;
+    border: 1px solid #7A6E60;
+    color: #F4F1EA;
+    font-size: 0.8rem;
+}
+
+.comfy-user-workflow-delete-btn {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 2px 6px;
+    background: transparent;
+    border: 1px solid #7A6E60;
+    color: #E8A0A0;
+    border-radius: 0;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.comfy-user-workflow-delete-btn:hover {
+    background: rgba(232, 160, 160, 0.16);
+    border-color: #E8A0A0;
+}
+
 /* ==========================================================================
    ComfyUI Canvas Gen Node (DOM Overlay Styles)
    ========================================================================== */
@@ -7104,6 +7352,13 @@ dialog.comfy-modal-dialog::backdrop {
     pointer-events: none;
     overflow: hidden;
     z-index: 4;
+}
+
+.moodtone-nodes-overlay.tool-active,
+.moodtone-nodes-overlay.tool-active .moodtone-node-dom,
+.comfy-gen-nodes-overlay.tool-active,
+.comfy-gen-nodes-overlay.tool-active .comfy-gen-node-dom {
+    pointer-events: none;
 }
 
 .comfy-gen-node-dom {
@@ -7462,6 +7717,52 @@ dialog.comfy-modal-dialog::backdrop {
     font-size: 0.74rem;
     color: #B8AFA0;
     text-align: right;
+}
+
+.gen-import-wf-btn {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 4px;
+    background: #121110;
+    border: 1px solid #7A6E60;
+    border-radius: 0;
+    color: #F4F1EA;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.gen-import-wf-btn:hover {
+    background: #3A342C;
+    border-color: var(--switch-bg-checked, #D4A359);
+}
+
+.gen-node-error-banner {
+    padding: 6px 8px;
+    font-size: 0.76rem;
+    line-height: 1.35;
+    border: 1px solid #7A6E60;
+    background: #121110;
+    color: #F4F1EA;
+    overflow-wrap: break-word;
+}
+
+.gen-node-error-banner[hidden] {
+    display: none !important;
+}
+
+.gen-node-error-banner.is-error {
+    border-color: #E8A0A0;
+    background: rgba(232, 160, 160, 0.14);
+    color: #E8A0A0;
+}
+
+.gen-node-error-banner.is-offline {
+    border-color: #D4A359;
+    background: rgba(212, 163, 89, 0.14);
+    color: #D4A359;
 }
 
 .gen-node-footer {
@@ -8973,10 +9274,45 @@ dialog.share-dialog::backdrop {
 
 .share-review-date,
 .share-review-count,
+.share-review-contact,
 .share-muted-note {
     margin: 0;
     font-size: 0.8rem;
     color: #B8AFA0;
+}
+
+.share-review-contact {
+    overflow-wrap: anywhere;
+}
+
+#share-review-contact {
+    width: 100%;
+    box-sizing: border-box;
+    background: #121110;
+    border: 1px solid #7A6E60;
+    border-radius: 0;
+    color: #F4F1EA;
+    padding: 8px 10px;
+    font: 400 0.85rem/1.3 var(--font-body);
+}
+
+#share-review-contact:focus {
+    outline: none;
+    border-color: var(--switch-bg-checked, #D4A359);
+}
+
+.input-modal-error {
+    margin-top: 6px;
+    padding: 6px 8px;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    color: #E8A0A0;
+    background: rgba(232, 160, 160, 0.12);
+    border: 1px solid #E8A0A0;
+}
+
+.input-modal-error[hidden] {
+    display: none !important;
 }
 
 .share-review-comment {

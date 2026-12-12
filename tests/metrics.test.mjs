@@ -7,7 +7,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
-import { handleMetricsRequest } from '../lib/metrics-api.js';
+import { getChromeExecutable } from './helpers/chrome.mjs';
+import { handleMetricsRequest, createMetricsRateLimiter } from '../lib/metrics-api.js';
 import { createLocalD1 } from '../lib/local-d1.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -38,18 +39,14 @@ async function waitForServer(baseUrl, timeoutMs = 10000) {
     throw new Error(`Server did not respond within ${timeoutMs}ms`);
 }
 
-function getChromeExecutable() {
-    const candidates = [
-        process.env.CHROME_PATH,
-        '/usr/bin/google-chrome-stable',
-        '/usr/bin/google-chrome',
-        '/usr/bin/chromium',
-        '/usr/bin/chromium-browser',
-    ].filter(Boolean);
-    for (const candidate of candidates) {
-        if (fs.existsSync(candidate)) return candidate;
-    }
-    return undefined;
+function extractSessionCookie(res) {
+    const cookies = typeof res.headers.getSetCookie === 'function'
+        ? res.headers.getSetCookie()
+        : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')] : []);
+    const match = cookies.find((c) => c.startsWith('mood_oauth_session='));
+    if (!match) return '';
+    const m = match.match(/^mood_oauth_session=([^;]*)/);
+    return m ? decodeURIComponent(m[1]) : '';
 }
 
 async function seedMock(baseUrl, payload) {
@@ -62,8 +59,8 @@ async function seedMock(baseUrl, payload) {
 }
 
 async function runUnitChecks() {
-    console.log('1) Running handleMetricsRequest unit security & bot checks...');
-    const tmpDb = path.join(os.tmpdir(), `mood-metrics-unit-${Date.now()}.sqlite`);
+    console.log('1) Running handleMetricsRequest unit security, rate-limit, DB.batch(), query-count & bot checks...');
+    const tmpDb = path.join(os.tmpdir(), `mood-metrics-unit-${Date.now()}-${process.pid}.sqlite`);
     const db = await createLocalD1({ dbPath: tmpDb });
 
     try {
@@ -92,42 +89,146 @@ async function runUnitChecks() {
         assert.equal(meFailClosed.status, 200);
         assert.deepEqual(await meFailClosed.json(), { isAdmin: false });
 
-        // Bot User-Agent filtering when allowBotUa is false
-        const botRes = await handleMetricsRequest(
-            new Request('https://moodinfinite.pages.dev/api/metrics/event', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'User-Agent': 'Googlebot/2.1 (+http://www.google.com/bot.html)',
-                },
-                body: JSON.stringify({ type: 'session_start' }),
-            }),
-            { DB: db, METRICS_ENABLED: '1' },
-            { allowBotUa: false }
-        );
-        assert.equal(botRes.status, 204);
-        const countRow = await db.prepare('SELECT COUNT(*) AS cnt FROM metrics_daily_visitors').first();
-        assert.equal(Number(countRow.cnt), 0, 'Bot traffic must be ignored');
-
-        // Header-based X-Test-Geo-Country ignored when allowTestGeoHeaders is false
-        const nonTestGeoRes = await handleMetricsRequest(
+        // M-24: Missing Origin & foreign Origin rejected with 403 ORIGIN_FORBIDDEN
+        const missingOriginRes = await handleMetricsRequest(
             new Request('https://moodinfinite.pages.dev/api/metrics/event', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0',
-                    'X-Test-Geo-Country': 'JP',
                 },
                 body: JSON.stringify({ type: 'session_start' }),
             }),
             { DB: db, METRICS_ENABLED: '1' },
-            { allowBotUa: false, allowTestGeoHeaders: false }
+            { allowBotUa: false, rateLimiter: false }
+        );
+        assert.equal(missingOriginRes.status, 403, 'Missing Origin must return 403');
+        assert.equal((await missingOriginRes.json()).code, 'ORIGIN_FORBIDDEN');
+
+        const foreignOriginRes = await handleMetricsRequest(
+            new Request('https://moodinfinite.pages.dev/api/metrics/event', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Origin: 'https://evil.example.net',
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0',
+                },
+                body: JSON.stringify({ type: 'session_start' }),
+            }),
+            { DB: db, METRICS_ENABLED: '1' },
+            { allowBotUa: false, rateLimiter: false }
+        );
+        assert.equal(foreignOriginRes.status, 403, 'Foreign Origin must return 403');
+        assert.equal((await foreignOriginRes.json()).code, 'ORIGIN_FORBIDDEN');
+
+        // Bot User-Agent filtering when allowBotUa is false (with valid Origin)
+        const botRes = await handleMetricsRequest(
+            new Request('https://moodinfinite.pages.dev/api/metrics/event', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Origin: 'https://moodinfinite.pages.dev',
+                    'User-Agent': 'Googlebot/2.1 (+http://www.google.com/bot.html)',
+                },
+                body: JSON.stringify({ type: 'session_start' }),
+            }),
+            { DB: db, METRICS_ENABLED: '1' },
+            { allowBotUa: false, rateLimiter: false }
+        );
+        assert.equal(botRes.status, 204);
+        const countRow = await db.prepare('SELECT COUNT(*) AS cnt FROM metrics_daily_visitors').first();
+        assert.equal(Number(countRow.cnt), 0, 'Bot traffic must be ignored');
+
+        // M-24: DB.batch() used for event ingest + Header-based X-Test-Geo-Country ignored when allowTestGeoHeaders is false
+        let batchCalls = 0;
+        let lastBatchLen = 0;
+        let prepareCalls = 0;
+        const instrumentedDb = {
+            prepare(sql) {
+                prepareCalls += 1;
+                return db.prepare(sql);
+            },
+            async batch(stmts) {
+                batchCalls += 1;
+                lastBatchLen = stmts.length;
+                return db.batch(stmts);
+            },
+        };
+
+        const nonTestGeoRes = await handleMetricsRequest(
+            new Request('https://moodinfinite.pages.dev/api/metrics/event', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Origin: 'https://moodinfinite.pages.dev',
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0',
+                    'X-Test-Geo-Country': 'JP',
+                },
+                body: JSON.stringify({ type: 'session_start' }),
+            }),
+            { DB: instrumentedDb, METRICS_ENABLED: '1' },
+            { allowBotUa: false, allowTestGeoHeaders: false, rateLimiter: false, pruneThrottleMs: 0, awaitCleanup: true }
         );
         assert.equal(nonTestGeoRes.status, 204);
+        assert.ok(batchCalls >= 1, 'POST /api/metrics/event must execute writes via DB.batch()');
+        assert.ok(lastBatchLen >= 2, 'Expected batched statements for event/prune');
         const visitorRow = await db.prepare('SELECT country FROM metrics_daily_visitors LIMIT 1').first();
         assert.equal(visitorRow.country, 'ZZ', 'Untrusted X-Test-Geo headers must be ignored outside test mode');
+
+        // M-24: POST /api/metrics/event per-IP rate limiting -> 429 RATE_LIMITED + Retry-After
+        const limiter = createMetricsRateLimiter({ limit: 3, windowMs: 60_000, maxEntries: 100 });
+        for (let i = 0; i < 3; i++) {
+            const okRl = await handleMetricsRequest(
+                new Request('https://moodinfinite.pages.dev/api/metrics/event', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Origin: 'https://moodinfinite.pages.dev',
+                        'CF-Connecting-IP': '198.51.100.99',
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0',
+                    },
+                    body: JSON.stringify({ type: 'export_png' }),
+                }),
+                { DB: db, METRICS_ENABLED: '1' },
+                { allowBotUa: false, rateLimiter: limiter }
+            );
+            assert.equal(okRl.status, 204);
+        }
+        const limitedRes = await handleMetricsRequest(
+            new Request('https://moodinfinite.pages.dev/api/metrics/event', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Origin: 'https://moodinfinite.pages.dev',
+                    'CF-Connecting-IP': '198.51.100.99',
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0',
+                },
+                body: JSON.stringify({ type: 'export_png' }),
+            }),
+            { DB: db, METRICS_ENABLED: '1' },
+            { allowBotUa: false, rateLimiter: limiter }
+        );
+        assert.equal(limitedRes.status, 429, 'Rate-limited metrics event must return 429');
+        const retryAfter = Number(limitedRes.headers.get('Retry-After'));
+        assert.ok(Number.isFinite(retryAfter) && retryAfter >= 1, `Expected valid Retry-After header, got ${limitedRes.headers.get('Retry-After')}`);
+        assert.equal((await limitedRes.json()).code, 'RATE_LIMITED');
+
+        // M-24: GET /api/metrics/summary must run <= 7 SQL queries
+        prepareCalls = 0;
+        const unitSummaryRes = await handleMetricsRequest(
+            new Request('https://moodinfinite.pages.dev/api/metrics/summary?days=30', {
+                headers: { Authorization: 'Bearer some-tok' },
+            }),
+            { DB: instrumentedDb, METRICS_ENABLED: '1', METRICS_ADMIN_SUBS: 'unit-sub-1' },
+            { fetchFn: mockUserFetch }
+        );
+        assert.equal(unitSummaryRes.status, 200);
+        assert.ok(prepareCalls <= 7, `GET /api/metrics/summary must execute <= 7 SQL queries, executed ${prepareCalls}`);
     } finally {
-        fs.rmSync(tmpDb, { force: true });
+        db.close?.();
+        for (const ext of ['', '-wal', '-shm']) {
+            fs.rmSync(`${tmpDb}${ext}`, { force: true });
+        }
     }
 }
 
@@ -145,6 +246,13 @@ async function runApiAndRetentionTests(baseUrl, dbPath) {
             code_admin_dash: {
                 accessToken: 'tok_admin_session_1',
                 refreshToken: 'rt_admin_dash_1',
+                nextAccessToken: 'tok_admin',
+                expiresIn: 3600,
+                user: { sub: 'admin_sub_1', email: 'owner@example.test', name: 'Admin', picture: '' },
+            },
+            code_admin_legacy: {
+                accessToken: 'tok_admin_session_2',
+                refreshToken: 'rt_admin_legacy_2',
                 nextAccessToken: 'tok_admin',
                 expiresIn: 3600,
                 user: { sub: 'admin_sub_1', email: 'owner@example.test', name: 'Admin', picture: '' },
@@ -179,13 +287,22 @@ async function runApiAndRetentionTests(baseUrl, dbPath) {
     })).json();
     assert.equal(meAltAdmin.isAdmin, true);
 
-    // Event validation & origin rejection
+    // Event validation & origin rejection (both foreign and missing Origin -> 403 ORIGIN_FORBIDDEN)
     const forbiddenPost = await fetch(`${baseUrl}/api/metrics/event`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example.net' },
         body: JSON.stringify({ type: 'session_start' }),
     });
     assert.equal(forbiddenPost.status, 403);
+    assert.equal((await forbiddenPost.json()).code, 'ORIGIN_FORBIDDEN');
+
+    const missingOriginPost = await fetch(`${baseUrl}/api/metrics/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'session_start' }),
+    });
+    assert.equal(missingOriginPost.status, 403, 'POST /api/metrics/event without Origin/Referer must return 403');
+    assert.equal((await missingOriginPost.json()).code, 'ORIGIN_FORBIDDEN');
 
     const badEvent = await fetch(`${baseUrl}/api/metrics/event`, {
         method: 'POST',
@@ -272,10 +389,10 @@ async function runApiAndRetentionTests(baseUrl, dbPath) {
     ).run();
     sqlite.close();
 
-    // Trigger event to run rolling prune (pruneThrottleMs: 0 in test mode)
+    // Trigger event with valid Origin to run rolling prune (pruneThrottleMs: 0 in test mode)
     assert.equal((await fetch(`${baseUrl}/api/metrics/event`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Origin: 'https://proxy.example.test' },
         body: JSON.stringify({ type: 'drive_sync' }),
     })).status, 204);
 
@@ -330,7 +447,7 @@ async function runApiAndRetentionTests(baseUrl, dbPath) {
 }
 
 async function runBrowserE2ETests(baseUrl) {
-    console.log('3) Running Puppeteer E2E tests (beacon, menu gating, analytics.html)...');
+    console.log('3) Running Puppeteer E2E tests (beacon, DNT/GPC/opt-out, menu gating, analytics.html cookie & legacy refresh)...');
     const browser = await puppeteer.launch({
         headless: true,
         executablePath: getChromeExecutable(),
@@ -343,7 +460,6 @@ async function runBrowserE2ETests(baseUrl) {
         const pageErrors = [];
         page.on('pageerror', (err) => pageErrors.push(err.message));
 
-        // Block real Cloudflare network script request while still letting DOM injection proceed
         await page.setRequestInterception(true);
         page.on('request', (req) => {
             if (req.url().includes('cloudflareinsights.com') || req.url().includes('accounts.google.com/gsi')) {
@@ -382,13 +498,87 @@ async function runBrowserE2ETests(baseUrl) {
             window.MoodMetrics.track('board_view', { boardType: 'moodgantt', projectId: 'e2e_1' });
         });
         await new Promise((r) => setTimeout(r, 250));
+
+        // M-19: setOptOut(true) removes CF beacon & blocks subsequent events
+        const afterSetOptOut = await page.evaluate(() => {
+            window.MoodMetrics.setOptOut(true);
+            return {
+                optedOut: window.MoodMetrics.isOptedOut(),
+                storageVal: localStorage.getItem('moodinfinite_metrics_optout'),
+                beaconPresent: Boolean(document.querySelector('script[src*="cloudflareinsights.com/beacon"]')),
+            };
+        });
+        assert.equal(afterSetOptOut.optedOut, true);
+        assert.equal(afterSetOptOut.storageVal, '1');
+        assert.equal(afterSetOptOut.beaconPresent, false, 'setOptOut(true) must remove Cloudflare beacon');
+
         assert.equal(pageErrors.length, 0, `Unexpected page errors on index.html: ${pageErrors.join('; ')}`);
         await page.close();
 
-        // Part B: analytics.html unauthenticated gate -> authenticated silent refresh dashboard
-        const dashPage = await browser.newPage();
+        // Part A2 (M-19): Verify DNT=1, GPC=true, and localStorage opt-out block both /api/metrics/event & CF beacon on boot
+        const checkPrivacyOptOut = async (label, setupFn) => {
+            const pCtx = await browser.createBrowserContext();
+            const p = await pCtx.newPage();
+            const sentMetricEvents = [];
+            await p.setRequestInterception(true);
+            p.on('request', (req) => {
+                if (req.url().includes('/api/metrics/event')) {
+                    sentMetricEvents.push(req.url());
+                }
+                if (req.url().includes('cloudflareinsights.com') || req.url().includes('accounts.google.com/gsi')) {
+                    req.abort();
+                } else {
+                    req.continue();
+                }
+            });
+            await p.evaluateOnNewDocument(setupFn);
+            await p.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
+            await p.waitForFunction(() => Boolean(window.MoodMetrics), { timeout: 8000 });
+            await new Promise((r) => setTimeout(r, 300));
+            const res = await p.evaluate(async () => {
+                await window.MoodMetrics.track('export_png', { boardType: 'moodinfinite' });
+                return {
+                    optedOut: window.MoodMetrics.isOptedOut(),
+                    hasBeacon: Boolean(document.querySelector('script[src*="cloudflareinsights.com/beacon"]')),
+                };
+            });
+            await new Promise((r) => setTimeout(r, 150));
+            assert.equal(res.optedOut, true, `${label}: MoodMetrics.isOptedOut() must be true`);
+            assert.equal(res.hasBeacon, false, `${label}: Cloudflare beacon must NOT be injected`);
+            assert.equal(sentMetricEvents.length, 0, `${label}: zero /api/metrics/event requests must be sent`);
+            await pCtx.close();
+        };
+
+        await checkPrivacyOptOut('DNT=1', () => {
+            Object.defineProperty(navigator, 'doNotTrack', { value: '1', configurable: true });
+        });
+        await checkPrivacyOptOut('GPC=true', () => {
+            Object.defineProperty(navigator, 'globalPrivacyControl', { value: true, configurable: true });
+        });
+        await checkPrivacyOptOut('moodinfinite_metrics_optout=1', () => {
+            try { localStorage.setItem('moodinfinite_metrics_optout', '1'); } catch {}
+        });
+
+        // Part B1: analytics.html unauthenticated gate (0 unauthenticated 401 console errors!)
+        // -> HttpOnly cookie silent refresh from /api/auth/exchange (M-04, M-09)
+        const dashCtx1 = await browser.createBrowserContext();
+        const dashPage = await dashCtx1.newPage();
         const dashErrors = [];
+        const dashConsoleErrors = [];
+        const dash401Urls = [];
         dashPage.on('pageerror', (err) => dashErrors.push(err.message));
+        dashPage.on('console', (msg) => {
+            if (msg.type() === 'error') {
+                const text = msg.text();
+                // Ignore blocked GSI script abort message
+                if (!text.includes('ERR_FAILED') && !text.includes('accounts.google.com')) {
+                    dashConsoleErrors.push(text);
+                }
+            }
+        });
+        dashPage.on('response', (res) => {
+            if (res.status() === 401) dash401Urls.push(res.url());
+        });
         await dashPage.setRequestInterception(true);
         dashPage.on('request', (req) => {
             if (req.url().includes('accounts.google.com/gsi')) {
@@ -405,23 +595,34 @@ async function runBrowserE2ETests(baseUrl) {
             return gate && !gate.hidden && dash && dash.hidden;
         }, { timeout: 8000 });
 
-        // Exchange code_admin_dash via /api/auth/exchange to create a real localStorage persistent session
-        const exchangeData = await dashPage.evaluate(async () => {
+        assert.deepEqual(dash401Urls, [], `Unauthenticated /analytics.html must trigger 0 HTTP 401s, got: ${dash401Urls.join(', ')}`);
+        assert.deepEqual(dashConsoleErrors, [], `Unauthenticated /analytics.html must emit 0 console errors, got: ${dashConsoleErrors.join('; ')}`);
+
+        // Exchange code_admin_dash via /api/auth/exchange with X-Requested-With -> sets HttpOnly cookie (NO localStorage!)
+        const exchangeResult = await dashPage.evaluate(async () => {
             const res = await fetch('/api/auth/exchange', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XmlHttpRequest',
+                },
                 body: JSON.stringify({ code: 'code_admin_dash' }),
             });
             const data = await res.json();
-            localStorage.setItem('moodinfinite_cloud_session', JSON.stringify({
-                sessionToken: data.sessionToken,
-                email: data.user.email,
-                name: data.user.name,
-            }));
-            return data;
+            return {
+                status: res.status,
+                cookieSet: data.cookieSet,
+                hasSessionTokenInJson: 'sessionToken' in data,
+                legacyLs: localStorage.getItem('moodinfinite_cloud_session'),
+            };
         });
-        assert.ok(exchangeData.sessionToken, 'Mock exchange must return sessionToken');
+        assert.equal(exchangeResult.status, 200);
+        assert.equal(exchangeResult.cookieSet, true);
+        assert.equal(exchangeResult.hasSessionTokenInJson, false);
+        assert.equal(exchangeResult.legacyLs, null);
 
+        // Reload /analytics.html -> authenticates silently via HttpOnly cookie alone!
         await dashPage.reload({ waitUntil: 'domcontentloaded' });
         await dashPage.waitForFunction(() => {
             const dash = document.getElementById('dashboard-content');
@@ -450,7 +651,55 @@ async function runBrowserE2ETests(baseUrl) {
         }, { timeout: 5000 });
 
         assert.equal(dashErrors.length, 0, `Unexpected page errors on analytics.html: ${dashErrors.join('; ')}`);
-        await dashPage.close();
+        await dashCtx1.close();
+
+        // Part B2 (M-09): Legacy plain-string localStorage['moodinfinite_cloud_session'] upgrade
+        // Obtain a real session token via server-side exchange so the fresh browser context has ZERO cookies
+        const legacyExRes = await fetch(`${baseUrl}/api/auth/exchange`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XmlHttpRequest',
+            },
+            body: JSON.stringify({ code: 'code_admin_legacy' }),
+        });
+        assert.equal(legacyExRes.status, 200);
+        const legacyPlainToken = extractSessionCookie(legacyExRes);
+        assert.ok(legacyPlainToken.length >= 24, 'Expected valid session token for legacy plain-string upgrade test');
+
+        const legacyCtx = await browser.createBrowserContext();
+        const legacyPage = await legacyCtx.newPage();
+        const legacyErrors = [];
+        legacyPage.on('pageerror', (err) => legacyErrors.push(err.message));
+        await legacyPage.setRequestInterception(true);
+        legacyPage.on('request', (req) => {
+            if (req.url().includes('accounts.google.com/gsi')) {
+                req.abort();
+            } else {
+                req.continue();
+            }
+        });
+        await legacyPage.evaluateOnNewDocument((plainToken) => {
+            // Simulate real legacy cloud.js plain-string storage (NOT JSON!)
+            localStorage.setItem('moodinfinite_cloud_session', plainToken);
+        }, legacyPlainToken);
+
+        await legacyPage.goto(`${baseUrl}/analytics.html`, { waitUntil: 'domcontentloaded' });
+        await legacyPage.waitForFunction(() => {
+            const dash = document.getElementById('dashboard-content');
+            return Boolean(dash && !dash.hidden);
+        }, { timeout: 8000 });
+
+        const legacyAfter = await legacyPage.evaluate(() => ({
+            legacyLsCleared: localStorage.getItem('moodinfinite_cloud_session') === null,
+            hintSet: localStorage.getItem('moodinfinite_cloud_session_hint') === '1',
+            kpiCount: document.querySelectorAll('#kpi-grid .kpi-card').length,
+        }));
+        assert.equal(legacyAfter.legacyLsCleared, true, 'Legacy plain-string localStorage token must be cleared after HttpOnly cookie upgrade');
+        assert.equal(legacyAfter.hintSet, true, 'Session hint must be set after upgrade');
+        assert.equal(legacyAfter.kpiCount, 7, 'Dashboard must render after legacy plain-string token upgrade');
+        assert.deepEqual(legacyErrors, [], `Unexpected errors in legacy upgrade test: ${legacyErrors.join('; ')}`);
+        await legacyCtx.close();
     } finally {
         await browser.close();
     }
@@ -461,7 +710,7 @@ async function main() {
 
     const port = await findFreePort();
     const baseUrl = `http://127.0.0.1:${port}`;
-    const dbPath = path.join(os.tmpdir(), `mood-metrics-e2e-${Date.now()}.sqlite`);
+    const dbPath = path.join(os.tmpdir(), `mood-metrics-e2e-${Date.now()}-${process.pid}.sqlite`);
 
     const serverProc = spawn(process.execPath, ['server.js'], {
         cwd: ROOT,
@@ -492,7 +741,9 @@ async function main() {
     } finally {
         serverProc.kill('SIGTERM');
         await new Promise((resolve) => serverProc.once('exit', resolve));
-        fs.rmSync(dbPath, { force: true });
+        for (const ext of ['', '-wal', '-shm']) {
+            fs.rmSync(`${dbPath}${ext}`, { force: true });
+        }
         if (stderr.trim()) {
             console.error('[server stderr]', stderr);
         }

@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import puppeteer from 'puppeteer';
+import { getChromeExecutable } from './helpers/chrome.mjs';
 import { createLocalD1 } from '../lib/local-d1.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -38,20 +39,6 @@ async function waitForServer(baseUrl, timeoutMs = 10000) {
     throw new Error(`Server did not respond within ${timeoutMs}ms`);
 }
 
-function getChromeExecutable() {
-    const candidates = [
-        process.env.CHROME_PATH,
-        '/usr/bin/google-chrome-stable',
-        '/usr/bin/google-chrome',
-        '/usr/bin/chromium',
-        '/usr/bin/chromium-browser',
-    ].filter(Boolean);
-    for (const candidate of candidates) {
-        if (fs.existsSync(candidate)) return candidate;
-    }
-    return undefined;
-}
-
 const TINY_PNG_BASE64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -74,6 +61,14 @@ async function buildMoodZipBuffer(boardData, extraImages = {}) {
     return zip.generateAsync({ type: 'nodebuffer' });
 }
 
+async function readDataJsonFromMoodZip(buf) {
+    const zip = await JSZip.loadAsync(buf);
+    const dataKey = Object.keys(zip.files).find((k) => k === 'data.json' || k.endsWith('/data.json'));
+    assert.ok(dataKey, 'Expected data.json inside .mood ZIP archive');
+    const json = JSON.parse(await zip.files[dataKey].async('string'));
+    return { zip, json };
+}
+
 async function seedMock(baseUrl, payload) {
     const res = await fetch(`${baseUrl}/__test__/share-mock`, {
         method: 'POST',
@@ -90,7 +85,7 @@ async function getShareMockState(baseUrl) {
 }
 
 async function runApiTests(baseUrl, dbPath) {
-    console.log('1) Running Share API + SQLite + WebCrypto tests...');
+    console.log('1) Running Share API + SQLite + WebCrypto + genMeta Stripping + Dual-Bucket PIN Rate-Limit tests...');
 
     const sampleMoodBuf = await buildMoodZipBuffer({
         items: [
@@ -134,6 +129,13 @@ async function runApiTests(baseUrl, dbPath) {
             file_rate: {
                 ownerSub: 'owner-1',
                 name: 'RateLimit.mood',
+                canShare: true,
+                publicReadable: true,
+                bytesBase64: sampleMoodBuf.toString('base64'),
+            },
+            file_rate_global: {
+                ownerSub: 'owner-1',
+                name: 'RateLimitGlobal.mood',
                 canShare: true,
                 publicReadable: true,
                 bytesBase64: sampleMoodBuf.toString('base64'),
@@ -216,26 +218,36 @@ async function runApiTests(baseUrl, dbPath) {
     });
     assert.equal(otherDelete.status, 403);
 
-    // File proxy streams bytes, caches 10 min (MISS -> HIT), and honors reset_cache
+    // M-03: File proxy strips genMeta server-side BEFORE caching (verified on BOTH MISS & HIT!)
     const fileRes = await fetch(`${baseUrl}/api/share/${shareId}/file`);
     assert.equal(fileRes.status, 200);
     assert.equal(fileRes.headers.get('X-Mood-Share-Mode'), 'view');
     assert.equal(fileRes.headers.get('X-Mood-Cache'), 'MISS');
     assert.equal(fileRes.headers.get('X-Mood-Cache-Version'), '1');
+    assert.equal(fileRes.headers.get('X-Mood-GenMeta-Stripped'), '1');
     assert.equal(fileRes.headers.get('Cache-Control'), 'no-store');
     const fetchedBuf = Buffer.from(await fileRes.arrayBuffer());
-    assert.equal(Buffer.compare(fetchedBuf, sampleMoodBuf), 0);
+    const missUnzipped = await readDataJsonFromMoodZip(fetchedBuf);
+    assert.equal(missUnzipped.json.items.length, 1);
+    assert.equal(missUnzipped.json.items[0].id, 'img_item_1');
+    assert.equal(missUnzipped.json.items[0].genMeta, undefined, 'M-03: genMeta must be stripped server-side on MISS');
+    assert.equal('genMeta' in missUnzipped.json.items[0], false);
+    assert.ok(missUnzipped.zip.file('board_export/images/img_1.webp'), 'Non-sensitive media must remain intact');
 
     const mockCountsAfterMiss = (await getShareMockState(baseUrl)).driveMediaFetchCounts;
     assert.equal(mockCountsAfterMiss.file_ok_01, 1, 'First /file fetch should hit Drive once');
 
-    // Second fetch serves from edge cache (0 extra Drive fetches)
+    // Second fetch serves from edge cache (0 extra Drive fetches) and ALSO has genMeta stripped
     const cachedFileRes = await fetch(`${baseUrl}/api/share/${shareId}/file`);
     assert.equal(cachedFileRes.status, 200);
     assert.equal(cachedFileRes.headers.get('X-Mood-Cache'), 'HIT');
     assert.equal(cachedFileRes.headers.get('X-Mood-Cache-Version'), '1');
+    assert.equal(cachedFileRes.headers.get('X-Mood-GenMeta-Stripped'), '1');
     assert.equal(cachedFileRes.headers.get('Cache-Control'), 'no-store');
-    assert.equal(Buffer.compare(Buffer.from(await cachedFileRes.arrayBuffer()), sampleMoodBuf), 0);
+    const cachedBuf = Buffer.from(await cachedFileRes.arrayBuffer());
+    const hitUnzipped = await readDataJsonFromMoodZip(cachedBuf);
+    assert.equal(hitUnzipped.json.items[0].genMeta, undefined, 'M-03: genMeta must be stripped server-side on HIT');
+    assert.equal(Buffer.compare(cachedBuf, fetchedBuf), 0, 'Cached sanitized bytes must match MISS response');
 
     const mockCountsAfterHit = (await getShareMockState(baseUrl)).driveMediaFetchCounts;
     assert.equal(mockCountsAfterHit.file_ok_01, 1, 'Cached /file fetch must NOT hit Drive');
@@ -287,7 +299,7 @@ async function runApiTests(baseUrl, dbPath) {
         },
     });
 
-    // Next fetch sees MISS at v2 and returns updated Drive bytes
+    // Next fetch sees MISS at v2 and returns updated clean Drive bytes via zero-copy fast path
     const freshAfterResetRes = await fetch(`${baseUrl}/api/share/${shareId}/file`);
     assert.equal(freshAfterResetRes.status, 200);
     assert.equal(freshAfterResetRes.headers.get('X-Mood-Cache'), 'MISS');
@@ -368,7 +380,7 @@ async function runApiTests(baseUrl, dbPath) {
     });
     assert.equal((await fetch(`${baseUrl}/api/share/${shareId}/file`)).status, 200);
 
-    // Rate limiting check (10 failures -> 429 on 11th) + auto-cleanup of expired buckets
+    // M-27: Rate limiting check — XFF spoof ignored + per-IP 10/15m cap + auto-cleanup of expired buckets
     const rateCreate = await fetch(`${baseUrl}/api/share`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
@@ -380,35 +392,80 @@ async function runApiTests(baseUrl, dbPath) {
     });
     const rateShareId = (await rateCreate.json()).share.id;
     const shareDb = new DatabaseSync(dbPath);
-    const expiredTs = Date.now() - 30 * 60 * 1000;
+    // Prune window is now 60m so global 60m buckets aren't prematurely evicted; seed >65m expired rows
+    const expiredTs = Date.now() - 65 * 60 * 1000;
     const seedRateStmt = shareDb.prepare('INSERT OR REPLACE INTO share_rate_limits (bucket_key, count, window_start) VALUES (?, ?, ?)');
     seedRateStmt.run('unlock:expired_a:deadbeef', 3, expiredTs);
     seedRateStmt.run('unlock:expired_b:deadbeef', 2, expiredTs);
     seedRateStmt.run('reviews:expired_c:deadbeef', 4, expiredTs);
 
+    // Rotate spoofed X-Forwarded-For on every attempt -> server MUST ignore XFF and hit per-IP cap at 11th!
     for (let i = 0; i < 10; i++) {
         const failAttempt = await fetch(`${baseUrl}/api/share/${rateShareId}/unlock`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Forwarded-For': `10.99.0.${i + 1}`,
+            },
             body: JSON.stringify({ passcode: 'wrong' }),
         });
         assert.equal(failAttempt.status, 401);
         if (i === 0) {
             const expiredLeft = shareDb.prepare("SELECT COUNT(*) AS cnt FROM share_rate_limits WHERE bucket_key LIKE '%expired_%'").get();
-            assert.equal(Number(expiredLeft.cnt), 0, 'Expired share_rate_limits rows must be pruned automatically');
+            assert.equal(Number(expiredLeft.cnt), 0, 'Expired >60m share_rate_limits rows must be pruned automatically');
             const activeCount = shareDb.prepare('SELECT COUNT(*) AS cnt FROM share_rate_limits WHERE bucket_key LIKE ?').get(`unlock:${rateShareId}:%`);
             assert.equal(Number(activeCount.cnt), 1, 'Active rate limit bucket must remain intact');
         }
     }
     const rateLimitedAttempt = await fetch(`${baseUrl}/api/share/${rateShareId}/unlock`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Forwarded-For': '10.99.99.99',
+        },
         body: JSON.stringify({ passcode: 'secret1' }),
     });
-    assert.equal(rateLimitedAttempt.status, 429);
+    assert.equal(rateLimitedAttempt.status, 429, 'XFF spoof must NOT bypass 10/15m per-IP PIN rate limit');
+    assert.equal(rateLimitedAttempt.headers.get('Retry-After'), '900');
+
+    // M-27: Global per-share 50/60m PIN cap across distinct authoritative CF-Connecting-IPs
+    const globalRateCreate = await fetch(`${baseUrl}/api/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
+        body: JSON.stringify({
+            driveFileId: 'file_rate_global',
+            boardTitle: 'Global Rate Limit Board',
+            passcode: 'global99',
+        }),
+    });
+    const globalRateShareId = (await globalRateCreate.json()).share.id;
+    // Send 50 failures spread across 6 distinct IPs (max 9 per IP -> none hits per-IP cap of 10)
+    for (let i = 0; i < 50; i++) {
+        const ipOctet = Math.floor(i / 9) + 1;
+        const attempt = await fetch(`${baseUrl}/api/share/${globalRateShareId}/unlock`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'CF-Connecting-IP': `198.51.100.${ipOctet}`,
+            },
+            body: JSON.stringify({ passcode: 'wrong' }),
+        });
+        assert.equal(attempt.status, 401, `Attempt ${i + 1}/50 from IP ${ipOctet} should return 401`);
+    }
+    // 51st attempt from a brand-new 7th IP MUST be blocked by global 50/60m cap (429, Retry-After: 3600)
+    const globalCapped = await fetch(`${baseUrl}/api/share/${globalRateShareId}/unlock`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'CF-Connecting-IP': '198.51.100.200',
+        },
+        body: JSON.stringify({ passcode: 'global99' }),
+    });
+    assert.equal(globalCapped.status, 429, 'Global 50/60m PIN cap must block 51st attempt from new IP');
+    assert.equal(globalCapped.headers.get('Retry-After'), '3600');
     shareDb.close();
 
-    // Client review validation, privacy, status updates, and new_round
+    // Client review validation, privacy, status updates, and new_round + Round 2 review
     const emptyCommentChanges = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -421,6 +478,7 @@ async function runApiTests(baseUrl, dbPath) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             reviewerName: 'Client Uno',
+            reviewerContact: 'uno@studio.test',
             decision: 'changes_requested',
             comment: 'Ajustar contraste del bloque B',
         }),
@@ -429,10 +487,12 @@ async function runApiTests(baseUrl, dbPath) {
     const changesJson = await changesRes.json();
     assert.equal(changesJson.approvalStatus, 'changes_requested');
     assert.equal(changesJson.currentRound, 1);
+    assert.equal(changesJson.review.reviewerContact, 'uno@studio.test');
 
     const publicAfterReview = await fetch(`${baseUrl}/api/share/${shareId}`);
     const publicAfterText = await publicAfterReview.text();
     assert.equal(publicAfterText.includes('Ajustar contraste del bloque B'), false);
+    assert.equal(publicAfterText.includes('uno@studio.test'), false);
     assert.equal(JSON.parse(publicAfterText).share.approvalStatus, 'changes_requested');
 
     const ownerReviews = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
@@ -442,6 +502,7 @@ async function runApiTests(baseUrl, dbPath) {
     const ownerReviewsJson = await ownerReviews.json();
     assert.equal(ownerReviewsJson.reviews.length, 1);
     assert.equal(ownerReviewsJson.reviews[0].comment, 'Ajustar contraste del bloque B');
+    assert.equal(ownerReviewsJson.reviews[0].reviewerContact, 'uno@studio.test');
 
     const approveRes = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
         method: 'POST',
@@ -464,6 +525,20 @@ async function runApiTests(baseUrl, dbPath) {
     const roundJson = await roundRes.json();
     assert.equal(roundJson.share.currentRound, 2);
     assert.equal(roundJson.share.approvalStatus, 'pending');
+
+    // Submit Round 2 review and verify roundNumber === 2
+    const round2Review = await fetch(`${baseUrl}/api/share/${shareId}/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            reviewerName: 'Director R2',
+            decision: 'approved',
+            comment: 'Aprobado en ronda 2',
+        }),
+    });
+    assert.equal(round2Review.status, 201);
+    const round2ReviewJson = await round2Review.json();
+    assert.equal(round2ReviewJson.review.roundNumber, 2);
 
     // CORS preflight & response headers for configured proxy origin / disallowed origins
     const corsPreflight = await fetch(`${baseUrl}/api/share`, {
@@ -495,6 +570,7 @@ async function runApiTests(baseUrl, dbPath) {
     assert.equal(corsFileRes.status, 200);
     assert.equal(corsFileRes.headers.get('access-control-allow-origin'), 'https://proxy.example.test');
     assert.ok((corsFileRes.headers.get('access-control-expose-headers') || '').includes('X-Mood-Cache'));
+    assert.ok((corsFileRes.headers.get('access-control-expose-headers') || '').includes('X-Mood-GenMeta-Stripped'));
 
     const corsDeniedRes = await fetch(`${baseUrl}/api/share/${shareId}`, {
         headers: { Origin: 'https://evil.example' },
@@ -502,18 +578,43 @@ async function runApiTests(baseUrl, dbPath) {
     assert.equal(corsDeniedRes.status, 200);
     assert.equal(corsDeniedRes.headers.get('access-control-allow-origin'), null);
 
-    // Revoking share deletes its rate-limit buckets as well
+    // Revoking share deletes both per-IP & global rate-limit buckets AND excludes it from GET /api/share (M-17, M-27)
     const delRateRes = await fetch(`${baseUrl}/api/share/${rateShareId}`, {
         method: 'DELETE',
         headers: { Authorization: 'Bearer tok_owner' },
     });
     assert.equal(delRateRes.status, 200);
+    const delGlobalRateRes = await fetch(`${baseUrl}/api/share/${globalRateShareId}`, {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer tok_owner' },
+    });
+    assert.equal(delGlobalRateRes.status, 200);
+
     const checkDelDb = new DatabaseSync(dbPath);
     const remainingRateBuckets = checkDelDb
-        .prepare('SELECT COUNT(*) AS cnt FROM share_rate_limits WHERE bucket_key LIKE ?')
-        .get(`%:${rateShareId}:%`);
-    assert.equal(Number(remainingRateBuckets.cnt), 0, 'DELETE /api/share/:id must clean up its rate limit buckets');
+        .prepare('SELECT COUNT(*) AS cnt FROM share_rate_limits WHERE bucket_key LIKE ? OR bucket_key = ?')
+        .get(`%:${rateShareId}:%`, `unlock_global:${rateShareId}`);
+    assert.equal(Number(remainingRateBuckets.cnt), 0, 'DELETE /api/share/:id must clean up both per-IP and global rate-limit buckets');
+    const remainingGlobalBucket = checkDelDb
+        .prepare('SELECT COUNT(*) AS cnt FROM share_rate_limits WHERE bucket_key = ?')
+        .get(`unlock_global:${globalRateShareId}`);
+    assert.equal(Number(remainingGlobalBucket.cnt), 0);
     checkDelDb.close();
+
+    // M-17: GET /api/share excludes revoked shares by default, ?includeRevoked=1 includes them
+    const activeOnlyList = await (await fetch(`${baseUrl}/api/share`, {
+        headers: { Authorization: 'Bearer tok_owner' },
+    })).json();
+    assert.deepEqual(
+        activeOnlyList.shares.map((s) => s.id),
+        [shareId],
+        'GET /api/share must exclude revoked shares by default'
+    );
+    const withRevokedList = await (await fetch(`${baseUrl}/api/share?includeRevoked=1`, {
+        headers: { Authorization: 'Bearer tok_owner' },
+    })).json();
+    assert.equal(withRevokedList.shares.length, 3);
+    assert.ok(withRevokedList.shares.some((s) => s.id === rateShareId && s.active === false));
 
     // Idempotent local SQLite migrations on already-migrated DB
     const idempotentD1 = await createLocalD1({ dbPath });
@@ -660,12 +761,15 @@ async function runBrowserE2ETests(baseUrl) {
 
         await ownerPage.evaluate(() => {
             window.__drivePermCalls = [];
+            window.__ensureSyncedCalls = 0;
+            window.__failNextDriveRevoke = false;
             window.CloudSync = {
                 init() {},
                 updateIndicator() {},
                 async getAccessToken() { return 'tok_owner'; },
                 async signIn() { return true; },
                 async ensureSyncedForShare(proj) {
+                    window.__ensureSyncedCalls += 1;
                     if (proj && proj.data) proj.data._cloudFileId = 'e2e_owner_file';
                     return { fileId: 'e2e_owner_file', name: proj?.name || 'Proyecto Cliente', type: proj?.type || 'moodinfinite', accessToken: 'tok_owner' };
                 },
@@ -675,6 +779,10 @@ async function runBrowserE2ETests(baseUrl) {
                 },
                 async revokeFilePublicReadable(fid) {
                     window.__drivePermCalls.push({ op: 'revoke', fid });
+                    if (window.__failNextDriveRevoke) {
+                        window.__failNextDriveRevoke = false;
+                        throw new Error('Drive permission timeout');
+                    }
                     return true;
                 },
             };
@@ -708,7 +816,12 @@ async function runBrowserE2ETests(baseUrl) {
         await visitorPage.waitForFunction(() => window.__moodinfiniteBootReady === true);
 
         // Seed private local board + colliding image cache key in IndexedDB
+        // Wait for initial boot autosave to complete first so M-05 pagehide flush does not overwrite the seeded DB on navigation
         await visitorPage.evaluate(async () => {
+            if (typeof window.saveToBrowser === 'function') {
+                await window.saveToBrowser();
+            }
+            try { localStorage.removeItem('moodinfinite_pending_autosave_v1'); } catch {}
             await window.localforage.setItem('moodinfinite_projects', [
                 {
                     id: 999001,
@@ -755,13 +868,14 @@ async function runBrowserE2ETests(baseUrl) {
             return bar && !bar.hidden && gate && gate.hidden && window.projects.length === 1;
         });
 
-        // Verify viewer chrome, isolation, genMeta stripped, read-only guards, Print/PNG
+        // Verify viewer chrome, isolation, genMeta stripped, read-only guards, PNG label, Print
         const moodCheck = await visitorPage.evaluate(() => {
             const tabsHidden = getComputedStyle(document.getElementById('tabs-bar')).display === 'none';
             const leftHidden = getComputedStyle(document.getElementById('left-bar')).display === 'none';
             const cloneBtnVisible = !document.getElementById('share-viewer-clone-btn').hidden;
             const genSearchHidden = document.getElementById('gen-meta-search').hidden;
             const hasGenMetaInItems = (window.projects[0]?.data?.items || []).some((it) => Boolean(it.genMeta));
+            const exportLabel = document.querySelector('#share-viewer-png-btn span')?.textContent?.trim() || '';
             return {
                 viewerMode: window.__moodShareViewerMode,
                 tabsHidden,
@@ -769,6 +883,7 @@ async function runBrowserE2ETests(baseUrl) {
                 cloneBtnVisible,
                 genSearchHidden,
                 hasGenMetaInItems,
+                exportLabel,
                 itemCount: window.projects[0]?.data?.items?.length || 0,
             };
         });
@@ -778,6 +893,7 @@ async function runBrowserE2ETests(baseUrl) {
         assert.equal(moodCheck.cloneBtnVisible, true);
         assert.equal(moodCheck.genSearchHidden, true);
         assert.equal(moodCheck.hasGenMetaInItems, false);
+        assert.equal(moodCheck.exportLabel, 'PNG');
         assert.equal(moodCheck.itemCount, 3);
 
         // Verify context menu & Delete key blocked, Print works cleanly
@@ -806,10 +922,12 @@ async function runBrowserE2ETests(baseUrl) {
         });
         assert.deepEqual(untouchedSaved, ['Visitor Private Board']);
 
-        // Client submits changes_requested review via UI
+        // Client submits Round 1 changes_requested review via UI (with XSS payload in reviewerContact for M-42!)
+        const xssContact = 'cliente@estudio.com <img src=x onerror="window.__contactXss=1">';
         await visitorPage.click('#share-viewer-review-btn');
         await visitorPage.waitForSelector('#share-review-dialog[open]');
         await visitorPage.type('#share-review-name', 'Cliente E2E');
+        await visitorPage.type('#share-review-contact', xssContact);
         await visitorPage.click('#share-review-form input[name="decision"][value="changes_requested"]');
         await visitorPage.type('#share-review-comment', 'Cambiar tono dorado a cobre');
         await visitorPage.click('#share-review-submit-btn');
@@ -817,22 +935,72 @@ async function runBrowserE2ETests(baseUrl) {
             const pill = document.getElementById('share-viewer-status-pill');
             return pill && pill.textContent.includes('Cambios pedidos');
         });
+        const contactCleared = await visitorPage.$eval('#share-review-contact', (el) => el.value);
+        assert.equal(contactCleared, '', 'M-42: #share-review-contact must reset after submission');
         await visitorPage.click('#share-review-close-btn');
 
-        // Verify owner sees private comment, can trigger "Marcar nueva ronda"
+        // Verify owner sees private comment + safe textContent reviewerContact, and "Marcar nueva ronda" syncs Drive (M-17)
         await ownerPage.evaluate(() => document.getElementById('cloud-user-menu')?.classList.add('open'));
         await ownerPage.click('#cloud-menu-shares');
         await ownerPage.waitForSelector('#share-manager-dialog[open] .share-manager-row');
         await ownerPage.click(`#share-manager-dialog .share-manager-row[data-share-id="${ownerSlug}"] button:nth-of-type(2)`);
         await ownerPage.waitForSelector('#share-reviews-section .share-review-comment');
-        const ownerCommentText = await ownerPage.$eval('#share-reviews-section .share-review-comment', (el) => el.textContent);
-        assert.equal(ownerCommentText, 'Cambiar tono dorado a cobre');
+
+        const ownerR1Check = await ownerPage.evaluate(() => ({
+            comment: document.querySelector('#share-reviews-section .share-review-comment')?.textContent || '',
+            contactText: document.querySelector('#share-reviews-section .share-review-contact')?.textContent || '',
+            contactHasChildHtml: (document.querySelector('#share-reviews-section .share-review-contact')?.children?.length || 0) > 0,
+            contactXssTriggered: Boolean(window.__contactXss),
+            ensureSyncedBefore: window.__ensureSyncedCalls,
+        }));
+        assert.equal(ownerR1Check.comment, 'Cambiar tono dorado a cobre');
+        assert.equal(ownerR1Check.contactText, xssContact, 'M-42: reviewerContact must render verbatim via textContent');
+        assert.equal(ownerR1Check.contactHasChildHtml, false, 'M-42: reviewerContact must NOT parse HTML');
+        assert.equal(ownerR1Check.contactXssTriggered, false);
 
         await ownerPage.click('#share-new-round-btn');
         await ownerPage.waitForFunction(() => {
             const meta = document.querySelector('#share-board-dialog .share-status-pill');
             return meta && meta.textContent.includes('Ronda 2') && meta.textContent.includes('En revisión');
         });
+        const ensureSyncedAfterNewRound = await ownerPage.evaluate(() => window.__ensureSyncedCalls);
+        assert.equal(
+            ensureSyncedAfterNewRound,
+            ownerR1Check.ensureSyncedBefore + 1,
+            'M-17: Marcar nueva ronda must call CloudSync.ensureSyncedForShare(project) before PATCH'
+        );
+        await ownerPage.click('#share-dialog-close-btn');
+
+        // M-08: Submit a Round 2 review from visitor UI and verify owner UI groups "Ronda 2" separately from "Ronda 1"!
+        await visitorPage.click('#share-viewer-review-btn');
+        await visitorPage.waitForSelector('#share-review-dialog[open]');
+        await visitorPage.type('#share-review-name', 'Directora Arte');
+        await visitorPage.type('#share-review-contact', '@directora');
+        await visitorPage.click('#share-review-form input[name="decision"][value="approved"]');
+        await visitorPage.type('#share-review-comment', 'Ronda 2 aprobada sin cambios');
+        await visitorPage.click('#share-review-submit-btn');
+        await visitorPage.waitForFunction(() => {
+            const pill = document.getElementById('share-viewer-status-pill');
+            return pill && pill.textContent.includes('Aprobado') && pill.textContent.includes('Ronda 2');
+        });
+        await visitorPage.click('#share-review-close-btn');
+
+        // Re-open owner Share dialog and verify Round 2 and Round 1 are grouped separately
+        await ownerPage.click('#share-board-btn');
+        await ownerPage.waitForFunction(() => document.querySelectorAll('#share-reviews-section .share-round-group').length === 2);
+        const roundGroups = await ownerPage.evaluate(() => (
+            Array.from(document.querySelectorAll('#share-reviews-section .share-round-group')).map((g) => ({
+                heading: g.querySelector('.share-round-heading')?.textContent?.trim() || '',
+                comments: Array.from(g.querySelectorAll('.share-review-comment')).map((c) => c.textContent),
+                contacts: Array.from(g.querySelectorAll('.share-review-contact')).map((c) => c.textContent),
+            }))
+        ));
+        assert.equal(roundGroups.length, 2, 'M-08: Owner UI must render separate round groups for Ronda 2 and Ronda 1');
+        assert.ok(roundGroups[0].heading.includes('Ronda 2'), `Expected first group heading to include "Ronda 2", got "${roundGroups[0].heading}"`);
+        assert.deepEqual(roundGroups[0].comments, ['Ronda 2 aprobada sin cambios']);
+        assert.deepEqual(roundGroups[0].contacts, ['@directora']);
+        assert.equal(roundGroups[1].heading, 'Ronda 1', `Expected second group heading "Ronda 1", got "${roundGroups[1].heading}"`);
+        assert.deepEqual(roundGroups[1].comments, ['Cambiar tono dorado a cobre']);
         await ownerPage.click('#share-dialog-close-btn');
 
         // Test Visitor clicking "Hacer copia editable" (must merge with visitor workspace & remap colliding img_shared_1!)
@@ -864,6 +1032,36 @@ async function runBrowserE2ETests(baseUrl) {
         assert.equal(afterClone.clonedItemHasNewImageKey, true, 'Colliding imageId must be remapped on clone');
         assert.ok(afterClone.imageKeyCount >= 2);
 
+        // M-08: bootViewer network failure renders retryable error card and Retry button recovers cleanly
+        {
+            const retryTab = await visitorCtx.newPage();
+            trackErrors(retryTab);
+            await retryTab.setViewport({ width: 1280, height: 800 });
+            let abortFirstShareMeta = true;
+            await retryTab.setRequestInterception(true);
+            retryTab.on('request', (req) => {
+                if (abortFirstShareMeta && req.url().includes(`/api/share/${storyShare.id}`)) {
+                    abortFirstShareMeta = false;
+                    req.abort('failed');
+                    return;
+                }
+                req.continue();
+            });
+            await retryTab.goto(`${baseUrl}/?share=${encodeURIComponent(storyShare.id)}`, { waitUntil: 'domcontentloaded' });
+            await retryTab.waitForSelector('#share-viewer-retry-btn', { timeout: 10000 });
+            const gateTitle = await retryTab.$eval('#share-viewer-gate .share-gate-title', (el) => el.textContent);
+            assert.ok(gateTitle.includes('Error al cargar'), `Expected retryable error gate, got "${gateTitle}"`);
+
+            // Click Retry -> recovers and opens Storyflow viewer cleanly!
+            await retryTab.click('#share-viewer-retry-btn');
+            await retryTab.waitForFunction(() => {
+                const bar = document.getElementById('share-viewer-bar');
+                const gate = document.getElementById('share-viewer-gate');
+                return bar && !bar.hidden && gate && gate.hidden && window.projects.length === 1;
+            }, { timeout: 15000 });
+            await retryTab.close();
+        }
+
         // Test remaining 3 board types in isolated view-only mode (using fresh viewer tabs)
         const checkViewBoard = async (slug, boardType, assertFn) => {
             const tab = await visitorCtx.newPage();
@@ -890,14 +1088,24 @@ async function runBrowserE2ETests(baseUrl) {
         };
 
         await checkViewBoard(storyShare.id, 'storyflow', async (tab) => {
-            const state = await tab.evaluate(() => ({
-                addHidden: document.getElementById('storyflow-add-frame-btn')?.hidden,
-                titleReadOnly: document.querySelector('#storyflow-scroll-area .story-title-input')?.readOnly,
-                frameCount: document.querySelectorAll('#storyflow-scroll-area .story-card').length,
-            }));
+            const state = await tab.evaluate(() => {
+                const expBtn = document.getElementById('share-viewer-png-btn');
+                return {
+                    addHidden: document.getElementById('storyflow-add-frame-btn')?.hidden,
+                    titleReadOnly: document.querySelector('#storyflow-scroll-area .story-title-input')?.readOnly,
+                    frameCount: document.querySelectorAll('#storyflow-scroll-area .story-card').length,
+                    exportLabel: expBtn?.querySelector('span')?.textContent?.trim() || '',
+                    exportIcon: expBtn?.querySelector('iconify-icon')?.getAttribute('icon') || '',
+                    exportAria: expBtn?.getAttribute('aria-label') || '',
+                };
+            });
             assert.equal(state.addHidden, true);
             assert.equal(state.titleReadOnly, true);
             assert.equal(state.frameCount, 2);
+            // M-42: Storyflow share viewer export button displays "PDF"
+            assert.equal(state.exportLabel, 'PDF', 'M-42: Storyflow viewer export button must display "PDF"');
+            assert.equal(state.exportIcon, 'lucide:file-text');
+            assert.equal(state.exportAria, 'Exportar PDF');
         });
 
         await checkViewBoard(promptShare.id, 'moodprompt', async (tab) => {
@@ -920,11 +1128,13 @@ async function runBrowserE2ETests(baseUrl) {
                 detailOpen: document.getElementById('gantt-detail-panel')?.classList.contains('open'),
                 nameReadOnly: document.getElementById('gantt-detail-name')?.readOnly,
                 deleteHidden: document.getElementById('gantt-detail-delete')?.hidden,
+                exportLabel: document.querySelector('#share-viewer-png-btn span')?.textContent?.trim() || '',
             }));
             assert.equal(state.addGroupHidden, true);
             assert.equal(state.detailOpen, true);
             assert.equal(state.nameReadOnly, true);
             assert.equal(state.deleteHidden, true);
+            assert.equal(state.exportLabel, 'PNG');
         });
 
         // Owner resets cache via Share panel button -> next fetch gets MISS at bumped version with fresh bytes
@@ -984,10 +1194,46 @@ async function runBrowserE2ETests(baseUrl) {
         assert.equal(afterResetHit.status, 200);
         assert.equal(afterResetHit.headers.get('X-Mood-Cache'), 'HIT');
 
-        // Owner revokes link -> subsequent open shows unavailable gate cleanly
+        // M-08: Owner revokes link while Drive permission revoke fails -> displays role="alert" warning + working Retry button!
+        await ownerPage.evaluate(() => { window.__failNextDriveRevoke = true; });
         await ownerPage.waitForSelector('#share-revoke-btn');
         await ownerPage.click('#share-revoke-btn');
-        await ownerPage.waitForFunction(() => !document.getElementById('share-board-btn').classList.contains('has-active-share'));
+        await ownerPage.waitForFunction(() => {
+            const status = document.getElementById('share-dialog-status');
+            return status && !status.hidden && status.getAttribute('role') === 'alert' && Boolean(status.querySelector('[data-retry-drive-revoke="1"]'));
+        });
+        const revokeWarning = await ownerPage.evaluate(() => {
+            const status = document.getElementById('share-dialog-status');
+            return {
+                role: status?.getAttribute('role'),
+                isError: status?.classList.contains('is-error'),
+                text: status?.textContent || '',
+                badgeActive: document.getElementById('share-board-btn')?.classList.contains('has-active-share'),
+            };
+        });
+        assert.equal(revokeWarning.role, 'alert', 'M-08: Drive revoke error must render role="alert" warning');
+        assert.equal(revokeWarning.isError, true);
+        assert.ok(revokeWarning.text.includes('Google Drive'));
+        assert.equal(revokeWarning.badgeActive, false);
+
+        // Retry removing Drive permission succeeds and updates banner to role="status"
+        await ownerPage.click('#share-dialog-status [data-retry-drive-revoke="1"]');
+        await ownerPage.waitForFunction(() => {
+            const status = document.getElementById('share-dialog-status');
+            return status && status.classList.contains('is-success') && status.getAttribute('role') === 'status';
+        });
+        await ownerPage.click('#share-dialog-close-btn');
+
+        // M-17: Revoked share is excluded from Shares Manager UI
+        await ownerPage.evaluate(() => document.getElementById('cloud-user-menu')?.classList.add('open'));
+        await ownerPage.click('#cloud-menu-shares');
+        await ownerPage.waitForSelector('#share-manager-dialog[open] .share-manager-row');
+        const managerShareIds = await ownerPage.evaluate(() => (
+            Array.from(document.querySelectorAll('#share-manager-dialog .share-manager-row')).map((r) => r.dataset.shareId)
+        ));
+        assert.equal(managerShareIds.includes(ownerSlug), false, 'M-17: Revoked share must NOT appear in Shares Manager');
+        assert.equal(managerShareIds.length, 3);
+        await ownerPage.click('#share-manager-close-btn');
 
         const revokedCheck = await visitorCtx.newPage();
         trackErrors(revokedCheck);
@@ -997,7 +1243,7 @@ async function runBrowserE2ETests(baseUrl) {
 
         const permCalls = await ownerPage.evaluate(() => window.__drivePermCalls);
         assert.ok(permCalls.some((c) => c.op === 'grant' && c.fid === 'e2e_owner_file'), 'Expected Drive public-read grant call');
-        assert.ok(permCalls.some((c) => c.op === 'revoke' && c.fid === 'e2e_owner_file'), 'Expected Drive public-read revoke call');
+        assert.ok(permCalls.filter((c) => c.op === 'revoke' && c.fid === 'e2e_owner_file').length >= 2, 'Expected initial failed + retried Drive revoke calls');
 
         await ownerCtx.close();
         await visitorCtx.close();

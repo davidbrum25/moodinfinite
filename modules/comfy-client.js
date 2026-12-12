@@ -5,6 +5,9 @@
  */
 
 const STORAGE_KEY = 'mi.comfy.v1';
+export const DEFAULT_WATCH_TIMEOUT_MS = 15 * 60 * 1000;
+export const DEFAULT_WATCH_MAX_CONSECUTIVE_ERRORS = 12;
+const DEFAULT_WATCH_POLL_INTERVAL_MS = 2500;
 
 export const DEFAULT_CONFIG = {
     host: '127.0.0.1',
@@ -391,9 +394,29 @@ export class ComfyClient {
 
     /**
      * Watches prompt execution using shared WebSocket with fallback to polling /history.
+     * Supports configurable timeoutMs (default 15m), maxConsecutiveErrors (default 12),
+     * pollIntervalMs (default 2500ms), and onError callback.
      * onProgress callback receives { value, max, node, promptId }
      */
-    watchPrompt(promptId, onProgress, signal = null) {
+    watchPrompt(promptId, onProgress, signalOrOptions = null, extraOptions = {}) {
+        const isAbortSignal = signalOrOptions && typeof signalOrOptions === 'object'
+            && ('aborted' in signalOrOptions || typeof signalOrOptions.addEventListener === 'function');
+        const opts = (!isAbortSignal && signalOrOptions && typeof signalOrOptions === 'object')
+            ? signalOrOptions
+            : (extraOptions && typeof extraOptions === 'object' ? extraOptions : {});
+        const signal = isAbortSignal ? signalOrOptions : (opts.signal || null);
+
+        const timeoutMs = (typeof opts.timeoutMs === 'number' && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0)
+            ? opts.timeoutMs
+            : DEFAULT_WATCH_TIMEOUT_MS;
+        const maxConsecutiveErrors = (typeof opts.maxConsecutiveErrors === 'number' && Number.isFinite(opts.maxConsecutiveErrors) && opts.maxConsecutiveErrors > 0)
+            ? Math.floor(opts.maxConsecutiveErrors)
+            : DEFAULT_WATCH_MAX_CONSECUTIVE_ERRORS;
+        const pollIntervalMs = (typeof opts.pollIntervalMs === 'number' && Number.isFinite(opts.pollIntervalMs) && opts.pollIntervalMs > 0)
+            ? opts.pollIntervalMs
+            : DEFAULT_WATCH_POLL_INTERVAL_MS;
+        const onError = typeof opts.onError === 'function' ? opts.onError : null;
+
         return new Promise((resolve, reject) => {
             if (signal?.aborted) {
                 const err = new Error('Generación cancelada');
@@ -402,18 +425,12 @@ export class ComfyClient {
                 return;
             }
 
+            const startedAt = Date.now();
             let pollingTimer = null;
+            let timeoutTimer = null;
+            let consecutiveErrors = 0;
             let finished = false;
-            const listenerId = 'watch_' + promptId + '_' + Date.now();
-
-            const onAbort = () => {
-                if (finished) return;
-                finished = true;
-                cleanup();
-                const err = new Error('Generación cancelada');
-                err.name = 'AbortError';
-                reject(err);
-            };
+            const listenerId = 'watch_' + promptId + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
 
             const cleanup = () => {
                 this.removeWsListener(listenerId);
@@ -421,83 +438,122 @@ export class ComfyClient {
                     clearInterval(pollingTimer);
                     pollingTimer = null;
                 }
+                if (timeoutTimer) {
+                    clearTimeout(timeoutTimer);
+                    timeoutTimer = null;
+                }
                 if (signal) {
                     signal.removeEventListener('abort', onAbort);
                 }
+            };
+
+            const fail = (err, notifyError = true) => {
+                if (finished) return;
+                finished = true;
+                cleanup();
+                if (notifyError && onError) {
+                    try { onError(err); } catch (_) {}
+                }
+                reject(err);
+            };
+
+            const succeed = (entry) => {
+                if (finished) return;
+                finished = true;
+                cleanup();
+                resolve(entry);
+            };
+
+            const onAbort = () => {
+                const err = new Error('Generación cancelada');
+                err.name = 'AbortError';
+                fail(err, false);
             };
 
             if (signal) {
                 signal.addEventListener('abort', onAbort, { once: true });
             }
 
+            timeoutTimer = setTimeout(() => {
+                const err = new Error(`Tiempo de espera agotado (${Math.max(1, Math.round(timeoutMs / 1000))}s) esperando respuesta de ComfyUI.`);
+                err.code = 'COMFY_TIMEOUT';
+                fail(err, true);
+            }, timeoutMs);
+
             const checkHistory = async () => {
                 if (finished) return;
+                if ((Date.now() - startedAt) >= timeoutMs) {
+                    const err = new Error(`Tiempo de espera agotado (${Math.max(1, Math.round(timeoutMs / 1000))}s) esperando respuesta de ComfyUI.`);
+                    err.code = 'COMFY_TIMEOUT';
+                    fail(err, true);
+                    return;
+                }
                 try {
                     const hist = await this.getHistory(promptId);
                     if (finished) return;
+                    consecutiveErrors = 0;
                     if (hist && hist[promptId]) {
                         const entry = hist[promptId];
                         if (entry.status && entry.status.completed) {
-                            finished = true;
-                            cleanup();
-                            resolve(entry);
+                            succeed(entry);
                         } else if (entry.status && entry.status.status_str === 'error') {
-                            finished = true;
-                            cleanup();
-                            reject(new Error(`ComfyUI error en ejecución: ${JSON.stringify(entry.status.messages || '')}`));
+                            fail(new Error(`ComfyUI error en ejecución: ${JSON.stringify(entry.status.messages || '')}`), true);
                         }
                     }
                 } catch (e) {
-                    // Ignore transient network errors during poll
+                    if (finished) return;
+                    consecutiveErrors += 1;
+                    if (consecutiveErrors >= maxConsecutiveErrors) {
+                        const detail = e?.userMessage || e?.message || 'Error de conexión';
+                        const err = new Error(`ComfyUI dejó de responder tras ${consecutiveErrors} errores consecutivos al consultar /history (${detail}).`);
+                        err.code = 'COMFY_POLL_ERRORS';
+                        fail(err, true);
+                    }
                 }
             };
 
             // Register shared WS listener
-            this.addWsListener(listenerId, (msg) => {
-                if (finished) return;
-                if (msg.type === 'progress') {
-                    if (onProgress && msg.data && (!msg.data.prompt_id || msg.data.prompt_id === promptId)) {
-                        onProgress({
-                            value: msg.data.value,
-                            max: msg.data.max,
-                            promptId: msg.data.prompt_id || promptId
-                        });
-                    }
-                } else if (msg.type === 'executing') {
-                    if (msg.data && msg.data.prompt_id === promptId) {
-                        if (msg.data.node === null) {
-                            this.getHistory(promptId).then((h) => {
-                                if (finished) return;
-                                if (h && h[promptId]) {
-                                    finished = true;
-                                    cleanup();
-                                    resolve(h[promptId]);
-                                }
-                                // If history is not yet flushed, keep polling fallback active
-                            }).catch(() => {});
-                        } else if (onProgress) {
-                            onProgress({ node: msg.data.node, promptId });
+            if (!opts.skipWebSocket) {
+                this.addWsListener(listenerId, (msg) => {
+                    if (finished) return;
+                    if (msg.type === 'progress') {
+                        if (onProgress && msg.data && (!msg.data.prompt_id || msg.data.prompt_id === promptId)) {
+                            onProgress({
+                                value: msg.data.value,
+                                max: msg.data.max,
+                                promptId: msg.data.prompt_id || promptId
+                            });
+                        }
+                    } else if (msg.type === 'executing') {
+                        if (msg.data && msg.data.prompt_id === promptId) {
+                            if (msg.data.node === null) {
+                                this.getHistory(promptId).then((h) => {
+                                    if (finished) return;
+                                    if (h && h[promptId]) {
+                                        succeed(h[promptId]);
+                                    }
+                                    // If history is not yet flushed, keep polling fallback active
+                                }).catch(() => {});
+                            } else if (onProgress) {
+                                onProgress({ node: msg.data.node, promptId });
+                            }
+                        }
+                    } else if (msg.type === 'execution_interrupted') {
+                        if (msg.data && msg.data.prompt_id === promptId) {
+                            const err = new Error('Generación interrumpida');
+                            err.name = 'AbortError';
+                            fail(err, false);
+                        }
+                    } else if (msg.type === 'execution_error') {
+                        if (msg.data && msg.data.prompt_id === promptId) {
+                            fail(new Error(`Error de ejecución: ${msg.data.exception_message || 'ComfyUI Execution Error'}`), true);
                         }
                     }
-                } else if (msg.type === 'execution_interrupted') {
-                    if (msg.data && msg.data.prompt_id === promptId) {
-                        finished = true;
-                        cleanup();
-                        const err = new Error('Generación interrumpida');
-                        err.name = 'AbortError';
-                        reject(err);
-                    }
-                } else if (msg.type === 'execution_error') {
-                    if (msg.data && msg.data.prompt_id === promptId) {
-                        finished = true;
-                        cleanup();
-                        reject(new Error(`Error de ejecución: ${msg.data.exception_message || 'ComfyUI Execution Error'}`));
-                    }
-                }
-            });
+                });
+            }
 
-            // Safeguard poll every 2.5s in case WS disconnects or misses event
-            pollingTimer = setInterval(checkHistory, 2500);
+            // Safeguard poll in case WS disconnects or misses event
+            pollingTimer = setInterval(checkHistory, pollIntervalMs);
         });
     }
 }

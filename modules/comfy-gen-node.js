@@ -6,6 +6,7 @@
  */
 
 import { comfyClient } from './comfy-client.js';
+import { normalizeUserWorkflowEntry } from './comfy-ui.js';
 import {
     detectWorkflowFormat,
     WORKFLOW_FORMATS,
@@ -27,6 +28,32 @@ function escapeHtml(str) {
 
 export const GEN_NODE_WIDTH = 340;
 export const GEN_NODE_DEFAULT_HEIGHT = 420;
+export const COMFY_SEED_MODULO = 0x100000000; // 2**32 -> valid ComfyUI seed range [0, 2**32 - 1]
+
+export function normalizeComfySeed(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 0;
+    const truncated = Math.trunc(n);
+    return ((truncated % COMFY_SEED_MODULO) + COMFY_SEED_MODULO) % COMFY_SEED_MODULO;
+}
+
+export function resolveBatchSeed({
+    seedMode = 'random',
+    nodeSeed = 0,
+    connectedSeeds = [],
+    batchIndex = 0,
+    rng = Math.random,
+} = {}) {
+    const b = Math.max(0, Math.trunc(Number(batchIndex) || 0));
+    if (Array.isArray(connectedSeeds) && connectedSeeds.length > 0 && Number.isFinite(Number(connectedSeeds[0]))) {
+        return normalizeComfySeed(Math.trunc(Number(connectedSeeds[0])) + b);
+    }
+    if (seedMode === 'fixed') {
+        const base = Number.isFinite(Number(nodeSeed)) ? Math.trunc(Number(nodeSeed)) : 0;
+        return normalizeComfySeed(base + b);
+    }
+    return Math.floor(rng() * COMFY_SEED_MODULO);
+}
 
 export class ComfyGenNodeManager {
     constructor() {
@@ -65,17 +92,23 @@ export class ComfyGenNodeManager {
                 this.cachedObjectInfo = null;
                 this.lastExecutedWorkflowId = null;
             }
+            this.invalidateUserWorkflowCache();
+            if (typeof document !== 'undefined') {
+                this.syncAllNodes();
+            }
         });
         this.init();
     }
 
     init() {
+        if (typeof document === 'undefined') return;
         this.setupOverlayContainer();
         this.setupGlobalEvents();
         this.preloadBuiltInWorkflows();
     }
 
     setupOverlayContainer() {
+        if (typeof document === 'undefined') return;
         let overlay = document.getElementById('comfy-gen-nodes-overlay');
         if (!overlay) {
             overlay = document.createElement('div');
@@ -91,7 +124,52 @@ export class ComfyGenNodeManager {
         // Hotkeys are routed centrally from script.js
     }
 
+    invalidateUserWorkflowCache() {
+        for (const key of Array.from(this.workflowCache.keys())) {
+            if (!Object.prototype.hasOwnProperty.call(this.builtInWorkflows, key)) {
+                this.workflowCache.delete(key);
+            }
+        }
+    }
+
+    getUserWorkflowEntries() {
+        const rawMap = this.client.config?.userWorkflows;
+        if (!rawMap || typeof rawMap !== 'object') return [];
+        const entries = [];
+        for (const [id, raw] of Object.entries(rawMap)) {
+            const normalized = normalizeUserWorkflowEntry(id, raw);
+            if (normalized) entries.push(normalized);
+        }
+        return entries;
+    }
+
+    getWorkflowCapabilities(workflowId) {
+        if (workflowId === 'qwen-image-2.1-edit') {
+            return { hasRef: true, hasPrompt: true, title: 'Qwen Image 2.1 Edit' };
+        }
+        if (workflowId === 'qwen-image-2.1-remove-bg') {
+            return { hasRef: true, hasPrompt: false, title: 'Qwen Remove Background' };
+        }
+        if (workflowId === 'moss-image-t2i') {
+            return { hasRef: false, hasPrompt: true, title: 'MOSS-Image (Generate)' };
+        }
+        const rawCustom = this.client.config?.userWorkflows?.[workflowId];
+        const entry = normalizeUserWorkflowEntry(workflowId, rawCustom);
+        if (entry) {
+            const mapping = mapWorkflowNodes(entry.workflow);
+            return {
+                hasRef: Boolean(mapping.imageInNodeId),
+                hasPrompt: Boolean(mapping.promptNodeId || !mapping.imageInNodeId),
+                title: entry.title,
+            };
+        }
+        const idStr = String(workflowId || '');
+        const hasRef = idStr.includes('edit') || idStr.includes('remove-bg');
+        return { hasRef, hasPrompt: !idStr.includes('remove-bg'), title: idStr || 'MOSS-Image' };
+    }
+
     async preloadBuiltInWorkflows() {
+        if (typeof fetch !== 'function') return;
         for (const id of Object.keys(this.builtInWorkflows)) {
             await this.getWorkflowData(id);
         }
@@ -112,7 +190,7 @@ export class ComfyGenNodeManager {
                     if (!wfRes.ok) throw new Error(`HTTP ${wfRes.status}`);
                     const rWf = await wfRes.json();
                     const rSide = await fetch(def.sidecar).then(r => (r.ok ? r.json() : null)).catch(() => null);
-                    const data = { workflow: rWf, sidecar: rSide };
+                    const data = { workflow: rWf, sidecar: rSide, title: def.title };
                     this.workflowCache.set(workflowId, data);
                     return data;
                 } catch (err) {
@@ -126,12 +204,69 @@ export class ComfyGenNodeManager {
             return loadPromise;
         }
         // Custom workflow from config
-        if (this.client.config.userWorkflows && this.client.config.userWorkflows[workflowId]) {
-            const data = { workflow: this.client.config.userWorkflows[workflowId], sidecar: null };
-            this.workflowCache.set(workflowId, data);
-            return data;
+        if (this.client.config?.userWorkflows && this.client.config.userWorkflows[workflowId]) {
+            const entry = normalizeUserWorkflowEntry(workflowId, this.client.config.userWorkflows[workflowId]);
+            if (entry) {
+                const data = { workflow: entry.workflow, sidecar: null, title: entry.title };
+                this.workflowCache.set(workflowId, data);
+                return data;
+            }
         }
         return null;
+    }
+
+    getLiveNode(nodeOrId) {
+        const id = nodeOrId && typeof nodeOrId === 'object' ? String(nodeOrId.id) : String(nodeOrId);
+        if (typeof window !== 'undefined' && Array.isArray(window.items)) {
+            const match = window.items.find(i => i && String(i.id) === id);
+            if (match) return match;
+        }
+        return (nodeOrId && typeof nodeOrId === 'object') ? nodeOrId : null;
+    }
+
+    selectWorkflowForNode(nodeId, workflowId) {
+        if (this.isReadOnly()) return false;
+        const live = this.getLiveNode(nodeId);
+        if (!live || live.type !== 'genNode') return false;
+        live.workflowId = workflowId;
+        const el = typeof document !== 'undefined' ? document.getElementById(`gen-dom-${String(live.id)}`) : null;
+        if (el) {
+            this.renderNodeDomContent(el, live);
+        }
+        if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
+        if (typeof window.scheduleAutoSave === 'function') window.scheduleAutoSave();
+        if (typeof window.requestUpdate === 'function') window.requestUpdate();
+        return true;
+    }
+
+    /**
+     * Hydration-boundary normalizer for legacy/pasted genNode objects.
+     * Deterministic and idempotent; NEVER attaches volatile `_runtime` and NEVER called from draw()/sync*().
+     */
+    ensureData(node) {
+        if (!node || typeof node !== 'object') return node;
+        if (!Number.isFinite(node.x)) node.x = 0;
+        if (!Number.isFinite(node.y)) node.y = 0;
+        if (!Number.isFinite(node.width) || node.width <= 0) node.width = GEN_NODE_WIDTH;
+        if (!Number.isFinite(node.height) || node.height <= 0) node.height = GEN_NODE_DEFAULT_HEIGHT;
+        if (!Number.isFinite(node.rotation)) node.rotation = 0;
+        if (!Number.isFinite(node.scaleX)) node.scaleX = 1;
+        if (!Number.isFinite(node.scaleY)) node.scaleY = 1;
+        if (typeof node.workflowId !== 'string' || !node.workflowId.trim()) node.workflowId = 'moss-image-t2i';
+        node.prompt = node.prompt == null ? '' : String(node.prompt);
+        node.negativePrompt = node.negativePrompt == null ? '' : String(node.negativePrompt);
+        if (typeof node.size !== 'string' || !/^\d+x\d+$/.test(node.size)) node.size = '1024x1024';
+        if (node.seedMode !== 'fixed' && node.seedMode !== 'random') node.seedMode = 'random';
+        if (node.seed == null || node.seed === '' || typeof node.seed === 'boolean' || !Number.isFinite(Number(node.seed))) {
+            node.seed = 0;
+        } else {
+            node.seed = normalizeComfySeed(node.seed);
+        }
+        const parsedBatch = parseInt(node.batchCount, 10);
+        node.batchCount = (Number.isFinite(parsedBatch) && parsedBatch >= 1) ? parsedBatch : 1;
+        if (typeof node.outputMode !== 'string' || !node.outputMode) node.outputMode = 'add';
+        if (!Array.isArray(node.outputs)) node.outputs = [];
+        return node;
     }
 
     /**
@@ -146,6 +281,9 @@ export class ComfyGenNodeManager {
             y: opts.y ?? 0,
             width: opts.width ?? GEN_NODE_WIDTH,
             height: opts.height ?? GEN_NODE_DEFAULT_HEIGHT,
+            rotation: opts.rotation ?? 0,
+            scaleX: opts.scaleX ?? 1,
+            scaleY: opts.scaleY ?? 1,
             workflowId: opts.workflowId || 'moss-image-t2i',
             prompt: opts.prompt ?? '',
             negativePrompt: opts.negativePrompt ?? '',
@@ -192,14 +330,16 @@ export class ComfyGenNodeManager {
             ...opts
         });
 
-        if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
         if (typeof window.addItemToLayeredItems === 'function') {
             window.addItemToLayeredItems(node);
+        } else if (Array.isArray(window.items)) {
+            window.items.push(node);
         }
         if (Array.isArray(window.selectedItems)) {
             window.selectedItems = [node];
         }
         if (typeof window.bringSelectedToFront === 'function') window.bringSelectedToFront();
+        if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
         if (typeof window.requestUpdate === 'function') window.requestUpdate();
 
         // Focus prompt textarea after mount
@@ -229,11 +369,6 @@ export class ComfyGenNodeManager {
             prompt: task === 'removeBg' ? 'Remove the background, and output a PNG image' : (imageItem.genMeta?.prompt || '')
         });
 
-        if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
-        if (typeof window.addItemToLayeredItems === 'function') {
-            window.addItemToLayeredItems(node);
-        }
-
         // Create connector: image (right port) -> genNode (ref-in port)
         const conn = {
             id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
@@ -245,60 +380,153 @@ export class ComfyGenNodeManager {
             color: window.accentColor || '#D4A359'
         };
         if (typeof window.addItemToLayeredItems === 'function') {
+            window.addItemToLayeredItems(node);
             window.addItemToLayeredItems(conn);
+        } else if (Array.isArray(window.items)) {
+            window.items.push(node, conn);
         }
 
         if (Array.isArray(window.selectedItems)) {
             window.selectedItems = [node];
         }
+        if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
         if (typeof window.requestUpdate === 'function') window.requestUpdate();
 
         return node;
     }
 
     /**
-     * Resolves all connected inputs (reference image, prompt notes, seed counters)
+     * Cycle-safe traversal through one or more `reroute` items to resolve upstream source items.
      */
-    getConnectedInputs(node) {
-        if (!Array.isArray(window.items)) return { refImages: [], promptTexts: [], seeds: [] };
-        const incomingConnectors = window.items.filter(i =>
+    resolveThroughReroutes(startItem, originId, allItems) {
+        if (!startItem) return [];
+        if (startItem.type !== 'reroute') return [startItem];
+
+        const byId = new Map();
+        const connectors = [];
+        for (const it of allItems) {
+            if (!it) continue;
+            byId.set(it.id, it);
+            if (it.type === 'connector') connectors.push(it);
+        }
+
+        const visited = new Set([originId, startItem.id]);
+        const queue = [startItem.id];
+        const resolved = [];
+        const resolvedIds = new Set();
+
+        while (queue.length > 0) {
+            const currId = queue.shift();
+            const incoming = [];
+            const outgoing = [];
+            for (const c of connectors) {
+                if (c.targetId === currId && !visited.has(c.sourceId)) {
+                    incoming.push(c.sourceId);
+                } else if (c.sourceId === currId && !visited.has(c.targetId)) {
+                    outgoing.push(c.targetId);
+                }
+            }
+            const nextIds = incoming.length > 0 ? incoming : outgoing;
+            for (const nextId of nextIds) {
+                if (visited.has(nextId)) continue;
+                visited.add(nextId);
+                const nextItem = byId.get(nextId);
+                if (!nextItem) continue;
+                if (nextItem.type === 'reroute') {
+                    queue.push(nextItem.id);
+                } else if (!resolvedIds.has(nextItem.id)) {
+                    resolvedIds.add(nextItem.id);
+                    resolved.push(nextItem);
+                }
+            }
+        }
+
+        return resolved;
+    }
+
+    /**
+     * Resolves all connected inputs (reference image, prompt notes, seed counters),
+     * traversing through any intermediate `reroute` chain safely.
+     */
+    getConnectedInputs(node, itemsOverride = null) {
+        const allItems = Array.isArray(itemsOverride)
+            ? itemsOverride
+            : (typeof window !== 'undefined' && Array.isArray(window.items) ? window.items : null);
+        if (!allItems) return { refImages: [], promptTexts: [], seeds: [] };
+
+        const incomingConnectors = allItems.filter(i =>
             i && i.type === 'connector' && (i.targetId === node.id || (i.sourceId === node.id && ['left', 'ref-in', 'prompt-in', 'seed-in'].includes(i.sourcePort)))
         );
 
         const refImages = [];
+        const refImageIds = new Set();
         const promptTexts = [];
+        const promptSourceIds = new Set();
         const seeds = [];
+        const seedSourceIds = new Set();
 
         for (const conn of incomingConnectors) {
             const isTarget = conn.targetId === node.id;
             const portName = isTarget ? conn.targetPort : conn.sourcePort;
             const otherId = isTarget ? conn.sourceId : conn.targetId;
-            const other = window.items.find(i => i && i.id === otherId);
-            if (!other) continue;
+            const directNeighbor = allItems.find(i => i && i.id === otherId);
+            if (!directNeighbor) continue;
 
-            if (portName === 'ref-in' || (portName === 'left' && other.type === 'image')) {
-                if (other.type === 'image') refImages.push(other);
-            } else if (portName === 'prompt-in' || (portName === 'left' && ['text', 'comment', 'textList'].includes(other.type))) {
-                if (other.type === 'text' || other.type === 'comment') {
-                    if (other.text) promptTexts.push(other.text);
-                } else if (other.type === 'textList' && Array.isArray(other.items)) {
-                    const combined = other.items.map(t => t.text).filter(Boolean).join(', ');
-                    if (combined) promptTexts.push(combined);
-                }
-            } else if (portName === 'seed-in' || (portName === 'left' && other.type === 'counter')) {
-                if (other.type === 'counter' && typeof other.value === 'number') {
-                    seeds.push(other.value);
-                } else if (other.type === 'text' || other.type === 'comment') {
-                    const num = parseInt(other.text, 10);
-                    if (!isNaN(num)) seeds.push(num);
-                }
-            } else {
-                // Heuristic fallback by type
-                if (other.type === 'image') refImages.push(other);
-                else if (other.type === 'text' || other.type === 'comment') {
-                    if (other.text) promptTexts.push(other.text);
-                } else if (other.type === 'counter') {
-                    seeds.push(other.value);
+            const resolvedSources = this.resolveThroughReroutes(directNeighbor, node.id, allItems);
+            for (const other of resolvedSources) {
+                if (!other || other.id === node.id) continue;
+
+                if (portName === 'ref-in' || (portName === 'left' && other.type === 'image')) {
+                    if (other.type === 'image' && !refImageIds.has(other.id)) {
+                        refImageIds.add(other.id);
+                        refImages.push(other);
+                    }
+                } else if (portName === 'prompt-in' || (portName === 'left' && ['text', 'comment', 'textList'].includes(other.type))) {
+                    if (promptSourceIds.has(other.id)) continue;
+                    if (other.type === 'text' || other.type === 'comment') {
+                        if (other.text != null && String(other.text) !== '') {
+                            promptSourceIds.add(other.id);
+                            promptTexts.push(String(other.text));
+                        }
+                    } else if (other.type === 'textList' && Array.isArray(other.items)) {
+                        const combined = other.items.map(t => (t && t.text != null ? String(t.text) : '')).filter(Boolean).join(', ');
+                        if (combined) {
+                            promptSourceIds.add(other.id);
+                            promptTexts.push(combined);
+                        }
+                    }
+                } else if (portName === 'seed-in' || (portName === 'left' && other.type === 'counter')) {
+                    if (seedSourceIds.has(other.id)) continue;
+                    if (other.type === 'counter' && typeof other.value === 'number') {
+                        seedSourceIds.add(other.id);
+                        seeds.push(other.value);
+                    } else if (other.type === 'text' || other.type === 'comment') {
+                        const num = parseInt(other.text, 10);
+                        if (!isNaN(num)) {
+                            seedSourceIds.add(other.id);
+                            seeds.push(num);
+                        }
+                    }
+                } else {
+                    // Heuristic fallback by type
+                    if (other.type === 'image' && !refImageIds.has(other.id)) {
+                        refImageIds.add(other.id);
+                        refImages.push(other);
+                    } else if ((other.type === 'text' || other.type === 'comment') && !promptSourceIds.has(other.id)) {
+                        if (other.text != null && String(other.text) !== '') {
+                            promptSourceIds.add(other.id);
+                            promptTexts.push(String(other.text));
+                        }
+                    } else if (other.type === 'textList' && Array.isArray(other.items) && !promptSourceIds.has(other.id)) {
+                        const combined = other.items.map(t => (t && t.text != null ? String(t.text) : '')).filter(Boolean).join(', ');
+                        if (combined) {
+                            promptSourceIds.add(other.id);
+                            promptTexts.push(combined);
+                        }
+                    } else if (other.type === 'counter' && typeof other.value === 'number' && !seedSourceIds.has(other.id)) {
+                        seedSourceIds.add(other.id);
+                        seeds.push(other.value);
+                    }
                 }
             }
         }
@@ -413,13 +641,14 @@ export class ComfyGenNodeManager {
             for (let b = 0; b < batchCount; b++) {
                 if (controller.signal.aborted) break;
 
-                let currentSeed = node.seedMode === 'fixed' ? Number(node.seed) : Math.floor(Math.random() * 10000000000);
-                if (connected.seeds.length > 0) {
-                    currentSeed = connected.seeds[0];
-                } else if (node.seedMode === 'random' && b === 0) {
+                const currentSeed = resolveBatchSeed({
+                    seedMode: node.seedMode,
+                    nodeSeed: node.seed,
+                    connectedSeeds: connected.seeds,
+                    batchIndex: b,
+                });
+                if (connected.seeds.length === 0 && node.seedMode === 'random' && b === 0) {
                     node.seed = currentSeed;
-                } else if (b > 0) {
-                    currentSeed = Math.floor(Math.random() * 10000000000);
                 }
 
                 const promptParams = {
@@ -487,15 +716,18 @@ export class ComfyGenNodeManager {
                     negativePrompt: node.negativePrompt || '',
                     model: mapping.modelName || 'ComfyUI',
                     seed: String(currentSeed),
-                    tool: `ComfyUI · ${wfData.sidecar?.name || node.workflowId}`,
+                    tool: `ComfyUI · ${wfData.sidecar?.name || wfData.title || node.workflowId}`,
                     date: new Date().toISOString()
                 };
 
                 // Place output image to the right of genNode, stacked vertically
                 const outputIndex = (node.outputs ? node.outputs.length : 0);
+                const baseX = Number.isFinite(node.x) ? node.x : 0;
+                const baseY = Number.isFinite(node.y) ? node.y : 0;
+                const baseW = (Number.isFinite(node.width) && node.width > 0) ? node.width : GEN_NODE_WIDTH;
                 const targetPos = {
-                    x: node.x + node.width + 120,
-                    y: node.y + (outputIndex * 270)
+                    x: baseX + baseW + 120,
+                    y: baseY + (outputIndex * 270)
                 };
 
                 await this.ingestOutputImage(node, imageFile, targetPos, genMeta, originProjectId);
@@ -667,7 +899,7 @@ export class ComfyGenNodeManager {
         // 3. If source node exists: randomize seed and re-execute
         if (sourceNode) {
             sourceNode.seedMode = 'random';
-            sourceNode.seed = Math.floor(Math.random() * 10000000000);
+            sourceNode.seed = Math.floor(Math.random() * COMFY_SEED_MODULO);
             this.syncSingleNodeDom(sourceNode);
             if (typeof window.requestUpdate === 'function') window.requestUpdate();
             await this.executeNode(sourceNode);
@@ -719,7 +951,8 @@ export class ComfyGenNodeManager {
         const stringId = String(node.id);
         let el = document.getElementById(`gen-dom-${stringId}`);
         const connected = this.getConnectedInputs(node);
-        const connSignature = `${connected.refImages.length}_${connected.promptTexts.join('|')}_${connected.seeds.join('|')}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}_${readOnly}`;
+        const userWfSig = this.getUserWorkflowEntries().map(e => `${e.id}:${e.title}`).join(',');
+        const connSignature = `${connected.refImages.length}_${connected.promptTexts.join('|')}_${connected.seeds.join('|')}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}_${readOnly}_${userWfSig}`;
 
         if (!el) {
             el = document.createElement('div');
@@ -729,17 +962,20 @@ export class ComfyGenNodeManager {
             el.dataset.connSignature = connSignature;
             el.addEventListener('pointerdown', (e) => {
                 if (this.isReadOnly()) return;
+                const liveNode = this.getLiveNode(stringId);
+                if (!liveNode) return;
                 if (e.target.closest('input, textarea, select, button, .gen-btn-icon, .gen-port-square')) {
-                    if (Array.isArray(window.selectedItems) && !window.selectedItems.includes(node)) {
-                        window.selectedItems = [node];
+                    if (Array.isArray(window.selectedItems) && !window.selectedItems.includes(liveNode)) {
+                        window.selectedItems = [liveNode];
                         if (typeof window.requestUpdate === 'function') window.requestUpdate();
                     }
                     return;
                 }
+                if (liveNode.isPinned) return;
                 if (typeof window.startMovingGenNode === 'function') {
                     e.preventDefault();
                     e.stopPropagation();
-                    window.startMovingGenNode(node, e);
+                    window.startMovingGenNode(liveNode, e);
                 }
             });
             this.container.appendChild(el);
@@ -755,7 +991,9 @@ export class ComfyGenNodeManager {
 
         // Update position according to worldToScreen and cameraZoom
         if (typeof window.worldToScreen === 'function') {
-            const screenPos = window.worldToScreen({ x: node.x, y: node.y });
+            const nx = Number.isFinite(node.x) ? node.x : 0;
+            const ny = Number.isFinite(node.y) ? node.y : 0;
+            const screenPos = window.worldToScreen({ x: nx, y: ny });
             const zoom = window.cameraZoom || 1;
 
             el.style.left = `${screenPos.x}px`;
@@ -763,32 +1001,67 @@ export class ComfyGenNodeManager {
             el.style.transform = `scale(${zoom})`;
             el.style.transformOrigin = 'top left';
 
-            // LOD: if zoomed far out, reduce interaction
+            // LOD: if zoomed far out, disable interaction; at normal zoom leave inline pointerEvents empty
+            // so .tool-active CSS on #comfy-gen-nodes-overlay can pass events through cleanly
             el.style.opacity = zoom < 0.25 ? '0' : '1';
-            el.style.pointerEvents = zoom < 0.25 ? 'none' : 'auto';
+            el.style.pointerEvents = zoom < 0.25 ? 'none' : '';
         }
 
         // Keep DOM selection styling in sync with Moodinfinite selection
         el.classList.toggle('selected', !!(window.selectedItems && window.selectedItems.includes(node)));
         el.classList.toggle('is-readonly', readOnly);
 
-        // Update runtime status texts/bars
+        // Update runtime status texts/bars/error banner
         this.updateNodeStatusInDom(el, node);
+    }
+
+    populateWorkflowSelect(selectEl, currentWorkflowId) {
+        if (!selectEl) return;
+        selectEl.replaceChildren();
+
+        const builtIns = [
+            { id: 'moss-image-t2i', label: 'MOSS-Image (Generate)' },
+            { id: 'qwen-image-2.1-edit', label: 'Qwen Image 2.1 Edit' },
+            { id: 'qwen-image-2.1-remove-bg', label: 'Qwen Remove Background' },
+        ];
+        const validIds = new Set();
+
+        for (const wf of builtIns) {
+            const opt = document.createElement('option');
+            opt.value = wf.id;
+            opt.textContent = wf.label;
+            selectEl.appendChild(opt);
+            validIds.add(wf.id);
+        }
+
+        const userEntries = this.getUserWorkflowEntries();
+        if (userEntries.length > 0) {
+            const group = document.createElement('optgroup');
+            group.label = 'Custom Workflows';
+            for (const entry of userEntries) {
+                const opt = document.createElement('option');
+                opt.value = entry.id;
+                opt.textContent = entry.title;
+                group.appendChild(opt);
+                validIds.add(entry.id);
+            }
+            selectEl.appendChild(group);
+        }
+
+        selectEl.value = validIds.has(currentWorkflowId) ? currentWorkflowId : 'moss-image-t2i';
     }
 
     renderNodeDomContent(el, node) {
         const readOnly = this.isReadOnly();
         const connected = this.getConnectedInputs(node);
-        const connSignature = `${connected.refImages.length}_${connected.promptTexts.join('|')}_${connected.seeds.join('|')}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}_${readOnly}`;
+        const userWfSig = this.getUserWorkflowEntries().map(e => `${e.id}:${e.title}`).join(',');
+        const connSignature = `${connected.refImages.length}_${connected.promptTexts.join('|')}_${connected.seeds.join('|')}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}_${readOnly}_${userWfSig}`;
         el.dataset.connSignature = connSignature;
         const hasInputImages = connected.refImages.length > 0;
         const hasPromptConnected = connected.promptTexts.length > 0;
         const hasSeedConnected = connected.seeds.length > 0;
 
-        const isEditWf = node.workflowId === 'qwen-image-2.1-edit';
-        const isRemoveBgWf = node.workflowId === 'qwen-image-2.1-remove-bg';
-        const hasRef = isEditWf || isRemoveBgWf || (node.workflowId && (node.workflowId.includes('edit') || node.workflowId.includes('remove-bg')));
-        const hasPrompt = !isRemoveBgWf;
+        const { hasRef, hasPrompt } = this.getWorkflowCapabilities(node.workflowId);
 
         el.innerHTML = `
             <!-- Output Square Port (right edge, vertically centered) -->
@@ -800,24 +1073,23 @@ export class ComfyGenNodeManager {
                     <span class="gen-node-title">Image Generator</span>
                 </div>
                 <div class="gen-node-tools">
-                    <button type="button" class="gen-btn-icon gen-settings-btn" title="Configure ComfyUI">
+                    <button type="button" class="gen-btn-icon gen-settings-btn" title="Configure ComfyUI" aria-label="Configure ComfyUI">
                         <iconify-icon icon="lucide:settings" width="15" height="15"></iconify-icon>
                     </button>
-                    <button type="button" class="gen-btn-icon gen-delete-btn" title="Delete node">
+                    <button type="button" class="gen-btn-icon gen-delete-btn" title="Delete node" aria-label="Delete node">
                         <iconify-icon icon="lucide:trash-2" width="15" height="15"></iconify-icon>
                     </button>
                 </div>
             </div>
 
-            <div class="gen-node-row">
-                <select class="gen-workflow-select">
-                    <option value="moss-image-t2i" ${node.workflowId === 'moss-image-t2i' ? 'selected' : ''}>MOSS-Image (Generate)</option>
-                    <option value="qwen-image-2.1-edit" ${node.workflowId === 'qwen-image-2.1-edit' ? 'selected' : ''}>Qwen Image 2.1 Edit</option>
-                    <option value="qwen-image-2.1-remove-bg" ${node.workflowId === 'qwen-image-2.1-remove-bg' ? 'selected' : ''}>Qwen Remove Background</option>
-                </select>
+            <div class="gen-node-row" style="display: flex; align-items: center; gap: 6px;">
+                <select class="gen-workflow-select" style="flex: 1; min-width: 0;" aria-label="Workflow"></select>
+                <button type="button" class="gen-btn-icon gen-import-wf-btn" title="Import API JSON workflow" aria-label="Import API JSON workflow">
+                    <iconify-icon icon="lucide:upload" width="14" height="14" aria-hidden="true"></iconify-icon>
+                </button>
             </div>
 
-            <!-- References slot (shown when workflow is edit/removeBg) -->
+            <!-- References slot (shown when workflow supports reference image) -->
             <div class="gen-node-refs-section" style="${hasRef ? '' : 'display:none;'}">
                 <div class="gen-port-square gen-port-ref ${hasInputImages ? 'connected' : ''}" title="Image input (ref-in)"></div>
                 <div class="gen-section-label">Connected reference:</div>
@@ -880,6 +1152,9 @@ export class ComfyGenNodeManager {
                 <div class="gen-progress-text">Starting...</div>
             </div>
 
+            <!-- Dedicated error / offline banner outside progress container -->
+            <div class="gen-node-error-banner" role="alert" hidden></div>
+
             <!-- Footer Action Button -->
             <div class="gen-node-footer">
                 <button type="button" class="gen-cancel-btn" style="display: none;">
@@ -893,37 +1168,45 @@ export class ComfyGenNodeManager {
             </div>
         `;
 
+        const wfSelect = el.querySelector('.gen-workflow-select');
+        this.populateWorkflowSelect(wfSelect, node.workflowId);
+
         const promptTextarea = el.querySelector('.gen-node-prompt');
         if (promptTextarea) {
-            promptTextarea.value = node.prompt || '';
+            promptTextarea.value = node.prompt == null ? '' : String(node.prompt);
             promptTextarea.placeholder = hasPromptConnected
-                ? `Connected: "${(connected.promptTexts[0] || '').slice(0, 32)}..."`
+                ? `Connected: "${String(connected.promptTexts[0] ?? '').slice(0, 32)}..."`
                 : 'Describe what you want to generate... (Ctrl+Enter to generate)';
         }
 
         if (readOnly) {
             el.querySelectorAll('input, textarea').forEach(ctrl => { ctrl.readOnly = true; });
             el.querySelectorAll('select, button').forEach(ctrl => { ctrl.disabled = true; });
-            el.querySelectorAll('.gen-port-square, .gen-node-tools, .gen-node-footer').forEach(nodeEl => { nodeEl.hidden = true; });
+            el.querySelectorAll('.gen-port-square, .gen-node-tools, .gen-node-footer, .gen-import-wf-btn').forEach(nodeEl => { nodeEl.hidden = true; });
+            this.updateNodeStatusInDom(el, node);
             return;
         }
 
         this.bindNodeDomEvents(el, node);
+        this.updateNodeStatusInDom(el, node);
     }
 
     bindNodeDomEvents(el, node) {
+        const stringId = String(node.id);
         const header = el.querySelector('.gen-node-header');
 
-        // Drag handler that integrates directly with Moodinfinite's native canvas item move & grid snap
+        // Drag handler resolving live node by ID so it stays valid after Undo/Redo
         const handleDragStart = (e) => {
             if (this.isReadOnly()) return;
             if (e.target.closest('input, textarea, select, button, .gen-btn-icon, .gen-port-square')) {
                 return;
             }
+            const live = this.getLiveNode(stringId);
+            if (!live || live.isPinned) return;
             e.preventDefault();
             e.stopPropagation();
             if (typeof window.startMovingGenNode === 'function') {
-                window.startMovingGenNode(node, e);
+                window.startMovingGenNode(live, e);
             }
         };
 
@@ -932,72 +1215,103 @@ export class ComfyGenNodeManager {
         // Prompt input and Ctrl+Enter shortcut
         const promptInput = el.querySelector('.gen-node-prompt');
         promptInput?.addEventListener('input', (e) => {
-            node.prompt = e.target.value;
+            const live = this.getLiveNode(stringId);
+            if (!live) return;
+            live.prompt = e.target.value;
             if (typeof window.scheduleAutoSave === 'function') window.scheduleAutoSave();
         });
         promptInput?.addEventListener('keydown', (e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                 e.preventDefault();
                 e.stopPropagation();
-                this.executeNode(node);
+                const live = this.getLiveNode(stringId);
+                if (live) this.executeNode(live);
             }
         });
 
         // Workflow selection
         const wfSelect = el.querySelector('.gen-workflow-select');
         wfSelect?.addEventListener('change', (e) => {
-            node.workflowId = e.target.value;
-            this.renderNodeDomContent(el, node);
+            const live = this.getLiveNode(stringId);
+            if (!live) return;
+            live.workflowId = e.target.value;
+            this.renderNodeDomContent(el, live);
             if (typeof window.scheduleAutoSave === 'function') window.scheduleAutoSave();
             if (typeof window.requestUpdate === 'function') window.requestUpdate();
+        });
+
+        // Import API JSON workflow button
+        const importWfBtn = el.querySelector('.gen-import-wf-btn');
+        importWfBtn?.addEventListener('pointerdown', (e) => {
+            e.stopPropagation();
+        });
+        importWfBtn?.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (this.isReadOnly()) return;
+            if (window.MoodComfy && typeof window.MoodComfy.triggerWorkflowImport === 'function') {
+                window.MoodComfy.triggerWorkflowImport(stringId);
+            } else if (typeof window.openComfySettings === 'function') {
+                window.openComfySettings();
+            }
         });
 
         // Size selection
         const sizeSelect = el.querySelector('.gen-node-size-select');
         sizeSelect?.addEventListener('change', (e) => {
-            node.size = e.target.value;
+            const live = this.getLiveNode(stringId);
+            if (!live) return;
+            live.size = e.target.value;
             if (typeof window.scheduleAutoSave === 'function') window.scheduleAutoSave();
         });
 
         // Batch count stepper input
         const batchInput = el.querySelector('.gen-batch-input');
         batchInput?.addEventListener('input', (e) => {
+            const live = this.getLiveNode(stringId);
+            if (!live) return;
             const val = parseInt(e.target.value, 10);
             if (!isNaN(val) && val >= 1) {
-                node.batchCount = val;
+                live.batchCount = val;
                 if (typeof window.scheduleAutoSave === 'function') window.scheduleAutoSave();
             }
         });
         batchInput?.addEventListener('change', (e) => {
+            const live = this.getLiveNode(stringId);
+            if (!live) return;
             let val = parseInt(e.target.value, 10);
             if (isNaN(val) || val < 1) val = 1;
             e.target.value = val;
-            node.batchCount = val;
+            live.batchCount = val;
             if (typeof window.scheduleAutoSave === 'function') window.scheduleAutoSave();
         });
 
         // Seed input
         const seedInput = el.querySelector('.gen-seed-input');
         seedInput?.addEventListener('change', (e) => {
+            const live = this.getLiveNode(stringId);
+            if (!live) return;
             const val = e.target.value.trim();
             if (val) {
-                node.seed = parseInt(val, 10);
-                node.seedMode = 'fixed';
+                live.seed = normalizeComfySeed(parseInt(val, 10));
+                live.seedMode = 'fixed';
             } else {
-                node.seedMode = 'random';
+                live.seedMode = 'random';
             }
-            this.renderNodeDomContent(el, node);
+            this.renderNodeDomContent(el, live);
             if (typeof window.scheduleAutoSave === 'function') window.scheduleAutoSave();
         });
 
         // Seed lock button
         const seedLockBtn = el.querySelector('.gen-seed-lock-btn');
         seedLockBtn?.addEventListener('click', () => {
-            node.seedMode = node.seedMode === 'fixed' ? 'random' : 'fixed';
-            if (node.seedMode === 'fixed' && !node.seed) {
-                node.seed = Math.floor(Math.random() * 1000000000);
+            const live = this.getLiveNode(stringId);
+            if (!live) return;
+            live.seedMode = live.seedMode === 'fixed' ? 'random' : 'fixed';
+            if (live.seedMode === 'fixed' && !live.seed) {
+                live.seed = Math.floor(Math.random() * 1000000000);
             }
-            this.renderNodeDomContent(el, node);
+            this.renderNodeDomContent(el, live);
             if (typeof window.scheduleAutoSave === 'function') window.scheduleAutoSave();
         });
 
@@ -1025,22 +1339,24 @@ export class ComfyGenNodeManager {
             e.preventDefault();
             e.stopPropagation();
             if (this.isReadOnly()) return;
-            if (node._runtime?.abortController) {
-                node._runtime.abortController.abort();
+            const live = this.getLiveNode(stringId);
+            if (!live) return;
+            if (live._runtime?.abortController) {
+                live._runtime.abortController.abort();
             }
             if (typeof window.deleteItem === 'function') {
-                window.deleteItem(node);
+                window.deleteItem(live);
             } else {
-                if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
                 if (Array.isArray(window.items)) {
-                    const removedIds = new Set([node.id]);
+                    const removedIds = new Set([live.id]);
                     if (typeof window.rejoinConnectorsAround === 'function') window.rejoinConnectorsAround(removedIds);
-                    window.items = window.items.filter(i => i && i.id !== node.id && !(i.type === 'connector' && (i.sourceId === node.id || i.targetId === node.id)));
+                    window.items = window.items.filter(i => i && i.id !== live.id && !(i.type === 'connector' && (i.sourceId === live.id || i.targetId === live.id)));
                 }
                 if (Array.isArray(window.selectedItems)) {
-                    window.selectedItems = window.selectedItems.filter(i => i && i.id !== node.id);
+                    window.selectedItems = window.selectedItems.filter(i => i && i.id !== live.id);
                 }
                 el.remove();
+                if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
                 if (typeof window.requestUpdate === 'function') window.requestUpdate();
             }
         });
@@ -1050,7 +1366,8 @@ export class ComfyGenNodeManager {
         submitBtn?.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            this.executeNode(node);
+            const live = this.getLiveNode(stringId);
+            if (live) this.executeNode(live);
         });
 
         // Cancel action
@@ -1058,7 +1375,8 @@ export class ComfyGenNodeManager {
         cancelBtn?.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            this.cancelNode(node);
+            const live = this.getLiveNode(stringId);
+            if (live) this.cancelNode(live);
         });
 
         // Port "+" click to create connected text notes
@@ -1069,11 +1387,13 @@ export class ComfyGenNodeManager {
             portEl.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
+                const live = this.getLiveNode(stringId);
+                if (!live) return;
                 const action = portEl.dataset.portAction;
                 if (action === 'add-prompt') {
-                    this.createConnectedNoteForInput(node, 'prompt-in');
+                    this.createConnectedNoteForInput(live, 'prompt-in');
                 } else if (action === 'add-seed') {
-                    this.createConnectedNoteForInput(node, 'seed-in');
+                    this.createConnectedNoteForInput(live, 'seed-in');
                 }
             });
         });
@@ -1082,7 +1402,6 @@ export class ComfyGenNodeManager {
     createConnectedNoteForInput(node, portType) {
         if (this.isReadOnly() || !node) return;
         const domEl = document.getElementById(`gen-dom-${node.id}`);
-        const zoom = window.cameraZoom || 1;
 
         let targetY = node.y + (portType === 'prompt-in' ? 115 : 200);
         if (domEl) {
@@ -1102,7 +1421,7 @@ export class ComfyGenNodeManager {
 
         const textVal = isPrompt
             ? (node.prompt ? node.prompt : 'A creative scene with...')
-            : String(node.seedMode === 'fixed' && node.seed ? node.seed : Math.floor(Math.random() * 10000000000));
+            : String(node.seedMode === 'fixed' && node.seed ? node.seed : Math.floor(Math.random() * 1000000000));
         const titleVal = isPrompt ? 'PROMPT' : 'Seed';
 
         const textItem = {
@@ -1134,7 +1453,6 @@ export class ComfyGenNodeManager {
             color: window.accentColor || '#D4A359'
         };
 
-        if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
         if (typeof window.addItemToLayeredItems === 'function') {
             window.addItemToLayeredItems(textItem);
             window.addItemToLayeredItems(conn);
@@ -1142,6 +1460,7 @@ export class ComfyGenNodeManager {
             window.items.push(textItem);
             window.items.push(conn);
         }
+        if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
 
         if (typeof window.requestUpdate === 'function') window.requestUpdate();
         if (domEl) this.renderNodeDomContent(domEl, node);
@@ -1156,11 +1475,14 @@ export class ComfyGenNodeManager {
         const progressWrap = el.querySelector('.gen-node-progress-wrap');
         const progressBarFill = el.querySelector('.gen-progress-bar-fill');
         const progressText = el.querySelector('.gen-progress-text');
+        const errorBanner = el.querySelector('.gen-node-error-banner');
         const submitBtn = el.querySelector('.gen-submit-btn');
         const submitText = el.querySelector('.gen-submit-text');
         const cancelBtn = el.querySelector('.gen-cancel-btn');
 
         const isRunning = runtime.status === 'queued' || runtime.status === 'running';
+        const isError = runtime.status === 'error';
+        const isOffline = runtime.status === 'offline';
 
         if (progressWrap) progressWrap.style.display = isRunning ? 'block' : 'none';
         if (cancelBtn) cancelBtn.style.display = isRunning ? 'inline-flex' : 'none';
@@ -1173,7 +1495,29 @@ export class ComfyGenNodeManager {
             progressText.textContent = runtime.statusText || '';
         }
 
-        if (runtime.status === 'offline') {
+        if (errorBanner) {
+            if (isError || isOffline) {
+                errorBanner.textContent = runtime.statusText || (isOffline ? 'ComfyUI offline or disconnected' : 'Generation error');
+                errorBanner.hidden = false;
+                errorBanner.style.display = 'block';
+                errorBanner.style.padding = '8px 10px';
+                errorBanner.style.fontSize = '0.78rem';
+                errorBanner.style.lineHeight = '1.35';
+                errorBanner.style.color = '#FFD6D6';
+                errorBanner.style.background = isOffline ? 'rgba(212, 163, 89, 0.16)' : 'rgba(220, 68, 68, 0.18)';
+                errorBanner.style.border = isOffline ? '1px solid #D4A359' : '1px solid #E06C75';
+                errorBanner.style.wordBreak = 'break-word';
+                errorBanner.classList.toggle('is-offline', isOffline);
+                errorBanner.classList.toggle('is-error', isError);
+            } else {
+                errorBanner.textContent = '';
+                errorBanner.hidden = true;
+                errorBanner.style.display = 'none';
+                errorBanner.classList.remove('is-offline', 'is-error');
+            }
+        }
+
+        if (isOffline) {
             if (submitText) submitText.textContent = 'Retry (ComfyUI offline)';
             if (submitBtn) submitBtn.classList.add('gen-btn-offline');
         } else {
@@ -1186,68 +1530,72 @@ export class ComfyGenNodeManager {
      * Canvas 2D fallback renderer (for PNG export and low zoom levels)
      */
     drawGenNodeOnCanvas(ctx, node) {
-        const w = node.width || GEN_NODE_WIDTH;
-        const h = node.height || GEN_NODE_DEFAULT_HEIGHT;
+        if (!ctx || !node) return;
+        const w = (Number.isFinite(node.width) && node.width > 0) ? node.width : GEN_NODE_WIDTH;
+        const h = (Number.isFinite(node.height) && node.height > 0) ? node.height : GEN_NODE_DEFAULT_HEIGHT;
+        const nx = Number.isFinite(node.x) ? node.x : 0;
+        const ny = Number.isFinite(node.y) ? node.y : 0;
+        const caps = this.getWorkflowCapabilities(node.workflowId);
 
         ctx.save();
-        ctx.translate(node.x, node.y);
+        try {
+            ctx.translate(nx, ny);
 
-        // Card body (square corners)
-        ctx.fillStyle = '#24201B';
-        ctx.strokeStyle = window.selectedItems?.includes(node) ? (window.accentColor || '#D4A359') : '#7A6E60';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.rect(0, 0, w, h);
-        ctx.fill();
-        ctx.stroke();
+            // Card body (square corners)
+            ctx.fillStyle = '#24201B';
+            ctx.strokeStyle = window.selectedItems?.includes(node) ? (window.accentColor || '#D4A359') : '#7A6E60';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.rect(0, 0, w, h);
+            ctx.fill();
+            ctx.stroke();
 
-        // Header bar
-        ctx.fillStyle = '#1E1B17';
-        ctx.beginPath();
-        ctx.rect(0, 0, w, 44);
-        ctx.fill();
+            // Header bar
+            ctx.fillStyle = '#1E1B17';
+            ctx.beginPath();
+            ctx.rect(0, 0, w, 44);
+            ctx.fill();
 
-        // Title
-        ctx.fillStyle = '#F4F1EA';
-        ctx.font = 'bold 14px "Outfit", sans-serif';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('✨ Image Generator', 14, 22);
+            // Title
+            ctx.fillStyle = '#F4F1EA';
+            ctx.font = 'bold 14px "Outfit", sans-serif';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('✨ Image Generator', 14, 22);
 
-        // Workflow chip
-        ctx.fillStyle = '#121110';
-        ctx.beginPath();
-        ctx.rect(14, 54, w - 28, 28);
-        ctx.fill();
+            // Workflow chip
+            ctx.fillStyle = '#121110';
+            ctx.beginPath();
+            ctx.rect(14, 54, w - 28, 28);
+            ctx.fill();
 
-        ctx.fillStyle = '#B8AFA0';
-        ctx.font = '12px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(node.workflowId || 'MOSS-Image', 24, 68);
+            ctx.fillStyle = '#B8AFA0';
+            ctx.font = '12px "Plus Jakarta Sans", sans-serif';
+            ctx.fillText(String(caps.title || node.workflowId || 'MOSS-Image').slice(0, 42), 24, 68);
 
-        // Prompt box
-        ctx.fillStyle = '#121110';
-        ctx.beginPath();
-        ctx.rect(14, 92, w - 28, 60);
-        ctx.fill();
+            // Prompt box
+            ctx.fillStyle = '#121110';
+            ctx.beginPath();
+            ctx.rect(14, 92, w - 28, 60);
+            ctx.fill();
 
-        ctx.fillStyle = '#F4F1EA';
-        ctx.font = '12px "Plus Jakarta Sans", sans-serif';
-        const promptSnippet = (node.prompt || 'Sin prompt...').slice(0, 60);
-        ctx.fillText(promptSnippet, 22, 112);
+            ctx.fillStyle = '#F4F1EA';
+            ctx.font = '12px "Plus Jakarta Sans", sans-serif';
+            const rawPrompt = (node.prompt != null && String(node.prompt) !== '') ? String(node.prompt) : 'Sin prompt...';
+            const promptSnippet = rawPrompt.slice(0, 60);
+            ctx.fillText(promptSnippet, 22, 112);
 
-        // Ports visualization (square handles matching DOM indicators)
-        ctx.fillStyle = window.accentColor || '#D4A359';
-        const isEditWf = node.workflowId === 'qwen-image-2.1-edit';
-        const isRemoveBgWf = node.workflowId === 'qwen-image-2.1-remove-bg';
-        const hasRef = isEditWf || isRemoveBgWf;
-        const hasPrompt = !isRemoveBgWf;
+            // Ports visualization (square handles matching DOM indicators)
+            ctx.fillStyle = window.accentColor || '#D4A359';
+            const { hasRef, hasPrompt } = caps;
 
-        if (hasRef) ctx.fillRect(-5, 105, 10, 10);
-        if (hasPrompt) ctx.fillRect(-5, hasRef ? 190 : 115, 10, 10);
-        ctx.fillRect(-5, hasRef ? (hasPrompt ? 280 : 190) : (hasPrompt ? 195 : 120), 10, 10);
-        ctx.fillRect(w - 5, h / 2 - 5, 10, 10);
-
-        ctx.restore();
+            if (hasRef) ctx.fillRect(-5, 105, 10, 10);
+            if (hasPrompt) ctx.fillRect(-5, hasRef ? 190 : 115, 10, 10);
+            ctx.fillRect(-5, hasRef ? (hasPrompt ? 280 : 190) : (hasPrompt ? 195 : 120), 10, 10);
+            ctx.fillRect(w - 5, h / 2 - 5, 10, 10);
+        } finally {
+            ctx.restore();
+        }
     }
 }
 

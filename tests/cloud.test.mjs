@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
+import { getChromeExecutable } from './helpers/chrome.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = process.env.CLOUD_TEST_PORT || '41733';
@@ -40,7 +41,7 @@ async function runTests() {
     try {
         await waitForServer(PORT);
         browser = await puppeteer.launch({
-            executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome-stable',
+            executablePath: getChromeExecutable(),
             headless: true,
             args: ['--no-sandbox', '--disable-dev-shm-usage'],
         });
@@ -201,8 +202,9 @@ async function runTests() {
                 },
             };
 
-            // Mock Drive API + UserInfo fetch calls
+            // Mock Drive API + UserInfo fetch calls + spy on /api/auth/* options
             window.__driveRequests = [];
+            window.__authRequests = [];
             window.__driveMock = {
                 remoteModifiedTime: '2026-11-25T10:00:00.000Z',
                 remoteVersion: '1',
@@ -232,6 +234,14 @@ async function runTests() {
             const origFetch = window.fetch.bind(window);
             window.fetch = async (url, opts = {}) => {
                 const u = String(url);
+                if (u.includes('/api/auth/')) {
+                    window.__authRequests.push({
+                        url: u,
+                        method: opts.method || 'GET',
+                        credentials: opts.credentials || '',
+                        headers: opts.headers ? { ...opts.headers } : {},
+                    });
+                }
                 if (u.startsWith('https://www.googleapis.com/')) {
                     window.__driveRequests.push({
                         url: u,
@@ -530,17 +540,21 @@ async function runTests() {
 
             let reloadCalls = 0;
             const origReload = window.reloadCurrentProjectFromBlob;
-            window.reloadCurrentProjectFromBlob = async (blob) => {
+            window.reloadCurrentProjectFromBlob = async (blob, targetId) => {
                 reloadCalls++;
-                return origReload(blob);
+                return origReload(blob, targetId);
             };
 
             window.__driveRequests.length = 0;
             // Advance 120s to trigger next poll
             await window.__advanceTime(120_000);
-            await window.__flushMicrotasks(12);
-
             const linked = window.projects[0];
+            for (let i = 0; i < 40 && linked.data._cloudVersion !== '99'; i++) {
+                await window.__flushMicrotasks(4);
+                await window.__nativeSleep(10);
+            }
+            window.reloadCurrentProjectFromBlob = origReload;
+
             return {
                 reloadCalls,
                 cloudVersion: linked.data._cloudVersion,
@@ -620,6 +634,84 @@ async function runTests() {
         assert.equal(cacheAndPickerTest.reqsAfterList, 1, 'openFromDrive lists files without redundant _ensureFolder');
         assert.equal(cacheAndPickerTest.reqsAfterDelete, 2, 'Deleting in picker makes only DELETE request, no re-list');
         assert.equal(cacheAndPickerTest.remainingItems, 1, 'Picker UI updates remaining items in memory');
+
+        // 10. M-30 & M-01: buildProjectBlob serializes all 5 canvas settings and strips _cloud*/_isDirty metadata
+        const blobAndModalCheck = await page.evaluate(async () => {
+            const linked = window.projects[0];
+            linked.data._cloudFileId = 'file-linked-1';
+            linked.data._cloudModifiedTime = '2026-11-25T11:30:00.000Z';
+            linked.data._cloudVersion = '99';
+            linked.data._isDirty = true;
+
+            // Update live canvas settings on active moodinfinite board so syncActiveMoodboard() + buildProjectBlob() capture them
+            const prevSettings = { showGrid, snapToGrid, showDropShadow, gridSize, gridOpacity };
+            showGrid = false;
+            snapToGrid = false;
+            showDropShadow = false;
+            gridSize = 80;
+            gridOpacity = 0.25;
+
+            const blob = await CloudSync.buildProjectBlob(linked);
+            const zip = await window.JSZip.loadAsync(blob);
+            const dataKey = Object.keys(zip.files).find((k) => k.endsWith('data.json'));
+            const exportedData = JSON.parse(await zip.file(dataKey).async('string'));
+            const leakedKeys = Object.keys(exportedData).filter((k) => k.startsWith('_cloud') || k === '_isDirty' || k === '_needsMergeOrReload');
+
+            // Restore canvas settings
+            showGrid = prevSettings.showGrid;
+            snapToGrid = prevSettings.snapToGrid;
+            showDropShadow = prevSettings.showDropShadow;
+            gridSize = prevSettings.gridSize;
+            gridOpacity = prevSettings.gridOpacity;
+
+            // M-15: Escape settles active CloudSync picker modal cleanly without hanging Promise
+            const pickerPromise = CloudSync.openFromDrive();
+            await window.__flushMicrotasks(6);
+            const overlayVisible = document.getElementById('cloud-picker-overlay')?.style.display !== 'none';
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            const pickerSettled = await Promise.race([
+                pickerPromise.then(() => true),
+                window.__nativeSleep(500).then(() => false),
+            ]);
+
+            // M-04/M-38: Trigger persistent-session signOut so CloudSync calls POST /api/auth/logout with credentials: 'include' & X-Requested-With
+            window.__authRequests.length = 0;
+            localStorage.setItem('moodinfinite_cloud_session_hint', '1');
+            CloudSync.signOut();
+            await window.__flushMicrotasks(8);
+            await window.__nativeSleep(40);
+            const authReqs = [...window.__authRequests];
+
+            return {
+                showGrid: exportedData.showGrid,
+                snapToGrid: exportedData.snapToGrid,
+                showDropShadow: exportedData.showDropShadow,
+                gridSize: exportedData.gridSize,
+                gridOpacity: exportedData.gridOpacity,
+                leakedKeys,
+                overlayVisible,
+                pickerSettled,
+                authReqs,
+            };
+        });
+        assert.equal(blobAndModalCheck.showGrid, false, 'M-30: buildProjectBlob must preserve showGrid');
+        assert.equal(blobAndModalCheck.snapToGrid, false, 'M-30: buildProjectBlob must preserve snapToGrid');
+        assert.equal(blobAndModalCheck.showDropShadow, false, 'M-30: buildProjectBlob must preserve showDropShadow');
+        assert.equal(blobAndModalCheck.gridSize, 80, 'M-30: buildProjectBlob must preserve gridSize');
+        assert.equal(blobAndModalCheck.gridOpacity, 0.25, 'M-30: buildProjectBlob must preserve gridOpacity');
+        assert.deepEqual(blobAndModalCheck.leakedKeys, [], `M-01/M-30: buildProjectBlob must strip _cloud*/_isDirty keys, leaked: ${blobAndModalCheck.leakedKeys.join(', ')}`);
+        assert.equal(blobAndModalCheck.overlayVisible, true, 'Cloud picker overlay should open');
+        assert.equal(blobAndModalCheck.pickerSettled, true, 'M-15: Escape must settle CloudSync modal Promise');
+        assert.ok(
+            blobAndModalCheck.authReqs.some((r) => r.url.includes('/api/auth/logout') && r.method === 'POST'),
+            `Expected POST /api/auth/logout request, got: ${JSON.stringify(blobAndModalCheck.authReqs)}`
+        );
+        for (const req of blobAndModalCheck.authReqs) {
+            assert.equal(req.credentials, 'include', `M-04: ${req.url} must use credentials: "include"`);
+            if (req.method === 'POST') {
+                assert.ok(req.headers['X-Requested-With'], `M-38: POST ${req.url} must include X-Requested-With`);
+            }
+        }
 
         assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
         console.log('All CloudSync optimization & smart suspension tests passed.');

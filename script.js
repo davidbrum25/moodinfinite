@@ -303,24 +303,95 @@ function _parseDataImageUri(dataUrl) {
     return { ext, base64 };
 }
 
+const DRAG_SCRATCH_KEYS = new Set([
+    'originalX',
+    'originalY',
+    'originalStartX',
+    'originalStartY',
+    'originalEndX',
+    'originalEndY',
+    'originalPoints',
+    'originalItems',
+]);
+
 function storageReplacer(key, val) {
-    if (key === 'img' || key === 'video' || key === '_cachedBox' || key === 'iconImage' || key === '_offscreenCanvas' || key === 'isHidden' || key === '_runtime' || key === '_domElement') return undefined;
+    if (key === 'img' || key === 'video' || key === '_cachedBox' || key === 'iconImage' || key === '_offscreenCanvas' || key === 'isHidden' || key === '_runtime' || key === '_domElement' || key === 'route' || key === 'computedStartX' || key === 'computedStartY' || key === 'computedEndX' || key === 'computedEndY' || DRAG_SCRATCH_KEYS.has(key)) return undefined;
     if (typeof Element !== 'undefined' && val instanceof Element) return undefined;
     if (typeof OffscreenCanvas !== 'undefined' && val instanceof OffscreenCanvas) return undefined;
     return val;
 }
 
+const HISTORY_TRANSIENT_KEYS = new Set([
+    'isHidden',
+    '_isDirty',
+    '_frameCount',
+    '_hasCachedFrame',
+    'iconLoading',
+    'iconError',
+    'computedStartX',
+    'computedStartY',
+    'computedEndX',
+    'computedEndY',
+    'route',
+    'isHovered',
+    ...DRAG_SCRATCH_KEYS,
+]);
+
 function historyReplacer(key, val) {
-    if (key === 'isHidden') return undefined;
+    if (HISTORY_TRANSIENT_KEYS.has(key)) return undefined;
     return storageReplacer(key, val);
 }
 
 function serializeItems(itemArray) {
+    if (!Array.isArray(itemArray)) return [];
     return itemArray.map(t => {
+        if (!t || typeof t !== 'object') return t;
         const e = { ...t };
+        delete e._isDirty;
+        delete e._cachedBox;
+        delete e._runtime;
+        delete e._domElement;
+        delete e._offscreenCanvas;
+        delete e._frameCount;
+        delete e.iconImage;
+        delete e.iconLoading;
+        delete e.iconError;
+        delete e.isHovered;
+        delete e.route;
+        delete e.computedStartX;
+        delete e.computedStartY;
+        delete e.computedEndX;
+        delete e.computedEndY;
+        DRAG_SCRATCH_KEYS.forEach(k => { delete e[k]; });
+        if (e.type === 'text' && e.ganttLink && typeof e.ganttLink === 'object') {
+            const resolved = _resolveGanttLinkDisplay(t);
+            e.ganttLink = { ...e.ganttLink };
+            if (resolved.liveTask) {
+                e.title = resolved.title;
+                e.text = resolved.text;
+                e.color = resolved.color;
+                e.ganttLink.cachedTitle = resolved.title;
+                e.ganttLink.cachedText = resolved.text;
+                e.ganttLink.cachedColor = resolved.color;
+                e.ganttLink.cachedStatus = resolved.status;
+            } else {
+                if (!e.title && e.ganttLink.cachedTitle != null && e.ganttLink.cachedTitle !== '') {
+                    e.title = String(e.ganttLink.cachedTitle);
+                }
+                if (!e.text && e.ganttLink.cachedText != null && e.ganttLink.cachedText !== '') {
+                    e.text = String(e.ganttLink.cachedText);
+                }
+                if (!e.color && typeof e.ganttLink.cachedColor === 'string' && e.ganttLink.cachedColor) {
+                    e.color = e.ganttLink.cachedColor;
+                }
+            }
+        }
         if (e.type === 'image') delete e.img;
-        else if (e.type === 'video') delete e.video;
-        else if (e.type === 'group' && e.items) e.items = serializeItems(e.items);
+        else if (e.type === 'video') {
+            delete e.video;
+            delete e.videoSrc;
+        }
+        else if (e.type === 'group' && Array.isArray(e.items)) e.items = serializeItems(e.items);
         else if (e.type === 'grid' && e.cells && typeof e.cells === 'object') {
             const cleanCells = {};
             for (const [key, cell] of Object.entries(e.cells)) {
@@ -368,8 +439,47 @@ function restoreGridCells(item) {
     }
 }
 
+function _normalizeHydratedNode(item) {
+    if (!item || typeof item !== 'object') return item;
+    if (item.type === 'moodtone') {
+        if (window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.ensureData === 'function') {
+            window.MoodtoneNodeManager.ensureData(item);
+        }
+    } else if (item.type === 'genNode') {
+        if (window.ComfyGenNodeManager && typeof window.ComfyGenNodeManager.ensureData === 'function') {
+            window.ComfyGenNodeManager.ensureData(item);
+        } else {
+            // Boot-order fallback if deferred ES module comfy-gen-node.js has not evaluated yet
+            if (!Number.isFinite(item.x)) item.x = 0;
+            if (!Number.isFinite(item.y)) item.y = 0;
+            if (!Number.isFinite(item.width) || item.width <= 0) item.width = 340;
+            if (!Number.isFinite(item.height) || item.height <= 0) item.height = 420;
+            if (!Number.isFinite(item.rotation)) item.rotation = 0;
+            if (!Number.isFinite(item.scaleX)) item.scaleX = 1;
+            if (!Number.isFinite(item.scaleY)) item.scaleY = 1;
+            if (typeof item.workflowId !== 'string' || !item.workflowId.trim()) item.workflowId = 'moss-image-t2i';
+            item.prompt = item.prompt == null ? '' : String(item.prompt);
+            item.negativePrompt = item.negativePrompt == null ? '' : String(item.negativePrompt);
+            if (typeof item.size !== 'string' || !/^\d+x\d+$/.test(item.size)) item.size = '1024x1024';
+            if (item.seedMode !== 'fixed' && item.seedMode !== 'random') item.seedMode = 'random';
+            const nSeed = (typeof item.seed !== 'boolean') ? Number(item.seed) : NaN;
+            item.seed = (item.seed == null || item.seed === '' || !Number.isFinite(nSeed))
+                ? 0
+                : (((Math.trunc(nSeed) % 0x100000000) + 0x100000000) % 0x100000000);
+            const nBatch = parseInt(item.batchCount, 10);
+            item.batchCount = (Number.isFinite(nBatch) && nBatch >= 1) ? nBatch : 1;
+            if (typeof item.outputMode !== 'string' || !item.outputMode) item.outputMode = 'add';
+            if (!Array.isArray(item.outputs)) item.outputs = [];
+        }
+        delete item._runtime;
+    }
+    return item;
+}
+
 function restoreImages(itemArray) {
+    if (!Array.isArray(itemArray)) return;
     itemArray.forEach(t => {
+        if (!t || typeof t !== 'object') return;
         if (t.type === 'image') {
             const img = new Image();
             img.onload = () => requestUpdate();
@@ -384,17 +494,33 @@ function restoreImages(itemArray) {
         } else if (t.type === 'video') {
             const video = document.createElement('video');
             video.loop = true;
-            video.muted = true;
+            const muted = t.isMuted !== false;
+            video.muted = muted;
+            t.isMuted = muted;
             video.playsInline = true;
             video.addEventListener('play', () => { registerVideoFrameCallback(video); });
             t.isPlaying = t.isPlaying !== false;
             t.video = video;
         } else if (t.type === 'grid' && t.cells) {
             restoreGridCells(t);
-        } else if (t.type === 'group' && t.items) {
+        } else if (t.type === 'moodtone' || t.type === 'genNode') {
+            _normalizeHydratedNode(t);
+        } else if (t.type === 'group' && Array.isArray(t.items)) {
             restoreImages(t.items);
         }
     });
+}
+
+function _restoreProjectItemsAndAlignHistory(proj) {
+    if (!proj || proj.type !== 'moodinfinite' || !proj.data || !Array.isArray(proj.data.items)) return;
+    const hasCurrentSnap = Array.isArray(proj.data.historyStack)
+        && proj.data.historyIndex >= 0
+        && proj.data.historyIndex < proj.data.historyStack.length;
+    const beforeSig = hasCurrentSnap ? JSON.stringify(proj.data.items, historyReplacer) : null;
+    restoreImages(proj.data.items);
+    if (beforeSig !== null && proj.data.historyStack[proj.data.historyIndex] === beforeSig) {
+        proj.data.historyStack[proj.data.historyIndex] = JSON.stringify(proj.data.items, historyReplacer);
+    }
 }
 
 function releaseVideoSrc(video) {
@@ -410,7 +536,12 @@ function releaseVideoSrc(video) {
 }
 
 function ensureVideoSrc(item) {
-    if (!item || !item.video || item.video.src) return;
+    if (!item || !item.video) return;
+    const desiredMuted = item.isMuted !== false;
+    if (item.video.muted !== desiredMuted) {
+        item.video.muted = desiredMuted;
+    }
+    if (item.video.src) return;
     if (item.videoId && typeof item.videoId === 'string' && Object.prototype.hasOwnProperty.call(globalVideoCache, item.videoId)) {
         const videoData = globalVideoCache[item.videoId];
         if (typeof Blob !== 'undefined' && videoData instanceof Blob) {
@@ -793,6 +924,7 @@ function createNewProject(type) {
             id: newId,
             type: 'moodprompt',
             name: `Prompts ${projectCount + 1}`,
+            uiState: { filterPlatform: 'all', searchQuery: '' },
             data: {
                 prompts: [],
                 canvasBackgroundColor: defaultCanvasBg,
@@ -874,6 +1006,8 @@ function migrateLegacyProject(project) {
                 indent: it && it.indent ? 1 : 0,
             }));
             if (!rows.length) rows.push({ text: 'Item 1', completed: false, indent: 0 });
+            const cardX = col * (colW + gapX) - 416;
+            const cardY = row * (220 + gapY) - 180;
             const itemObj = {
                 id: card.id || ('group_' + Date.now() + '_' + idx),
                 type: 'textList',
@@ -886,8 +1020,8 @@ function migrateLegacyProject(project) {
                 textAlign: 'left',
                 fontWeight: 'bold',
                 fontStyle: 'normal',
-                x: col * (colW + gapX) - 416,
-                y: row * (220 + gapY) - 180,
+                x: cardX,
+                y: cardY,
                 width: colW,
                 height: Math.max(140, 64 + rows.length * 24),
                 rotation: 0,
@@ -897,13 +1031,47 @@ function migrateLegacyProject(project) {
                 scaleY: 1,
             };
             convertedItems.push(itemObj);
+
+            if (card.image != null && _isSafeImportedImageRef(card.image, globalImageCache)) {
+                const rawImgRef = String(card.image).trim();
+                let imageId = null;
+                let safeDataUrl = null;
+                if (Object.prototype.hasOwnProperty.call(globalImageCache, rawImgRef) && _isSafeInlineImageDataUrl(globalImageCache[rawImgRef])) {
+                    imageId = rawImgRef;
+                    safeDataUrl = globalImageCache[rawImgRef].trim();
+                } else if (_isSafeInlineImageDataUrl(rawImgRef)) {
+                    safeDataUrl = rawImgRef;
+                    imageId = ensureImageInCache(safeDataUrl);
+                }
+                if (imageId && safeDataUrl) {
+                    const imgH = 160;
+                    convertedItems.push({
+                        id: 'img_ml_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 6),
+                        type: 'image',
+                        imageId,
+                        caption: card.title ? String(card.title) : '',
+                        x: cardX,
+                        y: cardY - imgH - 12,
+                        width: colW,
+                        height: imgH,
+                        originalWidth: colW,
+                        originalHeight: imgH,
+                        rotation: 0,
+                        isPinned: !!card.pinned,
+                        opacity: 1,
+                        scaleX: 1,
+                        scaleY: 1,
+                    });
+                }
+            }
         });
+        restoreImages(convertedItems);
         project.type = 'moodinfinite';
         project.data = {
             items: convertedItems,
             cameraOffset: { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 },
             cameraZoom: 1,
-            historyStack: [JSON.stringify(convertedItems)],
+            historyStack: [JSON.stringify(convertedItems, historyReplacer)],
             historyIndex: 0,
             canvasBackgroundColor: d.canvasBackgroundColor || defaultCanvasBg,
             accentColor: accentColor || defaultAccent,
@@ -960,13 +1128,23 @@ function switchTab(projectId, options) {
             currentProject.data.cameraZoom = cameraZoom;
             currentProject.data.historyStack = historyStack;
             currentProject.data.historyIndex = historyIndex;
+            currentProject.data.canvasBackgroundColor = canvasBackgroundColor;
+            currentProject.data.accentColor = accentColor;
+            currentProject.data.gridColor = gridColor;
+            currentProject.data.showGrid = showGrid;
+            currentProject.data.snapToGrid = snapToGrid;
+            currentProject.data.showDropShadow = showDropShadow;
+            currentProject.data.gridSize = gridSize;
+            currentProject.data.gridOpacity = gridOpacity;
 
             // Pause all playing videos in the project we are leaving
             const pauseAllVideos = (itemList) => {
+                if (!Array.isArray(itemList)) return;
                 itemList.forEach(item => {
+                    if (!item || typeof item !== 'object') return;
                     if (item.type === 'video' && item.video && !item.video.paused) {
                         item.video.pause();
-                    } else if (item.type === 'group' && item.items) {
+                    } else if (item.type === 'group' && Array.isArray(item.items)) {
                         pauseAllVideos(item.items);
                     }
                 });
@@ -985,6 +1163,20 @@ function switchTab(projectId, options) {
     gridColor = newActiveProject.data.gridColor || '#F4F1EA';
 
     if (newActiveProject.type === 'moodinfinite') {
+        if (!newActiveProject.data || typeof newActiveProject.data !== 'object') newActiveProject.data = {};
+        if (!Array.isArray(newActiveProject.data.items)) newActiveProject.data.items = [];
+        if (!newActiveProject.data.cameraOffset || typeof newActiveProject.data.cameraOffset !== 'object') {
+            newActiveProject.data.cameraOffset = { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 };
+        }
+        if (typeof newActiveProject.data.cameraZoom !== 'number' || !Number.isFinite(newActiveProject.data.cameraZoom) || newActiveProject.data.cameraZoom <= 0) {
+            newActiveProject.data.cameraZoom = 1;
+        }
+        if (!Array.isArray(newActiveProject.data.historyStack)) {
+            newActiveProject.data.historyStack = [JSON.stringify(newActiveProject.data.items, historyReplacer)];
+            newActiveProject.data.historyIndex = 0;
+        } else if (typeof newActiveProject.data.historyIndex !== 'number' || !Number.isFinite(newActiveProject.data.historyIndex)) {
+            newActiveProject.data.historyIndex = newActiveProject.data.historyStack.length - 1;
+        }
         items = newActiveProject.data.items;
         cameraOffset = newActiveProject.data.cameraOffset;
         cameraZoom = newActiveProject.data.cameraZoom;
@@ -1025,6 +1217,9 @@ function switchTab(projectId, options) {
         if (storyflowMinimap) storyflowMinimap.style.display = 'none';
         const ganttCont2 = document.getElementById('gantt-container');
         if (ganttCont2) ganttCont2.style.display = 'none';
+        const mpUiState = getMoodpromptUiState(newActiveProject);
+        moodpromptFilterPlatform = mpUiState.filterPlatform;
+        moodpromptSearchQuery = mpUiState.searchQuery;
         moodpromptContainer.style.display = 'flex';
         renderMoodpromptView(newActiveProject);
     }
@@ -1172,9 +1367,7 @@ function duplicateProject(projectId) {
     }
     const copy = JSON.parse(JSON.stringify(source, storageReplacer));
     _stripSyncMetadata(copy.data);
-    if (copy.type === 'moodinfinite' && copy.data && copy.data.items) {
-        restoreImages(copy.data.items);
-    }
+    _restoreProjectItemsAndAlignHistory(copy);
     copy.id = nextProjectId();
     copy.name = getDeduplicatedTabName(source.name);
     copy.pinned = false;
@@ -1309,6 +1502,70 @@ function renderTabs() {
 let moodpromptFilterPlatform = 'all';
 let moodpromptSearchQuery = '';
 let moodpromptDraggedId = null;
+let _promptIdSeq = 0;
+
+function generatePromptId() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return 'prompt_' + crypto.randomUUID();
+    }
+    _promptIdSeq += 1;
+    return `prompt_${Date.now()}_${_promptIdSeq}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function getMoodpromptUiState(project) {
+    if (!project) return { filterPlatform: 'all', searchQuery: '' };
+    if (!project.uiState || typeof project.uiState !== 'object') {
+        project.uiState = { filterPlatform: 'all', searchQuery: '' };
+    }
+    if (typeof project.uiState.filterPlatform !== 'string') project.uiState.filterPlatform = 'all';
+    if (typeof project.uiState.searchQuery !== 'string') project.uiState.searchQuery = '';
+    return project.uiState;
+}
+
+function addUniquePromptTags(prompt, rawTags) {
+    if (!prompt) return false;
+    if (!Array.isArray(prompt.tags)) prompt.tags = [];
+    const seen = new Set(prompt.tags.map(t => String(t || '').trim().toLowerCase()).filter(Boolean));
+    let added = false;
+    (rawTags || []).forEach(raw => {
+        const clean = String(raw || '').trim();
+        const norm = clean.toLowerCase();
+        if (!clean || seen.has(norm)) return;
+        seen.add(norm);
+        prompt.tags.push(clean);
+        added = true;
+    });
+    return added;
+}
+
+async function copyTextToClipboardSafe(text) {
+    const str = String(text ?? '');
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+            await navigator.clipboard.writeText(str);
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+    const previousFocus = document.activeElement;
+    const field = document.createElement('textarea');
+    field.value = str;
+    field.setAttribute('readonly', '');
+    field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0;pointer-events:none;';
+    document.body.appendChild(field);
+    field.select();
+    try {
+        return Boolean(document.execCommand('copy'));
+    } catch (_) {
+        return false;
+    } finally {
+        field.remove();
+        if (previousFocus && typeof previousFocus.focus === 'function') {
+            try { previousFocus.focus({ preventScroll: true }); } catch (_) {}
+        }
+    }
+}
 
 function clearMoodpromptDropIndicator(listEl) {
     const scope = listEl || document;
@@ -1387,6 +1644,9 @@ function openVariableManager(project) {
         overlay.className = 'modal-overlay';
         document.body.appendChild(overlay);
     }
+    overlay.onclick = (e) => {
+        if (e.target === overlay) overlay.style.display = 'none';
+    };
     
     const renderContent = () => {
         overlay.innerHTML = '';
@@ -1523,6 +1783,9 @@ function updateTagsDatalist(project) {
 function renderMoodpromptView(project) {
     updateTagsDatalist(project);
     const ro = window.isShareReadOnly();
+    const uiState = getMoodpromptUiState(project);
+    moodpromptFilterPlatform = uiState.filterPlatform;
+    moodpromptSearchQuery = uiState.searchQuery;
     
     let topBar = moodpromptContainer.querySelector('.moodprompt-top-bar');
     let scrollArea = moodpromptContainer.querySelector('.moodprompt-scroll-area');
@@ -1542,7 +1805,7 @@ function renderMoodpromptView(project) {
         addBtnItem.onclick = () => {
             if (window.isShareReadOnly()) return;
             const currentProject = projects.find(p => p.id === activeProjectId) || project;
-            currentProject.data.prompts.push({ id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), title: 'New Prompt', platform: 'midjourney', mediaType: 'image', image1: null, image2: null, text: '', tags: [] });
+            currentProject.data.prompts.push({ id: generatePromptId(), title: 'New Prompt', platform: 'midjourney', mediaType: 'image', image1: null, image2: null, text: '', tags: [] });
             renderMoodpromptView(currentProject);
             saveToBrowser();
         };
@@ -1563,10 +1826,12 @@ function renderMoodpromptView(project) {
             option.textContent = platformData[key].name;
             filterSelect.appendChild(option);
         });
-        filterSelect.value = moodpromptFilterPlatform;
+        filterSelect.value = uiState.filterPlatform;
         filterSelect.onchange = (e) => {
-            moodpromptFilterPlatform = e.target.value;
             const currentProject = projects.find(p => p.id === activeProjectId) || project;
+            const st = getMoodpromptUiState(currentProject);
+            st.filterPlatform = e.target.value;
+            moodpromptFilterPlatform = st.filterPlatform;
             renderMoodpromptView(currentProject);
         };
         filterItem.appendChild(filterSelect);
@@ -1579,10 +1844,12 @@ function renderMoodpromptView(project) {
         searchInput.type = 'text';
         searchInput.className = 'bar-input';
         searchInput.placeholder = 'Search prompts...';
-        searchInput.value = moodpromptSearchQuery;
+        searchInput.value = uiState.searchQuery;
         searchInput.oninput = (e) => {
-            moodpromptSearchQuery = e.target.value.toLowerCase();
             const currentProject = projects.find(p => p.id === activeProjectId) || project;
+            const st = getMoodpromptUiState(currentProject);
+            st.searchQuery = e.target.value;
+            moodpromptSearchQuery = st.searchQuery;
             renderMoodpromptView(currentProject);
         };
         searchInput.addEventListener('keydown', (e) => {
@@ -1590,8 +1857,10 @@ function renderMoodpromptView(project) {
             e.preventDefault();
             e.stopPropagation();
             searchInput.value = '';
-            moodpromptSearchQuery = '';
             const currentProject = projects.find(p => p.id === activeProjectId) || project;
+            const st = getMoodpromptUiState(currentProject);
+            st.searchQuery = '';
+            moodpromptSearchQuery = '';
             renderMoodpromptView(currentProject);
         });
         searchItem.appendChild(searchInput);
@@ -1771,16 +2040,26 @@ function renderMoodpromptView(project) {
         });
     }
 
+    const mpFilterSelect = topBar.querySelector('select.bar-input');
+    if (mpFilterSelect && mpFilterSelect.value !== uiState.filterPlatform) {
+        mpFilterSelect.value = uiState.filterPlatform;
+    }
+    const mpSearchInput = topBar.querySelector('input.bar-input');
+    if (mpSearchInput && mpSearchInput.value !== uiState.searchQuery) {
+        mpSearchInput.value = uiState.searchQuery;
+    }
+
     promptList.innerHTML = '';
+    const activePlatformFilter = uiState.filterPlatform;
+    const normalizedQuery = uiState.searchQuery.trim().toLowerCase();
     const filteredPrompts = project.data.prompts.filter(p => {
-        const matchesPlatform = moodpromptFilterPlatform === 'all' || p.platform === moodpromptFilterPlatform;
-        const query = moodpromptSearchQuery;
+        const matchesPlatform = activePlatformFilter === 'all' || p.platform === activePlatformFilter;
         const platformName = (platformData[p.platform] && platformData[p.platform].name || '').toLowerCase();
-        const matchesSearch = !query ||
-            (p.title || '').toLowerCase().includes(query) ||
-            (p.text || '').toLowerCase().includes(query) ||
-            platformName.includes(query) ||
-            (p.tags && p.tags.some(t => t.toLowerCase().includes(query)));
+        const matchesSearch = !normalizedQuery ||
+            (p.title || '').toLowerCase().includes(normalizedQuery) ||
+            (p.text || '').toLowerCase().includes(normalizedQuery) ||
+            platformName.includes(normalizedQuery) ||
+            (p.tags && p.tags.some(t => String(t).toLowerCase().includes(normalizedQuery)));
         return matchesPlatform && matchesSearch;
     });
 
@@ -1790,7 +2069,7 @@ function renderMoodpromptView(project) {
     }
 
     filteredPrompts.forEach((prompt, index) => {
-        if (!prompt.id) prompt.id = 'group_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        if (!prompt.id) prompt.id = generatePromptId();
         promptList.appendChild(createPromptCard(project, prompt, index));
     });
 
@@ -1812,7 +2091,7 @@ function renderMoodpromptView(project) {
                 addBtn.textContent = 'Add a prompt';
                 addBtn.onclick = () => {
                     const currentProject = projects.find(p => p.id === activeProjectId) || project;
-                    currentProject.data.prompts.push({ id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), title: 'New Prompt', platform: 'midjourney', mediaType: 'image', image1: null, image2: null, text: '', tags: [] });
+                    currentProject.data.prompts.push({ id: generatePromptId(), title: 'New Prompt', platform: 'midjourney', mediaType: 'image', image1: null, image2: null, text: '', tags: [] });
                     renderMoodpromptView(currentProject);
                     saveToBrowser();
                 };
@@ -1951,12 +2230,20 @@ function createPromptCard(project, prompt, index) {
     deleteBtn.innerHTML = `<iconify-icon icon="lucide:trash-2" width="18" height="18"></iconify-icon>`;
     deleteBtn.onclick = () => {
         if (ro) return;
-        const currentProject = projects.find(p => p.id === activeProjectId) || project;
-        const idx = currentProject.data.prompts.indexOf(prompt);
-        if (idx < 0) return;
-        currentProject.data.prompts.splice(idx, 1);
-        renderMoodpromptView(currentProject);
-        scheduleAutoSave();
+        const promptLabel = (prompt.title || 'Untitled Prompt').trim();
+        openConfirmationModal({
+            title: 'Delete Prompt?',
+            message: `Are you sure you want to delete "${promptLabel}"? This action cannot be undone.`,
+            confirmLabel: 'Yes, Delete',
+            onConfirm: () => {
+                const currentProject = projects.find(p => p.id === activeProjectId) || project;
+                const idx = currentProject.data.prompts.indexOf(prompt);
+                if (idx < 0) return;
+                currentProject.data.prompts.splice(idx, 1);
+                renderMoodpromptView(currentProject);
+                scheduleAutoSave();
+            }
+        });
     };
     
     const previousBtn = document.createElement('button');
@@ -1976,7 +2263,7 @@ function createPromptCard(project, prompt, index) {
         if (ro) return;
         const currentProject = projects.find(p => p.id === activeProjectId) || project;
         const cloned = JSON.parse(JSON.stringify(prompt));
-        cloned.id = Date.now();
+        cloned.id = generatePromptId();
         cloned.title = prompt.title ? `${prompt.title} (Copy)` : 'Copy';
         const targetIdx = currentProject.data.prompts.indexOf(prompt);
         if (targetIdx !== -1) {
@@ -1989,10 +2276,11 @@ function createPromptCard(project, prompt, index) {
     };
 
     const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
     copyBtn.className = 'tab-add-btn prompt-copy-btn';
     copyBtn.title = 'Copy Prompt';
     copyBtn.innerHTML = `<iconify-icon icon="lucide:copy" width="18" height="18"></iconify-icon>`;
-    copyBtn.onclick = () => {
+    copyBtn.onclick = async () => {
         const finalPrompt = resolveVariables(prompt.text, project);
         const markCopied = () => {
             document.querySelectorAll('.prompt-copied').forEach((node) => node.remove());
@@ -2001,14 +2289,14 @@ function createPromptCard(project, prompt, index) {
             tag.textContent = 'Copied';
             copyBtn.appendChild(tag);
         };
-        try {
-            const pending = navigator.clipboard && navigator.clipboard.writeText(finalPrompt);
-            if (pending && typeof pending.then === 'function') pending.then(markCopied).catch(markCopied);
-            else markCopied();
-        } catch (err) {
+        const ok = await copyTextToClipboardSafe(finalPrompt);
+        if (ok) {
             markCopied();
+            showToast('Copied to clipboard!');
+        } else {
+            document.querySelectorAll('.prompt-copied').forEach((node) => node.remove());
+            showToast('Failed to copy prompt to clipboard.', 'error');
         }
-        showToast('Copied to clipboard!');
     };
     
     const body = document.createElement('div');
@@ -2107,7 +2395,7 @@ function createPromptCard(project, prompt, index) {
         prompt.mediaType = type;
         imgBtn.classList.toggle('active', type === 'image');
         vidBtn.classList.toggle('active', type === 'video');
-        imgSlot2.style.display = type === 'video' ? 'flex' : 'none';
+        imgSlot2.style.display = 'flex';
         if (persist) scheduleAutoSave();
     };
     imgBtn.onclick = () => setMediaType('image', true);
@@ -2156,15 +2444,11 @@ function createPromptCard(project, prompt, index) {
         if (ro) return;
         if (e.target.value.includes(',')) {
             const newTags = e.target.value.split(',').map(t => t.trim()).filter(t => t);
-            if (newTags.length > 0) {
-                if (!prompt.tags) prompt.tags = [];
-                prompt.tags.push(...newTags);
-                e.target.value = '';
+            e.target.value = '';
+            if (addUniquePromptTags(prompt, newTags)) {
                 scheduleAutoSave();
                 renderTags();
                 updateTagsDatalist(project);
-            } else {
-                e.target.value = '';
             }
         }
     };
@@ -2172,11 +2456,10 @@ function createPromptCard(project, prompt, index) {
         if (ro) return;
         if (e.key === 'Enter') {
             e.preventDefault();
+            if (e.isComposing || e.keyCode === 229) return;
             const val = e.target.value.trim();
-            if (val) {
-                if (!prompt.tags) prompt.tags = [];
-                prompt.tags.push(val);
-                e.target.value = '';
+            e.target.value = '';
+            if (val && addUniquePromptTags(prompt, [val])) {
                 scheduleAutoSave();
                 renderTags();
                 updateTagsDatalist(project);
@@ -2681,6 +2964,8 @@ let isMovingItems = false, moveStart = { x: 0, y: 0 };
 let currentTool = null, isDrawing = false;
 let _pickingForElement = null; // 'color' or 'bgColor'
 let defaultCanvasBg = '#121110', defaultAccent = '#D4A359', defaultGridColor = '#F4F1EA';
+const COLORABLE_ITEM_TYPES = ['box', 'circle', 'text', 'measure', 'comment', 'link', 'textList', 'connector', 'arrow', 'stroke', 'counter'];
+let _activeConfirmCallback = null;
 let canvasBackgroundColor = defaultCanvasBg, accentColor = defaultAccent, gridColor = defaultGridColor;
 let isConnectionMode = false;
 let connectionSourceItem = null;
@@ -2753,9 +3038,10 @@ function setPointerHeldFromEvent(e) {
 }
 
 function getLuminance(hex) {
-    if (!hex) return 0;
-    hex = hex.replace('#', '');
+    if (typeof hex !== 'string' || !hex) return 0;
+    hex = hex.replace('#', '').trim();
     if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
+    if (!/^[0-9a-fA-F]{6}$/.test(hex)) return 0;
     const r = parseInt(hex.substring(0, 2), 16) / 255;
     const g = parseInt(hex.substring(2, 4), 16) / 255;
     const b = parseInt(hex.substring(4, 6), 16) / 255;
@@ -3471,10 +3757,21 @@ canvas.addEventListener('mouseleave', clearHoverStates);
         endCanvasPan();
         setPointerHeldFromEvent(e);
     });
-    canvas.addEventListener('pointercancel', () => {
+    const handleGlobalPointerCancel = (e) => {
         endCanvasPan();
         pointerHeld = false;
-    });
+        if (isMovingItems || isTransforming || isTransformingArrow || isDrawing || isSelectingBox || isDraggingConnector || isRearrangingList) {
+            onMouseUp({
+                button: 0,
+                type: 'pointercancel',
+                buttons: 0,
+                clientX: (e && Number.isFinite(e.clientX)) ? e.clientX : 0,
+                clientY: (e && Number.isFinite(e.clientY)) ? e.clientY : 0,
+            });
+        }
+    };
+    canvas.addEventListener('pointercancel', handleGlobalPointerCancel);
+    window.addEventListener('pointercancel', handleGlobalPointerCancel);
     canvas.addEventListener('dblclick', onDoubleClick);
     canvas.addEventListener('wheel', e => { e.preventDefault(); adjustZoom(e, -e.deltaY * SCROLL_SENSITIVITY) });
     canvas.addEventListener('contextmenu', onContextMenu);
@@ -3586,6 +3883,11 @@ canvas.addEventListener('mouseleave', clearHoverStates);
         }
         if (assetLibraryOverlay && assetLibraryOverlay.style.display === 'flex') {
             assetLibraryOverlay.style.display = 'none';
+            closed = true;
+        }
+        const variableManagerOverlay = document.getElementById('variable-manager-overlay');
+        if (variableManagerOverlay && variableManagerOverlay.style.display === 'flex') {
+            variableManagerOverlay.style.display = 'none';
             closed = true;
         }
         if (inputModalOverlay && inputModalOverlay.style.display === 'flex') {
@@ -3763,13 +4065,15 @@ canvas.addEventListener('mouseleave', clearHoverStates);
             ev.stopPropagation();
             let changed = false;
             const process = (itemList) => {
+                if (!Array.isArray(itemList)) return;
                 itemList.forEach(item => {
+                    if (!item || typeof item !== 'object') return;
                     if (item.type === 'video' && item.video) {
                         ensureVideoSrc(item);
                         item.video.play().catch(e => console.log("Autoplay prevented:", e));
                         item.isPlaying = true;
                         changed = true;
-                    } else if (item.type === 'group' && item.items) {
+                    } else if (item.type === 'group' && Array.isArray(item.items)) {
                         process(item.items);
                     }
                 });
@@ -3787,12 +4091,14 @@ canvas.addEventListener('mouseleave', clearHoverStates);
             ev.stopPropagation();
             let changed = false;
             const process = (itemList) => {
+                if (!Array.isArray(itemList)) return;
                 itemList.forEach(item => {
+                    if (!item || typeof item !== 'object') return;
                     if (item.type === 'video' && item.video) {
                         item.video.pause();
                         item.isPlaying = false;
                         changed = true;
-                    } else if (item.type === 'group' && item.items) {
+                    } else if (item.type === 'group' && Array.isArray(item.items)) {
                         process(item.items);
                     }
                 });
@@ -4025,6 +4331,7 @@ canvas.addEventListener('mouseleave', clearHoverStates);
                     item.video.muted = !item.video.muted;
                     item.isMuted = item.video.muted;
                     updateSelectionToolbar();
+                    saveStateForUndo();
                     requestUpdate();
                 }
             }
@@ -4076,14 +4383,14 @@ canvas.addEventListener('mouseleave', clearHoverStates);
 
     if (itemColorPicker) {
         itemColorPicker.addEventListener('input', e => {
-            if (selectedItems.length === 1 && (['box', 'circle', 'text', 'measure', 'comment', 'link', 'textList', 'connector'].includes(selectedItems[0].type))) {
+            if (selectedItems.length === 1 && COLORABLE_ITEM_TYPES.includes(selectedItems[0].type)) {
                 selectedItems[0].color = e.target.value;
                 selectedItems[0]._isDirty = true;
                 requestUpdate();
             }
         });
         itemColorPicker.addEventListener('change', () => {
-            if (selectedItems.length === 1 && (['box', 'circle', 'text', 'measure', 'comment', 'link', 'textList', 'connector'].includes(selectedItems[0].type))) {
+            if (selectedItems.length === 1 && COLORABLE_ITEM_TYPES.includes(selectedItems[0].type)) {
                 saveStateForUndo();
             }
         });
@@ -4173,8 +4480,9 @@ canvas.addEventListener('mouseleave', clearHoverStates);
                 try {
                     const result = await eyeDropper.open();
                     const hexColor = result.sRGBHex;
-                    if (selectedItems.length === 1 && (['box', 'circle', 'text', 'measure', 'comment', 'link', 'textList'].includes(selectedItems[0].type))) {
+                    if (selectedItems.length === 1 && COLORABLE_ITEM_TYPES.includes(selectedItems[0].type)) {
                         selectedItems[0].color = hexColor;
+                        selectedItems[0]._isDirty = true;
                         if (itemColorPicker) itemColorPicker.value = hexColor;
                         saveStateForUndo();
                         requestUpdate();
@@ -4213,8 +4521,19 @@ canvas.addEventListener('mouseleave', clearHoverStates);
         });
     }
 
-    if (confirmNewBtn) confirmNewBtn.addEventListener('click', () => { resetBoard(); hideConfirmationModal() });
+    if (confirmNewBtn) {
+        confirmNewBtn.addEventListener('click', () => {
+            const cb = _activeConfirmCallback || resetBoard;
+            hideConfirmationModal();
+            cb();
+        });
+    }
     if (cancelNewBtn) cancelNewBtn.addEventListener('click', hideConfirmationModal);
+    if (confirmationModalOverlay) {
+        confirmationModalOverlay.addEventListener('click', (e) => {
+            if (e.target === confirmationModalOverlay) hideConfirmationModal();
+        });
+    }
 
     if (confirmCloseBtn) confirmCloseBtn.addEventListener('click', actuallyCloseTab);
     if (cancelCloseBtn) cancelCloseBtn.addEventListener('click', hideCloseBoardModal);
@@ -4462,6 +4781,18 @@ function syncGenMetaSearchVisibility() {
     }
 }
 
+function getEffectiveZoom(targetCtx) {
+    return (targetCtx === ctx) ? (cameraZoom || 1) : 1;
+}
+
+function syncToolActiveOverlays() {
+    const active = currentTool !== null;
+    const mtOverlay = document.getElementById('moodtone-nodes-overlay');
+    if (mtOverlay) mtOverlay.classList.toggle('tool-active', active);
+    const genOverlay = document.getElementById('comfy-gen-nodes-overlay');
+    if (genOverlay) genOverlay.classList.toggle('tool-active', active);
+}
+
 function draw() {
     if (!activeProjectId || projects.find(e => e.id === activeProjectId)?.type !== 'moodinfinite') {
         syncGenMetaSearchVisibility();
@@ -4482,6 +4813,7 @@ function draw() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.save();
+    try {
     ctx.setLineDash([]); // Ensure line dash is reset at the start of each frame
     if (cameraZoom === 0 || isNaN(cameraZoom)) cameraZoom = 1;
     ctx.translate(canvas.width / 2, canvas.height / 2);
@@ -4498,7 +4830,14 @@ function draw() {
             // so a steady camera frame does not recompute trigonometry for every item.
             // Reroute bounds depend on cameraZoom, so those always go through getItemBoundingBox.
             if (e.type !== 'connector') {
-                const box = (e.type !== 'reroute' && e._cachedBox && !e._isDirty) ? e._cachedBox : getItemBoundingBox(e);
+                const canUseCachedBox =
+                    e.type !== 'reroute' &&
+                    e.type !== 'text' &&
+                    !_hasLiveGanttLink(e) &&
+                    !(e.type === 'group' && _groupHasTextDescendant(e)) &&
+                    e._cachedBox &&
+                    !e._isDirty;
+                const box = canUseCachedBox ? e._cachedBox : getItemBoundingBox(e);
                 if (box.x + box.width < viewport.minX || box.x > viewport.maxX ||
                     box.y + box.height < viewport.minY || box.y > viewport.maxY) {
                     if (e.type === 'video' && e.video) {
@@ -4564,8 +4903,8 @@ function draw() {
             else if (e.type === 'reroute') drawRerouteItem(ctx, e);
             else if (e.type === 'connector') drawConnectorItem(e);
             else if (e.type === 'genNode') {
-                // DOM overlay renders interactive node. Only draw fallback to canvas during PNG export.
-                if ((typeof isExportingPng !== 'undefined' && isExportingPng) || (typeof isExportingToPng !== 'undefined' && isExportingToPng) || ctx !== window.ctx) {
+                // DOM overlay renders interactive node; fallback to canvas on PNG export or zoomed far out (< 0.25).
+                if ((typeof isExportingPng !== 'undefined' && isExportingPng) || (typeof isExportingToPng !== 'undefined' && isExportingToPng) || ctx !== window.ctx || (cameraZoom || 1) < 0.25) {
                     if (window.ComfyGenNodeManager) {
                         window.ComfyGenNodeManager.drawGenNodeOnCanvas(ctx, e);
                     }
@@ -4646,7 +4985,9 @@ function draw() {
         updateToolbarPosition();
     }
 
-    ctx.restore();
+    } finally {
+        ctx.restore();
+    }
     syncCanvasChrome();
 }
 
@@ -4673,6 +5014,7 @@ function syncCanvasChrome() {
     if (window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.syncAllNodes === 'function') {
         window.MoodtoneNodeManager.syncAllNodes();
     }
+    syncToolActiveOverlays();
 }
 
 let minimapFrame = null;
@@ -5094,10 +5436,13 @@ function applyCanvasTemplate(kind) {
     } else {
         return;
     }
-    if (!historyStack.length || historyStack[historyIndex] !== JSON.stringify(items, historyReplacer)) {
+    if (!Array.isArray(historyStack) || !historyStack.length || historyStack[historyIndex] !== JSON.stringify(items, historyReplacer)) {
         saveStateForUndo();
     }
-    next.forEach(item => items.push(item));
+    next.forEach(item => {
+        if (item && item.type === 'text') normalizeTextNoteDimensions(item, { preserveLargerHeight: true });
+        items.push(item);
+    });
     syncCanvasChrome();
     draw();
     saveStateForUndo();
@@ -5121,21 +5466,119 @@ if (canvasTemplatePicker) {
     });
 }
 
-function drawSelection(e) { if (e.type === 'genNode' || e.type === 'moodtone' || e.type === 'connector') return; if (e.type === 'reroute') { ctx.save(); ctx.strokeStyle = accentColor; ctx.lineWidth = 2 / cameraZoom; ctx.beginPath(); ctx.arc(e.x, e.y, 12 / cameraZoom, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); return } if (selectedItems.length > 1) { drawSelectionOutline(e); return } if ((e.type === 'arrow' || e.type === 'measure') && !e.isPinned) { const t = 8 / cameraZoom, o = invertColor(canvasBackgroundColor); ctx.save(); ctx.fillStyle = o; ctx.shadowColor = 'rgba(0, 0, 0, 0.4)'; ctx.shadowBlur = 4 / cameraZoom; ctx.beginPath(); ctx.arc(e.startX, e.startY, t, 0, Math.PI * 2); ctx.fill(); if (hoveredArrowHandle === 'start') { ctx.strokeStyle = accentColor; ctx.lineWidth = 2 / cameraZoom; ctx.stroke() } ctx.beginPath(); ctx.arc(e.endX, e.endY, t, 0, Math.PI * 2); ctx.fill(); if (hoveredArrowHandle === 'end') { ctx.strokeStyle = accentColor; ctx.lineWidth = 2 / cameraZoom; ctx.stroke() } ctx.restore(); return } if (e.type === 'stroke') { if (!isDrawing) drawSelectionOutline(e); return } ctx.save(); const t = e.x + e.width / 2, o = e.y + e.height / 2; ctx.translate(t, o); ctx.rotate(e.rotation); ctx.strokeStyle = accentColor; ctx.lineWidth = 2 / cameraZoom; ctx.strokeRect(-e.width / 2, -e.height / 2, e.width, e.height); if (activeGizmo && !e.isPinned) { const t = invertColor(canvasBackgroundColor), o = 8 / cameraZoom; ctx.shadowColor = 'rgba(0, 0, 0, 0.4)'; ctx.shadowBlur = 4 / cameraZoom; ctx.fillStyle = t; ctx.strokeStyle = t; if (activeGizmo === 'scale') { const t = e.width / 2, a = e.height / 2; ctx.beginPath(); ctx.arc(t, a, o, 0, Math.PI * 2); ctx.fill(); if (hoveredGizmo === 'scale') { ctx.strokeStyle = accentColor; ctx.lineWidth = 2 / cameraZoom; ctx.stroke() } } else if (activeGizmo === 'rotate') { const t = e.width / 2, a = -e.height / 2, i = a - 20 / cameraZoom; ctx.beginPath(); ctx.moveTo(t, a); ctx.lineTo(t, i); ctx.stroke(); ctx.beginPath(); ctx.arc(t, i, o, 0, Math.PI * 2); ctx.fill(); if (hoveredGizmo === 'rotate') { ctx.strokeStyle = accentColor; ctx.lineWidth = 2 / cameraZoom; ctx.stroke() } } } ctx.restore() }
-function drawSelectionOutline(e) { ctx.save(); const t = getItemBoundingBox(e); ctx.strokeStyle = accentColor; ctx.lineWidth = 2 / cameraZoom; ctx.setLineDash([6 / cameraZoom, 4 / cameraZoom]); ctx.strokeRect(t.x, t.y, t.width, t.height); ctx.restore() }
+function drawSelection(e) {
+    if (!e || e.type === 'genNode' || e.type === 'moodtone' || e.type === 'connector') return;
+    if (e.type === 'reroute') {
+        ctx.save();
+        try {
+            ctx.strokeStyle = accentColor;
+            ctx.lineWidth = 2 / cameraZoom;
+            ctx.beginPath();
+            ctx.arc(e.x, e.y, 12 / cameraZoom, 0, Math.PI * 2);
+            ctx.stroke();
+        } finally {
+            ctx.restore();
+        }
+        return;
+    }
+    if (selectedItems.length > 1) {
+        drawSelectionOutline(e);
+        return;
+    }
+    if ((e.type === 'arrow' || e.type === 'measure') && !e.isPinned) {
+        const t = 8 / cameraZoom, o = invertColor(canvasBackgroundColor);
+        ctx.save();
+        try {
+            ctx.fillStyle = o;
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
+            ctx.shadowBlur = 4 / cameraZoom;
+            ctx.beginPath();
+            ctx.arc(e.startX, e.startY, t, 0, Math.PI * 2);
+            ctx.fill();
+            if (hoveredArrowHandle === 'start') {
+                ctx.strokeStyle = accentColor;
+                ctx.lineWidth = 2 / cameraZoom;
+                ctx.stroke();
+            }
+            ctx.beginPath();
+            ctx.arc(e.endX, e.endY, t, 0, Math.PI * 2);
+            ctx.fill();
+            if (hoveredArrowHandle === 'end') {
+                ctx.strokeStyle = accentColor;
+                ctx.lineWidth = 2 / cameraZoom;
+                ctx.stroke();
+            }
+        } finally {
+            ctx.restore();
+        }
+        return;
+    }
+    if (e.type === 'stroke') {
+        if (!isDrawing) drawSelectionOutline(e);
+        return;
+    }
+    const frame = _getItemSelectionFrame(e);
+    ctx.save();
+    try {
+        ctx.translate(frame.cx, frame.cy);
+        ctx.rotate(frame.rot);
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 2 / cameraZoom;
+        ctx.strokeRect(frame.left, frame.top, frame.width, frame.height);
+        if (activeGizmo && !e.isPinned) {
+            const handleColor = invertColor(canvasBackgroundColor);
+            const radius = 8 / cameraZoom;
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
+            ctx.shadowBlur = 4 / cameraZoom;
+            ctx.fillStyle = handleColor;
+            ctx.strokeStyle = handleColor;
+            if (activeGizmo === 'scale') {
+                ctx.beginPath();
+                ctx.arc(frame.right, frame.bottom, radius, 0, Math.PI * 2);
+                ctx.fill();
+                if (hoveredGizmo === 'scale') {
+                    ctx.strokeStyle = accentColor;
+                    ctx.lineWidth = 2 / cameraZoom;
+                    ctx.stroke();
+                }
+            } else if (activeGizmo === 'rotate') {
+                const stemTop = frame.top - 20 / cameraZoom;
+                ctx.beginPath();
+                ctx.moveTo(frame.right, frame.top);
+                ctx.lineTo(frame.right, stemTop);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(frame.right, stemTop, radius, 0, Math.PI * 2);
+                ctx.fill();
+                if (hoveredGizmo === 'rotate') {
+                    ctx.strokeStyle = accentColor;
+                    ctx.lineWidth = 2 / cameraZoom;
+                    ctx.stroke();
+                }
+            }
+        }
+    } finally {
+        ctx.restore();
+    }
+}
+function drawSelectionOutline(e) { ctx.save(); try { const t = getItemBoundingBox(e); ctx.strokeStyle = accentColor; ctx.lineWidth = 2 / cameraZoom; ctx.setLineDash([6 / cameraZoom, 4 / cameraZoom]); ctx.strokeRect(t.x, t.y, t.width, t.height); } finally { ctx.restore(); } }
 function drawSelectionBox() {
     ctx.save();
-    ctx.fillStyle = hexToRgba(accentColor, .1);
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 1 / cameraZoom;
-    ctx.setLineDash([]);
-    const { x: e, y: t, width: o, height: a } = getNormalizedSelectionBox();
-    ctx.fillRect(e, t, o, a);
-    ctx.strokeRect(e, t, o, a);
-    ctx.restore()
+    try {
+        ctx.fillStyle = hexToRgba(accentColor, .1);
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 1 / cameraZoom;
+        ctx.setLineDash([]);
+        const { x: e, y: t, width: o, height: a } = getNormalizedSelectionBox();
+        ctx.fillRect(e, t, o, a);
+        ctx.strokeRect(e, t, o, a);
+    } finally {
+        ctx.restore();
+    }
 }
-function drawGrid() { const e = (0 - canvas.width / 2) / cameraZoom - cameraOffset.x + canvas.width / 2, t = (0 - canvas.height / 2) / cameraZoom - cameraOffset.y + canvas.height / 2, o = (canvas.width - canvas.width / 2) / cameraZoom - cameraOffset.x + canvas.width / 2, a = (canvas.height - canvas.height / 2) / cameraZoom - cameraOffset.y + canvas.height / 2, i = Math.floor(e / gridSize) * gridSize, r = Math.floor(t / gridSize) * gridSize; ctx.save(); ctx.globalAlpha = gridOpacity; ctx.beginPath(); ctx.strokeStyle = gridColor; ctx.lineWidth = 1 / cameraZoom; ctx.setLineDash([]); for (let s = i; s < o; s += gridSize) { ctx.moveTo(s, t); ctx.lineTo(s, a) } for (let s = r; s < a; s += gridSize) { ctx.moveTo(e, s); ctx.lineTo(o, s) } ctx.stroke(); ctx.restore() }
+function drawGrid() { const e = (0 - canvas.width / 2) / cameraZoom - cameraOffset.x + canvas.width / 2, t = (0 - canvas.height / 2) / cameraZoom - cameraOffset.y + canvas.height / 2, o = (canvas.width - canvas.width / 2) / cameraZoom - cameraOffset.x + canvas.width / 2, a = (canvas.height - canvas.height / 2) / cameraZoom - cameraOffset.y + canvas.height / 2, i = Math.floor(e / gridSize) * gridSize, r = Math.floor(t / gridSize) * gridSize; ctx.save(); try { ctx.globalAlpha = gridOpacity; ctx.beginPath(); ctx.strokeStyle = gridColor; ctx.lineWidth = 1 / cameraZoom; ctx.setLineDash([]); for (let s = i; s < o; s += gridSize) { ctx.moveTo(s, t); ctx.lineTo(s, a) } for (let s = r; s < a; s += gridSize) { ctx.moveTo(e, s); ctx.lineTo(o, s) } ctx.stroke(); } finally { ctx.restore(); } }
 function drawArrow(ctx, item) {
+    if (!ctx || !item) return;
     const dx = item.endX - item.startX;
     const dy = item.endY - item.startY;
     const angle = Math.atan2(dy, dx);
@@ -5151,150 +5594,523 @@ function drawArrow(ctx, item) {
     const innerBaseY = tipY - innerDist * Math.sin(angle);
     const leftBaseX = tipX - headLength * Math.cos(angle + Math.PI / 6);
     const leftBaseY = tipY - headLength * Math.sin(angle + Math.PI / 6);
+    const safeColor = (typeof item.color === 'string' && item.color) ? item.color : accentColor;
     
     ctx.save();
-    ctx.strokeStyle = item.color || accentColor;
-    ctx.fillStyle = item.color || accentColor;
-    ctx.lineWidth = lineWidth;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    
-    ctx.beginPath();
-    ctx.moveTo(item.startX, item.startY);
-    ctx.lineTo(innerBaseX, innerBaseY);
-    ctx.stroke();
-    
-    ctx.beginPath();
-    ctx.moveTo(tipX, tipY);
-    ctx.lineTo(rightBaseX, rightBaseY);
-    ctx.lineTo(innerBaseX, innerBaseY);
-    ctx.lineTo(leftBaseX, leftBaseY);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    
-    ctx.restore();
+    try {
+        ctx.strokeStyle = safeColor;
+        ctx.fillStyle = safeColor;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        
+        ctx.beginPath();
+        ctx.moveTo(item.startX, item.startY);
+        ctx.lineTo(innerBaseX, innerBaseY);
+        ctx.stroke();
+        
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(rightBaseX, rightBaseY);
+        ctx.lineTo(innerBaseX, innerBaseY);
+        ctx.lineTo(leftBaseX, leftBaseY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+    } finally {
+        ctx.restore();
+    }
 }
-function drawTextItem(ctx, item) {
-    if (item.ganttLink) {
-        const p = projects.find(p => p.id === item.ganttLink.projectId);
-        let task;
-        if (p && p.type === 'moodgantt') {
-            for (const g of p.data.groups) {
-                task = g.tasks.find(t => t.id === item.ganttLink.taskId);
-                if (task) break;
-            }
-        }
-        if (task) {
-            item.title = task.name;
-            item.text = `**Status:** ${task.status || 'None'}\n**Progress:** ${task.progress || 0}%\n**Assignee:** ${task.assignee || 'Unassigned'}\n**Dates:** ${task.startDate || 'TBD'} to ${task.endDate || 'TBD'}`;
-            if (task.status === 'done') item.color = '#D4A359';
-            else if (task.status === 'blocked') item.color = '#E8A0A0';
-            else if (task.status === 'review') item.color = '#2589BD';
-            else item.color = accentColor || '#D4A359';
-        } else {
-            item.text = "(Gantt Task deleted)";
-            item.color = '#B8AFA0';
+function _coerceNoteStr(val) {
+    return val == null ? '' : String(val);
+}
+
+function _hasLiveGanttLink(item) {
+    if (!item || typeof item !== 'object') return false;
+    if (item.type === 'text') return !!(item.ganttLink && typeof item.ganttLink === 'object');
+    if (item.type === 'group' && Array.isArray(item.items)) {
+        return item.items.some(_hasLiveGanttLink);
+    }
+    return false;
+}
+
+function _groupHasTextDescendant(item) {
+    if (!item || item.type !== 'group' || !Array.isArray(item.items)) return false;
+    for (let i = 0; i < item.items.length; i++) {
+        const child = item.items[i];
+        if (!child) continue;
+        if (child.type === 'text') return true;
+        if (child.type === 'group' && _groupHasTextDescendant(child)) return true;
+    }
+    return false;
+}
+
+function _captureTextBoxMeta(item) {
+    return {
+        x: item.x,
+        y: item.y,
+        width: item.width,
+        height: item.height,
+        rotation: item.rotation || 0,
+        scaleX: item.scaleX || 1,
+        scaleY: item.scaleY || 1,
+        fontSize: item.fontSize,
+        fontFamily: item.fontFamily,
+        title: item.title,
+        text: item.text,
+        fontsStatus: (typeof document !== 'undefined' && document.fonts) ? document.fonts.status : '',
+    };
+}
+
+function _isTextBoxCacheValid(item, box) {
+    const m = box && box._textMeta;
+    if (!m) return false;
+    const fontsStatus = (typeof document !== 'undefined' && document.fonts) ? document.fonts.status : '';
+    return m.x === item.x &&
+        m.y === item.y &&
+        m.width === item.width &&
+        m.height === item.height &&
+        m.rotation === (item.rotation || 0) &&
+        m.scaleX === (item.scaleX || 1) &&
+        m.scaleY === (item.scaleY || 1) &&
+        m.fontSize === item.fontSize &&
+        m.fontFamily === item.fontFamily &&
+        m.title === item.title &&
+        m.text === item.text &&
+        m.fontsStatus === fontsStatus;
+}
+
+function _resolveGanttLinkDisplay(item) {
+    const fallbackColor = (typeof accentColor === 'string' && accentColor) ? accentColor : '#D4A359';
+    if (!item || !item.ganttLink || typeof item.ganttLink !== 'object') {
+        const rawColor = (item && typeof item.color === 'string' && item.color) ? item.color : fallbackColor;
+        return {
+            title: _coerceNoteStr(item && item.title),
+            text: _coerceNoteStr(item && item.text),
+            color: rawColor,
+            status: '',
+            badge: '',
+            liveTask: null,
+        };
+    }
+    const p = Array.isArray(projects)
+        ? projects.find(proj => proj && String(proj.id) === String(item.ganttLink.projectId) && proj.type === 'moodgantt')
+        : null;
+    let task = null;
+    if (p && p.data && Array.isArray(p.data.groups)) {
+        for (const g of p.data.groups) {
+            if (!g || !Array.isArray(g.tasks)) continue;
+            task = g.tasks.find(t => t && String(t.id) === String(item.ganttLink.taskId));
+            if (task) break;
         }
     }
+    if (task) {
+        const rawName = _coerceNoteStr(task.name);
+        const liveTitle = rawName !== '' ? rawName : 'Untitled Task';
+        const liveStatus = _coerceNoteStr(task.status);
+        const rawProgress = (typeof task.progress !== 'boolean') ? Number(task.progress) : NaN;
+        const liveProgress = Number.isFinite(rawProgress) ? rawProgress : 0;
+        const liveAssignee = _coerceNoteStr(task.assignee);
+        const liveStart = _coerceNoteStr(task.startDate);
+        const liveEnd = _coerceNoteStr(task.endDate);
+        const liveText = `**Status:** ${liveStatus || 'None'}\n**Progress:** ${liveProgress}%\n**Assignee:** ${liveAssignee || 'Unassigned'}\n**Dates:** ${liveStart || 'TBD'} to ${liveEnd || 'TBD'}`;
+        let liveColor = fallbackColor;
+        if (task.status === 'done') liveColor = '#D4A359';
+        else if (task.status === 'blocked') liveColor = '#E8A0A0';
+        else if (task.status === 'review') liveColor = '#2589BD';
+        return {
+            title: liveTitle,
+            text: liveText,
+            color: liveColor,
+            status: liveStatus,
+            badge: '',
+            liveTask: task,
+        };
+    }
+    // Non-destructive snapshot fallback: preserve cached text without mutating item during render
+    const hasOwnTitle = item.title != null && item.title !== '';
+    const hasOwnText = item.text != null && item.text !== '';
+    const snapColor =
+        (typeof item.color === 'string' && item.color) ? item.color
+        : ((typeof item.ganttLink.cachedColor === 'string' && item.ganttLink.cachedColor) ? item.ganttLink.cachedColor : fallbackColor);
+    return {
+        title: hasOwnTitle ? _coerceNoteStr(item.title) : _coerceNoteStr(item.ganttLink.cachedTitle),
+        text: hasOwnText ? _coerceNoteStr(item.text) : _coerceNoteStr(item.ganttLink.cachedText),
+        color: snapColor,
+        status: _coerceNoteStr(item.ganttLink.cachedStatus),
+        badge: p ? 'Task removed' : 'Snapshot · Offline',
+        liveTask: null,
+    };
+}
+
+function _measureTextNoteLayout(measureCtx, item, displayTitle, displayText, renderW) {
+    const pX = 15;
+    const rawRenderW = (typeof renderW !== 'boolean') ? Number(renderW) : NaN;
+    const safeRenderW = (Number.isFinite(rawRenderW) && rawRenderW > 0) ? rawRenderW : 120;
+    const innerW = Math.max(10, safeRenderW - pX * 2);
+    const safeFont = item && item.fontFamily ? String(item.fontFamily).replace(/'/g, '') : 'Nunito';
+    const rawSize = (item && typeof item.fontSize !== 'boolean') ? Number(item.fontSize) : NaN;
+    const baseSize = (Number.isFinite(rawSize) && rawSize > 0) ? rawSize : 14;
+    const safeTitle = displayTitle == null ? '' : String(displayTitle);
+    const safeText = displayText == null ? '' : String(displayText);
+
+    if (!measureCtx) {
+        return {
+            pX,
+            innerW,
+            safeFont,
+            baseSize,
+            titleLines: [],
+            parsedBodyLines: [],
+            necessaryHeight: 120,
+        };
+    }
+
+    measureCtx.save();
+    try {
+        let relY = 35; // Top padding matching card layout
+
+        let titleLines = [];
+        if (safeTitle.trim() !== '') {
+            measureCtx.font = `bold 24px '${safeFont}', sans-serif`;
+            titleLines = wrapText(measureCtx, safeTitle, innerW);
+            relY += titleLines.length * 32 + 10;
+        }
+
+        const rawLines = safeText.replace(/\r/g, '').split('\n');
+        const parsedBodyLines = rawLines.map(line => {
+            let cleanText = line.trimStart();
+            let lineScale = 1.0;
+            let isHeadingBold = false;
+            let isBullet = false;
+            let isPrimary = false;
+
+            if (cleanText.startsWith('# ')) {
+                lineScale = 1.4;
+                isHeadingBold = true;
+                cleanText = cleanText.substring(2);
+                isPrimary = true;
+            } else if (cleanText.startsWith('## ')) {
+                lineScale = 1.25;
+                isHeadingBold = true;
+                cleanText = cleanText.substring(3);
+                isPrimary = true;
+            } else if (cleanText.startsWith('### ')) {
+                lineScale = 1.1;
+                isHeadingBold = true;
+                cleanText = cleanText.substring(4);
+                isPrimary = true;
+            } else if (cleanText.startsWith('- ')) {
+                isBullet = true;
+                cleanText = '•  ' + cleanText.substring(2);
+            } else if (cleanText.startsWith('* ')) {
+                isBullet = true;
+                cleanText = '•  ' + cleanText.substring(2);
+            }
+
+            const finalSize = baseSize * lineScale;
+            const lineHeight = finalSize * 1.5;
+            const bulletIndent = isBullet ? 15 : 0;
+            const weightStr = isHeadingBold ? 'bold ' : '';
+            measureCtx.font = `${weightStr}${finalSize}px '${safeFont}', sans-serif`;
+            const wrappedLines = wrapText(measureCtx, cleanText, Math.max(10, innerW - bulletIndent));
+            const consumedH = wrappedLines.length * lineHeight;
+            relY += consumedH;
+            return {
+                wrappedLines,
+                finalSize,
+                lineHeight,
+                bulletIndent,
+                isHeadingBold,
+                isPrimary,
+                consumedH,
+            };
+        });
+
+        return {
+            pX,
+            innerW,
+            safeFont,
+            baseSize,
+            titleLines,
+            parsedBodyLines,
+            necessaryHeight: Math.ceil(relY + 15),
+        };
+    } finally {
+        measureCtx.restore();
+    }
+}
+
+function _getTextNoteRenderDims(item, explicitCtx) {
+    // Strictly pure & read-only: NEVER mutate item or item.ganttLink.
+    const resolved = _resolveGanttLinkDisplay(item);
+    const rawW = (item && item.width != null && typeof item.width !== 'boolean') ? Number(item.width) : NaN;
+    const rawH = (item && item.height != null && typeof item.height !== 'boolean') ? Number(item.height) : NaN;
+    const modelW = (Number.isFinite(rawW) && rawW > 0) ? rawW : 120;
+    const modelH = (Number.isFinite(rawH) && rawH > 0) ? rawH : 120;
+    const renderW = Math.max(120, modelW);
+    const measureCtx = explicitCtx !== undefined
+        ? explicitCtx
+        : ((typeof canvas !== 'undefined' && canvas && typeof canvas.getContext === 'function')
+            ? canvas.getContext('2d')
+            : (typeof ctx !== 'undefined' ? ctx : null));
+    const layout = _measureTextNoteLayout(measureCtx, item, resolved.title, resolved.text, renderW);
+    const renderH = Math.max(modelH, layout.necessaryHeight);
+    return { modelW, modelH, renderW, renderH, layout, resolved };
+}
+
+function _getItemSelectionFrame(item) {
+    if (!item || typeof item !== 'object') {
+        return { cx: 0, cy: 0, rot: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, modelW: 0, modelH: 0, renderW: 0, renderH: 0 };
+    }
+    const rot = (typeof item.rotation !== 'boolean' && Number.isFinite(Number(item.rotation))) ? Number(item.rotation) : 0;
+    const itemX = (typeof item.x !== 'boolean' && Number.isFinite(Number(item.x))) ? Number(item.x) : 0;
+    const itemY = (typeof item.y !== 'boolean' && Number.isFinite(Number(item.y))) ? Number(item.y) : 0;
+    if (item.type === 'text') {
+        const { modelW, modelH, renderW, renderH } = _getTextNoteRenderDims(item);
+        const sx = (typeof item.scaleX !== 'boolean' && Number.isFinite(Number(item.scaleX)) && Number(item.scaleX) !== 0) ? Number(item.scaleX) : 1;
+        const sy = (typeof item.scaleY !== 'boolean' && Number.isFinite(Number(item.scaleY)) && Number(item.scaleY) !== 0) ? Number(item.scaleY) : 1;
+        const xA = (-modelW / 2) * sx;
+        const xB = (-modelW / 2 + renderW) * sx;
+        const yA = (-modelH / 2) * sy;
+        const yB = (-modelH / 2 + renderH) * sy;
+        const left = Math.min(xA, xB);
+        const right = Math.max(xA, xB);
+        const top = Math.min(yA, yB);
+        const bottom = Math.max(yA, yB);
+        return {
+            cx: itemX + modelW / 2,
+            cy: itemY + modelH / 2,
+            rot,
+            left,
+            top,
+            right,
+            bottom,
+            width: right - left,
+            height: bottom - top,
+            modelW,
+            modelH,
+            renderW,
+            renderH,
+        };
+    }
+    if (item.type === 'group' && Array.isArray(item.items) && item.items.length > 0 && _groupHasTextDescendant(item)) {
+        const modelW = (typeof item.width !== 'boolean' && Number.isFinite(Number(item.width))) ? Number(item.width) : 0;
+        const modelH = (typeof item.height !== 'boolean' && Number.isFinite(Number(item.height))) ? Number(item.height) : 0;
+        const sx = (typeof item.scaleX !== 'boolean' && Number.isFinite(Number(item.scaleX)) && Number(item.scaleX) !== 0) ? Number(item.scaleX) : 1;
+        const sy = (typeof item.scaleY !== 'boolean' && Number.isFinite(Number(item.scaleY)) && Number(item.scaleY) !== 0) ? Number(item.scaleY) : 1;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let i = 0; i < item.items.length; i++) {
+            const child = item.items[i];
+            if (!child || typeof child !== 'object') continue;
+            const cb = getItemBoundingBox(child);
+            const xA = (cb.x - modelW / 2) * sx;
+            const xB = (cb.x + cb.width - modelW / 2) * sx;
+            const yA = (cb.y - modelH / 2) * sy;
+            const yB = (cb.y + cb.height - modelH / 2) * sy;
+            minX = Math.min(minX, xA, xB);
+            maxX = Math.max(maxX, xA, xB);
+            minY = Math.min(minY, yA, yB);
+            maxY = Math.max(maxY, yA, yB);
+        }
+        if (Number.isFinite(minX) && Number.isFinite(minY) && Number.isFinite(maxX) && Number.isFinite(maxY)) {
+            const frameW = Math.max(1, maxX - minX);
+            const frameH = Math.max(1, maxY - minY);
+            return {
+                cx: itemX + modelW / 2,
+                cy: itemY + modelH / 2,
+                rot,
+                left: minX,
+                top: minY,
+                right: maxX,
+                bottom: maxY,
+                width: frameW,
+                height: frameH,
+                modelW,
+                modelH,
+                renderW: frameW / Math.abs(sx),
+                renderH: frameH / Math.abs(sy),
+            };
+        }
+    }
+    const w = (typeof item.width !== 'boolean' && Number.isFinite(Number(item.width))) ? Number(item.width) : 0;
+    const h = (typeof item.height !== 'boolean' && Number.isFinite(Number(item.height))) ? Number(item.height) : 0;
+    return {
+        cx: itemX + w / 2,
+        cy: itemY + h / 2,
+        rot,
+        left: -w / 2,
+        top: -h / 2,
+        right: w / 2,
+        bottom: h / 2,
+        width: w,
+        height: h,
+        modelW: w,
+        modelH: h,
+        renderW: w,
+        renderH: h,
+    };
+}
+
+function normalizeTextNoteDimensions(item, { preserveLargerHeight = true, padding = 0 } = {}) {
+    if (!item || item.type !== 'text') return item;
+    const measureCtx = (typeof canvas !== 'undefined' && canvas && typeof canvas.getContext === 'function')
+        ? canvas.getContext('2d')
+        : (typeof ctx !== 'undefined' ? ctx : null);
+    if (!measureCtx) return item;
+    const resolved = _resolveGanttLinkDisplay(item);
+    const rawW = (typeof item.width !== 'boolean') ? Number(item.width) : NaN;
+    const nextWidth = Math.max(120, (Number.isFinite(rawW) && rawW > 0) ? rawW : 220);
+    const layout = _measureTextNoteLayout(measureCtx, item, resolved.title, resolved.text, nextWidth);
+    const safePadding = Number.isFinite(Number(padding)) ? Number(padding) : 0;
+    const minHeight = Math.max(120, layout.necessaryHeight + safePadding);
+    const rawH = (typeof item.height !== 'boolean') ? Number(item.height) : NaN;
+    const currentHeight = (Number.isFinite(rawH) && rawH > 0) ? rawH : 0;
+    const nextHeight = preserveLargerHeight ? Math.max(currentHeight, minHeight) : minHeight;
+    if (item.width !== nextWidth || item.height !== nextHeight) {
+        item.width = nextWidth;
+        item.height = nextHeight;
+        item._isDirty = true;
+        delete item._cachedBox;
+    }
+    return item;
+}
+
+function drawTextItem(ctx, item) {
+    // Strictly read-only during draw(): NEVER mutate item or item.ganttLink here.
+    if (!ctx || !item) return;
+    const { modelW, modelH, renderW, renderH, layout, resolved } = _getTextNoteRenderDims(item, ctx);
+    const displayColor = resolved.color;
+    const ganttStatusBadge = resolved.badge;
+
+    const itemX = Number.isFinite(Number(item.x)) ? Number(item.x) : 0;
+    const itemY = Number.isFinite(Number(item.y)) ? Number(item.y) : 0;
+    const rot = Number.isFinite(Number(item.rotation)) ? Number(item.rotation) : 0;
+    const sx = (typeof item.scaleX !== 'boolean' && Number.isFinite(Number(item.scaleX)) && Number(item.scaleX) !== 0) ? Number(item.scaleX) : 1;
+    const sy = (typeof item.scaleY !== 'boolean' && Number.isFinite(Number(item.scaleY)) && Number(item.scaleY) !== 0) ? Number(item.scaleY) : 1;
+    const bgColor = (typeof item.bgColor === 'string' && item.bgColor.trim()) ? item.bgColor : '#ffffff';
 
     ctx.save();
-    const cx = item.x + item.width / 2;
-    const cy = item.y + item.height / 2;
-    ctx.translate(cx, cy);
-    ctx.rotate(item.rotation);
-    ctx.scale(item.scaleX || 1, item.scaleY || 1);
-    ctx.globalAlpha = item.opacity ?? 1;
+    try {
+        const cx = itemX + modelW / 2;
+        const cy = itemY + modelH / 2;
+        ctx.translate(cx, cy);
+        ctx.rotate(rot);
+        ctx.scale(sx, sy);
+        ctx.globalAlpha = item.opacity ?? 1;
 
-    // Post-it Card Rendering (sharp square corners, flat surface)
-    const x = -item.width / 2;
-    const y = -item.height / 2;
+        // Post-it Card Rendering (sharp square corners, flat surface)
+        const x = -modelW / 2;
+        const y = -modelH / 2;
 
-    // Card Background
-    ctx.fillStyle = item.bgColor || '#ffffff';
-    ctx.fillRect(x, y, item.width, item.height);
+        // Card Background (uses local renderW/renderH without mutating item)
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(x, y, renderW, renderH);
 
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 0;
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
 
-    // Accent Header Strip
-    ctx.fillStyle = item.color || accentColor;
-    ctx.fillRect(x, y, item.width, 12);
+        // Accent Header Strip
+        ctx.fillStyle = displayColor;
+        ctx.fillRect(x, y, renderW, 12);
 
-    // Content Drawing
-    // Smart Color Logic
-    const isDark = getLuminance(item.bgColor || '#ffffff') < 0.5;
-    const textPrimary = isDark ? '#F4F1EA' : '#121110';
-    const textSecondary = isDark ? '#B8AFA0' : '#574F45';
-    const accentColorLocal = item.color || accentColor;
+        // Content Drawing — Smart Color Logic
+        const isDark = getLuminance(bgColor) < 0.5;
+        const textPrimary = isDark ? '#F4F1EA' : '#121110';
+        const textSecondary = isDark ? '#B8AFA0' : '#574F45';
 
-    // Content Drawing
-    const pX = 15;
-    let currY = y + 35; // Increased top padding
+        const pX = layout.pX;
+        let currY = y + 35; // Increased top padding
 
-    // Title Section
-    if (item.title && item.title.trim() !== "") {
-        ctx.fillStyle = textPrimary;
-        ctx.font = `bold 24px '${item.fontFamily || 'Nunito'}', sans-serif`;
+        if (ganttStatusBadge) {
+            ctx.save();
+            try {
+                ctx.font = `600 10px 'Plus Jakarta Sans', sans-serif`;
+                const bPadX = 6;
+                const bH = 16;
+                const bW = Math.min(renderW - pX * 2, ctx.measureText(ganttStatusBadge).width + bPadX * 2);
+                const bX = x + renderW - pX - bW;
+                const bY = y + 16;
+                ctx.fillStyle = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(18,17,16,0.08)';
+                ctx.fillRect(bX, bY, bW, bH);
+                ctx.fillStyle = textSecondary;
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(ganttStatusBadge, bX + bPadX, bY + bH / 2);
+            } finally {
+                ctx.restore();
+            }
+        }
+
+        // Title Section
+        if (layout.titleLines.length > 0) {
+            ctx.fillStyle = textPrimary;
+            ctx.font = `bold 24px '${layout.safeFont}', sans-serif`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'top';
+
+            const titleAlign = item.textAlign || 'left';
+            const titleInner = layout.innerW;
+            layout.titleLines.forEach(line => {
+                let titleX = x + pX;
+                if (titleAlign === 'center' || titleAlign === 'right') {
+                    const titleW = ctx.measureText(line).width;
+                    titleX = titleAlign === 'right'
+                        ? x + pX + Math.max(0, titleInner - titleW)
+                        : x + pX + Math.max(0, (titleInner - titleW) / 2);
+                }
+                ctx.textAlign = 'left';
+                ctx.fillText(line, titleX, currY);
+                currY += 32; // Slightly more line height for title
+            });
+            currY += 10;
+        }
+
+        // Body Section (Markdown Lite)
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
 
-        const titleLines = wrapText(ctx, item.title, item.width - pX * 2);
-        const titleAlign = item.textAlign || 'left';
-        const titleInner = item.width - pX * 2;
-        titleLines.forEach(line => {
-            let titleX = x + pX;
-            if (titleAlign === 'center' || titleAlign === 'right') {
-                const titleW = ctx.measureText(line).width;
-                titleX = titleAlign === 'right'
-                    ? x + pX + Math.max(0, titleInner - titleW)
-                    : x + pX + Math.max(0, (titleInner - titleW) / 2);
-            }
-            ctx.textAlign = 'left';
-            ctx.fillText(line, titleX, currY);
-            currY += 32; // Slightly more line height for title
+        const bodyAlign = item.textAlign || 'left';
+        layout.parsedBodyLines.forEach(parsed => {
+            const color = parsed.isPrimary ? textPrimary : textSecondary;
+            parsed.wrappedLines.forEach((lineText, lineIdx) => {
+                let drawX = x + pX + parsed.bulletIndent;
+                if (bodyAlign === 'center' || bodyAlign === 'right') {
+                    const lineWidth = measureInlineFormattedText(ctx, lineText, parsed.finalSize, layout.safeFont, parsed.isHeadingBold);
+                    const inner = Math.max(0, layout.innerW - parsed.bulletIndent);
+                    drawX = bodyAlign === 'right'
+                        ? x + pX + parsed.bulletIndent + Math.max(0, inner - lineWidth)
+                        : x + pX + parsed.bulletIndent + Math.max(0, (inner - lineWidth) / 2);
+                }
+                drawInlineFormattedText(
+                    ctx,
+                    lineText,
+                    drawX,
+                    currY + (lineIdx * parsed.lineHeight),
+                    parsed.finalSize,
+                    layout.safeFont,
+                    parsed.isHeadingBold,
+                    color
+                );
+            });
+            currY += parsed.consumedH;
         });
-        currY += 10;
+    } finally {
+        ctx.restore();
     }
-
-    // Body Section (Markdown Lite)
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-
-    const baseSize = item.fontSize || 14;
-    const lines = (item.text || '').replace(/\r/g, '').split('\n');
-    const bodyAlign = item.textAlign || 'left';
-    lines.forEach(line => {
-        const consumedH = renderMarkdownLine(ctx, line, x + pX, currY, item.width - pX * 2, baseSize, item.fontFamily, textPrimary, textSecondary, bodyAlign);
-        currY += consumedH;
-    });
-
-    const necessaryHeight = (currY - y) + 15;
-    let expanded = false;
-    if (item.height < necessaryHeight) {
-        item.height = necessaryHeight;
-        item._isDirty = true;
-        item._cachedBox = null;
-        expanded = true;
-    }
-    if (item.width < 120) {
-        item.width = 120;
-        item._isDirty = true;
-        item._cachedBox = null;
-        expanded = true;
-    }
-    if (expanded) requestUpdate();
-
-    ctx.restore();
 }
 
 function measureInlineFormattedText(ctx, text, size, fontFamily, forceBold) {
+    if (!ctx) return 0;
+    const safeText = text == null ? '' : String(text);
+    const safeSize = (typeof size !== 'boolean' && Number.isFinite(Number(size)) && Number(size) > 0) ? Number(size) : 14;
+    const safeFont = fontFamily ? String(fontFamily).replace(/'/g, '') : 'Nunito';
     const regex = /(\*\*.*?\*\*|\*.*?\*|`.*?`|[^*`]+|[*`])/g;
-    const matches = text ? text.match(regex) : null;
+    const matches = safeText ? safeText.match(regex) : null;
     if (!matches) {
-        ctx.font = `${forceBold ? 'bold ' : ''}${size}px '${fontFamily || 'Nunito'}', sans-serif`;
-        return ctx.measureText(text || '').width;
+        ctx.font = `${forceBold ? 'bold ' : ''}${safeSize}px '${safeFont}', sans-serif`;
+        return ctx.measureText(safeText).width;
     }
     let width = 0;
     matches.forEach(part => {
@@ -5302,7 +6118,7 @@ function measureInlineFormattedText(ctx, text, size, fontFamily, forceBold) {
         let isBold = forceBold;
         let isCode = false;
         let content = part;
-        let currentSize = size;
+        let currentSize = safeSize;
         if (part.length >= 4 && part.startsWith('**') && part.endsWith('**')) {
             isBold = true;
             content = part.slice(2, -2);
@@ -5311,14 +6127,14 @@ function measureInlineFormattedText(ctx, text, size, fontFamily, forceBold) {
             content = part.slice(1, -1);
         } else if (part.length >= 2 && part.startsWith('`') && part.endsWith('`')) {
             isCode = true;
-            currentSize = size * 0.85;
+            currentSize = safeSize * 0.85;
             content = part.slice(1, -1);
         }
         let fontStr = '';
         if (isItalic) fontStr += 'italic ';
         if (isBold) fontStr += 'bold ';
         fontStr += `${currentSize}px `;
-        fontStr += isCode ? "'Source Code Pro', monospace" : `'${fontFamily || 'Nunito'}', sans-serif`;
+        fontStr += isCode ? "'Source Code Pro', monospace" : `'${safeFont}', sans-serif`;
         ctx.font = fontStr.trim();
         width += ctx.measureText(content).width;
     });
@@ -5387,12 +6203,16 @@ function renderMarkdownLine(ctx, text, x, y, maxWidth, baseSize, fontFamily, pri
 }
 
 function drawInlineFormattedText(ctx, text, x, y, size, fontFamily, forceBold, defaultColor) {
+    if (!ctx) return;
+    const safeText = text == null ? '' : String(text);
+    const safeSize = (typeof size !== 'boolean' && Number.isFinite(Number(size)) && Number(size) > 0) ? Number(size) : 14;
+    const safeFont = fontFamily ? String(fontFamily).replace(/'/g, '') : 'Nunito';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     const regex = /(\*\*.*?\*\*|\*.*?\*|`.*?`|[^*`]+|[*`])/g;
-    const matches = text.match(regex);
+    const matches = safeText.match(regex);
     if (!matches) {
-        ctx.fillText(text, x, y);
+        ctx.fillText(safeText, x, y);
         return;
     }
 
@@ -5403,9 +6223,8 @@ function drawInlineFormattedText(ctx, text, x, y, size, fontFamily, forceBold, d
         let isBold = forceBold;
         let isCode = false;
         let color = defaultColor;
-        let font = fontFamily || 'Nunito';
         let content = part;
-        let currentSize = size;
+        let currentSize = safeSize;
 
         if (part.length >= 4 && part.startsWith('**') && part.endsWith('**')) {
             isBold = true;
@@ -5415,18 +6234,21 @@ function drawInlineFormattedText(ctx, text, x, y, size, fontFamily, forceBold, d
             content = part.slice(1, -1);
         } else if (part.length >= 2 && part.startsWith('`') && part.endsWith('`')) {
             isCode = true;
-            currentSize = size * 0.85;
+            currentSize = safeSize * 0.85;
             color = accentColor;
             content = part.slice(1, -1);
 
             ctx.save();
-            ctx.font = `${currentSize}px 'Source Code Pro', monospace`;
-            const w = ctx.measureText(content).width;
-            ctx.fillStyle = 'rgba(0,0,0,0.15)';
-            const bgH = currentSize * 1.35;
-            const bgY = y - (currentSize * 0.15);
-            ctx.fillRect(currentX - 2, bgY, w + 4, bgH);
-            ctx.restore();
+            try {
+                ctx.font = `${currentSize}px 'Source Code Pro', monospace`;
+                const w = ctx.measureText(content).width;
+                ctx.fillStyle = 'rgba(0,0,0,0.15)';
+                const bgH = currentSize * 1.35;
+                const bgY = y - (currentSize * 0.15);
+                ctx.fillRect(currentX - 2, bgY, w + 4, bgH);
+            } finally {
+                ctx.restore();
+            }
         }
 
         // Build a perfectly compliant CSS font string! No 'normal' keyword.
@@ -5434,7 +6256,7 @@ function drawInlineFormattedText(ctx, text, x, y, size, fontFamily, forceBold, d
         if (isItalic) fontStr += 'italic ';
         if (isBold) fontStr += 'bold ';
         fontStr += `${currentSize}px `;
-        fontStr += isCode ? "'Source Code Pro', monospace" : `'${font}', sans-serif`;
+        fontStr += isCode ? "'Source Code Pro', monospace" : `'${safeFont}', sans-serif`;
 
         ctx.font = fontStr.trim();
         ctx.fillStyle = color;
@@ -5444,7 +6266,9 @@ function drawInlineFormattedText(ctx, text, x, y, size, fontFamily, forceBold, d
 }
 
 function wrapText(ctx, text, maxWidth) {
-    const words = text.split(' ');
+    const safeText = text == null ? '' : String(text);
+    if (!ctx) return [safeText];
+    const words = safeText.split(' ');
     const lines = [];
     let currentLine = words[0];
 
@@ -5463,183 +6287,260 @@ function wrapText(ctx, text, maxWidth) {
 }
 
 function drawShapeLabel(e, t, maxWidthFactor = 0.84) {
-    if (!t || !t.text || !String(t.text).trim() || currentlyEditingText === t) return;
+    if (!e || !t || t.text == null || currentlyEditingText === t) return;
+    const rawText = String(t.text);
+    if (!rawText.trim()) return;
     const isFilled = !t.style || t.style === 'fill';
+    const safeColor = (typeof t.color === 'string' && t.color) ? t.color : accentColor;
     const textColor = isFilled
-        ? getDarkMineralInk(t.color || accentColor)
+        ? getDarkMineralInk(safeColor)
         : getDarkMineralInk(canvasBackgroundColor);
-    const fontSize = t.fontSize || 15;
-    const fontFamily = t.fontFamily || 'Nunito';
-    const maxW = Math.max(24, Math.abs(t.width || 0) * maxWidthFactor);
+    const rawFs = (typeof t.fontSize !== 'boolean') ? Number(t.fontSize) : NaN;
+    const fontSize = (Number.isFinite(rawFs) && rawFs > 0) ? rawFs : 15;
+    const fontFamily = (typeof t.fontFamily === 'string' && t.fontFamily) ? t.fontFamily : 'Nunito';
+    const maxW = Math.max(24, Math.abs(Number(t.width) || 0) * maxWidthFactor);
     const lineHeight = fontSize * 1.3;
 
     e.save();
-    e.shadowColor = 'transparent';
-    e.fillStyle = textColor;
-    e.font = `bold ${fontSize}px '${fontFamily}', sans-serif`;
-    e.textAlign = 'center';
-    e.textBaseline = 'middle';
+    try {
+        e.shadowColor = 'transparent';
+        e.fillStyle = textColor;
+        e.font = `bold ${fontSize}px '${fontFamily}', sans-serif`;
+        e.textAlign = 'center';
+        e.textBaseline = 'middle';
 
-    const paragraphs = String(t.text).replace(/\r/g, '').split('\n');
-    const lines = [];
-    paragraphs.forEach(p => {
-        if (!p.trim()) {
-            lines.push('');
-        } else {
-            wrapText(e, p, maxW).forEach(l => lines.push(l));
-        }
-    });
-    const totalH = lines.length * lineHeight;
-    const startY = -totalH / 2 + lineHeight / 2;
-    lines.forEach((line, idx) => {
-        e.fillText(line, 0, startY + idx * lineHeight);
-    });
-    e.restore();
+        const paragraphs = rawText.replace(/\r/g, '').split('\n');
+        const lines = [];
+        paragraphs.forEach(p => {
+            if (!p.trim()) {
+                lines.push('');
+            } else {
+                wrapText(e, p, maxW).forEach(l => lines.push(l));
+            }
+        });
+        const totalH = lines.length * lineHeight;
+        const startY = -totalH / 2 + lineHeight / 2;
+        lines.forEach((line, idx) => {
+            e.fillText(line, 0, startY + idx * lineHeight);
+        });
+    } finally {
+        e.restore();
+    }
 }
 
 function drawBoxItem(e, t) {
+    if (!e || !t) return;
     e.save();
-    const o = t.x + t.width / 2, a = t.y + t.height / 2;
-    e.translate(o, a);
-    e.rotate(t.rotation || 0);
-    e.scale(t.scaleX || 1, t.scaleY || 1);
-    const w = t.width || 0;
-    const h = t.height || 0;
-    const hw = w / 2;
-    const hh = h / 2;
-    const shape = t.shape || 'rect';
-    const isLive = (e === window.ctx);
-    const zoom = isLive ? (cameraZoom || 1) : 1;
+    try {
+        const w = Number(t.width) || 0;
+        const h = Number(t.height) || 0;
+        const o = (Number(t.x) || 0) + w / 2, a = (Number(t.y) || 0) + h / 2;
+        e.translate(o, a);
+        e.rotate(Number(t.rotation) || 0);
+        e.scale(t.scaleX || 1, t.scaleY || 1);
+        const hw = w / 2;
+        const hh = h / 2;
+        const shape = t.shape || 'rect';
+        const isLive = (e === window.ctx);
+        const zoom = isLive ? (cameraZoom || 1) : 1;
+        const safeColor = (typeof t.color === 'string' && t.color) ? t.color : accentColor;
+        const hasText = t.text != null && String(t.text).trim().length > 0;
 
-    e.beginPath();
-    if (shape === 'diamond') {
-        e.moveTo(0, -hh);
-        e.lineTo(hw, 0);
-        e.lineTo(0, hh);
-        e.lineTo(-hw, 0);
-        e.closePath();
-    } else if (shape === 'pill') {
-        const aw = Math.abs(w);
-        const ah = Math.abs(h);
-        const r = Math.min(aw / 2, ah / 2);
-        const x0 = -aw / 2;
-        const y0 = -ah / 2;
-        e.moveTo(x0 + r, y0);
-        e.lineTo(x0 + aw - r, y0);
-        e.arcTo(x0 + aw, y0, x0 + aw, y0 + r, r);
-        e.lineTo(x0 + aw, y0 + ah - r);
-        e.arcTo(x0 + aw, y0 + ah, x0 + aw - r, y0 + ah, r);
-        e.lineTo(x0 + r, y0 + ah);
-        e.arcTo(x0, y0 + ah, x0, y0 + ah - r, r);
-        e.lineTo(x0, y0 + r);
-        e.arcTo(x0, y0, x0 + r, y0, r);
-        e.closePath();
-    } else {
-        e.rect(-hw, -hh, w, h);
-    }
-
-    if (!t.style || t.style === 'fill') {
-        e.fillStyle = t.color;
-        e.fill();
-    } else {
-        if (t.text && String(t.text).trim()) {
-            e.save();
-            e.shadowColor = 'transparent';
-            e.fillStyle = hexToRgba(canvasBackgroundColor, 0.92);
-            e.fill();
-            e.restore();
+        e.beginPath();
+        if (shape === 'diamond') {
+            e.moveTo(0, -hh);
+            e.lineTo(hw, 0);
+            e.lineTo(0, hh);
+            e.lineTo(-hw, 0);
+            e.closePath();
+        } else if (shape === 'pill') {
+            const aw = Math.abs(w);
+            const ah = Math.abs(h);
+            const r = Math.min(aw / 2, ah / 2);
+            const x0 = -aw / 2;
+            const y0 = -ah / 2;
+            e.moveTo(x0 + r, y0);
+            e.lineTo(x0 + aw - r, y0);
+            e.arcTo(x0 + aw, y0, x0 + aw, y0 + r, r);
+            e.lineTo(x0 + aw, y0 + ah - r);
+            e.arcTo(x0 + aw, y0 + ah, x0 + aw - r, y0 + ah, r);
+            e.lineTo(x0 + r, y0 + ah);
+            e.arcTo(x0, y0 + ah, x0, y0 + ah - r, r);
+            e.lineTo(x0, y0 + r);
+            e.arcTo(x0, y0, x0 + r, y0, r);
+            e.closePath();
+        } else {
+            e.rect(-hw, -hh, w, h);
         }
-        e.strokeStyle = t.color;
-        e.lineWidth = 4 / zoom;
-        e.stroke();
-    }
 
-    if (t.text && String(t.text).trim()) {
-        e.clip();
-        const factor = shape === 'diamond' ? 0.58 : (shape === 'pill' ? 0.78 : 0.86);
-        drawShapeLabel(e, t, factor);
+        if (!t.style || t.style === 'fill') {
+            e.fillStyle = safeColor;
+            e.fill();
+        } else {
+            if (hasText) {
+                e.save();
+                try {
+                    e.shadowColor = 'transparent';
+                    e.fillStyle = hexToRgba(canvasBackgroundColor, 0.92);
+                    e.fill();
+                } finally {
+                    e.restore();
+                }
+            }
+            e.strokeStyle = safeColor;
+            e.lineWidth = 4 / zoom;
+            e.stroke();
+        }
+
+        if (hasText) {
+            e.clip();
+            const factor = shape === 'diamond' ? 0.58 : (shape === 'pill' ? 0.78 : 0.86);
+            drawShapeLabel(e, t, factor);
+        }
+    } finally {
+        e.restore();
     }
-    e.restore();
 }
 
 function drawCircleItem(e, t) {
+    if (!e || !t) return;
     e.save();
-    const o = t.x + t.width / 2, a = t.y + t.height / 2, i = Math.abs(t.width) / 2, r = Math.abs(t.height) / 2;
-    e.translate(o, a);
-    e.rotate(t.rotation || 0);
-    e.scale(t.scaleX || 1, t.scaleY || 1);
-    const isLive = (e === window.ctx);
-    const zoom = isLive ? (cameraZoom || 1) : 1;
-    e.beginPath();
-    e.ellipse(0, 0, i, r, 0, 0, Math.PI * 2);
-    if (!t.style || t.style === "fill") {
-        e.fillStyle = t.color;
-        e.fill();
-    } else {
-        if (t.text && String(t.text).trim()) {
-            e.save();
-            e.shadowColor = 'transparent';
-            e.fillStyle = hexToRgba(canvasBackgroundColor, 0.92);
+    try {
+        const w = Number(t.width) || 0;
+        const h = Number(t.height) || 0;
+        const o = (Number(t.x) || 0) + w / 2, a = (Number(t.y) || 0) + h / 2, i = Math.abs(w) / 2, r = Math.abs(h) / 2;
+        e.translate(o, a);
+        e.rotate(Number(t.rotation) || 0);
+        e.scale(t.scaleX || 1, t.scaleY || 1);
+        const isLive = (e === window.ctx);
+        const zoom = isLive ? (cameraZoom || 1) : 1;
+        const safeColor = (typeof t.color === 'string' && t.color) ? t.color : accentColor;
+        const hasText = t.text != null && String(t.text).trim().length > 0;
+        e.beginPath();
+        e.ellipse(0, 0, i, r, 0, 0, Math.PI * 2);
+        if (!t.style || t.style === "fill") {
+            e.fillStyle = safeColor;
             e.fill();
-            e.restore();
+        } else {
+            if (hasText) {
+                e.save();
+                try {
+                    e.shadowColor = 'transparent';
+                    e.fillStyle = hexToRgba(canvasBackgroundColor, 0.92);
+                    e.fill();
+                } finally {
+                    e.restore();
+                }
+            }
+            e.strokeStyle = safeColor;
+            e.lineWidth = 4 / zoom;
+            e.stroke();
         }
-        e.strokeStyle = t.color;
-        e.lineWidth = 4 / zoom;
-        e.stroke();
+        if (hasText) {
+            e.clip();
+            drawShapeLabel(e, t, 0.74);
+        }
+    } finally {
+        e.restore();
     }
-    if (t.text && String(t.text).trim()) {
-        e.clip();
-        drawShapeLabel(e, t, 0.74);
-    }
-    e.restore();
 }
-function drawCommentItem(e, t) { e.save(); const o = t.x + t.width / 2, a = t.y + t.height / 2; e.translate(o, a); e.rotate(t.rotation || 0); e.scale(t.scaleX || 1, t.scaleY || 1); e.globalAlpha = t.opacity ?? 1; e.fillStyle = t.color; e.fillRect(-t.width / 2, -t.height / 2, t.width, t.height); const lum = getLuminance(t.color); const textColor = lum > 0.5 ? '#111111' : '#ffffff'; e.fillStyle = textColor; const i = t.fontStyle || 'normal', r = t.fontWeight || 'bold', s = t.fontFamily || 'Nunito'; e.font = `${i} ${r} ${t.fontSize}px '${s}', sans-serif`; let iconOffset = 0; if (t.icon && t.icon !== 'none') { const img = getIconImage(t.icon, textColor); const iconSize = t.fontSize * 1.2; iconOffset = iconSize + 10; if (img.complete && img.naturalWidth !== 0) { e.drawImage(img, -t.width / 2 + 15, -iconSize / 2, iconSize, iconSize) } } e.textAlign = t.textAlign || 'left'; e.textBaseline = 'top'; const l = t.text.split('\n'); const h = t.fontSize * 1.4; let m = 0; if (e.textAlign === 'left') { m = -t.width / 2 + 15 + iconOffset } else if (e.textAlign === 'right') { m = t.width / 2 - 15 } else { m = iconOffset / 2 } l.forEach((txt, i) => { const yLineStart = -(l.length * h) / 2 + i * h; const yTextTop = yLineStart + (h - t.fontSize) / 2; e.fillText(txt, m, yTextTop); }); e.restore(); }
+function drawCommentItem(e, t) {
+    if (!e || !t) return;
+    e.save();
+    try {
+        const o = t.x + t.width / 2, a = t.y + t.height / 2;
+        e.translate(o, a);
+        e.rotate(t.rotation || 0);
+        e.scale(t.scaleX || 1, t.scaleY || 1);
+        e.globalAlpha = t.opacity ?? 1;
+        e.fillStyle = (typeof t.color === 'string' && t.color) ? t.color : accentColor;
+        e.fillRect(-t.width / 2, -t.height / 2, t.width, t.height);
+        const lum = getLuminance(t.color);
+        const textColor = lum > 0.5 ? '#111111' : '#ffffff';
+        e.fillStyle = textColor;
+        const i = t.fontStyle || 'normal', r = t.fontWeight || 'bold', s = t.fontFamily || 'Nunito';
+        const fs = (typeof t.fontSize !== 'boolean' && Number.isFinite(Number(t.fontSize)) && Number(t.fontSize) > 0) ? Number(t.fontSize) : 16;
+        e.font = `${i} ${r} ${fs}px '${s}', sans-serif`;
+        let iconOffset = 0;
+        if (t.icon && t.icon !== 'none') {
+            const img = getIconImage(t.icon, textColor);
+            const iconSize = fs * 1.2;
+            iconOffset = iconSize + 10;
+            if (img.complete && img.naturalWidth !== 0) {
+                e.drawImage(img, -t.width / 2 + 15, -iconSize / 2, iconSize, iconSize);
+            }
+        }
+        e.textAlign = t.textAlign || 'left';
+        e.textBaseline = 'top';
+        const l = String(t.text ?? '').split('\n');
+        const h = fs * 1.4;
+        let m = 0;
+        if (e.textAlign === 'left') { m = -t.width / 2 + 15 + iconOffset; }
+        else if (e.textAlign === 'right') { m = t.width / 2 - 15; }
+        else { m = iconOffset / 2; }
+        l.forEach((txt, idx) => {
+            const yLineStart = -(l.length * h) / 2 + idx * h;
+            const yTextTop = yLineStart + (h - fs) / 2;
+            e.fillText(txt, m, yTextTop);
+        });
+    } finally {
+        e.restore();
+    }
+}
 
 function drawImageItem(ctx, item) {
-    if (!item.img) return;
+    if (!ctx || !item || !item.img) return;
+    const zoom = getEffectiveZoom(ctx);
     ctx.save();
-    const centerX = item.x + item.width / 2;
-    const centerY = item.y + item.height / 2;
-    ctx.translate(centerX, centerY);
-    ctx.rotate(item.rotation || 0);
-    ctx.scale(item.scaleX || 1, item.scaleY || 1);
-    ctx.globalAlpha = (item.opacity ?? 1) * genMetaDimFactor(item);
     try {
-        ctx.drawImage(item.img, -item.width / 2, -item.height / 2, item.width, item.height);
-    } catch (e) {
-        // Fallback
-    }
-    if (genMetaQueryActive() && genMetaDimFactor(item) === 1) {
-        ctx.globalAlpha = 1;
-        ctx.lineWidth = 3 / (cameraZoom || 1);
-        ctx.strokeStyle = accentColor;
-        ctx.strokeRect(-item.width / 2, -item.height / 2, item.width, item.height);
-    }
+        const centerX = item.x + item.width / 2;
+        const centerY = item.y + item.height / 2;
+        ctx.translate(centerX, centerY);
+        ctx.rotate(item.rotation || 0);
+        ctx.scale(item.scaleX || 1, item.scaleY || 1);
+        ctx.globalAlpha = (item.opacity ?? 1) * genMetaDimFactor(item);
+        try {
+            ctx.drawImage(item.img, -item.width / 2, -item.height / 2, item.width, item.height);
+        } catch (e) {
+            // Fallback
+        }
+        if (genMetaQueryActive() && genMetaDimFactor(item) === 1) {
+            ctx.globalAlpha = 1;
+            ctx.lineWidth = 3 / zoom;
+            ctx.strokeStyle = accentColor;
+            ctx.strokeRect(-item.width / 2, -item.height / 2, item.width, item.height);
+        }
 
-    const labelText = item.caption || item.label;
-    if (labelText) {
-        ctx.font = `bold ${14 / cameraZoom}px 'Plus Jakarta Sans', sans-serif`;
-        const textMetrics = ctx.measureText(labelText);
-        const padding = 6 / cameraZoom;
-        const labelWidth = textMetrics.width + padding * 2;
-        const labelHeight = 20 / cameraZoom;
-        const labelX = -item.width / 2 + 10 / cameraZoom;
-        const labelY = -item.height / 2 + 10 / cameraZoom;
+        const rawLabel = (item.caption != null && item.caption !== '') ? item.caption : item.label;
+        const labelText = (rawLabel != null && rawLabel !== '') ? String(rawLabel) : '';
+        if (labelText) {
+            ctx.font = `bold ${14 / zoom}px 'Plus Jakarta Sans', sans-serif`;
+            const textMetrics = ctx.measureText(labelText);
+            const padding = 6 / zoom;
+            const labelWidth = textMetrics.width + padding * 2;
+            const labelHeight = 20 / zoom;
+            const labelX = -item.width / 2 + 10 / zoom;
+            const labelY = -item.height / 2 + 10 / zoom;
 
-        ctx.fillStyle = accentColor;
-        ctx.fillRect(labelX, labelY, labelWidth, labelHeight);
+            ctx.fillStyle = accentColor;
+            ctx.fillRect(labelX, labelY, labelWidth, labelHeight);
 
-        ctx.fillStyle = contrastInk(accentColor);
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(labelText, labelX + padding, labelY + labelHeight / 2);
+            ctx.fillStyle = contrastInk(accentColor);
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(labelText, labelX + padding, labelY + labelHeight / 2);
+        }
+    } finally {
+        ctx.restore();
     }
-    ctx.restore();
 }
 
 function drawVideoItem(ctx, item) {
-    if (!item.video && !item._offscreenCanvas) return;
+    if (!ctx || !item || (!item.video && !item._offscreenCanvas)) return;
+    const zoom = getEffectiveZoom(ctx);
+    const isLiveCanvas = (ctx === window.ctx);
     ctx.save();
+    try {
     const centerX = item.x + item.width / 2;
     const centerY = item.y + item.height / 2;
     ctx.translate(centerX, centerY);
@@ -5652,9 +6553,9 @@ function drawVideoItem(ctx, item) {
     try {
         if (isLoaded) {
             let shouldDrawFrame = true;
-            if (!item.video.paused && cameraZoom < 0.4) {
+            if (isLiveCanvas && !item.video.paused && zoom < 0.4) {
                 item._frameCount = (item._frameCount || 0) + 1;
-                const skipFactor = cameraZoom < 0.25 ? 3 : 2;
+                const skipFactor = zoom < 0.25 ? 3 : 2;
                 if (item._frameCount % skipFactor !== 0) {
                     shouldDrawFrame = false;
                 }
@@ -5662,7 +6563,7 @@ function drawVideoItem(ctx, item) {
 
             if (shouldDrawFrame) {
                 ctx.drawImage(item.video, -item.width / 2, -item.height / 2, item.width, item.height);
-                if (cameraZoom < 0.4) {
+                if (isLiveCanvas && zoom < 0.4) {
                     if (!item._offscreenCanvas) {
                         item._offscreenCanvas = document.createElement('canvas');
                     }
@@ -5689,7 +6590,7 @@ function drawVideoItem(ctx, item) {
                 const btnRadius = Math.min(item.width, item.height) * 0.15;
                 ctx.fillStyle = 'rgba(36, 32, 27, 0.85)';
                 ctx.strokeStyle = '#D4A359';
-                ctx.lineWidth = 2 / cameraZoom;
+                ctx.lineWidth = 2 / zoom;
                 ctx.beginPath();
                 ctx.arc(0, 0, btnRadius, 0, Math.PI * 2);
                 ctx.fill();
@@ -5714,7 +6615,7 @@ function drawVideoItem(ctx, item) {
             
             // Sharp border
             ctx.strokeStyle = '#7A6E60';
-            ctx.lineWidth = 1 / cameraZoom;
+            ctx.lineWidth = 1 / zoom;
             ctx.strokeRect(-item.width / 2, -item.height / 2, item.width, item.height);
             
             // Draw a loading icon/spinner (pulsing circle)
@@ -5730,20 +6631,20 @@ function drawVideoItem(ctx, item) {
             
             // Inner core spinning arc
             ctx.strokeStyle = 'rgba(212, 163, 89, 0.85)';
-            ctx.lineWidth = 3 / cameraZoom;
+            ctx.lineWidth = 3 / zoom;
             ctx.beginPath();
             ctx.arc(0, 0, pulseRadius, time * 5, time * 5 + Math.PI * 1.5);
             ctx.stroke();
             
             // Loading text or video symbol
             ctx.fillStyle = '#B8AFA0';
-            ctx.font = `${11 / cameraZoom}px 'Plus Jakarta Sans', sans-serif`;
+            ctx.font = `${11 / zoom}px 'Plus Jakarta Sans', sans-serif`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText('LOADING', 0, pulseRadius + 22 / cameraZoom);
+            ctx.fillText('LOADING', 0, pulseRadius + 22 / zoom);
 
             // Only keep spinner animating when a valid source is actually loading
-            if (item.video && item.video.src && !item.video.error && item.video.networkState !== HTMLMediaElement.NETWORK_NO_SOURCE) {
+            if (isLiveCanvas && item.video && item.video.src && !item.video.error && item.video.networkState !== HTMLMediaElement.NETWORK_NO_SOURCE) {
                 requestUpdate();
             }
         }
@@ -5751,15 +6652,15 @@ function drawVideoItem(ctx, item) {
         // Fallback
     }
 
-    if (item.label) {
-        const labelText = item.label;
-        ctx.font = `bold ${14 / cameraZoom}px 'Plus Jakarta Sans', sans-serif`;
+    if (item.label != null && item.label !== '') {
+        const labelText = String(item.label);
+        ctx.font = `bold ${14 / zoom}px 'Plus Jakarta Sans', sans-serif`;
         const textMetrics = ctx.measureText(labelText);
-        const padding = 6 / cameraZoom;
+        const padding = 6 / zoom;
         const labelWidth = textMetrics.width + padding * 2;
-        const labelHeight = 20 / cameraZoom;
-        const labelX = -item.width / 2 + 10 / cameraZoom;
-        const labelY = -item.height / 2 + 10 / cameraZoom;
+        const labelHeight = 20 / zoom;
+        const labelX = -item.width / 2 + 10 / zoom;
+        const labelY = -item.height / 2 + 10 / zoom;
 
         ctx.fillStyle = accentColor;
         ctx.fillRect(labelX, labelY, labelWidth, labelHeight);
@@ -5769,95 +6670,110 @@ function drawVideoItem(ctx, item) {
         ctx.textBaseline = 'middle';
         ctx.fillText(labelText, labelX + padding, labelY + labelHeight / 2);
     }
-    ctx.restore();
+    } finally {
+        ctx.restore();
+    }
 }
 
 function drawMeasureItem(ctx, item) {
+    if (!ctx || !item) return;
     const PIXELS_PER_INCH = 96, PIXELS_PER_CM = PIXELS_PER_INCH / 2.54;
+    const zoom = getEffectiveZoom(ctx);
+    const safeColor = (typeof item.color === 'string' && item.color) ? item.color : accentColor;
     ctx.save();
-    ctx.strokeStyle = item.color || accentColor;
-    ctx.fillStyle = item.color || accentColor;
-    ctx.lineWidth = 1.5 / cameraZoom; // Slightly thinner main line
-    ctx.lineCap = 'round';
+    try {
+        ctx.strokeStyle = safeColor;
+        ctx.fillStyle = safeColor;
+        ctx.lineWidth = 1.5 / zoom; // Slightly thinner main line
+        ctx.lineCap = 'round';
 
-    const x1 = item.startX;
-    const y1 = item.startY;
-    const x2 = item.endX;
-    const y2 = item.endY;
+        const x1 = item.startX;
+        const y1 = item.startY;
+        const x2 = item.endX;
+        const y2 = item.endY;
 
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const angle = Math.atan2(dy, dx);
-    const lengthPx = Math.hypot(dx, dy);
-    const tickLength = 10 / cameraZoom; // Length of the diagonal ticks
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const angle = Math.atan2(dy, dx);
+        const lengthPx = Math.hypot(dx, dy);
+        const tickLength = 10 / zoom; // Length of the diagonal ticks
 
-    // Draw Main Line
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
+        // Draw Main Line
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
 
-    // Draw Start Tick (angled)
-    ctx.save();
-    ctx.translate(x1, y1);
-    ctx.rotate(angle); // Align with the main line
-    ctx.rotate(-Math.PI * 3 / 4); // Rotate -135 degrees for the tick angle
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(tickLength, 0);
-    ctx.lineWidth = 2 / cameraZoom; // Make ticks slightly bolder
-    ctx.stroke();
-    ctx.restore();
+        // Draw Start Tick (angled)
+        ctx.save();
+        try {
+            ctx.translate(x1, y1);
+            ctx.rotate(angle); // Align with the main line
+            ctx.rotate(-Math.PI * 3 / 4); // Rotate -135 degrees for the tick angle
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(tickLength, 0);
+            ctx.lineWidth = 2 / zoom; // Make ticks slightly bolder
+            ctx.stroke();
+        } finally {
+            ctx.restore();
+        }
 
-    // Draw End Tick (angled)
-    ctx.save();
-    ctx.translate(x2, y2);
-    ctx.rotate(angle); // Align with the main line
-    ctx.rotate(Math.PI * 3 / 4); // Rotate +135 degrees for the tick angle
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(tickLength, 0);
-    ctx.lineWidth = 2 / cameraZoom; // Make ticks slightly bolder
-    ctx.stroke();
-    ctx.restore();
+        // Draw End Tick (angled)
+        ctx.save();
+        try {
+            ctx.translate(x2, y2);
+            ctx.rotate(angle); // Align with the main line
+            ctx.rotate(Math.PI * 3 / 4); // Rotate +135 degrees for the tick angle
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(tickLength, 0);
+            ctx.lineWidth = 2 / zoom; // Make ticks slightly bolder
+            ctx.stroke();
+        } finally {
+            ctx.restore();
+        }
 
+        // --- Text Calculation and Drawing ---
+        let dist, unitLabel = (typeof item.unit === 'string' && item.unit) ? item.unit : 'px';
+        switch (unitLabel) {
+            case 'cm': dist = lengthPx / PIXELS_PER_CM; break;
+            case 'in': dist = lengthPx / PIXELS_PER_INCH; break;
+            default: dist = lengthPx;
+        }
+        const text = `${dist.toFixed(1)} ${unitLabel}`;
+        const midX = (x1 + x2) / 2;
+        const midY = (y1 + y2) / 2;
 
-    // --- Text Calculation and Drawing ---
-    let dist, unitLabel = item.unit || 'px';
-    switch (unitLabel) {
-        case 'cm': dist = lengthPx / PIXELS_PER_CM; break;
-        case 'in': dist = lengthPx / PIXELS_PER_INCH; break;
-        default: dist = lengthPx;
+        ctx.font = `${14 / zoom}px 'Plus Jakarta Sans', sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom'; // Place text slightly above the line
+
+        ctx.save();
+        try {
+            ctx.translate(midX, midY);
+            let textAngle = angle;
+            // Adjust angle so text is always readable (mostly horizontal)
+            if (textAngle < -Math.PI / 2 || textAngle > Math.PI / 2) {
+                textAngle += Math.PI;
+            }
+            ctx.rotate(textAngle);
+            // Add a small background rectangle for readability
+            const textWidth = ctx.measureText(text).width;
+            const textHeight = 16 / zoom; // Approximate height
+            ctx.fillStyle = canvasBackgroundColor; // Use background color
+            ctx.globalAlpha = 0.7; // Semi-transparent
+            ctx.fillRect(-textWidth / 2 - 4 / zoom, -textHeight - 4 / zoom, textWidth + 8 / zoom, textHeight + 4 / zoom);
+            ctx.globalAlpha = 1.0; // Reset alpha
+            ctx.fillStyle = safeColor; // Text color
+            ctx.fillText(text, 0, -5 / zoom); // Offset text slightly above the line
+        } finally {
+            ctx.restore();
+        }
+        // --- End Text Drawing ---
+    } finally {
+        ctx.restore(); // Restore initial context state
     }
-    const text = `${dist.toFixed(1)} ${unitLabel}`;
-    const midX = (x1 + x2) / 2;
-    const midY = (y1 + y2) / 2;
-
-    ctx.font = `${14 / cameraZoom}px 'Plus Jakarta Sans', sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom'; // Place text slightly above the line
-
-    ctx.save();
-    ctx.translate(midX, midY);
-    let textAngle = angle;
-    // Adjust angle so text is always readable (mostly horizontal)
-    if (textAngle < -Math.PI / 2 || textAngle > Math.PI / 2) {
-        textAngle += Math.PI;
-    }
-    ctx.rotate(textAngle);
-    // Add a small background rectangle for readability
-    const textWidth = ctx.measureText(text).width;
-    const textHeight = 16 / cameraZoom; // Approximate height
-    ctx.fillStyle = canvasBackgroundColor; // Use background color
-    ctx.globalAlpha = 0.7; // Semi-transparent
-    ctx.fillRect(-textWidth / 2 - 4 / cameraZoom, -textHeight - 4 / cameraZoom, textWidth + 8 / cameraZoom, textHeight + 4 / cameraZoom);
-    ctx.globalAlpha = 1.0; // Reset alpha
-    ctx.fillStyle = item.color || accentColor; // Text color
-    ctx.fillText(text, 0, -5 / cameraZoom); // Offset text slightly above the line
-    ctx.restore();
-    // --- End Text Drawing ---
-
-    ctx.restore(); // Restore initial context state
 }
 
 function ensureImageInCache(dataUrl) {
@@ -6604,7 +7520,7 @@ function syncTextListOverlay() {
     const topSp = getTextListTopScreenPoint(targetList);
     const bottomInView = !(sp.x < -80 || sp.x > canvasW + 80 || sp.y < 0 || sp.y > canvasH + 40);
     const topInView = !(topSp.x < -80 || topSp.x > canvasW + 80 || topSp.y < -40 || topSp.y > canvasH);
-    const hasTitle = Boolean(targetList.title && targetList.title.trim());
+    const hasTitle = Boolean(typeof targetList.title === 'string' && targetList.title.trim());
 
     if (!bottomInView && !topInView) {
         textlistOverlay.hidden = true;
@@ -6724,8 +7640,14 @@ function closeTextListQuickAdd({ restoreToolbar = true, commitTitle = false } = 
     }
     activeQuickAddList = null;
     activeQuickAddMode = 'item';
-    if (textlistQuickAddInput) textlistQuickAddInput.value = '';
-    if (textlistTitleInput) textlistTitleInput.value = '';
+    if (textlistQuickAddInput) {
+        if (document.activeElement === textlistQuickAddInput) textlistQuickAddInput.blur();
+        textlistQuickAddInput.value = '';
+    }
+    if (textlistTitleInput) {
+        if (document.activeElement === textlistTitleInput) textlistTitleInput.blur();
+        textlistTitleInput.value = '';
+    }
     if (textlistQuickAddForm) textlistQuickAddForm.hidden = true;
     if (textlistTitleForm) textlistTitleForm.hidden = true;
     syncTextListOverlay();
@@ -6825,8 +7747,8 @@ function openTextListInlineEdit(item, target, rowIndex = -1) {
     if (activeQuickAddList) closeTextListQuickAdd({ restoreToolbar: false, commitTitle: true });
     if (activeInlineListEdit) finishTextListInlineEdit(true);
     const currentValue = target === 'title'
-        ? (item.title || '')
-        : ((item.items && item.items[rowIndex] && item.items[rowIndex].text) || '');
+        ? (item.title == null ? '' : String(item.title))
+        : ((Array.isArray(item.items) && item.items[rowIndex] && typeof item.items[rowIndex] === 'object' && item.items[rowIndex].text != null) ? String(item.items[rowIndex].text) : '');
     activeInlineListEdit = { item, target, rowIndex };
     selectedItems = [item];
     if (selectionToolbar) selectionToolbar.style.display = 'none';
@@ -6847,6 +7769,7 @@ function finishTextListInlineEdit(commit = true) {
         const { item, target, rowIndex } = activeInlineListEdit;
         const nextVal = textlistInlineEditInput ? textlistInlineEditInput.value.trim() : '';
         activeInlineListEdit = null;
+        if (textlistInlineEditInput && document.activeElement === textlistInlineEditInput) textlistInlineEditInput.blur();
         if (textlistInlineEditForm) textlistInlineEditForm.hidden = true;
         if (commit && item && items.includes(item)) {
             if (target === 'title') {
@@ -6856,7 +7779,7 @@ function finishTextListInlineEdit(commit = true) {
                     updateTextListDimensions(item);
                     saveStateForUndo();
                 }
-            } else if (Array.isArray(item.items) && item.items[rowIndex]) {
+            } else if (Array.isArray(item.items) && item.items[rowIndex] && typeof item.items[rowIndex] === 'object') {
                 if (nextVal === '') {
                     item.items.splice(rowIndex, 1);
                     syncTextListProperty(item);
@@ -6893,14 +7816,16 @@ function applyTextListBulkAction(kind) {
     }
     if (!item.items.length) return;
     if (kind === 'toggle-all') {
-        const allDone = item.items.every(r => r.completed);
-        item.items.forEach(r => { r.completed = !allDone; });
+        const validRows = item.items.filter(r => r && typeof r === 'object');
+        if (!validRows.length) return;
+        const allDone = validRows.every(r => r.completed);
+        validRows.forEach(r => { r.completed = !allDone; });
         syncTextListProperty(item);
         updateSelectionToolbar();
         saveStateForUndo();
         requestUpdate();
     } else if (kind === 'clear-done') {
-        const remaining = item.items.filter(r => !r.completed);
+        const remaining = item.items.filter(r => !(r && typeof r === 'object' && r.completed));
         if (remaining.length === item.items.length) return;
         item.items = remaining;
         syncTextListProperty(item);
@@ -6911,8 +7836,8 @@ function applyTextListBulkAction(kind) {
         requestUpdate();
         showToast('Completed items cleared.');
     } else if (kind === 'sort-pending') {
-        const pending = item.items.filter(r => !r.completed);
-        const done = item.items.filter(r => r.completed);
+        const pending = item.items.filter(r => !(r && typeof r === 'object' && r.completed));
+        const done = item.items.filter(r => r && typeof r === 'object' && r.completed);
         item.items = [...pending, ...done];
         syncTextListProperty(item);
         updateSelectionToolbar();
@@ -7030,8 +7955,8 @@ function setupTextListOverlayListeners() {
                 } else if (e.key === 'Tab' && activeInlineListEdit && activeInlineListEdit.target === 'row') {
                     e.preventDefault();
                     const { item, rowIndex } = activeInlineListEdit;
-                    const row = item && item.items && item.items[rowIndex];
-                    if (row) {
+                    const row = item && Array.isArray(item.items) ? item.items[rowIndex] : null;
+                    if (row && typeof row === 'object') {
                         const cur = row.indent || 0;
                         row.indent = e.shiftKey ? Math.max(0, cur - 1) : Math.min(3, cur + 1);
                         updateTextListDimensions(item);
@@ -7067,177 +7992,190 @@ function setupTextListOverlayListeners() {
 }
 
 function drawGridItem(e, t) {
-    if (!t || !t.width || !t.height) return;
+    if (!e || !t || !t.width || !t.height) return;
     const { rows, cols } = getGridDimensions(t);
     const isLiveCanvas = (e === window.ctx);
-    const zoom = cameraZoom || 1;
+    const zoom = getEffectiveZoom(e);
     const cellW = t.width / cols;
     const cellH = t.height / rows;
     const absCellW = Math.abs(cellW);
     const absCellH = Math.abs(cellH);
+    const safeColor = (typeof t.color === 'string' && t.color) ? t.color : accentColor;
 
     e.save();
-    const o = t.x + t.width / 2;
-    const a = t.y + t.height / 2;
-    e.translate(o, a);
-    e.rotate(t.rotation || 0);
-    e.scale(t.scaleX || 1, t.scaleY || 1);
+    try {
+        const o = t.x + t.width / 2;
+        const a = t.y + t.height / 2;
+        e.translate(o, a);
+        e.rotate(t.rotation || 0);
+        e.scale(t.scaleX || 1, t.scaleY || 1);
 
-    // Pass 1: Draw cell images clipped to their cell bounds
-    if (t.cells && typeof t.cells === 'object' && absCellW > 0 && absCellH > 0) {
-        for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; c++) {
-                const cell = t.cells[`${r},${c}`];
-                if (!cell || !cell.imageId) continue;
-                if (!cell.img && globalImageCache[cell.imageId]) {
-                    cell.img = createGridCellImageElement(cell.imageId);
+        // Pass 1: Draw cell images clipped to their cell bounds
+        if (t.cells && typeof t.cells === 'object' && absCellW > 0 && absCellH > 0) {
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const cell = t.cells[`${r},${c}`];
+                    if (!cell || !cell.imageId) continue;
+                    if (!cell.img && globalImageCache[cell.imageId]) {
+                        cell.img = createGridCellImageElement(cell.imageId);
+                    }
+                    const img = cell.img;
+                    if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight) continue;
+
+                    const cellX = -t.width / 2 + c * cellW;
+                    const cellY = -t.height / 2 + r * cellH;
+                    const rx = cellW >= 0 ? cellX : cellX + cellW;
+                    const ry = cellH >= 0 ? cellY : cellY + cellH;
+                    const natW = img.naturalWidth;
+                    const natH = img.naturalHeight;
+                    const imgRatio = natW / natH;
+                    const cellRatio = absCellW / absCellH;
+
+                    e.save();
+                    try {
+                        e.shadowColor = 'transparent';
+                        e.beginPath();
+                        e.rect(rx, ry, absCellW, absCellH);
+                        e.clip();
+                        try {
+                            if (cell.fit === 'contain') {
+                                let dw, dh, dx, dy;
+                                if (imgRatio > cellRatio) {
+                                    dw = absCellW;
+                                    dh = absCellW / imgRatio;
+                                    dx = rx;
+                                    dy = ry + (absCellH - dh) / 2;
+                                } else {
+                                    dh = absCellH;
+                                    dw = absCellH * imgRatio;
+                                    dx = rx + (absCellW - dw) / 2;
+                                    dy = ry;
+                                }
+                                e.drawImage(img, dx, dy, dw, dh);
+                            } else {
+                                let sx, sy, sw, sh;
+                                if (imgRatio > cellRatio) {
+                                    sh = natH;
+                                    sw = natH * cellRatio;
+                                    sx = (natW - sw) / 2;
+                                    sy = 0;
+                                } else {
+                                    sw = natW;
+                                    sh = natW / cellRatio;
+                                    sx = 0;
+                                    sy = (natH - sh) / 2;
+                                }
+                                e.drawImage(img, sx, sy, sw, sh, rx, ry, absCellW, absCellH);
+                            }
+                        } catch (_) {
+                            // Skip broken image draw safely
+                        }
+                    } finally {
+                        e.restore();
+                    }
                 }
-                const img = cell.img;
-                if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight) continue;
+            }
+        }
 
-                const cellX = -t.width / 2 + c * cellW;
-                const cellY = -t.height / 2 + r * cellH;
-                const rx = cellW >= 0 ? cellX : cellX + cellW;
-                const ry = cellH >= 0 ? cellY : cellY + cellH;
-                const natW = img.naturalWidth;
-                const natH = img.naturalHeight;
-                const imgRatio = natW / natH;
-                const cellRatio = absCellW / absCellH;
+        // Pass 2: Grid border & divider lines
+        e.strokeStyle = safeColor;
+        e.lineWidth = isLiveCanvas ? 2 / zoom : 2;
+        e.beginPath();
+        for (let c = 0; c <= cols; c++) {
+            const xPos = -t.width / 2 + c * cellW;
+            e.moveTo(xPos, -t.height / 2);
+            e.lineTo(xPos, t.height / 2);
+        }
+        for (let r = 0; r <= rows; r++) {
+            const yPos = -t.height / 2 + r * cellH;
+            e.moveTo(-t.width / 2, yPos);
+            e.lineTo(t.width / 2, yPos);
+        }
+        e.stroke();
 
+        // Pass 3: Live-canvas hover & drag-over highlights (never rendered in exports)
+        if (isLiveCanvas) {
+            const cellScreenW = absCellW * Math.abs(t.scaleX || 1) * zoom;
+            const cellScreenH = absCellH * Math.abs(t.scaleY || 1) * zoom;
+
+            if (hoveredGridCell && hoveredGridCell.item === t && (isTouchGridCellActive || (cellScreenW >= 44 && cellScreenH >= 34))) {
                 e.save();
-                e.shadowColor = 'transparent';
-                e.beginPath();
-                e.rect(rx, ry, absCellW, absCellH);
-                e.clip();
                 try {
-                    if (cell.fit === 'contain') {
-                        let dw, dh, dx, dy;
-                        if (imgRatio > cellRatio) {
-                            dw = absCellW;
-                            dh = absCellW / imgRatio;
-                            dx = rx;
-                            dy = ry + (absCellH - dh) / 2;
-                        } else {
-                            dh = absCellH;
-                            dw = absCellH * imgRatio;
-                            dx = rx + (absCellW - dw) / 2;
-                            dy = ry;
+                    e.shadowColor = 'transparent';
+                    if (cellScreenW >= 44 && cellScreenH >= 44) {
+                        const arm = 6 / zoom;
+                        e.strokeStyle = safeColor;
+                        e.lineWidth = 1.5 / zoom;
+                        e.globalAlpha = (t.opacity ?? 1) * 0.25;
+                        e.beginPath();
+                        for (let r = 0; r < rows; r++) {
+                            for (let c = 0; c < cols; c++) {
+                                if (r === hoveredGridCell.row && c === hoveredGridCell.col) continue;
+                                if (t.cells && t.cells[`${r},${c}`] && t.cells[`${r},${c}`].imageId) continue;
+                                const cx = -t.width / 2 + (c + 0.5) * cellW;
+                                const cy = -t.height / 2 + (r + 0.5) * cellH;
+                                e.moveTo(cx - arm, cy);
+                                e.lineTo(cx + arm, cy);
+                                e.moveTo(cx, cy - arm);
+                                e.lineTo(cx, cy + arm);
+                            }
                         }
-                        e.drawImage(img, dx, dy, dw, dh);
-                    } else {
-                        let sx, sy, sw, sh;
-                        if (imgRatio > cellRatio) {
-                            sh = natH;
-                            sw = natH * cellRatio;
-                            sx = (natW - sw) / 2;
-                            sy = 0;
-                        } else {
-                            sw = natW;
-                            sh = natW / cellRatio;
-                            sx = 0;
-                            sy = (natH - sh) / 2;
-                        }
-                        e.drawImage(img, sx, sy, sw, sh, rx, ry, absCellW, absCellH);
+                        e.stroke();
                     }
-                } catch (_) {
-                    // Skip broken image draw safely
+
+                    const hr = hoveredGridCell.row;
+                    const hc = hoveredGridCell.col;
+                    if (hr >= 0 && hr < rows && hc >= 0 && hc < cols) {
+                        const hCellX = -t.width / 2 + hc * cellW;
+                        const hCellY = -t.height / 2 + hr * cellH;
+                        const rx = cellW >= 0 ? hCellX : hCellX + cellW;
+                        const ry = cellH >= 0 ? hCellY : hCellY + cellH;
+                        const hasImg = !!(t.cells && t.cells[`${hr},${hc}`] && t.cells[`${hr},${hc}`].imageId);
+                        e.globalAlpha = 1;
+                        e.fillStyle = hasImg ? 'rgba(18, 17, 16, 0.42)' : hexToRgba(accentColor, 0.12);
+                        e.fillRect(rx, ry, absCellW, absCellH);
+                        const inset = Math.min(2 / zoom, absCellW * 0.1, absCellH * 0.1);
+                        e.strokeStyle = accentColor;
+                        e.lineWidth = 2 / zoom;
+                        e.strokeRect(rx + inset, ry + inset, absCellW - inset * 2, absCellH - inset * 2);
+                    }
+                } finally {
+                    e.restore();
                 }
-                e.restore();
             }
-        }
-    }
 
-    // Pass 2: Grid border & divider lines
-    e.strokeStyle = t.color;
-    e.lineWidth = isLiveCanvas ? 2 / zoom : 2;
-    e.beginPath();
-    for (let c = 0; c <= cols; c++) {
-        const xPos = -t.width / 2 + c * cellW;
-        e.moveTo(xPos, -t.height / 2);
-        e.lineTo(xPos, t.height / 2);
-    }
-    for (let r = 0; r <= rows; r++) {
-        const yPos = -t.height / 2 + r * cellH;
-        e.moveTo(-t.width / 2, yPos);
-        e.lineTo(t.width / 2, yPos);
-    }
-    e.stroke();
-
-    // Pass 3: Live-canvas hover & drag-over highlights (never rendered in exports)
-    if (isLiveCanvas) {
-        const cellScreenW = absCellW * Math.abs(t.scaleX || 1) * zoom;
-        const cellScreenH = absCellH * Math.abs(t.scaleY || 1) * zoom;
-
-        if (hoveredGridCell && hoveredGridCell.item === t && (isTouchGridCellActive || (cellScreenW >= 44 && cellScreenH >= 34))) {
-            e.save();
-            e.shadowColor = 'transparent';
-            if (cellScreenW >= 44 && cellScreenH >= 44) {
-                const arm = 6 / zoom;
-                e.strokeStyle = t.color || accentColor;
-                e.lineWidth = 1.5 / zoom;
-                e.globalAlpha = (t.opacity ?? 1) * 0.25;
-                e.beginPath();
-                for (let r = 0; r < rows; r++) {
-                    for (let c = 0; c < cols; c++) {
-                        if (r === hoveredGridCell.row && c === hoveredGridCell.col) continue;
-                        if (t.cells && t.cells[`${r},${c}`] && t.cells[`${r},${c}`].imageId) continue;
-                        const cx = -t.width / 2 + (c + 0.5) * cellW;
-                        const cy = -t.height / 2 + (r + 0.5) * cellH;
-                        e.moveTo(cx - arm, cy);
-                        e.lineTo(cx + arm, cy);
-                        e.moveTo(cx, cy - arm);
-                        e.lineTo(cx, cy + arm);
+            if (dragOverGridCell && dragOverGridCell.item === t) {
+                const dr = dragOverGridCell.row;
+                const dc = dragOverGridCell.col;
+                if (dr >= 0 && dr < rows && dc >= 0 && dc < cols) {
+                    const dCellX = -t.width / 2 + dc * cellW;
+                    const dCellY = -t.height / 2 + dr * cellH;
+                    const rx = cellW >= 0 ? dCellX : dCellX + cellW;
+                    const ry = cellH >= 0 ? dCellY : dCellY + cellH;
+                    const inset = Math.min(2 / zoom, absCellW * 0.1, absCellH * 0.1);
+                    e.save();
+                    try {
+                        e.shadowColor = 'transparent';
+                        e.fillStyle = hexToRgba(accentColor, 0.22);
+                        e.fillRect(rx, ry, absCellW, absCellH);
+                        e.strokeStyle = accentColor;
+                        e.lineWidth = 2 / zoom;
+                        e.setLineDash([6 / zoom, 4 / zoom]);
+                        e.strokeRect(rx + inset, ry + inset, absCellW - inset * 2, absCellH - inset * 2);
+                    } finally {
+                        e.restore();
                     }
                 }
-                e.stroke();
-            }
-
-            const hr = hoveredGridCell.row;
-            const hc = hoveredGridCell.col;
-            if (hr >= 0 && hr < rows && hc >= 0 && hc < cols) {
-                const hCellX = -t.width / 2 + hc * cellW;
-                const hCellY = -t.height / 2 + hr * cellH;
-                const rx = cellW >= 0 ? hCellX : hCellX + cellW;
-                const ry = cellH >= 0 ? hCellY : hCellY + cellH;
-                const hasImg = !!(t.cells && t.cells[`${hr},${hc}`] && t.cells[`${hr},${hc}`].imageId);
-                e.globalAlpha = 1;
-                e.fillStyle = hasImg ? 'rgba(18, 17, 16, 0.42)' : hexToRgba(accentColor, 0.12);
-                e.fillRect(rx, ry, absCellW, absCellH);
-                const inset = Math.min(2 / zoom, absCellW * 0.1, absCellH * 0.1);
-                e.strokeStyle = accentColor;
-                e.lineWidth = 2 / zoom;
-                e.strokeRect(rx + inset, ry + inset, absCellW - inset * 2, absCellH - inset * 2);
-            }
-            e.restore();
-        }
-
-        if (dragOverGridCell && dragOverGridCell.item === t) {
-            const dr = dragOverGridCell.row;
-            const dc = dragOverGridCell.col;
-            if (dr >= 0 && dr < rows && dc >= 0 && dc < cols) {
-                const dCellX = -t.width / 2 + dc * cellW;
-                const dCellY = -t.height / 2 + dr * cellH;
-                const rx = cellW >= 0 ? dCellX : dCellX + cellW;
-                const ry = cellH >= 0 ? dCellY : dCellY + cellH;
-                const inset = Math.min(2 / zoom, absCellW * 0.1, absCellH * 0.1);
-                e.save();
-                e.shadowColor = 'transparent';
-                e.fillStyle = hexToRgba(accentColor, 0.22);
-                e.fillRect(rx, ry, absCellW, absCellH);
-                e.strokeStyle = accentColor;
-                e.lineWidth = 2 / zoom;
-                e.setLineDash([6 / zoom, 4 / zoom]);
-                e.strokeRect(rx + inset, ry + inset, absCellW - inset * 2, absCellH - inset * 2);
-                e.restore();
             }
         }
+    } finally {
+        e.restore();
     }
-
-    e.restore();
 }
 
 function getTextListLayout(t) {
-    const fontSize = Number(t && t.fontSize) || 18;
+    const rawFs = (t && typeof t.fontSize !== 'boolean') ? Number(t.fontSize) : NaN;
+    const fontSize = (Number.isFinite(rawFs) && rawFs > 0) ? rawFs : 18;
     const rowH = fontSize * 1.5;
     const padding = 15;
     const handleSize = fontSize * 0.8;
@@ -7247,7 +8185,7 @@ function getTextListLayout(t) {
     const deleteGap = 8;
     const textGap = 8;
     const indentSize = 25;
-    const titleH = (t && t.title) ? rowH * 1.2 + 10 : 0;
+    const titleH = (t && t.title != null && t.title !== '') ? rowH * 1.2 + 10 : 0;
     const itemsStartY = padding + titleH;
     return {
         fontSize,
@@ -7266,206 +8204,268 @@ function getTextListLayout(t) {
 }
 
 function drawTextListItem(e, t) {
+    if (!e || !t) return;
     e.save();
-    const o = t.x + t.width / 2, a = t.y + t.height / 2;
-    e.translate(o, a);
-    e.rotate(t.rotation || 0);
-    e.scale(t.scaleX || 1, t.scaleY || 1);
-    e.globalAlpha = t.opacity ?? 1;
+    try {
+        const w = Number(t.width) || 0;
+        const h = Number(t.height) || 0;
+        const o = (Number(t.x) || 0) + w / 2, a = (Number(t.y) || 0) + h / 2;
+        e.translate(o, a);
+        e.rotate(Number(t.rotation) || 0);
+        e.scale(t.scaleX || 1, t.scaleY || 1);
+        e.globalAlpha = t.opacity ?? 1;
 
-    const baseAlpha = t.opacity ?? 1;
-    const isExport = (typeof isExportingPng !== 'undefined' && isExportingPng) || (typeof isExportingToPng !== 'undefined' && isExportingToPng) || (e !== window.ctx);
-    const L = getTextListLayout(t);
-    const listItems = Array.isArray(t.items) ? t.items : [];
-    const zoom = cameraZoom || 1;
+        const baseAlpha = t.opacity ?? 1;
+        const isExport = (typeof isExportingPng !== 'undefined' && isExportingPng) || (typeof isExportingToPng !== 'undefined' && isExportingToPng) || (e !== window.ctx);
+        const L = getTextListLayout(t);
+        const listItems = Array.isArray(t.items) ? t.items : [];
+        const zoom = getEffectiveZoom(e);
+        const safeColor = (typeof t.color === 'string' && t.color) ? t.color : accentColor;
+        const titleStr = (t.title != null && t.title !== '') ? String(t.title) : '';
 
-    // Draw Box & clip internal contents cleanly inside card bounds
-    e.fillStyle = t.color;
-    e.fillRect(-t.width / 2, -t.height / 2, t.width, t.height);
-    e.beginPath();
-    e.rect(-t.width / 2, -t.height / 2, t.width, t.height);
-    e.clip();
-
-    const lum = getLuminance(t.color);
-    const textColor = getDarkMineralInk(t.color);
-    e.fillStyle = textColor;
-    const i = t.fontStyle || 'normal', r = t.fontWeight || 'bold', s = t.fontFamily || 'Nunito';
-    e.textAlign = 'left';
-    e.textBaseline = 'top';
-
-    let currentY = -t.height / 2 + L.padding;
-    const align = t.textAlign || 'left';
-    const contentLeft = -t.width / 2 + L.padding;
-    const contentRight = t.width / 2 - L.padding;
-    const doneCount = listItems.filter(it => it && it.completed).length;
-    const totalCount = listItems.length;
-    const accentContrastOk = Math.abs(getLuminance(accentColor || '#D4A359') - lum) >= 0.18;
-    const progressColor = accentContrastOk ? (accentColor || textColor) : textColor;
-
-    const placeText = (text, minX, maxRight = contentRight) => {
-        if (align !== 'center' && align !== 'right') return minX;
-        const w = e.measureText(text).width;
-        if (align === 'right') return Math.max(minX, maxRight - w);
-        return Math.max(minX, (minX + maxRight - w) / 2);
-    };
-
-    // Draw Title + progress badge & progress bar
-    if (t.title) {
-        let titleMaxRight = contentRight;
-        if (totalCount > 0) {
-            const badgeText = `${doneCount}/${totalCount}`;
-            e.save();
-            e.font = `bold ${Math.max(10, Math.round(L.fontSize * 0.78))}px '${s}', sans-serif`;
-            const badgeW = e.measureText(badgeText).width;
-            titleMaxRight = contentRight - badgeW - 8;
-            e.fillStyle = doneCount === totalCount ? progressColor : textColor;
-            e.globalAlpha = baseAlpha * (doneCount === totalCount ? 1 : 0.72);
-            e.fillText(badgeText, contentRight - badgeW, currentY + Math.round(L.fontSize * 0.22));
-            e.restore();
-        }
-        e.font = `bold ${L.fontSize * 1.2}px '${s}', sans-serif`;
-        e.fillStyle = textColor;
-        e.fillText(t.title, placeText(t.title, contentLeft, titleMaxRight), currentY);
-        currentY += L.rowH * 1.2;
-
-        // Divider + completion bar fill
-        e.save();
-        e.strokeStyle = textColor;
-        e.globalAlpha = baseAlpha * 0.2;
-        e.lineWidth = Math.max(1, 1 / zoom);
+        // Draw Box & clip internal contents cleanly inside card bounds
+        e.fillStyle = safeColor;
+        e.fillRect(-w / 2, -h / 2, w, h);
         e.beginPath();
-        e.moveTo(contentLeft, currentY - 5);
-        e.lineTo(contentRight, currentY - 5);
-        e.stroke();
-        if (totalCount > 0 && doneCount > 0) {
-            e.strokeStyle = progressColor;
-            e.globalAlpha = baseAlpha;
-            e.lineWidth = Math.max(2, 2 / zoom);
-            e.beginPath();
-            e.moveTo(contentLeft, currentY - 5);
-            e.lineTo(contentLeft + (contentRight - contentLeft) * (doneCount / totalCount), currentY - 5);
-            e.stroke();
-        }
-        e.restore();
-        currentY += 10;
-    }
+        e.rect(-w / 2, -h / 2, w, h);
+        e.clip();
 
-    e.font = `${i} ${r} ${L.fontSize}px '${s}', sans-serif`;
-    const isListHovered = !isExport && (hoveredTextList === t || hoveredItem === t);
-
-    if (listItems.length === 0) {
-        e.save();
-        e.font = `italic normal ${Math.max(12, Math.round(L.fontSize * 0.9))}px '${s}', sans-serif`;
+        const lum = getLuminance(safeColor);
+        const textColor = getDarkMineralInk(safeColor);
         e.fillStyle = textColor;
-        e.globalAlpha = baseAlpha * 0.52;
-        e.fillText('No items yet', contentLeft, currentY + (L.rowH - L.fontSize) / 2);
-        e.restore();
-        e.restore();
-        return;
-    }
+        const i = (typeof t.fontStyle === 'string' && t.fontStyle) ? t.fontStyle : 'normal';
+        const r = (typeof t.fontWeight === 'string' && t.fontWeight) ? t.fontWeight : 'bold';
+        const s = (typeof t.fontFamily === 'string' && t.fontFamily) ? t.fontFamily : 'Nunito';
+        e.textAlign = 'left';
+        e.textBaseline = 'top';
 
-    listItems.forEach((item, idx) => {
-        const indentOffset = (item.indent || 0) * L.indentSize;
-        const itemY = currentY;
-        const rowHover = !isExport && hoveredListControl && hoveredListControl.item === t && hoveredListControl.rowIndex === idx ? hoveredListControl : null;
+        let currentY = -h / 2 + L.padding;
+        const align = t.textAlign || 'left';
+        const contentLeft = -w / 2 + L.padding;
+        const contentRight = w / 2 - L.padding;
+        const doneCount = listItems.filter(it => it && typeof it === 'object' && it.completed).length;
+        const totalCount = listItems.length;
+        const accentContrastOk = Math.abs(getLuminance(accentColor || '#D4A359') - lum) >= 0.18;
+        const progressColor = accentContrastOk ? (accentColor || textColor) : textColor;
 
-        if (rowHover) {
-            e.save();
-            e.fillStyle = lum > 0.5 ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.07)';
-            e.fillRect(-t.width / 2 + 4, itemY, t.width - 8, L.rowH);
-            e.restore();
-        }
-        if (!isExport && isRearrangingList && rearrangingListObj === t && rearrangingItemIndex === idx) {
-            e.save();
-            e.fillStyle = progressColor;
-            e.fillRect(contentLeft, itemY, contentRight - contentLeft, Math.max(2, 2 / zoom));
-            e.restore();
-        }
+        const placeText = (text, minX, maxRight = contentRight) => {
+            if (align !== 'center' && align !== 'right') return minX;
+            const tw = e.measureText(String(text)).width;
+            if (align === 'right') return Math.max(minX, maxRight - tw);
+            return Math.max(minX, (minX + maxRight - tw) / 2);
+        };
 
-        // Draw Drag Handle
-        const handleX = -t.width / 2 + L.padding + indentOffset;
-        const handleY = itemY + (L.rowH - L.handleSize) / 2;
-        e.save();
-        e.globalAlpha = baseAlpha * (rowHover && rowHover.kind === 'handle' && !t.isPinned ? 0.9 : 0.32);
-        e.strokeStyle = textColor;
-        e.lineWidth = Math.max(1.5, 2 / zoom);
-        for (let j = 0; j < 3; j++) {
-            const lineY = handleY + (j + 1) * (L.handleSize / 4);
-            e.beginPath();
-            e.moveTo(handleX, lineY);
-            e.lineTo(handleX + L.handleSize, lineY);
-            e.stroke();
-        }
-        e.restore();
-
-        // Draw Checkbox
-        e.save();
-        e.strokeStyle = (rowHover && rowHover.kind === 'checkbox') ? progressColor : textColor;
-        e.lineWidth = (rowHover && rowHover.kind === 'checkbox' ? 2.5 : 2) / zoom;
-        const cbX = handleX + L.handleSize + L.checkboxGap;
-        const cbY = itemY + (L.rowH - L.checkboxSize) / 2;
-
-        e.strokeRect(cbX, cbY, L.checkboxSize, L.checkboxSize);
-        if (item.completed) {
-            e.beginPath();
-            e.moveTo(cbX + L.checkboxSize * 0.2, cbY + L.checkboxSize * 0.5);
-            e.lineTo(cbX + L.checkboxSize * 0.45, cbY + L.checkboxSize * 0.75);
-            e.lineTo(cbX + L.checkboxSize * 0.8, cbY + L.checkboxSize * 0.25);
-            e.stroke();
-        }
-        e.restore();
-
-        // Draw Quick Delete [×] beside Checkbox
-        const deleteX = cbX + L.checkboxSize + L.deleteGap;
-        const delY = itemY + (L.rowH - L.deleteSize) / 2;
-        if (!isExport && !t.isPinned) {
-            const isDeleteHover = !!(rowHover && rowHover.kind === 'delete');
-            e.save();
-            if (isDeleteHover) {
-                e.fillStyle = lum > 0.5 ? 'rgba(185, 28, 28, 0.14)' : 'rgba(232, 160, 160, 0.18)';
-                e.fillRect(deleteX - 2, delY - 2, L.deleteSize + 4, L.deleteSize + 4);
-                e.strokeStyle = lum > 0.5 ? '#b91c1c' : '#e8a0a0';
-                e.lineWidth = Math.max(1, 1 / zoom);
-                e.strokeRect(deleteX - 2, delY - 2, L.deleteSize + 4, L.deleteSize + 4);
-            } else {
-                e.strokeStyle = textColor;
-                e.globalAlpha = baseAlpha * (isListHovered || selectedItems.includes(t) ? 0.65 : 0.35);
+        // Draw Title + progress badge & progress bar
+        if (titleStr) {
+            let titleMaxRight = contentRight;
+            if (totalCount > 0) {
+                const badgeText = `${doneCount}/${totalCount}`;
+                e.save();
+                try {
+                    e.font = `bold ${Math.max(10, Math.round(L.fontSize * 0.78))}px '${s}', sans-serif`;
+                    const badgeW = e.measureText(badgeText).width;
+                    titleMaxRight = contentRight - badgeW - 8;
+                    e.fillStyle = doneCount === totalCount ? progressColor : textColor;
+                    e.globalAlpha = baseAlpha * (doneCount === totalCount ? 1 : 0.72);
+                    e.fillText(badgeText, contentRight - badgeW, currentY + Math.round(L.fontSize * 0.22));
+                } finally {
+                    e.restore();
+                }
             }
-            const padX = Math.max(2.5, L.deleteSize * 0.2);
-            e.lineWidth = Math.max(1.5, 1.8 / zoom);
-            e.beginPath();
-            e.moveTo(deleteX + padX, delY + padX);
-            e.lineTo(deleteX + L.deleteSize - padX, delY + L.deleteSize - padX);
-            e.moveTo(deleteX + L.deleteSize - padX, delY + padX);
-            e.lineTo(deleteX + padX, delY + L.deleteSize - padX);
-            e.stroke();
-            e.restore();
+            e.font = `bold ${L.fontSize * 1.2}px '${s}', sans-serif`;
+            e.fillStyle = textColor;
+            e.fillText(titleStr, placeText(titleStr, contentLeft, titleMaxRight), currentY);
+            currentY += L.rowH * 1.2;
+
+            // Divider + completion bar fill
+            e.save();
+            try {
+                e.strokeStyle = textColor;
+                e.globalAlpha = baseAlpha * 0.2;
+                e.lineWidth = Math.max(1, 1 / zoom);
+                e.beginPath();
+                e.moveTo(contentLeft, currentY - 5);
+                e.lineTo(contentRight, currentY - 5);
+                e.stroke();
+                if (totalCount > 0 && doneCount > 0) {
+                    e.strokeStyle = progressColor;
+                    e.globalAlpha = baseAlpha;
+                    e.lineWidth = Math.max(2, 2 / zoom);
+                    e.beginPath();
+                    e.moveTo(contentLeft, currentY - 5);
+                    e.lineTo(contentLeft + (contentRight - contentLeft) * (doneCount / totalCount), currentY - 5);
+                    e.stroke();
+                }
+            } finally {
+                e.restore();
+            }
+            currentY += 10;
         }
 
-        // Draw Text right of delete slot
-        e.save();
-        if (item.completed) e.globalAlpha = baseAlpha * 0.5;
-        e.fillStyle = textColor;
-        const textMinX = deleteX + L.deleteSize + L.textGap;
-        const textX = placeText(item.text, textMinX);
-        e.fillText(item.text, textX, itemY + (L.rowH - L.fontSize) / 2);
+        e.font = `${i} ${r} ${L.fontSize}px '${s}', sans-serif`;
+        const isListHovered = !isExport && (hoveredTextList === t || hoveredItem === t);
 
-        if (item.completed) {
-            const metrics = e.measureText(item.text);
-            e.strokeStyle = textColor;
-            e.beginPath();
-            e.moveTo(textX, itemY + L.rowH / 2);
-            e.lineTo(textX + metrics.width, itemY + L.rowH / 2);
-            e.stroke();
+        if (listItems.length === 0) {
+            e.save();
+            try {
+                e.font = `italic normal ${Math.max(12, Math.round(L.fontSize * 0.9))}px '${s}', sans-serif`;
+                e.fillStyle = textColor;
+                e.globalAlpha = baseAlpha * 0.52;
+                e.fillText('No items yet', contentLeft, currentY + (L.rowH - L.fontSize) / 2);
+            } finally {
+                e.restore();
+            }
+            return;
         }
+
+        listItems.forEach((item, idx) => {
+            if (!item || typeof item !== 'object') return;
+            const itemText = item.text == null ? '' : String(item.text);
+            const safeIndent = Number.isFinite(Number(item.indent)) ? Number(item.indent) : 0;
+            const indentOffset = safeIndent * L.indentSize;
+            const itemY = currentY;
+            const rowHover = !isExport && hoveredListControl && hoveredListControl.item === t && hoveredListControl.rowIndex === idx ? hoveredListControl : null;
+
+            if (rowHover) {
+                e.save();
+                try {
+                    e.fillStyle = lum > 0.5 ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.07)';
+                    e.fillRect(-w / 2 + 4, itemY, w - 8, L.rowH);
+                } finally {
+                    e.restore();
+                }
+            }
+            if (!isExport && isRearrangingList && rearrangingListObj === t && rearrangingItemIndex === idx) {
+                e.save();
+                try {
+                    e.fillStyle = progressColor;
+                    e.fillRect(contentLeft, itemY, contentRight - contentLeft, Math.max(2, 2 / zoom));
+                } finally {
+                    e.restore();
+                }
+            }
+
+            // Draw Drag Handle
+            const handleX = -w / 2 + L.padding + indentOffset;
+            const handleY = itemY + (L.rowH - L.handleSize) / 2;
+            e.save();
+            try {
+                e.globalAlpha = baseAlpha * (rowHover && rowHover.kind === 'handle' && !t.isPinned ? 0.9 : 0.32);
+                e.strokeStyle = textColor;
+                e.lineWidth = Math.max(1.5, 2 / zoom);
+                for (let j = 0; j < 3; j++) {
+                    const lineY = handleY + (j + 1) * (L.handleSize / 4);
+                    e.beginPath();
+                    e.moveTo(handleX, lineY);
+                    e.lineTo(handleX + L.handleSize, lineY);
+                    e.stroke();
+                }
+            } finally {
+                e.restore();
+            }
+
+            // Draw Checkbox
+            const cbX = handleX + L.handleSize + L.checkboxGap;
+            const cbY = itemY + (L.rowH - L.checkboxSize) / 2;
+            e.save();
+            try {
+                e.strokeStyle = (rowHover && rowHover.kind === 'checkbox') ? progressColor : textColor;
+                e.lineWidth = (rowHover && rowHover.kind === 'checkbox' ? 2.5 : 2) / zoom;
+                e.strokeRect(cbX, cbY, L.checkboxSize, L.checkboxSize);
+                if (item.completed) {
+                    e.beginPath();
+                    e.moveTo(cbX + L.checkboxSize * 0.2, cbY + L.checkboxSize * 0.5);
+                    e.lineTo(cbX + L.checkboxSize * 0.45, cbY + L.checkboxSize * 0.75);
+                    e.lineTo(cbX + L.checkboxSize * 0.8, cbY + L.checkboxSize * 0.25);
+                    e.stroke();
+                }
+            } finally {
+                e.restore();
+            }
+
+            // Draw Quick Delete [×] beside Checkbox
+            const deleteX = cbX + L.checkboxSize + L.deleteGap;
+            const delY = itemY + (L.rowH - L.deleteSize) / 2;
+            if (!isExport && !t.isPinned) {
+                const isDeleteHover = !!(rowHover && rowHover.kind === 'delete');
+                e.save();
+                try {
+                    if (isDeleteHover) {
+                        e.fillStyle = lum > 0.5 ? 'rgba(185, 28, 28, 0.14)' : 'rgba(232, 160, 160, 0.18)';
+                        e.fillRect(deleteX - 2, delY - 2, L.deleteSize + 4, L.deleteSize + 4);
+                        e.strokeStyle = lum > 0.5 ? '#b91c1c' : '#e8a0a0';
+                        e.lineWidth = Math.max(1, 1 / zoom);
+                        e.strokeRect(deleteX - 2, delY - 2, L.deleteSize + 4, L.deleteSize + 4);
+                    } else {
+                        e.strokeStyle = textColor;
+                        e.globalAlpha = baseAlpha * (isListHovered || selectedItems.includes(t) ? 0.65 : 0.35);
+                    }
+                    const padX = Math.max(2.5, L.deleteSize * 0.2);
+                    e.lineWidth = Math.max(1.5, 1.8 / zoom);
+                    e.beginPath();
+                    e.moveTo(deleteX + padX, delY + padX);
+                    e.lineTo(deleteX + L.deleteSize - padX, delY + L.deleteSize - padX);
+                    e.moveTo(deleteX + L.deleteSize - padX, delY + padX);
+                    e.lineTo(deleteX + padX, delY + L.deleteSize - padX);
+                    e.stroke();
+                } finally {
+                    e.restore();
+                }
+            }
+
+            // Draw Text right of delete slot
+            e.save();
+            try {
+                if (item.completed) e.globalAlpha = baseAlpha * 0.5;
+                e.fillStyle = textColor;
+                const textMinX = deleteX + L.deleteSize + L.textGap;
+                const textX = placeText(itemText, textMinX);
+                e.fillText(itemText, textX, itemY + (L.rowH - L.fontSize) / 2);
+
+                if (item.completed) {
+                    const metrics = e.measureText(itemText);
+                    e.strokeStyle = textColor;
+                    e.beginPath();
+                    e.moveTo(textX, itemY + L.rowH / 2);
+                    e.lineTo(textX + metrics.width, itemY + L.rowH / 2);
+                    e.stroke();
+                }
+            } finally {
+                e.restore();
+            }
+            currentY += L.rowH;
+        });
+    } finally {
         e.restore();
-        currentY += L.rowH;
-    });
-    e.restore();
+    }
 }
-function drawStrokeItem(e, t) { if (t.points.length < 2) return; e.save(); e.strokeStyle = t.color; e.lineWidth = 4 / cameraZoom; e.lineCap = 'round'; e.lineJoin = 'round'; e.beginPath(); e.moveTo(t.points[0].x, t.points[0].y); for (let o = 1; o < t.points.length; o++) { e.lineTo(t.points[o].x, t.points[o].y) } e.stroke(); e.restore() }
+function drawStrokeItem(e, t) {
+    if (!e || !t || !Array.isArray(t.points) || t.points.length < 2) return;
+    const zoom = getEffectiveZoom(e);
+    const safeColor = (typeof t.color === 'string' && t.color) ? t.color : accentColor;
+    e.save();
+    try {
+        e.strokeStyle = safeColor;
+        e.lineWidth = 4 / zoom;
+        e.lineCap = 'round';
+        e.lineJoin = 'round';
+        e.beginPath();
+        let started = false;
+        for (let o = 0; o < t.points.length; o++) {
+            const pt = t.points[o];
+            if (!pt || typeof pt !== 'object') continue;
+            const px = Number(pt.x), py = Number(pt.y);
+            if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+            if (!started) { e.moveTo(px, py); started = true; }
+            else { e.lineTo(px, py); }
+        }
+        if (started) e.stroke();
+    } finally {
+        e.restore();
+    }
+}
 function getItemPorts(e) {
-    if (!['group', 'image', 'video', 'box', 'circle', 'textList', 'comment', 'text', 'reroute', 'genNode', 'moodtone'].includes(e.type)) return [];
+    if (!e || !['group', 'image', 'video', 'box', 'circle', 'textList', 'comment', 'text', 'reroute', 'genNode', 'moodtone'].includes(e.type)) return [];
     if (e.type === 'reroute') {
         return [
             { side: 'left', x: e.x, y: e.y, item: e },
@@ -7475,25 +8475,27 @@ function getItemPorts(e) {
         ];
     }
     if (e.type === 'genNode') {
-        const w = e.width || 340;
+        const w = (Number.isFinite(e.width) && e.width > 0) ? e.width : 340;
+        const ex = Number.isFinite(e.x) ? e.x : 0;
+        const ey = Number.isFinite(e.y) ? e.y : 0;
         const domEl = typeof document !== 'undefined' ? document.getElementById(`gen-dom-${e.id}`) : null;
         const zoom = window.cameraZoom || 1;
 
-        const isEditWf = e.workflowId === 'qwen-image-2.1-edit';
-        const isRemoveBgWf = e.workflowId === 'qwen-image-2.1-remove-bg';
-        const hasRef = isEditWf || isRemoveBgWf || (e.workflowId && (e.workflowId.includes('edit') || e.workflowId.includes('remove-bg')));
+        const wfId = typeof e.workflowId === 'string' ? e.workflowId : '';
+        const isEditWf = wfId === 'qwen-image-2.1-edit';
+        const isRemoveBgWf = wfId === 'qwen-image-2.1-remove-bg';
+        const hasRef = isEditWf || isRemoveBgWf || (wfId.includes('edit') || wfId.includes('remove-bg'));
         const hasPrompt = !isRemoveBgWf;
 
         let refY = null;
         let promptY = null;
         let seedY = null;
-        let nodeHeight = e.height || 340;
+        let nodeHeight = (Number.isFinite(e.height) && e.height > 0) ? e.height : 340;
 
         if (domEl) {
             const rect = domEl.getBoundingClientRect();
             if (rect.height > 0) {
                 nodeHeight = rect.height / zoom;
-                e.height = Math.round(nodeHeight);
             }
             if (hasRef) {
                 const refSec = domEl.querySelector('.gen-node-refs-section');
@@ -7520,19 +8522,86 @@ function getItemPorts(e) {
 
         const ports = [];
         if (hasRef && refY != null) {
-            ports.push({ side: 'ref-in', x: e.x, y: e.y + refY, item: e, label: 'Image' });
+            ports.push({ side: 'ref-in', x: ex, y: ey + refY, item: e, label: 'Image' });
         }
         if (hasPrompt && promptY != null) {
-            ports.push({ side: 'prompt-in', x: e.x, y: e.y + promptY, item: e, label: 'Prompt' });
+            ports.push({ side: 'prompt-in', x: ex, y: ey + promptY, item: e, label: 'Prompt' });
         }
         if (seedY != null) {
-            ports.push({ side: 'seed-in', x: e.x, y: e.y + seedY, item: e, label: 'Seed' });
+            ports.push({ side: 'seed-in', x: ex, y: ey + seedY, item: e, label: 'Seed' });
         }
 
         const outY = nodeHeight / 2;
-        ports.push({ side: 'out', x: e.x + w, y: e.y + outY, item: e, label: 'Output' });
+        ports.push({ side: 'out', x: ex + w, y: ey + outY, item: e, label: 'Output' });
 
         return ports;
+    }
+    if (e.type === 'text') {
+        const { modelW, modelH, renderW, renderH } = _getTextNoteRenderDims(e);
+        const sx = (typeof e.scaleX !== 'boolean' && Number.isFinite(Number(e.scaleX)) && Number(e.scaleX) !== 0) ? Number(e.scaleX) : 1;
+        const sy = (typeof e.scaleY !== 'boolean' && Number.isFinite(Number(e.scaleY)) && Number(e.scaleY) !== 0) ? Number(e.scaleY) : 1;
+        const cx = (Number.isFinite(Number(e.x)) ? Number(e.x) : 0) + modelW / 2;
+        const cy = (Number.isFinite(Number(e.y)) ? Number(e.y) : 0) + modelH / 2;
+        const r = Number.isFinite(Number(e.rotation)) ? Number(e.rotation) : 0;
+        const cos = Math.cos(r), sin = Math.sin(r);
+        const left = -modelW / 2;
+        const top = -modelH / 2;
+        const right = left + renderW;
+        const bottom = top + renderH;
+        const midX = (left + right) / 2;
+        const midY = (top + bottom) / 2;
+        const toWorld = (ux, uy) => {
+            const lx = ux * sx, ly = uy * sy;
+            return { x: cx + lx * cos - ly * sin, y: cy + lx * sin + ly * cos };
+        };
+        const pLeft = toWorld(left, midY);
+        const pRight = toWorld(right, midY);
+        const pTop = toWorld(midX, top);
+        const pBottom = toWorld(midX, bottom);
+        return [
+            { side: 'left', x: pLeft.x, y: pLeft.y, item: e },
+            { side: 'right', x: pRight.x, y: pRight.y, item: e },
+            { side: 'top', x: pTop.x, y: pTop.y, item: e },
+            { side: 'bottom', x: pBottom.x, y: pBottom.y, item: e }
+        ];
+    }
+    if (e.type === 'moodtone') {
+        const mtDisp = (window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager._resolveDisplayData === 'function')
+            ? window.MoodtoneNodeManager._resolveDisplayData(e)
+            : null;
+        const mw = mtDisp ? mtDisp.width : ((Number.isFinite(e.width) && e.width >= 560) ? e.width : 660);
+        const mh = mtDisp ? mtDisp.height : ((Number.isFinite(e.height) && e.height >= 300) ? e.height : 360);
+        const mx = mtDisp ? mtDisp.x : (Number.isFinite(e.x) ? e.x : 0);
+        const my = mtDisp ? mtDisp.y : (Number.isFinite(e.y) ? e.y : 0);
+        const t = mw * (e.scaleX || 1), o = mh * (e.scaleY || 1);
+        const cx = mx + mw / 2, cy = my + mh / 2;
+        const r = e.rotation || 0, s = Math.cos(r), n = Math.sin(r);
+        return [
+            { side: 'left', x: cx + (-t / 2) * s, y: cy + (-t / 2) * n, item: e },
+            { side: 'right', x: cx + (t / 2) * s, y: cy + (t / 2) * n, item: e },
+            { side: 'top', x: cx + (o / 2) * n, y: cy + (-o / 2) * s, item: e },
+            { side: 'bottom', x: cx + (-o / 2) * n, y: cy + (o / 2) * s, item: e }
+        ];
+    }
+    if (e.type === 'group' && Array.isArray(e.items) && e.items.length > 0 && _groupHasTextDescendant(e)) {
+        const frame = _getItemSelectionFrame(e);
+        const cos = Math.cos(frame.rot), sin = Math.sin(frame.rot);
+        const midX = (frame.left + frame.right) / 2;
+        const midY = (frame.top + frame.bottom) / 2;
+        const toWorld = (lx, ly) => ({
+            x: frame.cx + lx * cos - ly * sin,
+            y: frame.cy + lx * sin + ly * cos
+        });
+        const pLeft = toWorld(frame.left, midY);
+        const pRight = toWorld(frame.right, midY);
+        const pTop = toWorld(midX, frame.top);
+        const pBottom = toWorld(midX, frame.bottom);
+        return [
+            { side: 'left', x: pLeft.x, y: pLeft.y, item: e },
+            { side: 'right', x: pRight.x, y: pRight.y, item: e },
+            { side: 'top', x: pTop.x, y: pTop.y, item: e },
+            { side: 'bottom', x: pBottom.x, y: pBottom.y, item: e }
+        ];
     }
     const t = e.width * (e.scaleX || 1), o = e.height * (e.scaleY || 1);
     const cx = e.x + e.width / 2, cy = e.y + e.height / 2;
@@ -7612,9 +8681,11 @@ function toggleConnectionMode() {
 }
 
 function findItemAndGroupRecursively(id, arr, currentGroup = null) {
+    if (!Array.isArray(arr)) return null;
     for (const item of arr) {
+        if (!item || typeof item !== 'object') continue;
         if (item.id === id) return { item, group: currentGroup };
-        if (item.type === 'group' && item.items) {
+        if (item.type === 'group' && Array.isArray(item.items)) {
             const found = findItemAndGroupRecursively(id, item.items, item);
             if (found) return found;
         }
@@ -7855,12 +8926,14 @@ function buildConnectorRoute(start, startDir, end, endDir, startBox, endBox) {
 }
 
 function drawConnectorItem(e, renderCtx) {
+    if (!e) return;
     const sourceMatch = findItemAndGroupRecursively(e.sourceId, items);
     if (!sourceMatch) return;
     const sourcePortPos = getGlobalPortPos(sourceMatch.item, e.sourcePort, sourceMatch.group);
     if (!sourcePortPos) return;
 
-    let endX = e.endX, endY = e.endY;
+    const _numCoord = (v, fb) => (v !== null && v !== undefined && typeof v !== 'boolean' && v !== '' && Number.isFinite(Number(v))) ? Number(v) : fb;
+    let endX = _numCoord(e.endX, sourcePortPos.x), endY = _numCoord(e.endY, sourcePortPos.y);
     let targetPortPos = null;
     let targetSide = null;
     let tgtMatch = null;
@@ -7903,9 +8976,10 @@ function drawConnectorItem(e, renderCtx) {
     if (!cleanRoute || cleanRoute.length < 2) return;
 
     const _ctx = renderCtx || ctx;
+    if (!_ctx) return;
     const isLiveCanvas = (_ctx === window.ctx);
     const zoomScale = isLiveCanvas ? (cameraZoom || 1) : 1;
-    const strokeColor = e.color || accentColor;
+    const strokeColor = (typeof e.color === 'string' && e.color) ? e.color : accentColor;
     const arrowMode = e.arrow || 'end';
     const drawEndArrow = (arrowMode === 'end' || arrowMode === 'both') && (!tgtMatch || tgtMatch.item.type !== 'reroute');
     const drawStartArrow = (arrowMode === 'both') && sourceMatch.item.type !== 'reroute';
@@ -7958,16 +9032,19 @@ function drawConnectorItem(e, renderCtx) {
 
     const drawArrowHead = (tip, angle) => {
         _ctx.save();
-        _ctx.translate(tip.x, tip.y);
-        _ctx.rotate(angle);
-        _ctx.beginPath();
-        _ctx.moveTo(0, 0);
-        _ctx.lineTo(-headLen, -headW);
-        _ctx.lineTo(-headLen, headW);
-        _ctx.closePath();
-        _ctx.fillStyle = strokeColor;
-        _ctx.fill();
-        _ctx.restore();
+        try {
+            _ctx.translate(tip.x, tip.y);
+            _ctx.rotate(angle);
+            _ctx.beginPath();
+            _ctx.moveTo(0, 0);
+            _ctx.lineTo(-headLen, -headW);
+            _ctx.lineTo(-headLen, headW);
+            _ctx.closePath();
+            _ctx.fillStyle = strokeColor;
+            _ctx.fill();
+        } finally {
+            _ctx.restore();
+        }
     };
 
     const traceStrokeRoute = () => {
@@ -7979,170 +9056,217 @@ function drawConnectorItem(e, renderCtx) {
     };
 
     _ctx.save();
-    traceStrokeRoute();
-    _ctx.lineWidth = 4 / zoomScale;
-    _ctx.strokeStyle = strokeColor;
+    try {
+        traceStrokeRoute();
+        _ctx.lineWidth = 4 / zoomScale;
+        _ctx.strokeStyle = strokeColor;
 
-    if (isLiveCanvas && (selectedItems.includes(e) || (typeof hoveredConnector !== 'undefined' && hoveredConnector === e))) {
-        _ctx.save();
-        _ctx.strokeStyle = invertColor(canvasBackgroundColor);
-        _ctx.lineWidth = 8 / zoomScale;
-        _ctx.stroke();
-        _ctx.restore();
-    }
-
-    _ctx.stroke();
-
-    if (endArrowTip) drawArrowHead(endArrowTip, endArrowAngle);
-    if (startArrowTip) drawArrowHead(startArrowTip, startArrowAngle);
-
-    if (e.label && String(e.label).trim()) {
-        // Compute true arc-length midpoint along cleanRoute
-        let totalLen = 0;
-        const segLens = [];
-        for (let i = 0; i < cleanRoute.length - 1; i++) {
-            const d = Math.hypot(cleanRoute[i + 1].x - cleanRoute[i].x, cleanRoute[i + 1].y - cleanRoute[i].y);
-            segLens.push(d);
-            totalLen += d;
-        }
-        let midPt = {
-            x: (cleanRoute[0].x + cleanRoute[cleanRoute.length - 1].x) / 2,
-            y: (cleanRoute[0].y + cleanRoute[cleanRoute.length - 1].y) / 2
-        };
-        if (totalLen > 0) {
-            let half = totalLen / 2;
-            for (let i = 0; i < segLens.length; i++) {
-                if (half <= segLens[i] || i === segLens.length - 1) {
-                    const ratio = segLens[i] > 0 ? half / segLens[i] : 0;
-                    midPt = {
-                        x: cleanRoute[i].x + (cleanRoute[i + 1].x - cleanRoute[i].x) * ratio,
-                        y: cleanRoute[i].y + (cleanRoute[i + 1].y - cleanRoute[i].y) * ratio
-                    };
-                    break;
-                }
-                half -= segLens[i];
+        if (isLiveCanvas && (selectedItems.includes(e) || (typeof hoveredConnector !== 'undefined' && hoveredConnector === e))) {
+            _ctx.save();
+            try {
+                _ctx.strokeStyle = invertColor(canvasBackgroundColor);
+                _ctx.lineWidth = 8 / zoomScale;
+                _ctx.stroke();
+            } finally {
+                _ctx.restore();
             }
         }
-        const labelStr = String(e.label).trim();
-        const fontSize = 12 / zoomScale;
-        _ctx.font = `bold ${fontSize}px 'Nunito', sans-serif`;
-        const tw = _ctx.measureText(labelStr).width;
-        const padX = 6 / zoomScale;
-        const boxW = tw + padX * 2;
-        const boxH = 18 / zoomScale;
-        _ctx.save();
-        _ctx.shadowColor = 'transparent';
-        _ctx.fillStyle = canvasBackgroundColor || '#121110';
-        _ctx.globalAlpha = 0.94;
-        _ctx.fillRect(midPt.x - boxW / 2, midPt.y - boxH / 2, boxW, boxH);
-        _ctx.globalAlpha = 1;
-        _ctx.strokeStyle = strokeColor;
-        _ctx.lineWidth = 1.25 / zoomScale;
-        _ctx.strokeRect(midPt.x - boxW / 2, midPt.y - boxH / 2, boxW, boxH);
-        _ctx.fillStyle = getLuminance(canvasBackgroundColor || '#121110') < 0.5 ? '#F4F1EA' : '#121110';
-        _ctx.textAlign = 'center';
-        _ctx.textBaseline = 'middle';
-        _ctx.fillText(labelStr, midPt.x, midPt.y);
+
+        _ctx.stroke();
+
+        if (endArrowTip) drawArrowHead(endArrowTip, endArrowAngle);
+        if (startArrowTip) drawArrowHead(startArrowTip, startArrowAngle);
+
+        if (e.label && String(e.label).trim()) {
+            // Compute true arc-length midpoint along cleanRoute
+            let totalLen = 0;
+            const segLens = [];
+            for (let i = 0; i < cleanRoute.length - 1; i++) {
+                const d = Math.hypot(cleanRoute[i + 1].x - cleanRoute[i].x, cleanRoute[i + 1].y - cleanRoute[i].y);
+                segLens.push(d);
+                totalLen += d;
+            }
+            let midPt = {
+                x: (cleanRoute[0].x + cleanRoute[cleanRoute.length - 1].x) / 2,
+                y: (cleanRoute[0].y + cleanRoute[cleanRoute.length - 1].y) / 2
+            };
+            if (totalLen > 0) {
+                let half = totalLen / 2;
+                for (let i = 0; i < segLens.length; i++) {
+                    if (half <= segLens[i] || i === segLens.length - 1) {
+                        const ratio = segLens[i] > 0 ? half / segLens[i] : 0;
+                        midPt = {
+                            x: cleanRoute[i].x + (cleanRoute[i + 1].x - cleanRoute[i].x) * ratio,
+                            y: cleanRoute[i].y + (cleanRoute[i + 1].y - cleanRoute[i].y) * ratio
+                        };
+                        break;
+                    }
+                    half -= segLens[i];
+                }
+            }
+            const labelStr = String(e.label).trim();
+            const fontSize = 12 / zoomScale;
+            _ctx.font = `bold ${fontSize}px 'Nunito', sans-serif`;
+            const tw = _ctx.measureText(labelStr).width;
+            const padX = 6 / zoomScale;
+            const boxW = tw + padX * 2;
+            const boxH = 18 / zoomScale;
+            _ctx.save();
+            try {
+                _ctx.shadowColor = 'transparent';
+                _ctx.fillStyle = canvasBackgroundColor || '#121110';
+                _ctx.globalAlpha = 0.94;
+                _ctx.fillRect(midPt.x - boxW / 2, midPt.y - boxH / 2, boxW, boxH);
+                _ctx.globalAlpha = 1;
+                _ctx.strokeStyle = strokeColor;
+                _ctx.lineWidth = 1.25 / zoomScale;
+                _ctx.strokeRect(midPt.x - boxW / 2, midPt.y - boxH / 2, boxW, boxH);
+                _ctx.fillStyle = getLuminance(canvasBackgroundColor || '#121110') < 0.5 ? '#F4F1EA' : '#121110';
+                _ctx.textAlign = 'center';
+                _ctx.textBaseline = 'middle';
+                _ctx.fillText(labelStr, midPt.x, midPt.y);
+            } finally {
+                _ctx.restore();
+            }
+        }
+    } finally {
         _ctx.restore();
     }
-    _ctx.restore();
 }
 
 function drawRerouteItem(e, t) {
+    if (!e || !t) return;
+    const zoom = getEffectiveZoom(e);
+    const safeColor = (typeof t.color === 'string' && t.color) ? t.color : accentColor;
     e.save();
-    e.translate(t.x, t.y);
-    e.beginPath();
-    e.arc(0, 0, 8 / cameraZoom, 0, Math.PI * 2);
-    e.fillStyle = t.color || accentColor;
-    e.fill();
-    e.restore();
+    try {
+        e.translate(t.x, t.y);
+        e.beginPath();
+        e.arc(0, 0, 8 / zoom, 0, Math.PI * 2);
+        e.fillStyle = safeColor;
+        e.fill();
+    } finally {
+        e.restore();
+    }
 }
 
 function drawCounterItem(e, t) {
+    if (!e || !t) return;
+    const zoom = getEffectiveZoom(e);
+    const safeColor = (typeof t.color === 'string' && t.color) ? t.color : accentColor;
     e.save();
-    const o = t.x + t.width / 2, a = t.y + t.height / 2;
-    e.translate(o, a);
-    e.rotate(t.rotation || 0);
-    e.scale(t.scaleX || 1, t.scaleY || 1);
+    try {
+        const w = Number(t.width) || 0;
+        const h = Number(t.height) || 0;
+        const o = (Number(t.x) || 0) + w / 2, a = (Number(t.y) || 0) + h / 2;
+        e.translate(o, a);
+        e.rotate(Number(t.rotation) || 0);
+        e.scale(t.scaleX || 1, t.scaleY || 1);
 
-    const halfW = t.width / 2;
-    const halfH = t.height / 2;
+        const halfW = w / 2;
+        const halfH = h / 2;
 
-    e.fillStyle = hexToRgba(invertColor(canvasBackgroundColor), 0.1);
-    e.strokeStyle = t.color || accentColor;
-    e.lineWidth = 2 / cameraZoom;
-    e.beginPath();
-    e.rect(-halfW, -halfH, t.width, t.height);
-    e.fill();
-    e.stroke();
+        e.fillStyle = hexToRgba(invertColor(canvasBackgroundColor), 0.1);
+        e.strokeStyle = safeColor;
+        e.lineWidth = 2 / zoom;
+        e.beginPath();
+        e.rect(-halfW, -halfH, w, h);
+        e.fill();
+        e.stroke();
 
-    e.fillStyle = t.color || accentColor;
-    e.font = `bold ${t.fontSize || 24}px sans-serif`;
-    e.textAlign = 'center';
-    e.textBaseline = 'middle';
-    e.fillText((t.value || 0).toString(), 0, 0);
+        e.fillStyle = safeColor;
+        const rawFs = (typeof t.fontSize !== 'boolean') ? Number(t.fontSize) : NaN;
+        const fs = (Number.isFinite(rawFs) && rawFs > 0) ? rawFs : 24;
+        e.font = `bold ${fs}px sans-serif`;
+        e.textAlign = 'center';
+        e.textBaseline = 'middle';
+        e.fillText((t.value || 0).toString(), 0, 0);
 
-    e.fillText('-', -halfW + 25, 0);
-    e.fillText('+', halfW - 25, 0);
-
-    e.restore();
+        e.fillText('-', -halfW + 25, 0);
+        e.fillText('+', halfW - 25, 0);
+    } finally {
+        e.restore();
+    }
 }
 
 function drawGroupItem(e, t) {
+    if (!e || !t || !Array.isArray(t.items)) return;
     e.save();
-    const o = t.x + t.width / 2, a = t.y + t.height / 2;
-    e.translate(o, a);
-    e.rotate(t.rotation || 0);
-    e.scale(t.scaleX || 1, t.scaleY || 1);
-    t.items.forEach(o => {
-        const a = { ...o, x: o.x - t.width / 2, y: o.y - t.height / 2 };
-        if (a.type === "arrow" || a.type === 'measure') {
-            a.startX = o.startX - t.width / 2;
-            a.startY = o.startY - t.height / 2;
-            a.endX = o.endX - t.width / 2;
-            a.endY = o.endY - t.height / 2;
-        }
-        if (a.type === "stroke") {
-            a.points = o.points.map(e => ({ x: e.x - t.width / 2, y: e.y - t.height / 2 }));
-        }
-        if (o.type === "image") { drawImageItem(e, a); }
-        else if (o.type === "arrow") drawArrow(e, a);
-        else if (o.type === "text") drawTextItem(e, a);
-        else if (o.type === "box") drawBoxItem(e, a);
-        else if (o.type === 'circle') drawCircleItem(e, a);
-        else if (o.type === 'measure') drawMeasureItem(e, a);
-        else if (o.type === "stroke") drawStrokeItem(e, a);
-        else if (o.type === "grid") drawGridItem(e, a);
-        else if (o.type === "reroute") drawRerouteItem(e, a);
-        else if (o.type === "comment") drawCommentItem(e, a);
-        else if (o.type === "link") drawLinkItem(e, a);
-        else if (o.type === "textList") drawTextListItem(e, a);
-        else if (o.type === "counter") drawCounterItem(e, a);
-        else if (o.type === "group") drawGroupItem(e, a);
-        else if (o.type === "video") {
-            if (o.video) {
-                if (cameraZoom < 0.15) {
-                    if (!o.video.paused) o.video.pause();
-                } else {
-                    ensureVideoSrc(o);
-                    if (o.video.paused && o.isPlaying) {
-                        o.video.play().catch(() => {});
+    try {
+        const gw = (typeof t.width !== 'boolean' && Number.isFinite(Number(t.width))) ? Number(t.width) : 0;
+        const gh = (typeof t.height !== 'boolean' && Number.isFinite(Number(t.height))) ? Number(t.height) : 0;
+        const gx = (typeof t.x !== 'boolean' && Number.isFinite(Number(t.x))) ? Number(t.x) : 0;
+        const gy = (typeof t.y !== 'boolean' && Number.isFinite(Number(t.y))) ? Number(t.y) : 0;
+        const rot = (typeof t.rotation !== 'boolean' && Number.isFinite(Number(t.rotation))) ? Number(t.rotation) : 0;
+        const sx = (typeof t.scaleX !== 'boolean' && Number.isFinite(Number(t.scaleX)) && Number(t.scaleX) !== 0) ? Number(t.scaleX) : 1;
+        const sy = (typeof t.scaleY !== 'boolean' && Number.isFinite(Number(t.scaleY)) && Number(t.scaleY) !== 0) ? Number(t.scaleY) : 1;
+        const o = gx + gw / 2, a = gy + gh / 2;
+        e.translate(o, a);
+        e.rotate(rot);
+        e.scale(sx, sy);
+        const isLiveCanvas = (e === window.ctx);
+        t.items.forEach(o => {
+            if (!o || typeof o !== 'object') return;
+            const a = { ...o, x: (Number(o.x) || 0) - gw / 2, y: (Number(o.y) || 0) - gh / 2 };
+            if (a.type === "arrow" || a.type === 'measure') {
+                a.startX = (Number(o.startX) || 0) - gw / 2;
+                a.startY = (Number(o.startY) || 0) - gh / 2;
+                a.endX = (Number(o.endX) || 0) - gw / 2;
+                a.endY = (Number(o.endY) || 0) - gh / 2;
+            }
+            if (a.type === "stroke") {
+                a.points = Array.isArray(o.points)
+                    ? o.points.map(pt => (pt && typeof pt === 'object' ? { x: (Number(pt.x) || 0) - gw / 2, y: (Number(pt.y) || 0) - gh / 2 } : { x: 0, y: 0 }))
+                    : [];
+            }
+            if (o.type === "image") { drawImageItem(e, a); }
+            else if (o.type === "arrow") drawArrow(e, a);
+            else if (o.type === "text") drawTextItem(e, a);
+            else if (o.type === "box") drawBoxItem(e, a);
+            else if (o.type === 'circle') drawCircleItem(e, a);
+            else if (o.type === 'measure') drawMeasureItem(e, a);
+            else if (o.type === "stroke") drawStrokeItem(e, a);
+            else if (o.type === "grid") drawGridItem(e, a);
+            else if (o.type === "reroute") drawRerouteItem(e, a);
+            else if (o.type === "comment") drawCommentItem(e, a);
+            else if (o.type === "link") drawLinkItem(e, a);
+            else if (o.type === "textList") drawTextListItem(e, a);
+            else if (o.type === "counter") drawCounterItem(e, a);
+            else if (o.type === "group") drawGroupItem(e, a);
+            else if (o.type === "moodtone") {
+                if (window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.drawMoodtoneOnCanvas === 'function') {
+                    window.MoodtoneNodeManager.drawMoodtoneOnCanvas(e, a);
+                }
+            } else if (o.type === "genNode") {
+                if (window.ComfyGenNodeManager && typeof window.ComfyGenNodeManager.drawGenNodeOnCanvas === 'function') {
+                    window.ComfyGenNodeManager.drawGenNodeOnCanvas(e, a);
+                }
+            } else if (o.type === "video") {
+                if (o.video && isLiveCanvas) {
+                    if ((cameraZoom || 1) < 0.15) {
+                        if (!o.video.paused) o.video.pause();
+                    } else {
+                        ensureVideoSrc(o);
+                        if (o.video.paused && o.isPlaying) {
+                            o.video.play().catch(() => {});
+                        }
                     }
                 }
+                drawVideoItem(e, a);
+                o._offscreenCanvas = a._offscreenCanvas;
+                o._frameCount = a._frameCount;
+                o._hasCachedFrame = a._hasCachedFrame;
             }
-            drawVideoItem(e, a);
-            o._offscreenCanvas = a._offscreenCanvas;
-            o._frameCount = a._frameCount;
-            o._hasCachedFrame = a._hasCachedFrame;
-        }
-    });
-    e.restore();
+        });
+    } finally {
+        e.restore();
+    }
 }
 
 function handleKeyDown(e) {
     if (e.defaultPrevented) return;
     const activeEl = document.activeElement;
-    if (currentlyEditingText || (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT' || activeEl.isContentEditable))) { return; }
+    if (currentlyEditingText || isTextEntryTarget(activeEl) || isTextEntryTarget(e.target)) { return; }
 
     if (window.isShareReadOnly()) {
         const key = e.key.toLowerCase();
@@ -8613,15 +9737,19 @@ function onMouseDown(e) {
         
         if (_pickingForElement && selectedItems.length === 1) {
             const item = selectedItems[0];
-            if (_pickingForElement === 'bgColor') {
+            if (_pickingForElement === 'bgColor' && item.type === 'text') {
                 item.bgColor = hexColor;
+                item._isDirty = true;
                 if (noteBgColorInput) noteBgColorInput.value = hexColor;
-            } else {
+                saveStateForUndo();
+                requestUpdate();
+            } else if (_pickingForElement === 'color' && COLORABLE_ITEM_TYPES.includes(item.type)) {
                 item.color = hexColor;
+                item._isDirty = true;
                 if (itemColorPicker) itemColorPicker.value = hexColor;
+                saveStateForUndo();
+                requestUpdate();
             }
-            saveStateForUndo();
-            requestUpdate();
         } else {
             accentColor = hexColor;
             updateUIColors();
@@ -8681,15 +9809,21 @@ function onMouseDown(e) {
                 const gizmo = getGizmoAtPosition(o);
                 if (gizmo) {
                     isTransforming = true;
-                    originalItemState = JSON.parse(JSON.stringify(item));
+                    originalItemState = JSON.parse(JSON.stringify(item, storageReplacer));
                     reattachImages(item, originalItemState);
-                    originalItemState.centerX = item.x + item.width / 2;
-                    originalItemState.centerY = item.y + item.height / 2;
+                    const frame = _getItemSelectionFrame(item);
+                    originalItemState.rotation = frame.rot;
+                    originalItemState.centerX = frame.cx;
+                    originalItemState.centerY = frame.cy;
+                    originalItemState._renderW = frame.width;
+                    originalItemState._renderH = frame.height;
+                    originalItemState._frameLeft = frame.left;
+                    originalItemState._frameTop = frame.top;
                     originalItemState.startAngle = Math.atan2(o.y - originalItemState.centerY, o.x - originalItemState.centerX);
                     originalItemState.startDist = Math.hypot(o.x - originalItemState.centerX, o.y - originalItemState.centerY);
 
                     if (gizmo === 'scale') {
-                        const pivotOffset = { x: -originalItemState.width / 2, y: -originalItemState.height / 2 };
+                        const pivotOffset = { x: frame.left, y: frame.top };
                         const cos = Math.cos(originalItemState.rotation);
                         const sin = Math.sin(originalItemState.rotation);
                         const pivotX = pivotOffset.x * cos - pivotOffset.y * sin + originalItemState.centerX;
@@ -8842,9 +9976,9 @@ function onMouseDown(e) {
                             si.originalEndX = si.endX;
                             si.originalEndY = si.endY;
                         } else if (si.type === 'stroke') {
-                            si.originalPoints = JSON.parse(JSON.stringify(si.points));
+                            si.originalPoints = Array.isArray(si.points) ? JSON.parse(JSON.stringify(si.points)) : [];
                         } else if (si.type === 'group') {
-                            si.originalItems = JSON.parse(JSON.stringify(si.items));
+                            si.originalItems = Array.isArray(si.items) ? JSON.parse(JSON.stringify(si.items)) : [];
                             reattachImages(si, { items: si.originalItems });
                         }
                     });
@@ -8864,14 +9998,16 @@ function onMouseDown(e) {
     }
     requestUpdate();
 }
+let _activeGenNodeDragCleanup = null;
 function onMouseUp(e) {
-    setPointerHeldFromEvent(e);
+    const isPointerCancel = !!(e && e.type === 'pointercancel');
+    setPointerHeldFromEvent(isPointerCancel ? { buttons: 0 } : e);
     if (window.isShareReadOnly()) {
-        if (e.button === 1 && e.preventDefault) e.preventDefault();
+        if (e && e.button === 1 && e.preventDefault) e.preventDefault();
         endCanvasPan();
         const clickStart = window.__shareClickStart;
         window.__shareClickStart = null;
-        if (e.button === 0 && clickStart) {
+        if (!isPointerCancel && e && e.button === 0 && clickStart) {
             const dist = Math.hypot((e.clientX || 0) - clickStart.x, (e.clientY || 0) - clickStart.y);
             if (dist < 6) {
                 const worldPos = screenToWorld(getEventLocation(e));
@@ -8893,21 +10029,41 @@ function onMouseUp(e) {
         }
         return;
     }
-    if (e.button === 1) {
+    if (e && e.button === 1) {
         if (e.preventDefault) e.preventDefault();
         endCanvasPan();
         requestUpdate();
         return;
     }
-    if (e.button === 0) {
+    if (isPointerCancel || (e && e.button === 0)) {
         syncSnapIndicator(false);
+        if (_activeGenNodeDragCleanup) _activeGenNodeDragCleanup();
+        const scrubDragScratch = () => {
+            const cleanList = (list) => {
+                if (!Array.isArray(list)) return;
+                for (let idx = 0; idx < list.length; idx++) {
+                    const si = list[idx];
+                    if (si && typeof si === 'object') {
+                        DRAG_SCRATCH_KEYS.forEach(k => { delete si[k]; });
+                    }
+                }
+            };
+            cleanList(selectedItems);
+            cleanList(items);
+        };
         if (isRearrangingList) {
             isRearrangingList = false;
             rearrangingListObj = null;
             rearrangingItemIndex = -1;
             hoveredListControl = null;
             canvas.style.cursor = 'default';
-            saveStateForUndo();
+            if (!isPointerCancel) {
+                const curSnap = JSON.stringify(items, historyReplacer);
+                const activeSnap = (Array.isArray(historyStack) && historyIndex >= 0 && historyIndex < historyStack.length)
+                    ? historyStack[historyIndex]
+                    : null;
+                if (curSnap !== activeSnap) saveStateForUndo();
+            }
             syncTextListOverlay();
             requestUpdate();
             return;
@@ -8915,7 +10071,7 @@ function onMouseUp(e) {
         if (isDraggingConnector) {
             isDraggingConnector = false;
             requestUpdate();
-            if (tempConnector) {
+            if (!isPointerCancel && tempConnector) {
                 if (tempConnector.targetId && tempConnector.targetPort &&
                     (tempConnector.sourceId !== tempConnector.targetId || tempConnector.sourcePort !== tempConnector.targetPort)) {
                     let newConnector = { ...tempConnector, arrow: tempConnector.arrow || 'end' };
@@ -8937,9 +10093,12 @@ function onMouseUp(e) {
                         );
                     }
                 }
-                tempConnector = null;
             }
+            tempConnector = null;
             return;
+        }
+        if (isMovingItems || isPointerCancel) {
+            scrubDragScratch();
         }
         if (isDrawing || isMovingItems || isTransforming || isTransformingArrow) {
             let discardedDrawing = false;
@@ -8953,15 +10112,36 @@ function onMouseUp(e) {
                     items = items.filter(t => t.id !== e.id);
                     selectedItems = [];
                     discardedDrawing = true;
-                } else if (e && (e.type === 'text' || e.type === 'comment')) {
+                } else if (!isPointerCancel && e && (e.type === 'text' || e.type === 'comment')) {
                     editText(e);
                 } else if (e && e.type === 'grid') {
                     setCurrentTool(null);
                     updateSelectionToolbar();
                 }
             }
+            if (!isPointerCancel && isTransforming && activeGizmo === 'scale' && selectedItems.length === 1) {
+                const transformedItem = selectedItems[0];
+                const didScale = !!(originalItemState && transformedItem && (
+                    transformedItem.width !== originalItemState.width ||
+                    transformedItem.height !== originalItemState.height ||
+                    transformedItem.x !== originalItemState.x ||
+                    transformedItem.y !== originalItemState.y ||
+                    transformedItem.scaleX !== originalItemState.scaleX ||
+                    transformedItem.scaleY !== originalItemState.scaleY
+                ));
+                if (didScale && transformedItem.type === 'text') {
+                    normalizeTextNoteDimensions(transformedItem, { preserveLargerHeight: true });
+                }
+            }
             // Nothing was created when the click never became a drag, so there is no step to record.
-            if (!discardedDrawing) saveStateForUndo();
+            if (!discardedDrawing) {
+                const isNoOpInteraction = !isDrawing
+                    && Array.isArray(historyStack)
+                    && historyIndex >= 0
+                    && historyIndex < historyStack.length
+                    && JSON.stringify(items, historyReplacer) === historyStack[historyIndex];
+                if (!isNoOpInteraction) saveStateForUndo();
+            }
             if (isMovingItems || isTransforming || isTransformingArrow) {
                 updateSelectionToolbar(); // Re-open toolbar after movement/transform
             } else if (!discardedDrawing && drawnItem && drawnItem.type === 'grid') {
@@ -8970,15 +10150,20 @@ function onMouseUp(e) {
         }
         if (isSelectingBox) {
             isSelectingBox = false;
-            const e = getNormalizedSelectionBox();
-            selectedItems = items.filter(t => rectsIntersect(getItemBoundingBox(t), e));
-            updateSelectionToolbar();
-            updateLeftBarState();
+            if (!isPointerCancel) {
+                const e = getNormalizedSelectionBox();
+                selectedItems = items.filter(t => rectsIntersect(getItemBoundingBox(t), e));
+                updateSelectionToolbar();
+                updateLeftBarState();
+            }
         }
         isDrawing = false;
         isMovingItems = false;
         isTransforming = false;
         isTransformingArrow = false;
+        isSelectingBox = false;
+        isDraggingConnector = false;
+        tempConnector = null;
         transformingHandle = null;
         originalItemState = null;
     }
@@ -9175,6 +10360,8 @@ function onMouseMove(e) {
             item._isDirty = true;
         } else if (activeGizmo === 'scale') {
             let scaleRatio = 1;
+            let groupScaleX = null;
+            let groupScaleY = null;
             if (e.shiftKey) { // Free scaling
                 const pivot = originalItemState.pivot;
                 const rotation = originalItemState.rotation;
@@ -9188,26 +10375,51 @@ function onMouseMove(e) {
                 const newHeight = diagVec.x * sin + diagVec.y * cos;
 
                 if (newWidth > 5 && newHeight > 5) { // Prevent item from becoming too small
-                    item.width = newWidth;
-                    item.height = newHeight;
+                    if (item.type === 'group') {
+                        const origFrameW = (originalItemState._renderW > 1e-4) ? originalItemState._renderW : (originalItemState.width || 1);
+                        const origFrameH = (originalItemState._renderH > 1e-4) ? originalItemState._renderH : (originalItemState.height || 1);
+                        const sxRatio = newWidth / origFrameW;
+                        const syRatio = newHeight / origFrameH;
+                        const cosR = Math.cos(rotation), sinR = Math.sin(rotation);
+                        const fLeft = Number.isFinite(originalItemState._frameLeft) ? originalItemState._frameLeft : -(originalItemState.width || 0) / 2;
+                        const fTop = Number.isFinite(originalItemState._frameTop) ? originalItemState._frameTop : -(originalItemState.height || 0) / 2;
+                        const newModelW = (originalItemState.width || 0) * sxRatio;
+                        const newModelH = (originalItemState.height || 0) * syRatio;
+                        const scaledLeft = fLeft * sxRatio;
+                        const scaledTop = fTop * syRatio;
+                        const newCenterX = pivot.x - (scaledLeft * cosR - scaledTop * sinR);
+                        const newCenterY = pivot.y - (scaledLeft * sinR + scaledTop * cosR);
 
-                    const newCenterX = pivot.x + diagVec.x / 2;
-                    const newCenterY = pivot.y + diagVec.y / 2;
+                        item.width = newModelW;
+                        item.height = newModelH;
+                        item.x = newCenterX - newModelW / 2;
+                        item.y = newCenterY - newModelH / 2;
+                        groupScaleX = sxRatio;
+                        groupScaleY = syRatio;
+                        scaleRatio = Math.min(sxRatio, syRatio);
+                    } else {
+                        item.width = newWidth;
+                        item.height = newHeight;
 
-                    item.x = newCenterX - newWidth / 2;
-                    item.y = newCenterY - newHeight / 2;
+                        const newCenterX = pivot.x + diagVec.x / 2;
+                        const newCenterY = pivot.y + diagVec.y / 2;
 
-                    const scaleX = newWidth / originalItemState.width;
-                    const scaleY = newHeight / originalItemState.height;
-                    scaleRatio = Math.min(scaleX, scaleY);
+                        item.x = newCenterX - newWidth / 2;
+                        item.y = newCenterY - newHeight / 2;
+
+                        const scaleX = newWidth / originalItemState.width;
+                        const scaleY = newHeight / originalItemState.height;
+                        scaleRatio = Math.min(scaleX, scaleY);
+                    }
                 }
             } else { // Maintain aspect ratio scaling
                 const pivot = originalItemState.pivot;
                 const cosR = Math.cos(originalItemState.rotation);
                 const sinR = Math.sin(originalItemState.rotation);
-                const handleRotatedX = (originalItemState.centerX + originalItemState.width / 2 * cosR - originalItemState.height / 2 * sinR);
-                const handleRotatedY = (originalItemState.centerY + originalItemState.width / 2 * sinR + originalItemState.height / 2 * cosR);
-                const origDiagVec = { x: handleRotatedX - pivot.x, y: handleRotatedY - pivot.y };
+                const useRenderFrame = (originalItemState.type === 'text' || originalItemState.type === 'group') && originalItemState._renderW > 1e-4 && originalItemState._renderH > 1e-4;
+                const origW = useRenderFrame ? originalItemState._renderW : originalItemState.width;
+                const origH = useRenderFrame ? originalItemState._renderH : originalItemState.height;
+                const origDiagVec = { x: origW * cosR - origH * sinR, y: origW * sinR + origH * cosR };
                 const currentMouseVec = { x: worldPos.x - pivot.x, y: worldPos.y - pivot.y };
                 const origDiagMagSq = origDiagVec.x * origDiagVec.x + origDiagVec.y * origDiagVec.y;
                 const dotProduct = currentMouseVec.x * origDiagVec.x + currentMouseVec.y * origDiagVec.y;
@@ -9217,46 +10429,73 @@ function onMouseMove(e) {
                 }
                 scaleRatio = Math.max(0.05, ratio); // Prevent zero or negative scale
 
-                const newWidth = originalItemState.width * scaleRatio;
-                const newHeight = originalItemState.height * scaleRatio;
-                // Adjust position based on pivot
-                const newCenterX = pivot.x + origDiagVec.x * scaleRatio / 2;
-                const newCenterY = pivot.y + origDiagVec.y * scaleRatio / 2;
+                if (item.type === 'group') {
+                    const fLeft = Number.isFinite(originalItemState._frameLeft) ? originalItemState._frameLeft : -(originalItemState.width || 0) / 2;
+                    const fTop = Number.isFinite(originalItemState._frameTop) ? originalItemState._frameTop : -(originalItemState.height || 0) / 2;
+                    const newModelW = (originalItemState.width || 0) * scaleRatio;
+                    const newModelH = (originalItemState.height || 0) * scaleRatio;
+                    const scaledLeft = fLeft * scaleRatio;
+                    const scaledTop = fTop * scaleRatio;
+                    const newCenterX = pivot.x - (scaledLeft * cosR - scaledTop * sinR);
+                    const newCenterY = pivot.y - (scaledLeft * sinR + scaledTop * cosR);
 
-                item.width = newWidth;
-                item.height = newHeight;
-                item.x = newCenterX - newWidth / 2;
-                item.y = newCenterY - newHeight / 2;
+                    item.width = newModelW;
+                    item.height = newModelH;
+                    item.x = newCenterX - newModelW / 2;
+                    item.y = newCenterY - newModelH / 2;
+                    groupScaleX = scaleRatio;
+                    groupScaleY = scaleRatio;
+                } else {
+                    const newWidth = origW * scaleRatio;
+                    const newHeight = origH * scaleRatio;
+                    // Adjust position based on pivot
+                    const newCenterX = pivot.x + origDiagVec.x * scaleRatio / 2;
+                    const newCenterY = pivot.y + origDiagVec.y * scaleRatio / 2;
+
+                    item.width = newWidth;
+                    item.height = newHeight;
+                    item.x = newCenterX - newWidth / 2;
+                    item.y = newCenterY - newHeight / 2;
+                }
             }
 
             // Scale internal elements if it's a group
             if (item.type === 'group') {
                 const origW = originalItemState.width;
                 const origH = originalItemState.height;
-                const scaleX = item.width / origW;
-                const scaleY = item.height / origH;
-                if (isFinite(scaleX) && isFinite(scaleY)) { // Ensure scale factors are valid numbers
-                    item.items.forEach((subItem, idx) => {
-                        const origItem = originalItemState.items[idx];
-                        // Scale position relative to group top-left
-                        subItem.x = origItem.x * scaleX;
-                        subItem.y = origItem.y * scaleY;
-                        subItem.width = origItem.width * scaleX;
-                        subItem.height = origItem.height * scaleY;
-                        // Scale specific properties
-                        if (subItem.type === 'text') {
-                            subItem.fontSize = origItem.fontSize * Math.min(scaleX, scaleY); // Scale font size
-                        } else if (subItem.type === 'arrow' || subItem.type === 'measure') {
-                            subItem.startX = origItem.startX * scaleX;
-                            subItem.startY = origItem.startY * scaleY;
-                            subItem.endX = origItem.endX * scaleX;
-                            subItem.endY = origItem.endY * scaleY;
-                        } else if (subItem.type === 'stroke') {
-                            subItem.points = origItem.points.map(p => ({ x: p.x * scaleX, y: p.y * scaleY }));
-                        }
-                        delete subItem._cachedBox;
-                        subItem._isDirty = true;
-                    });
+                const scaleX = (groupScaleX != null) ? groupScaleX : (origW ? (item.width / origW) : 1);
+                const scaleY = (groupScaleY != null) ? groupScaleY : (origH ? (item.height / origH) : 1);
+                if (Number.isFinite(scaleX) && Number.isFinite(scaleY) && scaleX > 0 && scaleY > 0) {
+                    const scaleGroupChildren = (children, origChildren) => {
+                        if (!Array.isArray(children) || !Array.isArray(origChildren)) return;
+                        children.forEach((subItem, idx) => {
+                            const origItem = origChildren[idx];
+                            if (!subItem || !origItem) return;
+                            // Scale position relative to group top-left
+                            subItem.x = (Number(origItem.x) || 0) * scaleX;
+                            subItem.y = (Number(origItem.y) || 0) * scaleY;
+                            subItem.width = (Number(origItem.width) || 0) * scaleX;
+                            subItem.height = (Number(origItem.height) || 0) * scaleY;
+                            // Scale specific properties
+                            if (subItem.type === 'text') {
+                                const rawFont = (typeof origItem.fontSize !== 'boolean') ? Number(origItem.fontSize) : NaN;
+                                const baseFontSize = (Number.isFinite(rawFont) && rawFont > 0) ? rawFont : 14;
+                                subItem.fontSize = Math.max(8, baseFontSize * Math.min(scaleX, scaleY));
+                            } else if (subItem.type === 'arrow' || subItem.type === 'measure') {
+                                subItem.startX = (Number(origItem.startX) || 0) * scaleX;
+                                subItem.startY = (Number(origItem.startY) || 0) * scaleY;
+                                subItem.endX = (Number(origItem.endX) || 0) * scaleX;
+                                subItem.endY = (Number(origItem.endY) || 0) * scaleY;
+                            } else if (subItem.type === 'stroke' && Array.isArray(origItem.points)) {
+                                subItem.points = origItem.points.map(p => (p && typeof p === 'object' ? { x: (Number(p.x) || 0) * scaleX, y: (Number(p.y) || 0) * scaleY } : { x: 0, y: 0 }));
+                            } else if (subItem.type === 'group') {
+                                scaleGroupChildren(subItem.items, origItem.items);
+                            }
+                            delete subItem._cachedBox;
+                            subItem._isDirty = true;
+                        });
+                    };
+                    scaleGroupChildren(item.items, originalItemState.items);
                 }
             }
             delete item._cachedBox;
@@ -9291,8 +10530,8 @@ function onMouseMove(e) {
                 item.startY = item.originalStartY + currentDeltaY;
                 item.endX = item.originalEndX + currentDeltaX;
                 item.endY = item.originalEndY + currentDeltaY;
-            } else if (item.type === 'stroke') {
-                item.points = item.originalPoints.map(p => ({ x: p.x + currentDeltaX, y: p.y + currentDeltaY }));
+            } else if (item.type === 'stroke' && Array.isArray(item.originalPoints)) {
+                item.points = item.originalPoints.map(p => (p && typeof p === 'object' ? { x: (Number(p.x) || 0) + currentDeltaX, y: (Number(p.y) || 0) + currentDeltaY } : { x: 0, y: 0 }));
             }
         });
     } else if (isDrawing && selectedItems.length === 1) {
@@ -9551,8 +10790,31 @@ function resetBoard() {
     switchTab(activeProjectId, { force: true });
     saveStateForUndo();
 }
-function showConfirmationModal() { confirmationModalOverlay.style.display = 'flex' }
-function hideConfirmationModal() { confirmationModalOverlay.style.display = 'none' }
+function openConfirmationModal({ title, message, confirmLabel, onConfirm }) {
+    if (!confirmationModalOverlay) {
+        if (typeof onConfirm === 'function') onConfirm();
+        return;
+    }
+    const h2 = confirmationModalOverlay.querySelector('h2');
+    const p = confirmationModalOverlay.querySelector('p');
+    if (h2) h2.textContent = title || 'Are you sure?';
+    if (p) p.textContent = message || 'Are you sure you want to continue?';
+    if (confirmNewBtn) confirmNewBtn.textContent = confirmLabel || 'Confirm';
+    _activeConfirmCallback = typeof onConfirm === 'function' ? onConfirm : null;
+    confirmationModalOverlay.style.display = 'flex';
+}
+function showConfirmationModal() {
+    openConfirmationModal({
+        title: 'Create New Board?',
+        message: 'All unsaved changes will be lost. Are you sure you want to continue?',
+        confirmLabel: 'Yes, Clear Board',
+        onConfirm: resetBoard
+    });
+}
+function hideConfirmationModal() {
+    _activeConfirmCallback = null;
+    if (confirmationModalOverlay) confirmationModalOverlay.style.display = 'none';
+}
 function boardPlainText(project) {
     if (!project || !project.data) return '';
     if (project.type === 'moodprompt') {
@@ -9622,42 +10884,61 @@ function downloadStructuredBoardPng(project) {
     showToast("Image exported as PNG.");
 }
 
-function drawItemToExportCtx(e, ctx) {
-    ctx.save();
-    ctx.globalAlpha = e.opacity ?? 1;
-    if (showDropShadow) {
-        ctx.shadowColor = 'rgba(0,0,0,0.4)';
-        ctx.shadowBlur = 15;
-        ctx.shadowOffsetX = 4;
-        ctx.shadowOffsetY = 4;
+function _computeExportCanvasMetrics(rawW, rawH) {
+    const w = Math.max(1, Math.ceil(rawW));
+    const h = Math.max(1, Math.ceil(rawH));
+    const isCoarsePointer = (typeof window.matchMedia === 'function') && window.matchMedia('(pointer: coarse)').matches;
+    const isTouch = isCoarsePointer || ('ontouchstart' in window) || ((navigator.maxTouchPoints || 0) > 0);
+    const MAX_AREA = isTouch ? 16_000_000 : 64_000_000;
+    const MAX_DIM = 16384;
+    const exportScale = Math.min(
+        1,
+        Math.sqrt(MAX_AREA / Math.max(1, w * h)),
+        MAX_DIM / Math.max(1, w, h)
+    );
+    const width = Math.max(1, Math.floor(w * exportScale));
+    const height = Math.max(1, Math.floor(h * exportScale));
+    return { width, height, exportScale, rawWidth: w, rawHeight: h };
+}
+
+function drawItemToExportCtx(e, exportCtx) {
+    if (!e || !exportCtx) return;
+    exportCtx.save();
+    try {
+        exportCtx.globalAlpha = e.opacity ?? 1;
+        if (showDropShadow) {
+            exportCtx.shadowColor = 'rgba(0,0,0,0.4)';
+            exportCtx.shadowBlur = 15;
+            exportCtx.shadowOffsetX = 4;
+            exportCtx.shadowOffsetY = 4;
+        }
+        if (e.type === 'image') {
+            if (e.img && e.img.complete && e.img.naturalWidth) {
+                drawImageItem(exportCtx, e);
+            }
+        } else if (e.type === 'video') { drawVideoItem(exportCtx, e); }
+        else if (e.type === 'arrow') { drawArrow(exportCtx, e); }
+        else if (e.type === 'text') { drawTextItem(exportCtx, e); }
+        else if (e.type === 'box') { drawBoxItem(exportCtx, e); }
+        else if (e.type === 'circle') { drawCircleItem(exportCtx, e); }
+        else if (e.type === 'measure') { drawMeasureItem(exportCtx, e); }
+        else if (e.type === 'stroke') { drawStrokeItem(exportCtx, e); }
+        else if (e.type === 'grid') { drawGridItem(exportCtx, e); }
+        else if (e.type === 'group') { drawGroupItem(exportCtx, e); }
+        else if (e.type === 'comment') { drawCommentItem(exportCtx, e); }
+        else if (e.type === 'link') { drawLinkItem(exportCtx, e); }
+        else if (e.type === 'textList') { drawTextListItem(exportCtx, e); }
+        else if (e.type === 'counter') { drawCounterItem(exportCtx, e); }
+        else if (e.type === 'reroute') { drawRerouteItem(exportCtx, e); }
+        else if (e.type === 'connector') { drawConnectorItem(e, exportCtx); }
+        else if (e.type === 'genNode') {
+            if (window.ComfyGenNodeManager) window.ComfyGenNodeManager.drawGenNodeOnCanvas(exportCtx, e);
+        } else if (e.type === 'moodtone') {
+            if (window.MoodtoneNodeManager) window.MoodtoneNodeManager.drawMoodtoneOnCanvas(exportCtx, e);
+        }
+    } finally {
+        exportCtx.restore();
     }
-    if (e.type === 'image') {
-        const t = e.x + e.width / 2, o = e.y + e.height / 2;
-        ctx.translate(t, o);
-        ctx.rotate(e.rotation);
-        ctx.scale(e.scaleX || 1, e.scaleY || 1);
-        ctx.drawImage(e.img, -e.width / 2, -e.height / 2, e.width, e.height);
-    } else if (e.type === 'video') { drawVideoItem(ctx, e); }
-    else if (e.type === 'arrow') { drawArrow(ctx, e); }
-    else if (e.type === 'text') { drawTextItem(ctx, e); }
-    else if (e.type === 'box') { drawBoxItem(ctx, e); }
-    else if (e.type === 'circle') { drawCircleItem(ctx, e); }
-    else if (e.type === 'measure') { drawMeasureItem(ctx, e); }
-    else if (e.type === 'stroke') { drawStrokeItem(ctx, e); }
-    else if (e.type === 'grid') { drawGridItem(ctx, e); }
-    else if (e.type === 'group') { drawGroupItem(ctx, e); }
-    else if (e.type === 'comment') { drawCommentItem(ctx, e); }
-    else if (e.type === 'link') { drawLinkItem(ctx, e); }
-    else if (e.type === 'textList') { drawTextListItem(ctx, e); }
-    else if (e.type === 'counter') { drawCounterItem(ctx, e); }
-    else if (e.type === 'reroute') { drawRerouteItem(ctx, e); }
-    else if (e.type === 'connector') { drawConnectorItem(e, ctx); }
-    else if (e.type === 'genNode') {
-        if (window.ComfyGenNodeManager) window.ComfyGenNodeManager.drawGenNodeOnCanvas(ctx, e);
-    } else if (e.type === 'moodtone') {
-        if (window.MoodtoneNodeManager) window.MoodtoneNodeManager.drawMoodtoneOnCanvas(ctx, e);
-    }
-    ctx.restore();
 }
 
 async function copyToClipboard() {
@@ -9672,25 +10953,31 @@ async function copyToClipboard() {
         const r = getItemBoundingBox(i);
         e = Math.min(e, r.x); t = Math.min(t, r.y); o = Math.max(o, r.x + r.width); a = Math.max(a, r.y + r.height)
     });
-    const i = 50, r = o - e + i * 2, s = a - t + i * 2, n = document.createElement('canvas');
-    n.width = r; n.height = s;
+    const padding = 50;
+    const metrics = _computeExportCanvasMetrics(o - e + padding * 2, a - t + padding * 2);
+    const n = document.createElement('canvas');
+    n.width = metrics.width; n.height = metrics.height;
     const l = n.getContext('2d');
+    if (!l) { showToast('Failed to copy to clipboard.', 'error'); return; }
     l.fillStyle = canvasBackgroundColor;
-    l.fillRect(0, 0, r, s);
-    l.translate(-e + i, -t + i);
+    l.fillRect(0, 0, n.width, n.height);
+    l.scale(metrics.exportScale, metrics.exportScale);
+    l.translate(-e + padding, -t + padding);
 
     // Draw in layers to match screen
-    items.forEach(e => { if (e.type !== 'comment' && e.type !== 'link' && e.type !== 'connector') drawItemToExportCtx(e, l); });
-    items.forEach(e => { if (e.type === 'connector') drawItemToExportCtx(e, l); });
-    items.forEach(e => { if (e.type === 'link') drawItemToExportCtx(e, l); });
-    items.forEach(e => { if (e.type === 'comment') drawItemToExportCtx(e, l); });
+    items.forEach(item => { if (item.type !== 'comment' && item.type !== 'link' && item.type !== 'connector') drawItemToExportCtx(item, l); });
+    items.forEach(item => { if (item.type === 'connector') drawItemToExportCtx(item, l); });
+    items.forEach(item => { if (item.type === 'link') drawItemToExportCtx(item, l); });
+    items.forEach(item => { if (item.type === 'comment') drawItemToExportCtx(item, l); });
 
     try {
-        const e = await new Promise(e => n.toBlob(e, 'image/png')), t = new ClipboardItem({ 'image/png': e });
-        await navigator.clipboard.write([t]);
+        const blob = await new Promise(res => n.toBlob(res, 'image/png'));
+        if (!blob) throw new Error('Failed to encode PNG blob');
+        const clipItem = new ClipboardItem({ 'image/png': blob });
+        await navigator.clipboard.write([clipItem]);
         showToast("Board copied to clipboard.")
-    } catch (e) {
-        console.error('Failed to copy image to clipboard:', e);
+    } catch (err) {
+        console.error('Failed to copy image to clipboard:', err);
         showToast('Failed to copy to clipboard.', 'error')
     }
 }
@@ -9708,31 +10995,58 @@ function saveAsPng() {
     }
 
     if (items.length === 0) { showToast("Board is empty, nothing to export.", "error"); return }
-    let e = Infinity, t = Infinity, o = -Infinity, a = -Infinity;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     items.forEach(i => {
         const r = getItemBoundingBox(i);
-        e = Math.min(e, r.x); t = Math.min(t, r.y); o = Math.max(o, r.x + r.width); a = Math.max(a, r.y + r.height)
+        minX = Math.min(minX, r.x); minY = Math.min(minY, r.y); maxX = Math.max(maxX, r.x + r.width); maxY = Math.max(maxY, r.y + r.height);
     });
-    const i = o - e + 100, r = a - t + 100, s = document.createElement('canvas');
-    s.width = i; s.height = r;
+    const padding = 50;
+    const w = maxX - minX + padding * 2;
+    const h = maxY - minY + padding * 2;
+    const metrics = _computeExportCanvasMetrics(w, h);
+    const s = document.createElement('canvas');
+    s.width = metrics.width;
+    s.height = metrics.height;
     const n = s.getContext('2d');
+    if (!n) {
+        showToast('Failed to export PNG: canvas context unavailable.', 'error');
+        return;
+    }
     n.fillStyle = canvasBackgroundColor;
-    n.fillRect(0, 0, i, r);
-    n.translate(-e + 50, -t + 50);
+    n.fillRect(0, 0, s.width, s.height);
+    n.scale(metrics.exportScale, metrics.exportScale);
+    n.translate(-minX + padding, -minY + padding);
 
     // Draw in layers to match screen
-    items.forEach(e => { if (e.type !== 'comment' && e.type !== 'link' && e.type !== 'connector') drawItemToExportCtx(e, n); });
-    items.forEach(e => { if (e.type === 'connector') drawItemToExportCtx(e, n); });
-    items.forEach(e => { if (e.type === 'link') drawItemToExportCtx(e, n); });
-    items.forEach(e => { if (e.type === 'comment') drawItemToExportCtx(e, n); });
+    items.forEach(item => { if (item.type !== 'comment' && item.type !== 'link' && item.type !== 'connector') drawItemToExportCtx(item, n); });
+    items.forEach(item => { if (item.type === 'connector') drawItemToExportCtx(item, n); });
+    items.forEach(item => { if (item.type === 'link') drawItemToExportCtx(item, n); });
+    items.forEach(item => { if (item.type === 'comment') drawItemToExportCtx(item, n); });
+
+    let dataUrl = '';
+    try {
+        dataUrl = s.toDataURL('image/png');
+    } catch (err) {
+        console.error('PNG export failed:', err);
+        dataUrl = '';
+    }
+    if (!dataUrl || dataUrl.length <= 22 || !dataUrl.startsWith('data:image/png;base64,')) {
+        showToast('Failed to export PNG: board exceeds browser image limits.', 'error');
+        return;
+    }
 
     const fileName = activeProject && activeProject.name ? `${activeProject.name}.png` : 'moodboard.png';
     const l = document.createElement('a');
     l.download = fileName;
-    l.href = s.toDataURL('image/png');
+    l.href = dataUrl;
     l.click();
     window.MoodMetrics?.track?.('export_png', { boardType: activeProject?.type });
-    showToast("Image exported as PNG.")
+    if (metrics.exportScale < 1) {
+        const pct = Math.max(1, Math.round(metrics.exportScale * 100));
+        showToast(`Image exported as PNG (scaled to ${pct}% to fit browser limits).`, 'info');
+    } else {
+        showToast("Image exported as PNG.");
+    }
 }
 function exportSelectionAsPng() {
     const activeProject = projects.find(p => p.id === activeProjectId);
@@ -9747,31 +11061,54 @@ function exportSelectionAsPng() {
     const padding = 50;
     const w = bbox.width + padding * 2;
     const h = bbox.height + padding * 2;
+    const metrics = _computeExportCanvasMetrics(w, h);
     const s = document.createElement('canvas');
-    s.width = Math.max(1, Math.round(w));
-    s.height = Math.max(1, Math.round(h));
+    s.width = metrics.width;
+    s.height = metrics.height;
     const n = s.getContext('2d');
+    if (!n) {
+        showToast('Failed to export selection PNG: canvas context unavailable.', 'error');
+        return;
+    }
     n.fillStyle = canvasBackgroundColor;
     n.fillRect(0, 0, s.width, s.height);
+    n.scale(metrics.exportScale, metrics.exportScale);
     n.translate(-bbox.x + padding, -bbox.y + padding);
 
     const selectedSet = new Set(selectedItems);
     const toDraw = items.filter(e => selectedSet.has(e));
     selectedItems.forEach(e => { if (!toDraw.includes(e)) toDraw.push(e); });
 
-    toDraw.forEach(e => { if (e.type !== 'comment' && e.type !== 'link' && e.type !== 'connector') drawItemToExportCtx(e, n); });
-    toDraw.forEach(e => { if (e.type === 'connector') drawItemToExportCtx(e, n); });
-    toDraw.forEach(e => { if (e.type === 'link') drawItemToExportCtx(e, n); });
-    toDraw.forEach(e => { if (e.type === 'comment') drawItemToExportCtx(e, n); });
+    toDraw.forEach(item => { if (item.type !== 'comment' && item.type !== 'link' && item.type !== 'connector') drawItemToExportCtx(item, n); });
+    toDraw.forEach(item => { if (item.type === 'connector') drawItemToExportCtx(item, n); });
+    toDraw.forEach(item => { if (item.type === 'link') drawItemToExportCtx(item, n); });
+    toDraw.forEach(item => { if (item.type === 'comment') drawItemToExportCtx(item, n); });
+
+    let dataUrl = '';
+    try {
+        dataUrl = s.toDataURL('image/png');
+    } catch (err) {
+        console.error('Selection PNG export failed:', err);
+        dataUrl = '';
+    }
+    if (!dataUrl || dataUrl.length <= 22 || !dataUrl.startsWith('data:image/png;base64,')) {
+        showToast('Failed to export selection PNG: selection exceeds browser image limits.', 'error');
+        return;
+    }
 
     const baseName = activeProject && activeProject.name ? activeProject.name : 'moodboard';
     const fileName = `${baseName}_selection.png`;
     const l = document.createElement('a');
     l.download = fileName;
-    l.href = s.toDataURL('image/png');
+    l.href = dataUrl;
     l.click();
     window.MoodMetrics?.track?.('export_png', { boardType: activeProject?.type });
-    showToast("Selection exported as PNG.");
+    if (metrics.exportScale < 1) {
+        const pct = Math.max(1, Math.round(metrics.exportScale * 100));
+        showToast(`Selection exported as PNG (scaled to ${pct}% to fit browser limits).`, 'info');
+    } else {
+        showToast("Selection exported as PNG.");
+    }
 }
 function saveProject(options) {
     if (window.isShareReadOnly()) {
@@ -9817,7 +11154,9 @@ function saveProject(options) {
         const usedImageIds = new Set();
         const usedVideoIds = new Set();
         const extractUsedIds = (arr) => {
+            if (!Array.isArray(arr)) return;
             arr.forEach(item => {
+                if (!item || typeof item !== 'object') return;
                 if (item.type === 'image' && item.imageId) usedImageIds.add(item.imageId);
                 if (item.type === 'video' && item.videoId) usedVideoIds.add(item.videoId);
                 if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
@@ -9825,7 +11164,7 @@ function saveProject(options) {
                         if (cell && cell.imageId) usedImageIds.add(cell.imageId);
                     });
                 }
-                if (item.type === 'group' && item.items) extractUsedIds(item.items);
+                if (item.type === 'group' && Array.isArray(item.items)) extractUsedIds(item.items);
             });
         };
         extractUsedIds(items);
@@ -9975,6 +11314,235 @@ function getDeduplicatedTabName(baseName) {
 }
 window.getDeduplicatedTabName = getDeduplicatedTabName;
 
+function _detectImageMimeFromBytes(bytes, fallbackPath = '') {
+    if (bytes && bytes.length >= 12) {
+        if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47 &&
+            bytes[4] === 0x0D && bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A) {
+            return 'image/png';
+        }
+        if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) {
+            return 'image/jpeg';
+        }
+        if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+            return 'image/gif';
+        }
+        if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+            bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+            return 'image/webp';
+        }
+        if (bytes[0] === 0x42 && bytes[1] === 0x4D) {
+            return 'image/bmp';
+        }
+        try {
+            const headLen = Math.min(bytes.length, 256);
+            let head = '';
+            for (let i = 0; i < headLen; i++) head += String.fromCharCode(bytes[i]);
+            const trimmed = head.replace(/^\uFEFF/, '').trimStart().toLowerCase();
+            if (trimmed.startsWith('<svg') || (trimmed.startsWith('<?xml') && trimmed.includes('<svg'))) {
+                return 'image/svg+xml';
+            }
+        } catch (_) {}
+    } else if (bytes && bytes.length >= 4) {
+        if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) return 'image/jpeg';
+        if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif';
+        if (bytes[0] === 0x42 && bytes[1] === 0x4D) return 'image/bmp';
+    }
+    return _detectImageMimeFromPath(fallbackPath);
+}
+
+function _bytesToBase64(bytes) {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+}
+
+function _allocateUniqueCacheKey(cacheObj, prefix) {
+    let key;
+    do {
+        const rand = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+            ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+            : `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        key = `${prefix}_${rand}`;
+    } while (Object.prototype.hasOwnProperty.call(cacheObj, key));
+    return key;
+}
+
+function _rewriteBoardMediaRefs(data, imgRemap, vidRemap) {
+    if (!data || typeof data !== 'object') return;
+    const hasImgRemap = imgRemap && Object.keys(imgRemap).length > 0;
+    const hasVidRemap = vidRemap && Object.keys(vidRemap).length > 0;
+    if (!hasImgRemap && !hasVidRemap) return;
+
+    const rewriteItems = (arr) => {
+        if (!Array.isArray(arr)) return;
+        arr.forEach(item => {
+            if (!item || typeof item !== 'object') return;
+            if (hasImgRemap && typeof item.imageId === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, item.imageId)) {
+                item.imageId = imgRemap[item.imageId];
+            }
+            if (hasVidRemap && typeof item.videoId === 'string' && Object.prototype.hasOwnProperty.call(vidRemap, item.videoId)) {
+                item.videoId = vidRemap[item.videoId];
+            }
+            if (hasImgRemap && item.type === 'grid' && item.cells && typeof item.cells === 'object') {
+                Object.values(item.cells).forEach(cell => {
+                    if (cell && typeof cell.imageId === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, cell.imageId)) {
+                        cell.imageId = imgRemap[cell.imageId];
+                    }
+                });
+            }
+            if (Array.isArray(item.items)) rewriteItems(item.items);
+        });
+    };
+
+    if (Array.isArray(data.items)) rewriteItems(data.items);
+    if (data.data && Array.isArray(data.data.items)) rewriteItems(data.data.items);
+
+    const rewriteFrames = (frames) => {
+        if (!hasImgRemap || !Array.isArray(frames)) return;
+        frames.forEach(f => {
+            if (f && typeof f.image === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, f.image)) {
+                f.image = imgRemap[f.image];
+            }
+        });
+    };
+    rewriteFrames(data.frames);
+    if (data.data) rewriteFrames(data.data.frames);
+
+    const rewritePrompts = (prompts) => {
+        if (!hasImgRemap || !Array.isArray(prompts)) return;
+        prompts.forEach(p => {
+            if (!p || typeof p !== 'object') return;
+            if (typeof p.image1 === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, p.image1)) {
+                p.image1 = imgRemap[p.image1];
+            }
+            if (typeof p.image2 === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, p.image2)) {
+                p.image2 = imgRemap[p.image2];
+            }
+        });
+    };
+    rewritePrompts(data.prompts);
+    if (data.data) rewritePrompts(data.data.prompts);
+
+    const rewriteGanttGroups = (groups) => {
+        if (!hasImgRemap || !Array.isArray(groups)) return;
+        groups.forEach(g => {
+            if (!g || !Array.isArray(g.tasks)) return;
+            g.tasks.forEach(task => {
+                if (task && typeof task.attachment === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, task.attachment)) {
+                    task.attachment = imgRemap[task.attachment];
+                }
+            });
+        });
+    };
+    rewriteGanttGroups(data.groups);
+    if (data.data) rewriteGanttGroups(data.data.groups);
+
+    const rewriteCards = (cards) => {
+        if (!hasImgRemap || !Array.isArray(cards)) return;
+        cards.forEach(card => {
+            if (card && typeof card.image === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, card.image)) {
+                card.image = imgRemap[card.image];
+            }
+        });
+    };
+    rewriteCards(data.cards);
+    if (data.data) rewriteCards(data.data.cards);
+}
+
+function _mergeInlineCachesWithRemap(data) {
+    if (!data || typeof data !== 'object') return;
+    const imgRemap = {};
+    const vidRemap = {};
+    if (data.globalImageCache && typeof data.globalImageCache === 'object') {
+        for (const [id, val] of Object.entries(data.globalImageCache)) {
+            if (!_isSafeImportedCacheKey(id) || !_isSafeInlineImageDataUrl(val)) continue;
+            const cleanVal = val.trim();
+            let targetId = id;
+            if (Object.prototype.hasOwnProperty.call(globalImageCache, targetId) && globalImageCache[targetId] !== cleanVal) {
+                targetId = _allocateUniqueCacheKey(globalImageCache, 'imp_img');
+                imgRemap[id] = targetId;
+            }
+            globalImageCache[targetId] = cleanVal;
+            markMediaCacheDirty('image');
+        }
+    }
+    if (data.globalVideoCache && typeof data.globalVideoCache === 'object') {
+        for (const [id, val] of Object.entries(data.globalVideoCache)) {
+            if (!_isSafeImportedCacheKey(id)) continue;
+            let cleanVal = null;
+            if (_isSafeInlineVideoDataUrl(val)) cleanVal = val.trim();
+            else if (typeof Blob !== 'undefined' && val instanceof Blob) cleanVal = val;
+            if (cleanVal == null) continue;
+            let targetId = id;
+            if (Object.prototype.hasOwnProperty.call(globalVideoCache, targetId) && globalVideoCache[targetId] !== cleanVal) {
+                targetId = _allocateUniqueCacheKey(globalVideoCache, 'imp_vid');
+                vidRemap[id] = targetId;
+            }
+            globalVideoCache[targetId] = cleanVal;
+            markMediaCacheDirty('video');
+        }
+    }
+    _rewriteBoardMediaRefs(data, imgRemap, vidRemap);
+}
+
+async function _extractZipMediaWithRemap(zip, rootDirName, data) {
+    const imgRemap = {};
+    const vidRemap = {};
+
+    const imgEntries = Object.entries(data.globalImageCache || {});
+    await Promise.all(imgEntries.map(async ([id, relativePath]) => {
+        if (!_isSafeImportedCacheKey(id)) return;
+        let dataUrl = null;
+        if (typeof relativePath === 'string' && relativePath.startsWith('images/')) {
+            const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
+            if (file) {
+                const bytes = await file.async('uint8array');
+                const mime = _detectImageMimeFromBytes(bytes, relativePath);
+                const b64 = _bytesToBase64(bytes);
+                dataUrl = `data:${mime};base64,${b64}`;
+            }
+        } else if (_isSafeInlineImageDataUrl(relativePath)) {
+            dataUrl = relativePath.trim();
+        }
+        if (!dataUrl || !_isSafeInlineImageDataUrl(dataUrl)) return;
+        let targetId = id;
+        if (Object.prototype.hasOwnProperty.call(globalImageCache, targetId) && globalImageCache[targetId] !== dataUrl) {
+            targetId = _allocateUniqueCacheKey(globalImageCache, 'imp_img');
+            imgRemap[id] = targetId;
+        }
+        globalImageCache[targetId] = dataUrl;
+        markMediaCacheDirty('image');
+    }));
+
+    const vidEntries = Object.entries(data.globalVideoCache || {});
+    await Promise.all(vidEntries.map(async ([id, relativePath]) => {
+        if (!_isSafeImportedCacheKey(id)) return;
+        let videoVal = null;
+        if (typeof relativePath === 'string' && relativePath.startsWith('videos/')) {
+            const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
+            if (file) {
+                videoVal = await file.async('blob');
+            }
+        } else if (_isSafeInlineVideoDataUrl(relativePath)) {
+            videoVal = relativePath.trim();
+        }
+        if (videoVal == null) return;
+        let targetId = id;
+        if (Object.prototype.hasOwnProperty.call(globalVideoCache, targetId) && globalVideoCache[targetId] !== videoVal) {
+            targetId = _allocateUniqueCacheKey(globalVideoCache, 'imp_vid');
+            vidRemap[id] = targetId;
+        }
+        globalVideoCache[targetId] = videoVal;
+        markMediaCacheDirty('video');
+    }));
+
+    _rewriteBoardMediaRefs(data, imgRemap, vidRemap);
+    return { imgRemap, vidRemap };
+}
+
 function loadFileAsNewTab(fileContent, fileName) {
     try {
         const data = typeof fileContent === 'string' ? JSON.parse(fileContent) : fileContent;
@@ -9982,33 +11550,14 @@ function loadFileAsNewTab(fileContent, fileName) {
             showToast("Failed to load project. Unknown format.", "error");
             return null;
         }
-        if (data.globalImageCache && typeof data.globalImageCache === 'object') {
-            for (const [id, val] of Object.entries(data.globalImageCache)) {
-                if (_isSafeImportedCacheKey(id) && _isSafeInlineImageDataUrl(val)) {
-                    globalImageCache[id] = val.trim();
-                    markMediaCacheDirty('image');
-                }
-            }
-        }
-        if (data.globalVideoCache && typeof data.globalVideoCache === 'object') {
-            for (const [id, val] of Object.entries(data.globalVideoCache)) {
-                if (!_isSafeImportedCacheKey(id)) continue;
-                if (_isSafeInlineVideoDataUrl(val)) {
-                    globalVideoCache[id] = val.trim();
-                    markMediaCacheDirty('video');
-                } else if (typeof Blob !== 'undefined' && val instanceof Blob) {
-                    globalVideoCache[id] = val;
-                    markMediaCacheDirty('video');
-                }
-            }
-        }
+        _mergeInlineCachesWithRemap(data);
         _stripSyncMetadata(data);
         _sanitizeImportedBoardData(data, globalImageCache, globalVideoCache);
         const rawName = (fileName && fileName.includes('.') ? fileName.split('.').slice(0, -1).join('.') : (fileName || '')) || 'Loaded Project';
         const name = getDeduplicatedTabName(rawName);
         if (data.prompts && Array.isArray(data.prompts)) {
             const newId = nextProjectId();
-            const newProject = { id: newId, type: 'moodprompt', name: name, data: { ...data, prompts: data.prompts, canvasBackgroundColor: data.canvasBackgroundColor || '#121110' } };
+            const newProject = { id: newId, type: 'moodprompt', name: name, uiState: { filterPlatform: 'all', searchQuery: '' }, data: { ...data, prompts: data.prompts, canvasBackgroundColor: data.canvasBackgroundColor || '#121110' } };
             projects.push(newProject);
             renderTabs();
             switchTab(newId);
@@ -10077,26 +11626,7 @@ function loadProject(e) {
         const t = typeof e === 'string' ? JSON.parse(e) : e;
         const o = projects.find(e => e.id === activeProjectId);
         if (!o || o.type !== 'moodinfinite' || !t) return;
-        if (t.globalImageCache && typeof t.globalImageCache === 'object') {
-            for (const [id, val] of Object.entries(t.globalImageCache)) {
-                if (_isSafeImportedCacheKey(id) && _isSafeInlineImageDataUrl(val)) {
-                    globalImageCache[id] = val.trim();
-                    markMediaCacheDirty('image');
-                }
-            }
-        }
-        if (t.globalVideoCache && typeof t.globalVideoCache === 'object') {
-            for (const [id, val] of Object.entries(t.globalVideoCache)) {
-                if (!_isSafeImportedCacheKey(id)) continue;
-                if (_isSafeInlineVideoDataUrl(val)) {
-                    globalVideoCache[id] = val.trim();
-                    markMediaCacheDirty('video');
-                } else if (typeof Blob !== 'undefined' && val instanceof Blob) {
-                    globalVideoCache[id] = val;
-                    markMediaCacheDirty('video');
-                }
-            }
-        }
+        _mergeInlineCachesWithRemap(t);
         _sanitizeImportedBoardData(t, globalImageCache, globalVideoCache);
         o.data.cameraOffset = t.cameraOffset || (t.data && t.data.cameraOffset) || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
         o.data.cameraZoom = t.cameraZoom || (t.data && t.data.cameraZoom) || 1;
@@ -10126,56 +11656,20 @@ function loadProject(e) {
 
 function loadFileFromObject(t) {
     if (t.name.endsWith('.zip') || t.name.endsWith('.mood')) {
-        return window.JSZip.loadAsync(t).then(zip => {
+        return window.JSZip.loadAsync(t).then(async zip => {
             const rootKey = Object.keys(zip.files).find(k => k.endsWith('data.json'));
             if (!rootKey) { showToast("Invalid project format", "error"); return null; }
             const rootDirName = rootKey.split('data.json')[0];
-            return zip.file(rootKey).async("string").then(jsonStr => {
-                const data = JSON.parse(jsonStr);
-                const promises = Object.keys(data.globalImageCache || {}).map(id => {
-                    if (!_isSafeImportedCacheKey(id)) return Promise.resolve();
-                    const relativePath = data.globalImageCache[id];
-                    if (typeof relativePath === 'string' && relativePath.startsWith('images/')) {
-                        const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
-                        if (file) {
-                            return file.async("base64").then(b64 => {
-                                globalImageCache[id] = `data:${_detectImageMimeFromPath(relativePath)};base64,${b64}`;
-                                markMediaCacheDirty('image');
-                            });
-                        }
-                    } else if (_isSafeInlineImageDataUrl(relativePath)) {
-                        globalImageCache[id] = relativePath.trim();
-                        markMediaCacheDirty('image');
-                    }
-                    return Promise.resolve();
-                });
-                const videoPromises = Object.keys(data.globalVideoCache || {}).map(id => {
-                    if (!_isSafeImportedCacheKey(id)) return Promise.resolve();
-                    const relativePath = data.globalVideoCache[id];
-                    if (typeof relativePath === 'string' && relativePath.startsWith('videos/')) {
-                        const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
-                        if (file) {
-                            return file.async("blob").then(videoBlob => {
-                                globalVideoCache[id] = videoBlob;
-                                markMediaCacheDirty('video');
-                            });
-                        }
-                    } else if (_isSafeInlineVideoDataUrl(relativePath)) {
-                        globalVideoCache[id] = relativePath.trim();
-                        markMediaCacheDirty('video');
-                    }
-                    return Promise.resolve();
-                });
-                return Promise.all([...promises, ...videoPromises]).then(() => {
-                    delete data.globalImageCache;
-                    delete data.globalVideoCache;
-                    _stripSyncMetadata(data);
-                    _sanitizeImportedBoardData(data, globalImageCache, globalVideoCache);
-                    const created = loadFileAsNewTab(data, t.name);
-                    scheduleAutoSave();
-                    return created;
-                });
-            });
+            const jsonStr = await zip.file(rootKey).async("string");
+            const data = JSON.parse(jsonStr);
+            await _extractZipMediaWithRemap(zip, rootDirName, data);
+            delete data.globalImageCache;
+            delete data.globalVideoCache;
+            _stripSyncMetadata(data);
+            _sanitizeImportedBoardData(data, globalImageCache, globalVideoCache);
+            const created = loadFileAsNewTab(data, t.name);
+            scheduleAutoSave();
+            return created;
         }).catch((err) => {
             console.error('Failed to unpack project:', err);
             showToast("Failed to unpack project", "error");
@@ -10212,43 +11706,13 @@ window.reloadCurrentProjectFromBlob = async function(blob, targetProjectId = nul
         const rootKey = Object.keys(zip.files).find(k => k.endsWith('data.json'));
         if (!rootKey) return false;
 
+        const rootDirName = rootKey.split('data.json')[0];
         const jsonStr = await zip.file(rootKey).async("string");
         const data = JSON.parse(jsonStr);
 
-        // Update image cache
-        const promises = Object.keys(data.globalImageCache || {}).map(async id => {
-            if (!_isSafeImportedCacheKey(id)) return;
-            const relativePath = data.globalImageCache[id];
-            if (typeof relativePath === 'string' && relativePath.startsWith('images/')) {
-                const rootDirName = rootKey.split('data.json')[0];
-                const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
-                if (file) {
-                    const b64 = await file.async("base64");
-                    globalImageCache[id] = `data:${_detectImageMimeFromPath(relativePath)};base64,${b64}`;
-                    markMediaCacheDirty('image');
-                }
-            } else if (_isSafeInlineImageDataUrl(relativePath)) {
-                globalImageCache[id] = relativePath.trim();
-                markMediaCacheDirty('image');
-            }
-        });
-        const videoPromises = Object.keys(data.globalVideoCache || {}).map(async id => {
-            if (!_isSafeImportedCacheKey(id)) return;
-            const relativePath = data.globalVideoCache[id];
-            if (typeof relativePath === 'string' && relativePath.startsWith('videos/')) {
-                const rootDirName = rootKey.split('data.json')[0];
-                const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
-                if (file) {
-                    const videoBlob = await file.async("blob");
-                    globalVideoCache[id] = videoBlob;
-                    markMediaCacheDirty('video');
-                }
-            } else if (_isSafeInlineVideoDataUrl(relativePath)) {
-                globalVideoCache[id] = relativePath.trim();
-                markMediaCacheDirty('video');
-            }
-        });
-        await Promise.all([...promises, ...videoPromises]);
+        await _extractZipMediaWithRemap(zip, rootDirName, data);
+        delete data.globalImageCache;
+        delete data.globalVideoCache;
         _sanitizeImportedBoardData(data, globalImageCache, globalVideoCache);
 
         // Update project data
@@ -10262,6 +11726,11 @@ window.reloadCurrentProjectFromBlob = async function(blob, targetProjectId = nul
             targetProject.data.gridColor = grd;
             if (t.cameraOffset) targetProject.data.cameraOffset = t.cameraOffset;
             if (t.cameraZoom) targetProject.data.cameraZoom = t.cameraZoom;
+            if (t.showGrid !== undefined) targetProject.data.showGrid = t.showGrid;
+            if (t.snapToGrid !== undefined) targetProject.data.snapToGrid = t.snapToGrid;
+            if (t.showDropShadow !== undefined) targetProject.data.showDropShadow = t.showDropShadow;
+            if (t.gridSize !== undefined) targetProject.data.gridSize = t.gridSize;
+            if (t.gridOpacity !== undefined) targetProject.data.gridOpacity = t.gridOpacity;
 
             const processedItems = t.items || [];
             restoreImages(processedItems);
@@ -10330,56 +11799,152 @@ function handlePaste(e) {
 
     if (activeProject.type !== 'moodinfinite') return;
 
-    const text = e.clipboardData ? e.clipboardData.getData('text') : '';
+    const text = e.clipboardData
+        ? (e.clipboardData.getData('text/plain') || e.clipboardData.getData('text') || '')
+        : '';
     if (text) {
+        let data = null;
         try {
-            const data = JSON.parse(text);
-            if (data && data.type === 'moodinfinite-items' && Array.isArray(data.items)) {
-                e.preventDefault();
-                clipboard = data.items;
-                internalClipboardTimestamp = Date.now();
+            data = JSON.parse(text);
+        } catch (_) {
+            data = null;
+        }
+        if (data && data.type === 'moodinfinite-items' && Array.isArray(data.items)) {
+            e.preventDefault();
+            const sanitizedClipboard = [];
 
-                // Add any missing images to the local globalImageCache
-                clipboard.forEach(item => {
-                    const registerImage = (imgItem) => {
-                        if (imgItem.type === 'image' && imgItem.imgSrc) {
-                            if (!imgItem.imageId) {
-                                imgItem.imageId = 'img_' + Math.random().toString(36).substr(2, 9);
+            const sanitizeClipboardItem = (rawItem) => {
+                if (!rawItem || typeof rawItem !== 'object') return null;
+                const item = JSON.parse(JSON.stringify(rawItem));
+                delete item.img;
+                delete item.video;
+                delete item._runtime;
+                delete item._domElement;
+                delete item._cachedBox;
+                delete item._offscreenCanvas;
+                delete item.iconImage;
+                delete item.iconLoading;
+                delete item.iconError;
+                delete item.route;
+                delete item.computedStartX;
+                delete item.computedStartY;
+                delete item.computedEndX;
+                delete item.computedEndY;
+
+                if (item.type === 'image') {
+                    const hasValidKey = _isSafeImportedCacheKey(item.imageId);
+                    if (!hasValidKey) delete item.imageId;
+                    if (item.imgSrc != null) {
+                        if (_isSafeInlineImageDataUrl(item.imgSrc)) {
+                            const safeSrc = item.imgSrc.trim();
+                            let imgKey = hasValidKey ? item.imageId : _allocateUniqueCacheKey(globalImageCache, 'img');
+                            if (Object.prototype.hasOwnProperty.call(globalImageCache, imgKey) && globalImageCache[imgKey] !== safeSrc) {
+                                imgKey = _allocateUniqueCacheKey(globalImageCache, 'img');
                             }
-                            globalImageCache[imgItem.imageId] = imgItem.imgSrc;
+                            item.imageId = imgKey;
+                            item.imgSrc = safeSrc;
+                            globalImageCache[imgKey] = safeSrc;
                             markMediaCacheDirty('image');
-                        } else if (imgItem.type === 'grid' && imgItem.cells && typeof imgItem.cells === 'object') {
-                            Object.values(imgItem.cells).forEach(cell => {
-                                if (cell && cell.imgSrc) {
-                                    if (!cell.imageId) {
-                                        cell.imageId = 'img_' + Math.random().toString(36).substr(2, 9);
-                                    }
-                                    globalImageCache[cell.imageId] = cell.imgSrc;
-                                    markMediaCacheDirty('image');
-                                }
-                            });
-                        } else if (imgItem.type === 'group' && Array.isArray(imgItem.items)) {
-                            imgItem.items.forEach(registerImage);
+                        } else {
+                            delete item.imgSrc;
+                            if (!item.imageId || !Object.prototype.hasOwnProperty.call(globalImageCache, item.imageId) || !_isSafeInlineImageDataUrl(globalImageCache[item.imageId])) {
+                                delete item.imageId;
+                            }
                         }
-                    };
-                    registerImage(item);
-                });
+                    } else if (item.imageId && (!Object.prototype.hasOwnProperty.call(globalImageCache, item.imageId) || !_isSafeInlineImageDataUrl(globalImageCache[item.imageId]))) {
+                        delete item.imageId;
+                    }
+                } else if (item.type === 'video') {
+                    if (!_isSafeImportedCacheKey(item.videoId)) delete item.videoId;
+                    if (item.videoSrc != null) {
+                        if (_isSafeInlineVideoDataUrl(item.videoSrc)) {
+                            const safeVid = item.videoSrc.trim();
+                            let vidKey = item.videoId || _allocateUniqueCacheKey(globalVideoCache, 'video');
+                            if (Object.prototype.hasOwnProperty.call(globalVideoCache, vidKey) && globalVideoCache[vidKey] !== safeVid) {
+                                vidKey = _allocateUniqueCacheKey(globalVideoCache, 'video');
+                            }
+                            item.videoId = vidKey;
+                            globalVideoCache[vidKey] = safeVid;
+                            markMediaCacheDirty('video');
+                        }
+                        delete item.videoSrc;
+                    }
+                    if (item.videoId && !Object.prototype.hasOwnProperty.call(globalVideoCache, item.videoId)) {
+                        delete item.videoId;
+                    }
+                } else if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
+                    const cleanCells = {};
+                    Object.entries(item.cells).forEach(([key, cell]) => {
+                        if (!cell || typeof cell !== 'object') return;
+                        const nextCell = { ...cell };
+                        delete nextCell.img;
+                        const validCellKey = _isSafeImportedCacheKey(nextCell.imageId);
+                        if (!validCellKey) delete nextCell.imageId;
+                        if (nextCell.imgSrc != null) {
+                            if (_isSafeInlineImageDataUrl(nextCell.imgSrc)) {
+                                const safeSrc = nextCell.imgSrc.trim();
+                                let cellKey = validCellKey ? nextCell.imageId : _allocateUniqueCacheKey(globalImageCache, 'img');
+                                if (Object.prototype.hasOwnProperty.call(globalImageCache, cellKey) && globalImageCache[cellKey] !== safeSrc) {
+                                    cellKey = _allocateUniqueCacheKey(globalImageCache, 'img');
+                                }
+                                nextCell.imageId = cellKey;
+                                nextCell.imgSrc = safeSrc;
+                                globalImageCache[cellKey] = safeSrc;
+                                markMediaCacheDirty('image');
+                                cleanCells[key] = nextCell;
+                            } else {
+                                delete nextCell.imgSrc;
+                                if (nextCell.imageId && Object.prototype.hasOwnProperty.call(globalImageCache, nextCell.imageId) && _isSafeInlineImageDataUrl(globalImageCache[nextCell.imageId])) {
+                                    cleanCells[key] = nextCell;
+                                }
+                            }
+                        } else if (nextCell.imageId && Object.prototype.hasOwnProperty.call(globalImageCache, nextCell.imageId) && _isSafeInlineImageDataUrl(globalImageCache[nextCell.imageId])) {
+                            cleanCells[key] = nextCell;
+                        }
+                    });
+                    item.cells = cleanCells;
+                } else if (item.type === 'link') {
+                    if (typeof item.url === 'string') {
+                        const rawUrl = item.url.trim();
+                        try {
+                            const parsed = new URL(rawUrl);
+                            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                                item.url = '';
+                            }
+                        } catch (_) {
+                            item.url = '';
+                        }
+                    } else {
+                        item.url = '';
+                    }
+                } else if (item.type === 'group' && Array.isArray(item.items)) {
+                    item.items = item.items.map(sanitizeClipboardItem).filter(Boolean);
+                }
+                return item;
+            };
 
+            data.items.forEach(raw => {
+                const clean = sanitizeClipboardItem(raw);
+                if (clean) sanitizedClipboard.push(clean);
+            });
+
+            clipboard = sanitizedClipboard;
+            internalClipboardTimestamp = Date.now();
+
+            if (clipboard.length > 0) {
                 pasteItems();
-                return;
             }
-        } catch (err) {
-            // Not JSON or not our signature, continue to normal pasting checks
+            return;
         }
     }
 
     const clipItems = Array.from(e.clipboardData?.items || []);
     const imageFiles = clipItems
-        .filter(item => item.type.startsWith('image/'))
+        .filter(item => item && typeof item.type === 'string' && item.type.startsWith('image/'))
         .map(item => item.getAsFile())
         .filter(Boolean);
     const videoFiles = clipItems
-        .filter(item => item.type.startsWith('video/'))
+        .filter(item => item && typeof item.type === 'string' && item.type.startsWith('video/'))
         .map(item => item.getAsFile())
         .filter(Boolean);
     const isInternalClipboardOld = (Date.now() - internalClipboardTimestamp) > 500;
@@ -10393,7 +11958,7 @@ function handlePaste(e) {
         if (videoFiles.length > 0) processVideoFiles(videoFiles, center);
         return;
     }
-    if (clipboard.length > 0) {
+    if (Array.isArray(clipboard) && clipboard.length > 0) {
         pasteItems();
     }
 }
@@ -10597,38 +12162,63 @@ function processVideoFiles(files, worldPos) {
 
 function downloadSourceImage() { if (window.isShareReadOnly()) return; if (selectedItems.length !== 1 || selectedItems[0].type !== 'image') return; const e = selectedItems[0]; if (!e.img) return; const t = document.createElement('a'); t.href = e.img.src; try { const e = new URL(t.href), o = e.pathname.split('/'); t.download = o[o.length - 1] || 'source_image' } catch (e) { t.download = 'source_image.png' } document.body.appendChild(t); t.click(); document.body.removeChild(t); showToast("Source image download started.") }
 
+function _generateFreshItemId(itemType) {
+    const prefix = itemType === 'genNode' ? 'gen' : 'item';
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return `${prefix}_${crypto.randomUUID()}`;
+    }
+    return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
 function copyItems(e = !0) {
     if (selectedItems.length === 0) return;
-    clipboard = selectedItems.map(e => {
-        const t = JSON.parse(JSON.stringify(e));
-        
+    clipboard = selectedItems.map(srcItem => {
+        const t = JSON.parse(JSON.stringify(srcItem, storageReplacer));
+
         const attachSrc = (item, source) => {
+            delete item._cachedBox;
+            delete item._runtime;
+            delete item._domElement;
+            delete item._offscreenCanvas;
+            delete item._frameCount;
+            delete item.iconImage;
+            delete item.iconLoading;
+            delete item.iconError;
+
             if (item.type === 'image') {
                 item.imageId = source.imageId;
-                item.imgSrc = globalImageCache[source.imageId];
+                const cached = source.imageId && Object.prototype.hasOwnProperty.call(globalImageCache, source.imageId)
+                    ? globalImageCache[source.imageId]
+                    : null;
+                if (_isSafeInlineImageDataUrl(cached)) item.imgSrc = cached.trim();
+                else delete item.imgSrc;
                 delete item.img;
             } else if (item.type === 'video') {
+                // Keep videoId only; blob: URLs are created exclusively in ensureVideoSrc() to avoid leaking Object URLs
                 item.videoId = source.videoId;
-                item.videoSrc = globalVideoCache[source.videoId] instanceof Blob 
-                    ? URL.createObjectURL(globalVideoCache[source.videoId]) 
-                    : globalVideoCache[source.videoId];
+                delete item.videoSrc;
                 delete item.video;
+            } else if (item.type === 'genNode') {
+                item.outputs = [];
             } else if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
                 Object.entries(item.cells).forEach(([key, cell]) => {
                     const srcCell = source.cells && source.cells[key];
                     const imgId = (srcCell && srcCell.imageId) || cell.imageId;
                     if (imgId) {
                         cell.imageId = imgId;
-                        cell.imgSrc = globalImageCache[imgId];
+                        const cached = Object.prototype.hasOwnProperty.call(globalImageCache, imgId) ? globalImageCache[imgId] : null;
+                        if (_isSafeInlineImageDataUrl(cached)) cell.imgSrc = cached.trim();
+                        else delete cell.imgSrc;
                     }
                     delete cell.img;
                 });
             } else if (item.type === 'group' && Array.isArray(item.items)) {
-                item.items.forEach((child, i) => attachSrc(child, source.items[i]));
+                const srcChildren = source && Array.isArray(source.items) ? source.items : [];
+                item.items.forEach((child, i) => attachSrc(child, srcChildren[i] || child));
             }
         };
-        attachSrc(t, e);
-        
+        attachSrc(t, srcItem);
+
         return t;
     });
     internalClipboardTimestamp = Date.now();
@@ -10638,7 +12228,11 @@ function copyItems(e = !0) {
             type: 'moodinfinite-items',
             items: clipboard
         };
-        navigator.clipboard.writeText(JSON.stringify(exportData));
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            Promise.resolve(navigator.clipboard.writeText(JSON.stringify(exportData))).catch((err) => {
+                console.warn('[Clipboard] Failed to write to system clipboard:', err);
+            });
+        }
     } catch (err) {
         console.warn('[Clipboard] Failed to write to system clipboard:', err);
     }
@@ -10655,74 +12249,161 @@ function cutItems() {
 }
 
 function pasteItems() {
-    if (clipboard.length === 0) { showToast("Clipboard is empty.", "error"); return }
-    const e = [], t = 20 / cameraZoom;
-    const o = a => {
-        const i = JSON.parse(JSON.stringify(a));
-        delete i._cachedBox; i._isDirty = true; i.id = Date.now() + Math.random();
-        i.isPinned = !1;
-        function r(e) {
-            if (e.type === 'image') {
-                const img = new Image;
-                if (e.imageId && globalImageCache[e.imageId]) {
-                    img.src = globalImageCache[e.imageId];
-                } else if (e.imgSrc) {
-                    img.src = e.imgSrc;
-                }
-                delete e.imgSrc;
-                e.img = img;
-            } else if (e.type === 'video') {
-                const video = document.createElement('video');
-                video.loop = true;
-                video.muted = true;
-                video.playsInline = true;
-                video.addEventListener('play', () => { registerVideoFrameCallback(video); });
-                e.isPlaying = e.isPlaying !== false;
-                e.video = video;
-            } else if (e.type === 'grid' && e.cells) {
-                restoreGridCells(e);
-            } else if (e.type === 'group') {
-                e.items.forEach(r)
+    if (!Array.isArray(clipboard) || clipboard.length === 0) { showToast("Clipboard is empty.", "error"); return }
+    const pasted = [];
+    const offset = 20 / (cameraZoom || 1);
+
+    // Pre-assign fresh IDs across top-level and nested group items so connectors/genSourceNodeId remap cleanly
+    const idMap = new Map();
+    const reserveIds = (list) => {
+        if (!Array.isArray(list)) return;
+        list.forEach(entry => {
+            if (!entry || typeof entry !== 'object') return;
+            const freshId = _generateFreshItemId(entry.type);
+            if (entry.id !== undefined && entry.id !== null) {
+                idMap.set(String(entry.id), freshId);
+            }
+            if (entry.type === 'group' && Array.isArray(entry.items)) {
+                reserveIds(entry.items);
+            }
+        });
+    };
+    reserveIds(clipboard);
+
+    const remapId = (val) => {
+        if (val === undefined || val === null) return val;
+        const mapped = idMap.get(String(val));
+        return mapped !== undefined ? mapped : val;
+    };
+
+    const hydrateClonedItem = (node, isTopLevel) => {
+        delete node._cachedBox;
+        delete node._runtime;
+        delete node._domElement;
+        delete node._offscreenCanvas;
+        delete node._frameCount;
+        delete node.route;
+        delete node.computedStartX;
+        delete node.computedStartY;
+        delete node.computedEndX;
+        delete node.computedEndY;
+        node._isDirty = true;
+        node.id = (node.id !== undefined && node.id !== null && idMap.has(String(node.id)))
+            ? idMap.get(String(node.id))
+            : _generateFreshItemId(node.type);
+        if (isTopLevel) node.isPinned = false;
+
+        if (node.sourceId !== undefined) node.sourceId = remapId(node.sourceId);
+        if (node.targetId !== undefined) node.targetId = remapId(node.targetId);
+        if (node.genSourceNodeId !== undefined) node.genSourceNodeId = remapId(node.genSourceNodeId);
+
+        if (node.type === 'image') {
+            const img = new Image();
+            img.onload = () => requestUpdate();
+            const safeCached = (_isSafeImportedCacheKey(node.imageId) && Object.prototype.hasOwnProperty.call(globalImageCache, node.imageId))
+                ? globalImageCache[node.imageId]
+                : null;
+            if (_isSafeInlineImageDataUrl(safeCached)) {
+                img.src = safeCached.trim();
+            } else if (_isSafeInlineImageDataUrl(node.imgSrc)) {
+                const safeSrc = node.imgSrc.trim();
+                const newKey = _isSafeImportedCacheKey(node.imageId) ? node.imageId : _allocateUniqueCacheKey(globalImageCache, 'img');
+                node.imageId = newKey;
+                globalImageCache[newKey] = safeSrc;
+                markMediaCacheDirty('image');
+                img.src = safeSrc;
+            }
+            delete node.imgSrc;
+            node.img = img;
+            sanitizeStoredGenMeta(node);
+        } else if (node.type === 'video') {
+            const video = document.createElement('video');
+            video.loop = true;
+            const muted = node.isMuted !== false;
+            video.muted = muted;
+            node.isMuted = muted;
+            video.playsInline = true;
+            video.addEventListener('play', () => { registerVideoFrameCallback(video); });
+            node.isPlaying = node.isPlaying !== false;
+            delete node.videoSrc;
+            node.video = video;
+        } else if (node.type === 'genNode') {
+            node.outputs = [];
+            _normalizeHydratedNode(node);
+        } else if (node.type === 'moodtone') {
+            _normalizeHydratedNode(node);
+        } else if (node.type === 'link') {
+            delete node.iconImage;
+            delete node.iconLoading;
+            delete node.iconError;
+        } else if (node.type === 'grid' && node.cells) {
+            restoreGridCells(node);
+        } else if (node.type === 'text') {
+            const rawFont = (typeof node.fontSize !== 'boolean') ? Number(node.fontSize) : NaN;
+            if (!Number.isFinite(rawFont) || rawFont <= 0) node.fontSize = 14;
+            if (isTopLevel) normalizeTextNoteDimensions(node, { preserveLargerHeight: true });
+        } else if (node.type === 'group' && Array.isArray(node.items)) {
+            node.items.forEach(child => {
+                if (child && typeof child === 'object') hydrateClonedItem(child, false);
+            });
+        }
+
+        if (isTopLevel) {
+            if (typeof node.x === 'number') node.x += offset;
+            if (typeof node.y === 'number') node.y += offset;
+            if (node.type === 'arrow' || node.type === 'measure') {
+                if (typeof node.startX === 'number') node.startX += offset;
+                if (typeof node.startY === 'number') node.startY += offset;
+                if (typeof node.endX === 'number') node.endX += offset;
+                if (typeof node.endY === 'number') node.endY += offset;
+            } else if (node.type === 'stroke' && Array.isArray(node.points)) {
+                node.points.forEach(pt => { if (pt && typeof pt === 'object') { pt.x += offset; pt.y += offset; } });
             }
         }
-        r(i);
-        i.x += t;
-        i.y += t;
-        if (i.type === 'arrow' || i.type === 'measure') { i.startX += t; i.startY += t; i.endX += t; i.endY += t }
-        else if (i.type === 'stroke') { i.points.forEach(e => { e.x += t; e.y += t }) }
-        return i
+        return node;
     };
-    clipboard.forEach(t => { const a = o(t); addItemToLayeredItems(a); e.push(a) });
-    selectedItems = e;
+
+    clipboard.forEach(raw => {
+        if (!raw || typeof raw !== 'object') return;
+        const cloned = JSON.parse(JSON.stringify(raw, storageReplacer));
+        if (!cloned || typeof cloned !== 'object') return;
+        const item = hydrateClonedItem(cloned, true);
+        addItemToLayeredItems(item);
+        pasted.push(item);
+    });
+    if (pasted.length === 0) return;
+    selectedItems = pasted;
     updateSelectionToolbar();
     updateLeftBarState();
     saveStateForUndo();
-    showToast(`${e.length} item${e.length > 1 ? 's' : ''} pasted.`)
+    showToast(`${pasted.length} item${pasted.length > 1 ? 's' : ''} pasted.`);
 }
 
 function duplicateItems() {
     if (selectedItems.length === 0) return;
-    const e = selectedItems, t = [], o = 20 / cameraZoom;
-    e.forEach(e => {
-        const a = JSON.parse(JSON.stringify(e));
+    const e = selectedItems, t = [], o = 20 / (cameraZoom || 1);
+    e.forEach(src => {
+        const a = JSON.parse(JSON.stringify(src, storageReplacer));
         // Manually handle image reattachment for duplicate
         function reattach(item, clone) {
             if (item.type === 'image') {
                 clone.imageId = item.imageId;
-                const img = new Image;
+                const img = new Image();
                 img.onload = () => requestUpdate();
                 if (item.imageId && globalImageCache[item.imageId]) {
                     img.src = globalImageCache[item.imageId];
-                } else if (item.img && item.img.src) {
+                } else if (item.img && item.img.src && _isSafeInlineImageDataUrl(item.img.src)) {
                     img.src = item.img.src;
                 }
                 clone.img = img;
             } else if (item.type === 'video') {
                 clone.videoId = item.videoId;
-                clone.videoSrc = item.videoSrc || (item.video ? item.video.src : '');
+                delete clone.videoSrc;
                 const video = document.createElement('video');
                 video.loop = true;
-                video.muted = true;
+                const muted = item.isMuted !== false;
+                video.muted = muted;
+                clone.isMuted = muted;
                 video.playsInline = true;
                 video.addEventListener('play', () => { registerVideoFrameCallback(video); });
                 clone.isPlaying = item.isPlaying !== false;
@@ -10730,6 +12411,7 @@ function duplicateItems() {
             } else if (item.type === 'link') {
                 delete clone.iconImage;
                 delete clone.iconLoading;
+                delete clone.iconError;
             } else if (item.type === 'grid' && item.cells && clone.cells) {
                 Object.entries(item.cells).forEach(([key, cell]) => {
                     const cloneCell = clone.cells[key];
@@ -10737,25 +12419,33 @@ function duplicateItems() {
                     const fallback = cell.img && cell.img.src ? cell.img.src : '';
                     cloneCell.img = createGridCellImageElement(cloneCell.imageId, fallback);
                 });
+            } else if (item.type === 'moodtone') {
+                _normalizeHydratedNode(clone);
+            } else if (item.type === 'genNode') {
+                clone.outputs = [];
+                _normalizeHydratedNode(clone);
             } else if (item.type === 'group') {
-                item.items.forEach((subItem, idx) => reattach(subItem, clone.items[idx]));
+                if (Array.isArray(item.items) && Array.isArray(clone.items)) {
+                    item.items.forEach((subItem, idx) => {
+                        if (subItem && clone.items[idx]) reattach(subItem, clone.items[idx]);
+                    });
+                }
             }
         }
-        reattach(e, a);
+        reattach(src, a);
 
-        delete a._cachedBox; a._isDirty = true; a.id = Date.now() + Math.random();
+        delete a._cachedBox; a._isDirty = true; a.id = _generateFreshItemId(a.type);
         if (a.type === 'genNode') {
-            a.id = 'gen_' + Date.now().toString(36) + '_' + Math.random().toString(36).substr(2, 6);
             a.outputs = [];
-            a._runtime = { status: 'idle', progressPercent: 0, statusText: '', currentPromptId: null, isDirty: false };
+            delete a._runtime;
         }
-        a.isPinned = !1;
-        a.x += o;
-        a.y += o;
+        a.isPinned = false;
+        if (typeof a.x === 'number') a.x += o;
+        if (typeof a.y === 'number') a.y += o;
         if (a.type === 'arrow' || a.type === 'measure') { a.startX += o; a.startY += o; a.endX += o; a.endY += o }
-        else if (a.type === 'stroke') { a.points.forEach(e => { e.x += o; e.y += o }) }
+        else if (a.type === 'stroke' && Array.isArray(a.points)) { a.points.forEach(pt => { if (pt && typeof pt === 'object') { pt.x += o; pt.y += o; } }) }
         addItemToLayeredItems(a);
-        t.push(a)
+        t.push(a);
     });
     selectedItems = t;
     updateSelectionToolbar();
@@ -10906,8 +12596,8 @@ function flipHorizontal() {
             if (item.type === 'arrow' || item.type === 'measure') {
                 item.startX = centerX - (item.startX - centerX);
                 item.endX = centerX - (item.endX - centerX);
-            } else { // stroke
-                item.points.forEach(p => { p.x = centerX - (p.x - centerX); });
+            } else if (Array.isArray(item.points)) { // stroke
+                item.points.forEach(p => { if (p && typeof p === 'object') p.x = centerX - (p.x - centerX); });
             }
         } else {
             // For all other items, flip their individual scaleX
@@ -10929,8 +12619,8 @@ function flipVertical() {
             if (item.type === 'arrow' || item.type === 'measure') {
                 item.startY = centerY - (item.startY - centerY);
                 item.endY = centerY - (item.endY - centerY);
-            } else { // stroke
-                item.points.forEach(p => { p.y = centerY - (p.y - centerY); });
+            } else if (Array.isArray(item.points)) { // stroke
+                item.points.forEach(p => { if (p && typeof p === 'object') p.y = centerY - (p.y - centerY); });
             }
         } else {
             item.scaleY = (item.scaleY || 1) * -1;
@@ -10941,21 +12631,159 @@ function flipVertical() {
 function moveItem(item, dx, dy) {
     item.x += dx; item.y += dy;
     if (item.type === 'arrow' || item.type === 'measure') { item.startX += dx; item.startY += dy; item.endX += dx; item.endY += dy; }
-    else if (item.type === 'stroke') { item.points.forEach(p => { p.x += dx; p.y += dy; }); }
+    else if (item.type === 'stroke' && Array.isArray(item.points)) { item.points.forEach(p => { if (p && typeof p === 'object') { p.x += dx; p.y += dy; } }); }
 }
-function autoAlignSelection() { if (selectedItems.length < 2) return; let e = 0, t = 0; selectedItems.forEach(o => { e += getItemBoundingBox(o).width; t += getItemBoundingBox(o).height }); const o = e / selectedItems.length, a = t / selectedItems.length, i = Math.ceil(Math.sqrt(selectedItems.length)), r = getCollectiveBoundingBox(selectedItems), s = r.x, n = r.y; selectedItems.forEach((e, t) => { const r = Math.floor(t / i), l = t % i, c = s + l * (o + 20), d = n + r * (a + 20), h = c - e.x, p = d - e.y; moveItem(e, h, p); }); saveStateForUndo(); requestUpdate(); }
-function alignHorizontalRow() { if (selectedItems.length < 2) return; const sorted = [...selectedItems].sort((a, b) => getItemBoundingBox(a).x - getItemBoundingBox(b).x); const topY = Math.min(...sorted.map(i => getItemBoundingBox(i).y)); let cursor = getItemBoundingBox(sorted[0]).x; sorted.forEach(item => { const bb = getItemBoundingBox(item); const dx = cursor - bb.x; const dy = topY - bb.y; moveItem(item, dx, dy); cursor += bb.width + 20; }); saveStateForUndo(); requestUpdate(); }
-function alignVerticalColumn() { if (selectedItems.length < 2) return; const sorted = [...selectedItems].sort((a, b) => getItemBoundingBox(a).y - getItemBoundingBox(b).y); const leftX = Math.min(...sorted.map(i => getItemBoundingBox(i).x)); let cursor = getItemBoundingBox(sorted[0]).y; sorted.forEach(item => { const bb = getItemBoundingBox(item); const dx = leftX - bb.x; const dy = cursor - bb.y; moveItem(item, dx, dy); cursor += bb.height + 20; }); saveStateForUndo(); requestUpdate(); }
-function alignLeft() { if (selectedItems.length < 2) return; const minX = Math.min(...selectedItems.map(i => getItemBoundingBox(i).x)); selectedItems.forEach(item => { const dx = minX - getItemBoundingBox(item).x; moveItem(item, dx, 0); }); saveStateForUndo(); requestUpdate(); }
-function alignCenterH() { if (selectedItems.length < 2) return; const centerX = getCollectiveBoundingBox(selectedItems).x + getCollectiveBoundingBox(selectedItems).width / 2; selectedItems.forEach(item => { const bb = getItemBoundingBox(item); const dx = centerX - (bb.x + bb.width / 2); moveItem(item, dx, 0); }); saveStateForUndo(); requestUpdate(); }
-function alignRight() { if (selectedItems.length < 2) return; const maxX = Math.max(...selectedItems.map(i => { const b = getItemBoundingBox(i); return b.x + b.width; })); selectedItems.forEach(item => { const bb = getItemBoundingBox(item); const dx = maxX - (bb.x + bb.width); moveItem(item, dx, 0); }); saveStateForUndo(); requestUpdate(); }
-function alignTop() { if (selectedItems.length < 2) return; const minY = Math.min(...selectedItems.map(i => getItemBoundingBox(i).y)); selectedItems.forEach(item => { const dy = minY - getItemBoundingBox(item).y; moveItem(item, 0, dy); }); saveStateForUndo(); requestUpdate(); }
-function alignMiddleV() { if (selectedItems.length < 2) return; const centerY = getCollectiveBoundingBox(selectedItems).y + getCollectiveBoundingBox(selectedItems).height / 2; selectedItems.forEach(item => { const bb = getItemBoundingBox(item); const dy = centerY - (bb.y + bb.height / 2); moveItem(item, 0, dy); }); saveStateForUndo(); requestUpdate(); }
-function alignBottom() { if (selectedItems.length < 2) return; const maxY = Math.max(...selectedItems.map(i => { const b = getItemBoundingBox(i); return b.y + b.height; })); selectedItems.forEach(item => { const bb = getItemBoundingBox(item); const dy = maxY - (bb.y + bb.height); moveItem(item, 0, dy); }); saveStateForUndo(); requestUpdate(); }
-function distributeHorizontally() { if (selectedItems.length < 3) return; const sorted = [...selectedItems].sort((a, b) => getItemBoundingBox(a).x - getItemBoundingBox(b).x); const first = getItemBoundingBox(sorted[0]); const last = getItemBoundingBox(sorted[sorted.length - 1]); const totalWidth = sorted.reduce((s, i) => s + getItemBoundingBox(i).width, 0); const gap = (last.x + last.width - first.x - totalWidth) / (sorted.length - 1); let cursor = first.x; sorted.forEach(item => { const bb = getItemBoundingBox(item); moveItem(item, cursor - bb.x, 0); cursor += bb.width + gap; }); saveStateForUndo(); requestUpdate(); }
-function distributeVertically() { if (selectedItems.length < 3) return; const sorted = [...selectedItems].sort((a, b) => getItemBoundingBox(a).y - getItemBoundingBox(b).y); const first = getItemBoundingBox(sorted[0]); const last = getItemBoundingBox(sorted[sorted.length - 1]); const totalHeight = sorted.reduce((s, i) => s + getItemBoundingBox(i).height, 0); const gap = (last.y + last.height - first.y - totalHeight) / (sorted.length - 1); let cursor = first.y; sorted.forEach(item => { const bb = getItemBoundingBox(item); moveItem(item, 0, cursor - bb.y); cursor += bb.height + gap; }); saveStateForUndo(); requestUpdate(); }
+function autoAlignSelection() {
+    if (selectedItems.length < 2) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    let totalW = 0, totalH = 0;
+    selectedItems.forEach(item => { const bb = getItemBoundingBox(item); totalW += bb.width; totalH += bb.height; });
+    const avgW = totalW / selectedItems.length;
+    const avgH = totalH / selectedItems.length;
+    const cols = Math.ceil(Math.sqrt(selectedItems.length));
+    const bounds = getCollectiveBoundingBox(selectedItems);
+    selectedItems.forEach((item, idx) => {
+        if (item.isPinned) return;
+        const row = Math.floor(idx / cols);
+        const col = idx % cols;
+        const targetX = bounds.x + col * (avgW + 20);
+        const targetY = bounds.y + row * (avgH + 20);
+        const bb = getItemBoundingBox(item);
+        moveItem(item, targetX - bb.x, targetY - bb.y);
+    });
+    saveStateForUndo(); requestUpdate();
+}
+function alignHorizontalRow() {
+    if (selectedItems.length < 2) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    const sorted = [...selectedItems].sort((a, b) => getItemBoundingBox(a).x - getItemBoundingBox(b).x);
+    const topY = Math.min(...sorted.map(i => getItemBoundingBox(i).y));
+    let cursor = getItemBoundingBox(sorted[0]).x;
+    sorted.forEach(item => {
+        const bb = getItemBoundingBox(item);
+        if (!item.isPinned) {
+            moveItem(item, cursor - bb.x, topY - bb.y);
+        }
+        cursor += bb.width + 20;
+    });
+    saveStateForUndo(); requestUpdate();
+}
+function alignVerticalColumn() {
+    if (selectedItems.length < 2) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    const sorted = [...selectedItems].sort((a, b) => getItemBoundingBox(a).y - getItemBoundingBox(b).y);
+    const leftX = Math.min(...sorted.map(i => getItemBoundingBox(i).x));
+    let cursor = getItemBoundingBox(sorted[0]).y;
+    sorted.forEach(item => {
+        const bb = getItemBoundingBox(item);
+        if (!item.isPinned) {
+            moveItem(item, leftX - bb.x, cursor - bb.y);
+        }
+        cursor += bb.height + 20;
+    });
+    saveStateForUndo(); requestUpdate();
+}
+function alignLeft() {
+    if (selectedItems.length < 2) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    const minX = Math.min(...selectedItems.map(i => getItemBoundingBox(i).x));
+    movable.forEach(item => { const dx = minX - getItemBoundingBox(item).x; moveItem(item, dx, 0); });
+    saveStateForUndo(); requestUpdate();
+}
+function alignCenterH() {
+    if (selectedItems.length < 2) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    const box = getCollectiveBoundingBox(selectedItems);
+    const centerX = box.x + box.width / 2;
+    movable.forEach(item => { const bb = getItemBoundingBox(item); const dx = centerX - (bb.x + bb.width / 2); moveItem(item, dx, 0); });
+    saveStateForUndo(); requestUpdate();
+}
+function alignRight() {
+    if (selectedItems.length < 2) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    const maxX = Math.max(...selectedItems.map(i => { const b = getItemBoundingBox(i); return b.x + b.width; }));
+    movable.forEach(item => { const bb = getItemBoundingBox(item); const dx = maxX - (bb.x + bb.width); moveItem(item, dx, 0); });
+    saveStateForUndo(); requestUpdate();
+}
+function alignTop() {
+    if (selectedItems.length < 2) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    const minY = Math.min(...selectedItems.map(i => getItemBoundingBox(i).y));
+    movable.forEach(item => { const dy = minY - getItemBoundingBox(item).y; moveItem(item, 0, dy); });
+    saveStateForUndo(); requestUpdate();
+}
+function alignMiddleV() {
+    if (selectedItems.length < 2) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    const box = getCollectiveBoundingBox(selectedItems);
+    const centerY = box.y + box.height / 2;
+    movable.forEach(item => { const bb = getItemBoundingBox(item); const dy = centerY - (bb.y + bb.height / 2); moveItem(item, 0, dy); });
+    saveStateForUndo(); requestUpdate();
+}
+function alignBottom() {
+    if (selectedItems.length < 2) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    const maxY = Math.max(...selectedItems.map(i => { const b = getItemBoundingBox(i); return b.y + b.height; }));
+    movable.forEach(item => { const bb = getItemBoundingBox(item); const dy = maxY - (bb.y + bb.height); moveItem(item, 0, dy); });
+    saveStateForUndo(); requestUpdate();
+}
+function distributeHorizontally() {
+    if (selectedItems.length < 3) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    const sorted = [...selectedItems].sort((a, b) => getItemBoundingBox(a).x - getItemBoundingBox(b).x);
+    const first = getItemBoundingBox(sorted[0]);
+    const last = getItemBoundingBox(sorted[sorted.length - 1]);
+    const totalWidth = sorted.reduce((s, i) => s + getItemBoundingBox(i).width, 0);
+    const gap = (last.x + last.width - first.x - totalWidth) / (sorted.length - 1);
+    let cursor = first.x;
+    sorted.forEach(item => {
+        const bb = getItemBoundingBox(item);
+        if (!item.isPinned) {
+            moveItem(item, cursor - bb.x, 0);
+        }
+        cursor += bb.width + gap;
+    });
+    saveStateForUndo(); requestUpdate();
+}
+function distributeVertically() {
+    if (selectedItems.length < 3) return;
+    const movable = selectedItems.filter(i => !i.isPinned);
+    if (movable.length === 0) return;
+    const sorted = [...selectedItems].sort((a, b) => getItemBoundingBox(a).y - getItemBoundingBox(b).y);
+    const first = getItemBoundingBox(sorted[0]);
+    const last = getItemBoundingBox(sorted[sorted.length - 1]);
+    const totalHeight = sorted.reduce((s, i) => s + getItemBoundingBox(i).height, 0);
+    const gap = (last.y + last.height - first.y - totalHeight) / (sorted.length - 1);
+    let cursor = first.y;
+    sorted.forEach(item => {
+        const bb = getItemBoundingBox(item);
+        if (!item.isPinned) {
+            moveItem(item, 0, cursor - bb.y);
+        }
+        cursor += bb.height + gap;
+    });
+    saveStateForUndo(); requestUpdate();
+}
 function updateLeftBarState() { const needsTwo = selectedItems.length < 2; const needsThree = selectedItems.length < 3; alignBtn.disabled = needsTwo; const ids = ['align-grid-btn','align-row-btn','align-col-btn','align-left-btn','align-center-h-btn','align-right-btn','align-top-btn','align-middle-v-btn','align-bottom-btn']; ids.forEach(id => { const b = document.getElementById(id); if (b) b.disabled = needsTwo; }); ['distribute-h-btn','distribute-v-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = needsThree; }); }
-function getContrastColor(hex) { if (hex.indexOf('#') === 0) { hex = hex.slice(1) } if (hex.length === 3) { hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2] } if (hex.length !== 6) { return '#121110' } const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4, 6), 16), yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000; return (yiq >= 128) ? '#262626' : '#ffffff' }
+function getContrastColor(hex) {
+    if (typeof hex !== 'string' || !hex) return '#121110';
+    let clean = hex.trim();
+    if (clean.indexOf('#') === 0) { clean = clean.slice(1); }
+    if (clean.length === 3) { clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]; }
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) { return '#121110'; }
+    const r = parseInt(clean.slice(0, 2), 16), g = parseInt(clean.slice(2, 4), 16), b = parseInt(clean.slice(4, 6), 16), yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000;
+    return (yiq >= 128) ? '#262626' : '#ffffff';
+}
 function contrastInk(hex) {
     const lum = getLuminance(hex);
     const darkLum = getLuminance('#121110');
@@ -10966,8 +12794,8 @@ function contrastInk(hex) {
 // WCAG relative luminance. getLuminance weights blue at 0.722, so button pairs use this copy.
 const READABLE_CONTRAST = 4.6;
 function parseHexColor(hex) {
-    if (!hex) return null;
-    let h = String(hex).trim().replace('#', '');
+    if (typeof hex !== 'string' || !hex) return null;
+    let h = hex.trim().replace('#', '');
     if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
     if (!/^[0-9a-fA-F]{6}$/.test(h)) return null;
     return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
@@ -11139,8 +12967,12 @@ function updateUIColors() {
 }
 function setCurrentTool(e) {
     console.log('setCurrentTool called with:', e);
-    if (currentTool === e && e !== null) { return }
+    if (currentTool === e && e !== null) {
+        syncToolActiveOverlays();
+        return;
+    }
     currentTool = e;
+    syncToolActiveOverlays();
     syncCanvasChrome();
     requestUpdate();
     const buttons = document.querySelectorAll('#left-bar .tool-button');
@@ -11227,6 +13059,9 @@ function resetItemTransform() {
             item.width = item.originalWidth || item.width;
             item.height = item.originalHeight || item.height;
         }
+        if (item.type === 'text') {
+            normalizeTextNoteDimensions(item, { preserveLargerHeight: true });
+        }
         if (item.type === 'comment') {
             updateCommentDimensions(item);
         }
@@ -11255,54 +13090,84 @@ function updateGridDimension(e, t) {
     }
 }
 function updateMeasureUnit(e) { if (selectedItems.length === 1 && selectedItems[0].type === 'measure') { selectedItems[0].unit = e.target.value; saveStateForUndo() } }
-function setTextFontFamily(e) { if (selectedItems.length === 1 && (selectedItems[0].type === 'text' || selectedItems[0].type === 'comment' || selectedItems[0].type === 'textList')) { selectedItems[0].fontFamily = e.target.value; if (selectedItems[0].type === 'comment') updateCommentDimensions(selectedItems[0]); else if (selectedItems[0].type === 'textList') updateTextListDimensions(selectedItems[0]); saveStateForUndo() } }
+function setTextFontFamily(e) { if (selectedItems.length === 1 && (selectedItems[0].type === 'text' || selectedItems[0].type === 'comment' || selectedItems[0].type === 'textList')) { selectedItems[0].fontFamily = e.target.value; if (selectedItems[0].type === 'comment') updateCommentDimensions(selectedItems[0]); else if (selectedItems[0].type === 'textList') updateTextListDimensions(selectedItems[0]); else if (selectedItems[0].type === 'text') normalizeTextNoteDimensions(selectedItems[0], { preserveLargerHeight: true }); saveStateForUndo() } }
 function toggleTextStyleBold() { if (selectedItems.length === 1 && (selectedItems[0].type === 'text' || selectedItems[0].type === 'comment' || selectedItems[0].type === 'textList')) { const e = selectedItems[0]; e.fontWeight = e.fontWeight === 'bold' ? 'normal' : 'bold'; if (e.type === 'comment') updateCommentDimensions(e); else if (e.type === 'textList') updateTextListDimensions(e); updateSelectionToolbar(); saveStateForUndo() } }
 function toggleTextStyleItalic() { if (selectedItems.length === 1 && (selectedItems[0].type === 'text' || selectedItems[0].type === 'comment' || selectedItems[0].type === 'textList')) { const e = selectedItems[0]; e.fontStyle = e.fontStyle === 'italic' ? 'normal' : 'italic'; if (e.type === 'comment') updateCommentDimensions(e); else if (e.type === 'textList') updateTextListDimensions(e); updateSelectionToolbar(); saveStateForUndo() } }
-function updateCommentDimensions(e) { if (e.type !== 'comment') return; const t = e.fontStyle || 'normal', o = e.fontWeight || 'bold', a = e.fontFamily || 'Nunito'; ctx.save(); ctx.font = `${t} ${o} ${e.fontSize}px '${a}', sans-serif`; const i = e.text.split('\n'); let r = 0; i.forEach(e => { const t = ctx.measureText(e); if (t.width > r) r = t.width }); let extraW = 30; if (e.icon && e.icon !== 'none') extraW += e.fontSize * 1.2 + 10; e.width = r + extraW; const numLines = i.length || 1; e.height = numLines * (e.fontSize * 1.4) + 16; ctx.restore(); }
+function updateCommentDimensions(e) {
+    if (!e || e.type !== 'comment' || !ctx) return;
+    const t = (typeof e.fontStyle === 'string' && e.fontStyle) ? e.fontStyle : 'normal';
+    const o = (typeof e.fontWeight === 'string' && e.fontWeight) ? e.fontWeight : 'bold';
+    const a = (typeof e.fontFamily === 'string' && e.fontFamily) ? e.fontFamily : 'Nunito';
+    const rawFs = (typeof e.fontSize !== 'boolean') ? Number(e.fontSize) : NaN;
+    const fs = (Number.isFinite(rawFs) && rawFs > 0) ? rawFs : 16;
+    ctx.save();
+    try {
+        ctx.font = `${t} ${o} ${fs}px '${a}', sans-serif`;
+        const i = String(e.text ?? '').split('\n');
+        let r = 0;
+        i.forEach(line => { const m = ctx.measureText(line); if (m.width > r) r = m.width; });
+        let extraW = 30;
+        if (e.icon && e.icon !== 'none') extraW += fs * 1.2 + 10;
+        e.width = r + extraW;
+        const numLines = i.length || 1;
+        e.height = numLines * (fs * 1.4) + 16;
+    } finally {
+        ctx.restore();
+    }
+}
 function updateTextListDimensions(e) {
-    if (e.type !== 'textList') return;
-    const t = e.fontStyle || 'normal', o = e.fontWeight || 'bold', a = e.fontFamily || 'Nunito';
+    if (!e || e.type !== 'textList' || !ctx) return;
+    const t = (typeof e.fontStyle === 'string' && e.fontStyle) ? e.fontStyle : 'normal';
+    const o = (typeof e.fontWeight === 'string' && e.fontWeight) ? e.fontWeight : 'bold';
+    const a = (typeof e.fontFamily === 'string' && e.fontFamily) ? e.fontFamily : 'Nunito';
     const L = getTextListLayout(e);
     const listItems = Array.isArray(e.items) ? e.items : [];
+    const titleStr = (e.title != null && e.title !== '') ? String(e.title) : '';
     ctx.save();
-
-    let maxW = 0;
-    if (e.title) {
-        ctx.font = `bold ${L.fontSize * 1.2}px '${a}', sans-serif`;
-        const titleW = ctx.measureText(e.title).width;
-        let badgeW = 0;
-        if (listItems.length > 0) {
-            ctx.font = `bold ${Math.max(10, Math.round(L.fontSize * 0.78))}px '${a}', sans-serif`;
-            badgeW = ctx.measureText(`${listItems.filter(it => it && it.completed).length}/${listItems.length}`).width + 12;
+    try {
+        let maxW = 0;
+        if (titleStr) {
+            ctx.font = `bold ${L.fontSize * 1.2}px '${a}', sans-serif`;
+            const titleW = ctx.measureText(titleStr).width;
+            let badgeW = 0;
+            if (listItems.length > 0) {
+                ctx.font = `bold ${Math.max(10, Math.round(L.fontSize * 0.78))}px '${a}', sans-serif`;
+                badgeW = ctx.measureText(`${listItems.filter(it => it && typeof it === 'object' && it.completed).length}/${listItems.length}`).width + 12;
+            }
+            maxW = Math.max(maxW, titleW + badgeW);
         }
-        maxW = Math.max(maxW, titleW + badgeW);
+
+        ctx.font = `${t} ${o} ${L.fontSize}px '${a}', sans-serif`;
+        const rowLeadW = L.handleSize + L.checkboxGap + L.checkboxSize + L.deleteGap + L.deleteSize + L.textGap;
+        listItems.forEach(item => {
+            if (!item || typeof item !== 'object') return;
+            const m = ctx.measureText(item.text == null ? '' : String(item.text));
+            const safeIndent = Number.isFinite(Number(item.indent)) ? Number(item.indent) : 0;
+            const indentOffset = safeIndent * L.indentSize;
+            const totalW = m.width + indentOffset + rowLeadW;
+            if (totalW > maxW) maxW = totalW;
+        });
+
+        e.width = Math.max(168, Math.ceil(maxW + L.padding * 2));
+        e.height = Math.max(1, listItems.length) * L.rowH + L.padding * 2 + L.titleH;
+        delete e._cachedBox;
+        e._isDirty = true;
+    } finally {
+        ctx.restore();
     }
-
-    ctx.font = `${t} ${o} ${L.fontSize}px '${a}', sans-serif`;
-    const rowLeadW = L.handleSize + L.checkboxGap + L.checkboxSize + L.deleteGap + L.deleteSize + L.textGap;
-    listItems.forEach(item => {
-        const m = ctx.measureText(item.text || '');
-        const indentOffset = (item.indent || 0) * L.indentSize;
-        const totalW = m.width + indentOffset + rowLeadW;
-        if (totalW > maxW) maxW = totalW;
-    });
-
-    e.width = Math.max(168, Math.ceil(maxW + L.padding * 2));
-    e.height = Math.max(1, listItems.length) * L.rowH + L.padding * 2 + L.titleH;
-    delete e._cachedBox;
-    e._isDirty = true;
-    ctx.restore();
 }
 
 function syncTextListProperty(item) {
-    if (item.type !== 'textList') return;
+    if (!item || item.type !== 'textList') return;
     let lines = [];
-    if (item.title) {
-        lines.push(`# ${item.title}`);
+    if (item.title != null && item.title !== '') {
+        lines.push(`# ${String(item.title)}`);
     }
-    (item.items || []).forEach(it => {
-        const indentStr = "-".repeat(it.indent || 0);
-        lines.push(`${indentStr}${it.text}`);
+    (Array.isArray(item.items) ? item.items : []).forEach(it => {
+        if (!it || typeof it !== 'object') return;
+        const safeIndent = Math.max(0, Math.min(20, Math.floor(Number(it.indent) || 0)));
+        const indentStr = "-".repeat(safeIndent);
+        lines.push(`${indentStr}${it.text == null ? '' : String(it.text)}`);
     });
     item.text = lines.join('\n');
 }
@@ -11317,7 +13182,7 @@ function updateSelectionToolbar() {
     const isTextOrCommentOrList = isTextOrComment || isTextList;
     const isGrid = selectedItems.length === 1 && selectedItems[0].type === 'grid';
     const isMeasure = selectedItems.length === 1 && selectedItems[0].type === 'measure';
-    const canHaveColor = selectedItems.length === 1 && (['box', 'circle', 'text', 'measure', 'comment', 'link', 'textList', 'connector'].includes(selectedItems[0].type));
+    const canHaveColor = selectedItems.length === 1 && COLORABLE_ITEM_TYPES.includes(selectedItems[0].type);
     const isMultiple = selectedItems.length > 1;
     const isGroup = selectedItems.length === 1 && selectedItems[0].type === 'group';
 
@@ -11594,6 +13459,7 @@ function updateToolbarPosition() {
     }
 }
 function editText(e) {
+    if (!e) return;
     if (activeQuickAddList) closeTextListQuickAdd({ restoreToolbar: false, commitTitle: true });
     if (activeInlineListEdit) finishTextListInlineEdit(false);
     if (e.type === 'text') {
@@ -11606,8 +13472,12 @@ function editText(e) {
             noteBodyInput.focus();
             noteBodyInput.setSelectionRange(noteBodyInput.value.length, noteBodyInput.value.length);
         }, 10);
-        noteTitleInput.value = e.title || '';
-        noteBodyInput.value = e.text === 'Write your note here...' ? '' : e.text;
+        const resolved = (e.ganttLink && typeof e.ganttLink === 'object') ? _resolveGanttLinkDisplay(e) : null;
+        const rawTitle = resolved ? resolved.title : e.title;
+        noteTitleInput.value = _coerceNoteStr(rawTitle);
+        const rawBody = resolved ? resolved.text : e.text;
+        const safeBody = _coerceNoteStr(rawBody);
+        noteBodyInput.value = safeBody === 'Write your note here...' ? '' : safeBody;
         noteTitleInput.focus();
         return;
     }
@@ -11644,7 +13514,7 @@ function editText(e) {
             lineHeight: '1.3'
         });
         textEditor.placeholder = 'Label...';
-        textEditor.value = e.text || '';
+        textEditor.value = e.text == null ? '' : String(e.text);
         textEditor.focus();
         textEditor.select();
         autoResizeTextEditor();
@@ -11656,13 +13526,21 @@ function editText(e) {
     }
     currentlyEditingText = e;
     e.isHidden = !0;
-    const t = worldToScreen({ x: e.x, y: e.y }), o = Math.max(Math.abs(e.width * cameraZoom), 150);
+    const safeX = Number.isFinite(Number(e.x)) ? Number(e.x) : 0;
+    const safeY = Number.isFinite(Number(e.y)) ? Number(e.y) : 0;
+    const safeW = Number.isFinite(Number(e.width)) ? Number(e.width) : 0;
+    const safeRot = (typeof e.rotation !== 'boolean' && Number.isFinite(Number(e.rotation))) ? Number(e.rotation) : 0;
+    const rawFs = (typeof e.fontSize !== 'boolean') ? Number(e.fontSize) : NaN;
+    const safeFs = (Number.isFinite(rawFs) && rawFs > 0) ? rawFs : 16;
+    const safeColor = (typeof e.color === 'string' && e.color) ? e.color : accentColor;
+    const t = worldToScreen({ x: safeX, y: safeY }), o = Math.max(Math.abs(safeW * cameraZoom), 150);
     let paddingWidthAdjust = e.type === 'comment' ? 30 * cameraZoom : 0;
     if (e.type === 'comment' && e.icon && e.icon !== 'none') {
-        paddingWidthAdjust += e.fontSize * 1.2 * cameraZoom + 10;
+        paddingWidthAdjust += safeFs * 1.2 * cameraZoom + 10;
     }
-    Object.assign(textEditor.style, { display: 'block', left: `${t.x}px`, top: `${t.y}px`, width: `${o}px`, height: 'auto', transform: `rotate(${e.rotation}rad)`, transformOrigin: 'top left', color: e.type === 'comment' ? (getLuminance(e.color) > 0.5 ? '#111' : '#fff') : e.color, backgroundColor: e.type === 'comment' ? e.color : hexToRgba(e.color, .1), borderRadius: '0px', padding: e.type === 'comment' ? '8px 15px' : '0px', paddingLeft: e.type === 'comment' && e.icon && e.icon !== 'none' ? `${e.fontSize * 1.2 * cameraZoom + 20}px` : (e.type === 'comment' ? '15px' : '0px'), fontSize: `${e.fontSize * cameraZoom}px`, fontFamily: e.fontFamily || 'Nunito', textAlign: e.textAlign || 'center', fontWeight: e.fontWeight || 'bold', fontStyle: e.fontStyle || 'normal', lineHeight: e.type === 'comment' ? '1.4' : 'normal' });
-    textEditor.value = e.text === "Type..." || e.text === "Note..." ? "" : e.text;
+    Object.assign(textEditor.style, { display: 'block', left: `${t.x}px`, top: `${t.y}px`, width: `${o}px`, height: 'auto', transform: `rotate(${safeRot}rad)`, transformOrigin: 'top left', color: e.type === 'comment' ? (getLuminance(safeColor) > 0.5 ? '#111' : '#fff') : safeColor, backgroundColor: e.type === 'comment' ? safeColor : hexToRgba(safeColor, .1), borderRadius: '0px', padding: e.type === 'comment' ? '8px 15px' : '0px', paddingLeft: e.type === 'comment' && e.icon && e.icon !== 'none' ? `${safeFs * 1.2 * cameraZoom + 20}px` : (e.type === 'comment' ? '15px' : '0px'), fontSize: `${safeFs * cameraZoom}px`, fontFamily: (typeof e.fontFamily === 'string' && e.fontFamily) ? e.fontFamily : 'Nunito', textAlign: (typeof e.textAlign === 'string' && e.textAlign) ? e.textAlign : 'center', fontWeight: (typeof e.fontWeight === 'string' && e.fontWeight) ? e.fontWeight : 'bold', fontStyle: (typeof e.fontStyle === 'string' && e.fontStyle) ? e.fontStyle : 'normal', lineHeight: e.type === 'comment' ? '1.4' : 'normal' });
+    const rawEditVal = e.text == null ? '' : String(e.text);
+    textEditor.value = rawEditVal === "Type..." || rawEditVal === "Note..." ? "" : rawEditVal;
     textEditor.focus();
     autoResizeTextEditor();
     selectedItems = [];
@@ -11674,7 +13552,7 @@ function editText(e) {
 function cancelNoteEditing() {
     if (currentlyEditingText) {
         currentlyEditingText.isHidden = false;
-        if ((!currentlyEditingText.text || currentlyEditingText.text.trim() === '') && (!currentlyEditingText.title || currentlyEditingText.title.trim() === '')) {
+        if (_coerceNoteStr(currentlyEditingText.text).trim() === '' && _coerceNoteStr(currentlyEditingText.title).trim() === '') {
             // Remove if empty new note
             items = items.filter(i => i.id !== currentlyEditingText.id);
         }
@@ -11706,49 +13584,9 @@ function finishNoteEditing() {
 }
 
 function updateNoteDimensions(item) {
-    // Using a clear, unscaled approach for height calculation
-    const testCtx = canvas.getContext('2d');
-    testCtx.save();
-    testCtx.setTransform(1, 0, 0, 1, 0, 0); // RESET TRANSFORM for accurate measurement
-
-    const pX = 15;
-    const maxWidth = item.width - pX * 2;
-    let totalH = 40;
-
-    if (item.title && item.title.trim() !== "") {
-        testCtx.font = `bold 24px Nunito`;
-        const titleLines = wrapText(testCtx, item.title, maxWidth);
-        totalH += titleLines.length * 32;
-        totalH += 10;
-    }
-
-    const baseSize = item.fontSize || 14;
-    const lines = item.text.replace(/\r/g, '').split('\n');
-    lines.forEach(line => {
-        let cleanText = line.trimStart();
-        let scale = 1.0;
-        let isBullet = false;
-        let isBold = false;
-
-        if (cleanText.startsWith('# ')) {
-            scale = 1.4; isBold = true; cleanText = cleanText.substring(2);
-        } else if (cleanText.startsWith('## ')) {
-            scale = 1.25; isBold = true; cleanText = cleanText.substring(3);
-        } else if (cleanText.startsWith('### ')) {
-            scale = 1.1; isBold = true; cleanText = cleanText.substring(4);
-        } else if (cleanText.startsWith('- ') || cleanText.startsWith('* ')) {
-            isBullet = true; cleanText = '•  ' + cleanText.substring(2);
-        }
-
-        const finalSize = baseSize * scale;
-        testCtx.font = `${isBold ? 'bold ' : ''}${finalSize}px Nunito`;
-        const bulletIndent = isBullet ? 15 : 0;
-        const wrapped = wrapText(testCtx, cleanText, maxWidth - bulletIndent);
-        totalH += wrapped.length * (finalSize * 1.5);
-    });
-
-    testCtx.restore();
-    item.height = Math.max(120, totalH + 60); // Generous safety margin
+    if (!item || item.type !== 'text') return;
+    // Preserve generous vertical safety margin (+50 over necessaryHeight = +100 over content, min 120)
+    normalizeTextNoteDimensions(item, { preserveLargerHeight: false, padding: 50 });
 }
 let finishingTextEdit = false;
 function finishEditingText() {
@@ -11772,7 +13610,7 @@ function finishEditingText() {
                 const lines = textEditor.value.split('\n');
                 let listItems = [];
                 let title = "";
-                const oldItems = currentlyEditingText.items || [];
+                const oldItems = Array.isArray(currentlyEditingText.items) ? currentlyEditingText.items : [];
                 lines.forEach((line, idx) => {
                     if (idx === 0 && line.startsWith('# ')) {
                         title = line.substring(2).trim();
@@ -11781,8 +13619,8 @@ function finishEditingText() {
                         const indentStr = indentMatch ? indentMatch[0] : "";
                         const indent = indentStr.length;
                         const text = line.substring(indentStr.length).trim();
-                        const oldItem = oldItems.find(oi => oi.text === text);
-                        listItems.push({ text: text, completed: oldItem ? oldItem.completed : false, indent: indent });
+                        const oldItem = oldItems.find(oi => oi && typeof oi === 'object' && String(oi.text ?? '') === text);
+                        listItems.push({ text: text, completed: oldItem ? Boolean(oldItem.completed) : false, indent: indent });
                     }
                 });
                 if (listItems.length === 0 && !title) listItems.push({ text: "Item 1", completed: false, indent: 0 });
@@ -11812,6 +13650,11 @@ function finishEditingText() {
         updateSelectionToolbar();
         if (document.activeElement === textEditor) textEditor.blur();
     } finally {
+        if (currentlyEditingText && currentlyEditingText.type !== 'text') {
+            currentlyEditingText.isHidden = false;
+            currentlyEditingText = null;
+            if (textEditor) textEditor.style.display = 'none';
+        }
         finishingTextEdit = false;
     }
 }
@@ -11820,11 +13663,28 @@ function syncActiveMoodboard() {
     const currentProject = projects.find(p => p.id === activeProjectId);
     if (!currentProject || currentProject.type !== 'moodinfinite' || !currentProject.data) return;
     currentProject.data.items = items;
+    currentProject.data.cameraOffset = cameraOffset;
+    currentProject.data.cameraZoom = cameraZoom;
     currentProject.data.historyStack = historyStack;
     currentProject.data.historyIndex = historyIndex;
+    currentProject.data.canvasBackgroundColor = canvasBackgroundColor;
+    currentProject.data.accentColor = accentColor;
+    currentProject.data.gridColor = gridColor;
+    currentProject.data.showGrid = showGrid;
+    currentProject.data.snapToGrid = snapToGrid;
+    currentProject.data.showDropShadow = showDropShadow;
+    currentProject.data.gridSize = gridSize;
+    currentProject.data.gridOpacity = gridOpacity;
 }
 
 function saveStateForUndo() {
+    if (!Array.isArray(historyStack)) {
+        historyStack = [];
+        historyIndex = -1;
+    }
+    if (typeof historyIndex !== 'number' || !Number.isFinite(historyIndex)) {
+        historyIndex = historyStack.length - 1;
+    }
     items.forEach(i => { i._isDirty = true; });
     const e = JSON.stringify(items, historyReplacer);
     if (historyIndex < historyStack.length - 1) { historyStack = historyStack.slice(0, historyIndex + 1); }
@@ -11842,17 +13702,20 @@ function loadStateFromHistory(e) {
     selectedItems = [];
     updateSelectionToolbar();
     updateLeftBarState();
-    const o = e => {
-        return e.map(e => {
+    const o = arr => {
+        if (!Array.isArray(arr)) return [];
+        return arr.map(e => {
+            if (!e || typeof e !== 'object') return e;
             const t = { ...(e.scaleX !== void 0 ? {} : { scaleX: 1, scaleY: 1 }), ...e };
             delete t._cachedBox;
             delete t.isHidden;
             t._isDirty = true;
             if (t.type === 'image') {
-                const img = new Image;
+                const img = new Image();
+                img.onload = () => requestUpdate();
                 if (t.imageId && globalImageCache[t.imageId]) {
                     img.src = globalImageCache[t.imageId];
-                } else if (t.imgSrc) {
+                } else if (t.imgSrc && _isSafeInlineImageDataUrl(t.imgSrc)) {
                     img.src = t.imgSrc;
                 }
                 t.img = img;
@@ -11860,7 +13723,9 @@ function loadStateFromHistory(e) {
             } else if (t.type === 'video') {
                 const video = document.createElement('video');
                 video.loop = true;
-                video.muted = true;
+                const muted = t.isMuted !== false;
+                video.muted = muted;
+                t.isMuted = muted;
                 video.playsInline = true;
                 video.addEventListener('play', () => { registerVideoFrameCallback(video); });
                 t.isPlaying = t.isPlaying !== false;
@@ -11868,15 +13733,21 @@ function loadStateFromHistory(e) {
             } else if (t.type === 'link') {
                 delete t.iconImage;
                 delete t.iconLoading;
+                delete t.iconError;
             } else if (t.type === 'grid' && t.cells) {
                 restoreGridCells(t);
+            } else if (t.type === 'moodtone' || t.type === 'genNode') {
+                _normalizeHydratedNode(t);
             } else if (t.type === 'group') {
-                t.items = o(t.items || []);
+                t.items = Array.isArray(t.items) ? o(t.items) : [];
             }
             return t
         })
     };
     items = o(t);
+    if (Array.isArray(historyStack) && historyIndex >= 0 && historyIndex < historyStack.length) {
+        historyStack[historyIndex] = JSON.stringify(items, historyReplacer);
+    }
     syncActiveMoodboard();
     requestUpdate();
     syncGenMetaSearchVisibility();
@@ -11904,6 +13775,7 @@ window.updateUndoRedoButtonState = updateUndoRedoButtonState;
 function undoLastAction() {
     const activeProject = projects.find(p => p.id === activeProjectId);
     if (window.isShareReadOnly?.() || !activeProject || activeProject.type !== 'moodinfinite') return;
+    if (!Array.isArray(historyStack)) return;
     const currentState = JSON.stringify(items, historyReplacer);
     if (historyIndex >= 0 && currentState !== historyStack[historyIndex]) {
         saveStateForUndo();
@@ -11921,35 +13793,58 @@ function undoLastAction() {
 function redoLastAction() {
     const activeProject = projects.find(p => p.id === activeProjectId);
     if (window.isShareReadOnly?.() || !activeProject || activeProject.type !== 'moodinfinite') return;
-    if (historyIndex < historyStack.length - 1) { historyIndex++; const e = historyStack[historyIndex]; loadStateFromHistory(e); }
+    if (Array.isArray(historyStack) && historyIndex < historyStack.length - 1) { historyIndex++; const e = historyStack[historyIndex]; loadStateFromHistory(e); }
 }
 function groupSelectedItems() {
-    if (selectedItems.length <= 1) return; 
-    
+    if (selectedItems.length <= 1) return;
+
+    const UNGROUPABLE_TYPES = new Set(['connector', 'reroute', 'moodtone', 'genNode']);
+    const excluded = selectedItems.filter(item => item && UNGROUPABLE_TYPES.has(item.type));
+    const groupable = selectedItems.filter(item => item && !UNGROUPABLE_TYPES.has(item.type));
+
+    if (excluded.length > 0) {
+        const hasInteractiveNode = excluded.some(item => item.type === 'moodtone' || item.type === 'genNode');
+        if (groupable.length <= 1) {
+            showToast(
+                hasInteractiveNode
+                    ? 'Interactive nodes (Moodtone / AI Generator) and connectors cannot be grouped.'
+                    : 'Connectors and reroute points cannot be grouped.',
+                'error'
+            );
+            return;
+        }
+        showToast(
+            hasInteractiveNode
+                ? 'Excluded interactive nodes and connectors from group.'
+                : 'Excluded connectors and reroute points from group.',
+            'info'
+        );
+    }
+
     // Instead of unpacking nested groups, we just add them as-is.
-    const e = [...selectedItems]; 
-    const t = getCollectiveBoundingBox(e), 
-    o = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'group', x: t.x, y: t.y, width: t.width, height: t.height, rotation: 0, isPinned: !1, opacity: 1, scaleX: 1, scaleY: 1, items: [] }; 
-    
-    e.forEach(e => { 
-        const t = JSON.parse(JSON.stringify(e)); 
-        reattachImages(e, t); 
-        t.x -= o.x; 
-        t.y -= o.y; 
-        if (t.type === 'arrow' || t.type === 'measure') { 
-            t.startX -= o.x; 
-            t.startY -= o.y; 
-            t.endX -= o.x; 
-            t.endY -= o.y;
-        } else if (t.type === 'stroke') { 
-            t.points.forEach(e => { e.x -= o.x; e.y -= o.y }) 
-        } 
-        delete t._cachedBox; 
-        t._isDirty = true; 
-        o.items.push(t) 
-    }); 
-    const a = new Set(selectedItems.map(e => e.id));
-    items = items.filter(e => !a.has(e.id));
+    const e = [...groupable];
+    const t = getCollectiveBoundingBox(e),
+    o = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'group', x: t.x, y: t.y, width: t.width, height: t.height, rotation: 0, isPinned: !1, opacity: 1, scaleX: 1, scaleY: 1, items: [] };
+
+    e.forEach(item => {
+        const clone = JSON.parse(JSON.stringify(item, storageReplacer));
+        reattachImages(item, clone);
+        if (typeof clone.x === 'number') clone.x -= o.x;
+        if (typeof clone.y === 'number') clone.y -= o.y;
+        if (clone.type === 'arrow' || clone.type === 'measure') {
+            clone.startX -= o.x;
+            clone.startY -= o.y;
+            clone.endX -= o.x;
+            clone.endY -= o.y;
+        } else if (clone.type === 'stroke' && Array.isArray(clone.points)) {
+            clone.points.forEach(pt => { if (pt && typeof pt === 'object') { pt.x -= o.x; pt.y -= o.y; } });
+        }
+        delete clone._cachedBox;
+        clone._isDirty = true;
+        o.items.push(clone);
+    });
+    const groupedIds = new Set(groupable.map(item => item.id));
+    items = items.filter(item => !groupedIds.has(item.id));
     addItemToLayeredItems(o);
     selectedItems = [o];
     updateSelectionToolbar();
@@ -11988,16 +13883,18 @@ function ungroupSelectedItems() {
 
     groups.forEach(group => {
         groupIds.add(group.id);
-        const a = group.x + group.width / 2;
-        const i = group.y + group.height / 2;
+        const gw = Number.isFinite(group.width) ? group.width : 0;
+        const gh = Number.isFinite(group.height) ? group.height : 0;
+        const a = (Number.isFinite(group.x) ? group.x : 0) + gw / 2;
+        const i = (Number.isFinite(group.y) ? group.y : 0) + gh / 2;
         const r = Math.cos(group.rotation || 0);
         const s = Math.sin(group.rotation || 0);
         const gScaleX = group.scaleX || 1;
         const gScaleY = group.scaleY || 1;
 
         const transformPoint = (localX, localY) => {
-            const cx = localX - group.width / 2;
-            const cy = localY - group.height / 2;
+            const cx = localX - gw / 2;
+            const cy = localY - gh / 2;
             const scaledX = cx * gScaleX;
             const scaledY = cy * gScaleY;
             const rotX = scaledX * r - scaledY * s;
@@ -12005,32 +13902,37 @@ function ungroupSelectedItems() {
             return { x: a + rotX, y: i + rotY };
         };
 
-        group.items.forEach(child => {
-            const n = JSON.parse(JSON.stringify(child));
+        (Array.isArray(group.items) ? group.items : []).forEach(child => {
+            if (!child || typeof child !== 'object') return;
+            const n = JSON.parse(JSON.stringify(child, storageReplacer));
             reattachImages(child, n);
 
             n.scaleX = (child.scaleX || 1) * gScaleX;
             n.scaleY = (child.scaleY || 1) * gScaleY;
 
             if (n.type === 'arrow' || n.type === 'measure') {
-                const globalStart = transformPoint(child.startX, child.startY);
-                const globalEnd = transformPoint(child.endX, child.endY);
+                const globalStart = transformPoint(child.startX || 0, child.startY || 0);
+                const globalEnd = transformPoint(child.endX || 0, child.endY || 0);
                 n.startX = globalStart.x;
                 n.startY = globalStart.y;
                 n.endX = globalEnd.x;
                 n.endY = globalEnd.y;
-            } else if (n.type === 'stroke') {
-                n.points = child.points.map(pt => transformPoint(pt.x, pt.y));
+            } else if (n.type === 'stroke' && Array.isArray(child.points)) {
+                n.points = child.points.map(pt => (pt && typeof pt === 'object' ? transformPoint(pt.x || 0, pt.y || 0) : transformPoint(0, 0)));
             }
 
+            const cw = Number.isFinite(child.width) ? child.width : 0;
+            const ch = Number.isFinite(child.height) ? child.height : 0;
+            const childX = Number.isFinite(child.x) ? child.x : 0;
+            const childY = Number.isFinite(child.y) ? child.y : 0;
             const childLocalCenter = {
-                x: child.x + child.width / 2,
-                y: child.y + child.height / 2
+                x: childX + cw / 2,
+                y: childY + ch / 2
             };
             const globalCenter = transformPoint(childLocalCenter.x, childLocalCenter.y);
 
-            n.x = globalCenter.x - child.width / 2;
-            n.y = globalCenter.y - child.height / 2;
+            n.x = globalCenter.x - cw / 2;
+            n.y = globalCenter.y - ch / 2;
             n.rotation = (child.rotation || 0) + (group.rotation || 0);
             delete n._cachedBox;
             n._isDirty = true;
@@ -12047,7 +13949,7 @@ function ungroupSelectedItems() {
     saveStateForUndo();
 }
 function paletteSupportsPreview(project) {
-    return !!(project && (project.type === 'moodinfinite' || project.type === 'moodprompt' || project.type === 'storyflow'));
+    return !!(project && (project.type === 'moodinfinite' || project.type === 'moodprompt' || project.type === 'storyflow' || project.type === 'moodgantt'));
 }
 function buildPaletteMenu() {
     palettePanel.innerHTML = '';
@@ -12384,8 +14286,8 @@ function reattachImages(e, t) {
             }
         });
     } else if (e.type === 'group') {
-        if (e.items && t.items) {
-            e.items.forEach((e, o) => { reattachImages(e, t.items[o]) });
+        if (Array.isArray(e.items) && Array.isArray(t.items)) {
+            e.items.forEach((child, o) => { reattachImages(child, t.items[o]); });
         }
     }
 }
@@ -12413,21 +14315,24 @@ function getHoveredPort(mousePos) {
 }
 
 function getHoveredConnector(mousePos) {
-    const hitRadius = 10 / cameraZoom;
+    if (!mousePos || !Number.isFinite(mousePos.x) || !Number.isFinite(mousePos.y)) return null;
+    const hitRadius = 10 / (cameraZoom || 1);
     for (let i = items.length - 1; i >= 0; i--) {
         const item = items[i];
-        if (item.type === 'connector' && item.route) {
+        if (item && item.type === 'connector' && Array.isArray(item.route)) {
             for (let j = 0; j < item.route.length - 1; j++) {
                 const p1 = item.route[j];
                 const p2 = item.route[j + 1];
-                
+                if (!p1 || !p2 || typeof p1 !== 'object' || typeof p2 !== 'object') continue;
+                if (!Number.isFinite(p1.x) || !Number.isFinite(p1.y) || !Number.isFinite(p2.x) || !Number.isFinite(p2.y)) continue;
+
                 const l2 = (p1.x - p2.x) ** 2 + (p1.y - p2.y) ** 2;
                 if (l2 === 0) continue;
                 let t = ((mousePos.x - p1.x) * (p2.x - p1.x) + (mousePos.y - p1.y) * (p2.y - p1.y)) / l2;
                 t = Math.max(0, Math.min(1, t));
                 const projX = p1.x + t * (p2.x - p1.x);
                 const projY = p1.y + t * (p2.y - p1.y);
-                
+
                 if (Math.hypot(mousePos.x - projX, mousePos.y - projY) <= hitRadius) {
                     return item;
                 }
@@ -12443,26 +14348,68 @@ function getItemAtPosition(pos) {
         const bbox = getItemBoundingBox(item);
         if (pos.x >= bbox.x && pos.x <= bbox.x + bbox.width && pos.y >= bbox.y && pos.y <= bbox.y + bbox.height) {
             if (item.type === 'group') {
-                const centerX = item.x + item.width / 2, centerY = item.y + item.height / 2, dx = pos.x - centerX, dy = pos.y - centerY, rot = -(item.rotation || 0), cos = Math.cos(rot), sin = Math.sin(rot), rx = dx * cos - dy * sin, ry = dx * sin + dy * cos, localX = rx + centerX - item.x, localY = ry + centerY - item.y;
-                for (let i = item.items.length - 1; i >= 0; i--) {
-                    const subItem = item.items[i], subBox = { x: subItem.x, y: subItem.y, width: subItem.width, height: subItem.height };
-                    if (localX >= subBox.x && localX <= subBox.x + subBox.width && localY >= subBox.y && localY <= subBox.y + subBox.height) return item;
+                const gw = item.width || 0, gh = item.height || 0;
+                const centerX = item.x + gw / 2, centerY = item.y + gh / 2;
+                const dx = pos.x - centerX, dy = pos.y - centerY;
+                const rot = -(item.rotation || 0), cos = Math.cos(rot), sin = Math.sin(rot);
+                const rx = (dx * cos - dy * sin) / (item.scaleX || 1);
+                const ry = (dx * sin + dy * cos) / (item.scaleY || 1);
+                const localX = rx + gw / 2, localY = ry + gh / 2;
+                if (Array.isArray(item.items)) {
+                    for (let i = item.items.length - 1; i >= 0; i--) {
+                        const subItem = item.items[i];
+                        if (!subItem || typeof subItem !== 'object') continue;
+                        const subBox = getItemBoundingBox(subItem);
+                        if (localX >= subBox.x && localX <= subBox.x + subBox.width && localY >= subBox.y && localY <= subBox.y + subBox.height) return item;
+                    }
                 }
             }
             if (item.type === 'stroke' || item.type === 'arrow' || item.type === 'measure') {
                 const bboxExt = getItemBoundingBox(item);
                 if (pos.x >= bboxExt.x - 10 / cameraZoom && pos.x <= bboxExt.x + bboxExt.width + 10 / cameraZoom && pos.y >= bboxExt.y - 10 / cameraZoom && pos.y <= bboxExt.y + bboxExt.height + 10 / cameraZoom) {
                     if (item.type === 'stroke') {
-                        for (let i = 0; i < item.points.length - 1; i++) { if (Math.sqrt(distToSegmentSquared(pos, item.points[i], item.points[i + 1])) < 10 / cameraZoom) return item }
+                        if (Array.isArray(item.points)) {
+                            for (let i = 0; i < item.points.length - 1; i++) {
+                                const p1 = item.points[i], p2 = item.points[i + 1];
+                                if (!p1 || !p2 || typeof p1 !== 'object' || typeof p2 !== 'object') continue;
+                                if (Math.sqrt(distToSegmentSquared(pos, p1, p2)) < 10 / cameraZoom) return item;
+                            }
+                        }
                     } else if (item.type === 'arrow' || item.type === 'measure') {
                         if (Math.sqrt(distToSegmentSquared(pos, { x: item.startX, y: item.startY }, { x: item.endX, y: item.endY })) < 10 / cameraZoom) return item
                     }
                 }
             } else if (item.type === 'reroute') {
                 if (Math.hypot(pos.x - item.x, pos.y - item.y) <= 12 / cameraZoom) return item
+            } else if (item.type === 'text') {
+                const { modelW, modelH, renderW, renderH } = _getTextNoteRenderDims(item);
+                const centerX = (Number.isFinite(Number(item.x)) ? Number(item.x) : 0) + modelW / 2;
+                const centerY = (Number.isFinite(Number(item.y)) ? Number(item.y) : 0) + modelH / 2;
+                const dx = pos.x - centerX, dy = pos.y - centerY;
+                const negRot = -(Number.isFinite(Number(item.rotation)) ? Number(item.rotation) : 0);
+                const cos = Math.cos(negRot), sin = Math.sin(negRot);
+                const rx = dx * cos - dy * sin;
+                const ry = dx * sin + dy * cos;
+                const sx = (typeof item.scaleX !== 'boolean' && Number.isFinite(Number(item.scaleX)) && Number(item.scaleX) !== 0) ? Number(item.scaleX) : 1;
+                const sy = (typeof item.scaleY !== 'boolean' && Number.isFinite(Number(item.scaleY)) && Number(item.scaleY) !== 0) ? Number(item.scaleY) : 1;
+                const ux = rx / sx, uy = ry / sy;
+                if (ux >= -modelW / 2 && ux <= -modelW / 2 + renderW && uy >= -modelH / 2 && uy <= -modelH / 2 + renderH) return item;
             } else {
-                const centerX = item.x + item.width / 2, centerY = item.y + item.height / 2, dx = pos.x - centerX, dy = pos.y - centerY, sin = -(item.rotation || 0), rx = dx * Math.cos(sin) - dy * Math.sin(sin), ry = dx * Math.sin(sin) + dy * Math.cos(sin);
-                if (rx > -item.width / 2 && rx < item.width / 2 && ry > -item.height / 2 && ry < item.height / 2) return item
+                let w = item.width || 0, h = item.height || 0;
+                if (item.type === 'moodtone') {
+                    const mtDisp = (window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager._resolveDisplayData === 'function')
+                        ? window.MoodtoneNodeManager._resolveDisplayData(item)
+                        : null;
+                    w = mtDisp ? mtDisp.width : ((Number.isFinite(item.width) && item.width >= 560) ? item.width : 660);
+                    h = mtDisp ? mtDisp.height : ((Number.isFinite(item.height) && item.height >= 300) ? item.height : 360);
+                } else if (item.type === 'genNode') {
+                    w = (Number.isFinite(item.width) && item.width > 0) ? item.width : 340;
+                    h = (Number.isFinite(item.height) && item.height > 0) ? item.height : 420;
+                }
+                const itemX = Number.isFinite(Number(item.x)) ? Number(item.x) : 0;
+                const itemY = Number.isFinite(Number(item.y)) ? Number(item.y) : 0;
+                const centerX = itemX + w / 2, centerY = itemY + h / 2, dx = pos.x - centerX, dy = pos.y - centerY, sin = -(item.rotation || 0), rx = dx * Math.cos(sin) - dy * Math.sin(sin), ry = dx * Math.sin(sin) + dy * Math.cos(sin);
+                if (rx > -w / 2 && rx < w / 2 && ry > -h / 2 && ry < h / 2) return item
             }
         }
         return null;
@@ -12473,31 +14420,79 @@ function getItemAtPosition(pos) {
     for (let t = items.length - 1; t >= 0; t--) { if (items[t].type !== 'comment') { const res = checkItem(items[t]); if (res) return res; } }
     return null;
 }
-function getGizmoAtPosition(e) { if (!e || selectedItems.length !== 1 || !activeGizmo) return null; const t = selectedItems[0]; if (t.isPinned || t.type === 'arrow' || t.type === 'stroke' || t.type === 'measure') return null; const o = 14 / cameraZoom, a = t.x + t.width / 2, i = t.y + t.height / 2; if (activeGizmo === 'rotate') { const r = t.width / 2, s = -t.height / 2 - 20 / cameraZoom, n = r * Math.cos(t.rotation) - s * Math.sin(t.rotation), l = r * Math.sin(t.rotation) + s * Math.cos(t.rotation); if (Math.hypot(e.x - (a + n), e.y - (i + l)) < o) return 'rotate' } else if (activeGizmo === 'scale') { const r = t.width / 2, s = t.height / 2, n = r * Math.cos(t.rotation) - s * Math.sin(t.rotation), l = r * Math.sin(t.rotation) + s * Math.cos(t.rotation); if (Math.hypot(e.x - (a + n), e.y - (i + l)) < o) return 'scale' } return null }
+function getGizmoAtPosition(e) {
+    if (!e || selectedItems.length !== 1 || !activeGizmo) return null;
+    const t = selectedItems[0];
+    if (!t || t.isPinned || t.type === 'arrow' || t.type === 'stroke' || t.type === 'measure') return null;
+    const o = 14 / cameraZoom;
+    const frame = _getItemSelectionFrame(t);
+    const cos = Math.cos(frame.rot), sin = Math.sin(frame.rot);
+    if (activeGizmo === 'rotate') {
+        const r = frame.right, s = frame.top - 20 / cameraZoom;
+        const n = r * cos - s * sin, l = r * sin + s * cos;
+        if (Math.hypot(e.x - (frame.cx + n), e.y - (frame.cy + l)) < o) return 'rotate';
+    } else if (activeGizmo === 'scale') {
+        const r = frame.right, s = frame.bottom;
+        const n = r * cos - s * sin, l = r * sin + s * cos;
+        if (Math.hypot(e.x - (frame.cx + n), e.y - (frame.cy + l)) < o) return 'scale';
+    }
+    return null;
+}
 function getArrowHandleAtPosition(e) { if (!e || selectedItems.length !== 1) return null; const t = selectedItems[0]; if (t.isPinned || (t.type !== 'arrow' && t.type !== 'measure')) return null; const o = 12 / cameraZoom; if (Math.hypot(e.x - t.startX, e.y - t.startY) < o) return 'start'; if (Math.hypot(e.x - t.endX, e.y - t.endY) < o) return 'end'; return null }
 function getCollectiveBoundingBox(e) { if (e.length === 0) return { x: 0, y: 0, width: 0, height: 0 }; let t = Infinity, o = Infinity, a = -Infinity, i = -Infinity; e.forEach(e => { const r = getItemBoundingBox(e); t = Math.min(t, r.x); o = Math.min(o, r.y); a = Math.max(a, r.x + r.width); i = Math.max(i, r.y + r.height) }); return { x: t, y: o, width: a - t, height: i - o } }
 function getItemBoundingBox(item) {
+    if (!item) return { x: 0, y: 0, width: 0, height: 0 };
     if (item.type === 'connector') {
         if (Array.isArray(item.route) && item.route.length >= 2) {
             let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            let hasValidPt = false;
             item.route.forEach(p => {
-                minX = Math.min(minX, p.x);
-                minY = Math.min(minY, p.y);
-                maxX = Math.max(maxX, p.x);
-                maxY = Math.max(maxY, p.y);
+                if (!p || typeof p !== 'object') return;
+                const px = (typeof p.x !== 'boolean') ? Number(p.x) : NaN;
+                const py = (typeof p.y !== 'boolean') ? Number(p.y) : NaN;
+                if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+                hasValidPt = true;
+                minX = Math.min(minX, px);
+                minY = Math.min(minY, py);
+                maxX = Math.max(maxX, px);
+                maxY = Math.max(maxY, py);
             });
-            return { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+            if (hasValidPt) {
+                return { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+            }
         }
-        const sX = item.computedStartX ?? 0, sY = item.computedStartY ?? 0, eX = item.computedEndX ?? 0, eY = item.computedEndY ?? 0;
+        const rawSX = (typeof item.computedStartX !== 'boolean' && item.computedStartX != null) ? Number(item.computedStartX) : NaN;
+        const rawSY = (typeof item.computedStartY !== 'boolean' && item.computedStartY != null) ? Number(item.computedStartY) : NaN;
+        const rawEX = (typeof item.computedEndX !== 'boolean' && item.computedEndX != null) ? Number(item.computedEndX) : NaN;
+        const rawEY = (typeof item.computedEndY !== 'boolean' && item.computedEndY != null) ? Number(item.computedEndY) : NaN;
+        const sX = Number.isFinite(rawSX) ? rawSX : 0;
+        const sY = Number.isFinite(rawSY) ? rawSY : 0;
+        const eX = Number.isFinite(rawEX) ? rawEX : 0;
+        const eY = Number.isFinite(rawEY) ? rawEY : 0;
         return { x: Math.min(sX, eX), y: Math.min(sY, eY), width: Math.max(1, Math.abs(sX - eX)), height: Math.max(1, Math.abs(sY - eY)) };
     }
 
-    if (item._cachedBox && !item._isDirty) return item._cachedBox;
+    const isLiveGantt = _hasLiveGanttLink(item);
+    if (!isLiveGantt && item.type !== 'reroute' && item._cachedBox && !item._isDirty) {
+        const textValid = item.type !== 'text' || _isTextBoxCacheValid(item, item._cachedBox);
+        const groupValid = item.type !== 'group' || !_groupHasTextDescendant(item);
+        if (textValid && groupValid) return item._cachedBox;
+    }
 
     let box;
-    const itemRot = item.rotation || 0;
-    const itemW = item.width || 0;
-    const itemH = item.height || 0;
+    const itemRot = (typeof item.rotation !== 'boolean' && Number.isFinite(Number(item.rotation))) ? Number(item.rotation) : 0;
+    let itemW = (typeof item.width !== 'boolean' && Number.isFinite(Number(item.width))) ? Number(item.width) : 0;
+    let itemH = (typeof item.height !== 'boolean' && Number.isFinite(Number(item.height))) ? Number(item.height) : 0;
+    if (item.type === 'moodtone') {
+        const mtDisp = (window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager._resolveDisplayData === 'function')
+            ? window.MoodtoneNodeManager._resolveDisplayData(item)
+            : null;
+        itemW = mtDisp ? mtDisp.width : ((Number.isFinite(item.width) && item.width >= 560) ? item.width : 660);
+        itemH = mtDisp ? mtDisp.height : ((Number.isFinite(item.height) && item.height >= 300) ? item.height : 360);
+    } else if (item.type === 'genNode') {
+        itemW = (Number.isFinite(item.width) && item.width > 0) ? item.width : 340;
+        itemH = (Number.isFinite(item.height) && item.height > 0) ? item.height : 420;
+    }
 
     if (item.type === 'reroute') {
         box = { x: item.x - 12 / cameraZoom, y: item.y - 12 / cameraZoom, width: 24 / cameraZoom, height: 24 / cameraZoom };
@@ -12505,12 +14500,16 @@ function getItemBoundingBox(item) {
         // Child boxes are in this group's local space (origin at the group top-left).
         // Nested groups return that same space, so scale and rotation compose down the tree.
         // Draw order is scale, then rotation, around the group center.
-        const sx = item.scaleX || 1, sy = item.scaleY || 1;
+        const sx = (typeof item.scaleX !== 'boolean' && Number.isFinite(Number(item.scaleX)) && Number(item.scaleX) !== 0) ? Number(item.scaleX) : 1;
+        const sy = (typeof item.scaleY !== 'boolean' && Number.isFinite(Number(item.scaleY)) && Number(item.scaleY) !== 0) ? Number(item.scaleY) : 1;
+        const itemX = (typeof item.x !== 'boolean' && Number.isFinite(Number(item.x))) ? Number(item.x) : 0;
+        const itemY = (typeof item.y !== 'boolean' && Number.isFinite(Number(item.y))) ? Number(item.y) : 0;
         const cos = Math.cos(itemRot), sin = Math.sin(itemRot);
-        const centerX = item.x + itemW / 2, centerY = item.y + itemH / 2;
-        const locals = (!item.items || item.items.length === 0)
+        const centerX = itemX + itemW / 2, centerY = itemY + itemH / 2;
+        const validChildren = Array.isArray(item.items) ? item.items.filter(child => child && typeof child === 'object') : [];
+        const locals = validChildren.length === 0
             ? [{ x: 0, y: 0, width: itemW, height: itemH }]
-            : item.items.map(child => getItemBoundingBox(child));
+            : validChildren.map(child => getItemBoundingBox(child));
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         locals.forEach(childBox => {
             [{ x: childBox.x, y: childBox.y }, { x: childBox.x + childBox.width, y: childBox.y }, { x: childBox.x + childBox.width, y: childBox.y + childBox.height }, { x: childBox.x, y: childBox.y + childBox.height }].forEach(v => {
@@ -12522,16 +14521,58 @@ function getItemBoundingBox(item) {
         box = { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
     } else if (item.type === 'stroke') {
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        if (item.points && item.points.length > 0) {
-            item.points.forEach(p => { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y) });
-            box = { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+        if (Array.isArray(item.points) && item.points.length > 0) {
+            let hasValidPt = false;
+            item.points.forEach(p => {
+                if (!p || typeof p !== 'object') return;
+                const px = Number(p.x), py = Number(p.y);
+                if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+                hasValidPt = true;
+                minX = Math.min(minX, px); minY = Math.min(minY, py); maxX = Math.max(maxX, px); maxY = Math.max(maxY, py);
+            });
+            box = hasValidPt
+                ? { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) }
+                : { x: Number(item.x) || 0, y: Number(item.y) || 0, width: 0, height: 0 };
         } else {
-            box = { x: item.x, y: item.y, width: 0, height: 0 };
+            box = { x: Number(item.x) || 0, y: Number(item.y) || 0, width: 0, height: 0 };
         }
     } else if (item.type === 'arrow' || item.type === 'measure') {
         box = { x: Math.min(item.startX, item.endX), y: Math.min(item.startY, item.endY), width: Math.abs(item.startX - item.endX), height: Math.abs(item.startY - item.endY) };
+    } else if (item.type === 'text') {
+        const { modelW, modelH, renderW, renderH } = _getTextNoteRenderDims(item);
+        const itemX = Number.isFinite(Number(item.x)) ? Number(item.x) : 0;
+        const itemY = Number.isFinite(Number(item.y)) ? Number(item.y) : 0;
+        const centerX = itemX + modelW / 2, centerY = itemY + modelH / 2;
+        const cos = Math.cos(itemRot), sin = Math.sin(itemRot);
+        const sx = (typeof item.scaleX !== 'boolean' && Number.isFinite(Number(item.scaleX)) && Number(item.scaleX) !== 0) ? Number(item.scaleX) : 1;
+        const sy = (typeof item.scaleY !== 'boolean' && Number.isFinite(Number(item.scaleY)) && Number(item.scaleY) !== 0) ? Number(item.scaleY) : 1;
+        const left = -modelW / 2, top = -modelH / 2;
+        const right = left + renderW, bottom = top + renderH;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        [
+            { x: left, y: top },
+            { x: right, y: top },
+            { x: right, y: bottom },
+            { x: left, y: bottom }
+        ].forEach(v => {
+            const lx = v.x * sx, ly = v.y * sy;
+            const x = lx * cos - ly * sin + centerX;
+            const y = lx * sin + ly * cos + centerY;
+            minX = Math.min(minX, x); minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+        });
+        box = { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+        if (!isLiveGantt) {
+            Object.defineProperty(box, '_textMeta', {
+                value: _captureTextBoxMeta(item),
+                enumerable: false,
+                configurable: true,
+            });
+        }
     } else {
-        const centerX = item.x + itemW / 2, centerY = item.y + itemH / 2, cos = Math.cos(itemRot), sin = Math.sin(itemRot);
+        const itemX = Number.isFinite(Number(item.x)) ? Number(item.x) : 0;
+        const itemY = Number.isFinite(Number(item.y)) ? Number(item.y) : 0;
+        const centerX = itemX + itemW / 2, centerY = itemY + itemH / 2, cos = Math.cos(itemRot), sin = Math.sin(itemRot);
         const sx = item.scaleX || 1, sy = item.scaleY || 1;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         [{ x: -itemW / 2, y: -itemH / 2 }, { x: itemW / 2, y: -itemH / 2 }, { x: itemW / 2, y: itemH / 2 }, { x: -itemW / 2, y: itemH / 2 }].forEach(v => {
@@ -12548,11 +14589,26 @@ function getItemBoundingBox(item) {
 }
 function rectsIntersect(e, t) { return !(t.x > e.x + e.width || t.x + t.width < e.x || t.y > e.y + e.height || t.y + t.height < e.y) }
 function getNormalizedSelectionBox() { return { x: Math.min(selectionBox.startX, selectionBox.endX), y: Math.min(selectionBox.startY, selectionBox.endY), width: Math.abs(selectionBox.startX - selectionBox.endX), height: Math.abs(selectionBox.startY - selectionBox.endY) } }
-function hexToRgba(e, t) { let o = 0, a = 0, i = 0; if (e.length == 4) { o = "0x" + e[1] + e[1]; a = "0x" + e[2] + e[2]; i = "0x" + e[3] + e[3] } else if (e.length == 7) { o = "0x" + e[1] + e[2]; a = "0x" + e[3] + e[4]; i = "0x" + e[5] + e[6] } return `rgba(${+o},${+a},${+i},${t})` }
+function hexToRgba(e, t) {
+    if (typeof e !== 'string') return `rgba(0,0,0,${t})`;
+    const clean = e.trim();
+    let o = 0, a = 0, i = 0;
+    if (clean.length == 4) { o = "0x" + clean[1] + clean[1]; a = "0x" + clean[2] + clean[2]; i = "0x" + clean[3] + clean[3]; }
+    else if (clean.length == 7) { o = "0x" + clean[1] + clean[2]; a = "0x" + clean[3] + clean[4]; i = "0x" + clean[5] + clean[6]; }
+    return `rgba(${+o || 0},${+a || 0},${+i || 0},${t})`;
+}
 function rgbToHex(e, t, o) { return "#" + ((1 << 24) + (e << 16) + (t << 8) + o).toString(16).slice(1) }
 function distSq(e, t) { return Math.pow(e.x - t.x, 2) + Math.pow(e.y - t.y, 2) }
 function distToSegmentSquared(e, t, o) { const a = distSq(t, o); if (a === 0) return distSq(e, t); let i = ((e.x - t.x) * (o.x - t.x) + (e.y - t.y) * (o.y - t.y)) / a; i = Math.max(0, Math.min(1, i)); return distSq(e, { x: t.x + i * (o.x - t.x), y: t.y + i * (o.y - t.y) }) }
-function invertColor(e) { if (e.indexOf('#') === 0) e = e.slice(1); if (e.length === 3) e = e[0] + e[0] + e[1] + e[1] + e[2] + e[2]; if (e.length !== 6) return '#ffffff'; const t = (255 - parseInt(e.slice(0, 2), 16)).toString(16), o = (255 - parseInt(e.slice(2, 4), 16)).toString(16), a = (255 - parseInt(e.slice(4, 6), 16)).toString(16); return '#' + padZero(t) + padZero(o) + padZero(a) }
+function invertColor(e) {
+    if (typeof e !== 'string' || !e) return '#ffffff';
+    let clean = e.trim();
+    if (clean.indexOf('#') === 0) clean = clean.slice(1);
+    if (clean.length === 3) clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) return '#ffffff';
+    const t = (255 - parseInt(clean.slice(0, 2), 16)).toString(16), o = (255 - parseInt(clean.slice(2, 4), 16)).toString(16), a = (255 - parseInt(clean.slice(4, 6), 16)).toString(16);
+    return '#' + padZero(t) + padZero(o) + padZero(a);
+}
 function padZero(e, t) { t = t || 2; const o = (new Array(t + 1)).join('0'); return (o + e).slice(-t) }
 function clampCameraZoom(next) {
     // A fit below MIN_ZOOM must not snap back up on the next wheel or pinch tick.
@@ -12693,7 +14749,7 @@ function focusOnSelection() {
         if (!item) return;
         delete item._cachedBox;
         item._isDirty = true;
-        if (item.items) item.items.forEach(dropBoxCache);
+        if (Array.isArray(item.items)) item.items.forEach(dropBoxCache);
     };
     targets.forEach(dropBoxCache);
     const bbox = getCollectiveBoundingBox(targets);
@@ -12878,6 +14934,8 @@ if (_bootShareId) {
             renderTabs();
             activeProjectId = projects[0].id;
             items = projects[0].data.items;
+            historyStack = projects[0].data.historyStack;
+            historyIndex = projects[0].data.historyIndex;
             resizeCanvas();
             if (ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard)) {
                 createNewProject(requestedNewBoard);
@@ -12947,9 +15005,7 @@ if (_bootShareId) {
             let migratedLegacy = false;
             savedProjects.forEach(p => {
                 if (migrateLegacyProject(p)) migratedLegacy = true;
-                if (p.type === 'moodinfinite' && p.data && p.data.items) {
-                    restoreImages(p.data.items);
-                }
+                _restoreProjectItemsAndAlignHistory(p);
             });
             projects = savedProjects;
             sharedWorkers = getSharedWorkers();
@@ -12981,17 +15037,70 @@ if (_bootShareId) {
 }
 
 let activeLinkEdit = null;
+function _getLinkModalErrorEl() {
+    let errEl = document.getElementById('link-url-error');
+    if (!errEl && linkUrlInput && linkUrlInput.parentElement) {
+        errEl = document.createElement('div');
+        errEl.id = 'link-url-error';
+        errEl.className = 'input-modal-error';
+        errEl.setAttribute('role', 'alert');
+        errEl.hidden = true;
+        linkUrlInput.parentElement.appendChild(errEl);
+    }
+    return errEl;
+}
+function _setLinkModalError(message) {
+    const errEl = _getLinkModalErrorEl();
+    if (!errEl) return;
+    if (message) {
+        errEl.textContent = message;
+        errEl.hidden = false;
+        if (linkUrlInput) {
+            linkUrlInput.setAttribute('aria-invalid', 'true');
+            linkUrlInput.setAttribute('aria-describedby', 'link-url-error');
+        }
+    } else {
+        errEl.textContent = '';
+        errEl.hidden = true;
+        if (linkUrlInput) {
+            linkUrlInput.removeAttribute('aria-invalid');
+            linkUrlInput.removeAttribute('aria-describedby');
+        }
+    }
+}
+function validateAndNormalizeLinkUrl(rawInput) {
+    const raw = String(rawInput || '').trim();
+    if (!raw) return { ok: false, error: 'Please enter a URL.' };
+    // Reject non-http(s) schemes (e.g. javascript:, data:, vbscript:, file:) BEFORE prefixing https://
+    if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^https?:/i.test(raw)) {
+        return { ok: false, error: 'Only http:// and https:// URLs are allowed.' };
+    }
+    const candidate = /^https?:\/\//i.test(raw)
+        ? raw
+        : (/^https?:/i.test(raw) ? raw : 'https://' + raw);
+    try {
+        const parsed = new URL(candidate);
+        if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+            return { ok: false, error: 'Please enter a valid http:// or https:// URL.' };
+        }
+        return { ok: true, url: parsed.href };
+    } catch (_) {
+        return { ok: false, error: 'Please enter a valid http:// or https:// URL.' };
+    }
+}
 function showLinkInputModal(x, y, existingItem = null) {
     activeLinkEdit = existingItem ? { item: existingItem } : { x, y };
     inputModalOverlay.style.display = 'flex';
     inputModalTitle.textContent = existingItem ? 'Edit Link' : 'Add Link';
     linkUrlInput.value = existingItem ? existingItem.url : '';
     linkTitleInput.value = existingItem ? existingItem.title : '';
+    _setLinkModalError('');
     linkUrlInput.focus();
 }
 
 function hideLinkInputModal() {
     inputModalOverlay.style.display = 'none';
+    _setLinkModalError('');
     activeLinkEdit = null;
 }
 
@@ -13009,12 +15118,15 @@ function worldToLocalTextList(item, worldPos) {
 
 function getCheckboxHitIndex(item, worldPos) {
     if (!item || item.type !== 'textList') return -1;
+    const listItems = Array.isArray(item.items) ? item.items : [];
     const { localX, localY } = worldToLocalTextList(item, worldPos);
     const L = getTextListLayout(item);
     let currentY = L.itemsStartY;
 
-    for (let i = 0; i < (item.items || []).length; i++) {
-        const indentOffset = (item.items[i].indent || 0) * L.indentSize;
+    for (let i = 0; i < listItems.length; i++) {
+        const row = listItems[i];
+        if (!row || typeof row !== 'object') { currentY += L.rowH; continue; }
+        const indentOffset = (Number(row.indent) || 0) * L.indentSize;
         const cbY = currentY + (L.rowH - L.checkboxSize) / 2;
         const cbX = L.padding + indentOffset + L.handleSize + L.checkboxGap;
 
@@ -13029,12 +15141,15 @@ function getCheckboxHitIndex(item, worldPos) {
 
 function getDeleteHitIndex(item, worldPos) {
     if (!item || item.type !== 'textList' || item.isPinned) return -1;
+    const listItems = Array.isArray(item.items) ? item.items : [];
     const { localX, localY } = worldToLocalTextList(item, worldPos);
     const L = getTextListLayout(item);
     let currentY = L.itemsStartY;
 
-    for (let i = 0; i < (item.items || []).length; i++) {
-        const indentOffset = (item.items[i].indent || 0) * L.indentSize;
+    for (let i = 0; i < listItems.length; i++) {
+        const row = listItems[i];
+        if (!row || typeof row !== 'object') { currentY += L.rowH; continue; }
+        const indentOffset = (Number(row.indent) || 0) * L.indentSize;
         const cbX = L.padding + indentOffset + L.handleSize + L.checkboxGap;
         const deleteX = cbX + L.checkboxSize + L.deleteGap;
         const delY = currentY + (L.rowH - L.deleteSize) / 2;
@@ -13050,12 +15165,15 @@ function getDeleteHitIndex(item, worldPos) {
 
 function getHandleHitIndex(item, worldPos) {
     if (!item || item.type !== 'textList') return -1;
+    const listItems = Array.isArray(item.items) ? item.items : [];
     const { localX, localY } = worldToLocalTextList(item, worldPos);
     const L = getTextListLayout(item);
     let currentY = L.itemsStartY;
 
-    for (let i = 0; i < (item.items || []).length; i++) {
-        const indentOffset = (item.items[i].indent || 0) * L.indentSize;
+    for (let i = 0; i < listItems.length; i++) {
+        const row = listItems[i];
+        if (!row || typeof row !== 'object') { currentY += L.rowH; continue; }
+        const indentOffset = (Number(row.indent) || 0) * L.indentSize;
         const hy = currentY + (L.rowH - L.handleSize) / 2;
         const hx = L.padding + indentOffset;
 
@@ -13123,11 +15241,16 @@ function getCounterButtonHit(item, worldPos) {
     return 0;
 }
 
-cancelInputBtn.onclick = hideLinkInputModal;
-confirmInputBtn.onclick = () => {
-    let url = linkUrlInput.value.trim();
-    if (!url) return;
-    if (!url.startsWith('http://') && !url.startsWith('https://')) url = 'https://' + url;
+function submitLinkInputModal() {
+    if (!activeLinkEdit) return;
+    const validation = validateAndNormalizeLinkUrl(linkUrlInput.value);
+    if (!validation.ok) {
+        _setLinkModalError(validation.error);
+        if (linkUrlInput) linkUrlInput.focus();
+        return;
+    }
+    _setLinkModalError('');
+    const url = validation.url;
 
     let title = linkTitleInput.value.trim();
     if (!title) {
@@ -13142,10 +15265,11 @@ confirmInputBtn.onclick = () => {
         activeLinkEdit.item.url = url;
         activeLinkEdit.item.title = title;
         activeLinkEdit.item.iconImage = null; // Reset for reload
+        delete activeLinkEdit.item.iconError;
         saveStateForUndo();
     } else {
         const newItem = {
-            id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+            id: _generateFreshItemId('link'),
             type: 'link',
             url: url,
             title: title,
@@ -13167,7 +15291,34 @@ confirmInputBtn.onclick = () => {
     }
     hideLinkInputModal();
     setCurrentTool(null);
-};
+}
+
+cancelInputBtn.onclick = hideLinkInputModal;
+confirmInputBtn.onclick = submitLinkInputModal;
+if (linkUrlInput) {
+    linkUrlInput.addEventListener('input', () => _setLinkModalError(''));
+    linkUrlInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (e.isComposing || e.keyCode === 229) return;
+            submitLinkInputModal();
+        }
+    });
+}
+if (linkTitleInput) {
+    linkTitleInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (e.isComposing || e.keyCode === 229) return;
+            submitLinkInputModal();
+        }
+    });
+}
+if (inputModalOverlay) {
+    inputModalOverlay.addEventListener('click', (e) => {
+        if (e.target === inputModalOverlay) hideLinkInputModal();
+    });
+}
 
 const LINK_MONOGRAM_COLORS = [
     '#D4A359', '#2589BD', '#E06C75', '#3FB978',
@@ -13193,102 +15344,110 @@ function _getLinkDomainMonogram(url, title) {
 }
 
 function drawLinkItem(ctx, item) {
+    if (!ctx || !item) return;
+    const zoom = getEffectiveZoom(ctx);
+    const w = Number(item.width) || 0;
+    const h = Number(item.height) || 0;
+    const safeColor = (typeof item.color === 'string' && item.color) ? item.color : accentColor;
     ctx.save();
-    const cx = item.x + item.width / 2;
-    const cy = item.y + item.height / 2;
-    ctx.translate(cx, cy);
-    ctx.rotate(item.rotation || 0);
-    ctx.scale(item.scaleX || 1, item.scaleY || 1);
-    ctx.globalAlpha *= (item.opacity ?? 1);
+    try {
+        const cx = (Number(item.x) || 0) + w / 2;
+        const cy = (Number(item.y) || 0) + h / 2;
+        ctx.translate(cx, cy);
+        ctx.rotate(Number(item.rotation) || 0);
+        ctx.scale(item.scaleX || 1, item.scaleY || 1);
+        ctx.globalAlpha *= (item.opacity ?? 1);
 
-    const x = -item.width / 2;
-    const y = -item.height / 2;
+        const x = -w / 2;
+        const y = -h / 2;
 
-    ctx.fillStyle = '#24201B';
-    ctx.strokeStyle = item.color || accentColor;
-    ctx.lineWidth = 2 / cameraZoom;
+        ctx.fillStyle = '#24201B';
+        ctx.strokeStyle = safeColor;
+        ctx.lineWidth = 2 / zoom;
 
-    ctx.fillRect(x, y, item.width, item.height);
-    ctx.strokeRect(x, y, item.width, item.height);
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
 
-    const padding = 12 / cameraZoom;
-    const iconSize = 24 / cameraZoom;
+        const padding = 12 / zoom;
+        const iconSize = 24 / zoom;
 
-    if (item.iconImage instanceof HTMLImageElement && !item.iconError && item.iconImage.complete && item.iconImage.naturalWidth > 0) {
-        ctx.drawImage(item.iconImage, x + padding, y + (item.height - iconSize) / 2, iconSize, iconSize);
-    } else {
-        // Local deterministic domain monogram badge (zero outbound favicon requests / zero CORS errors)
-        const monogram = _getLinkDomainMonogram(item.url, item.title);
-        const badgeX = x + padding;
-        const badgeY = y + (item.height - iconSize) / 2;
-        ctx.fillStyle = monogram.bg;
-        ctx.fillRect(badgeX, badgeY, iconSize, iconSize);
-        ctx.fillStyle = contrastInk(monogram.bg);
-        ctx.font = `700 ${12 / cameraZoom}px 'Plus Jakarta Sans', sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(monogram.letter, badgeX + iconSize / 2, badgeY + iconSize / 2 + 0.5 / cameraZoom);
-    }
-
-    // Text handling
-    ctx.fillStyle = '#F4F1EA';
-    ctx.font = `500 ${14 / cameraZoom}px 'Plus Jakarta Sans', sans-serif`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-
-    const textX = x + padding + iconSize + 10 / cameraZoom;
-    const title = item.title || 'Link';
-
-    // Quick Go button metrics
-    const btnSize = 24 / cameraZoom;
-    const btnPadding = 8 / cameraZoom;
-    const btnX = item.width / 2 - btnSize - btnPadding;
-    const btnY = -btnSize / 2;
-
-    // Recalculate maxWidth to avoid covering the button
-    const maxWidth = item.width - (textX - x) - btnSize - btnPadding - 10 / cameraZoom;
-
-    let displayTitle = title;
-    // Iteratively truncate to fit maxWidth
-    if (ctx.measureText(displayTitle).width > maxWidth) {
-        while (displayTitle.length > 0 && ctx.measureText(displayTitle + '...').width > maxWidth) {
-            displayTitle = displayTitle.substring(0, displayTitle.length - 1);
+        if (item.iconImage instanceof HTMLImageElement && !item.iconError && item.iconImage.complete && item.iconImage.naturalWidth > 0) {
+            ctx.drawImage(item.iconImage, x + padding, y + (h - iconSize) / 2, iconSize, iconSize);
+        } else {
+            // Local deterministic domain monogram badge (zero outbound favicon requests / zero CORS errors)
+            const monogram = _getLinkDomainMonogram(item.url, item.title);
+            const badgeX = x + padding;
+            const badgeY = y + (h - iconSize) / 2;
+            ctx.fillStyle = monogram.bg;
+            ctx.fillRect(badgeX, badgeY, iconSize, iconSize);
+            ctx.fillStyle = contrastInk(monogram.bg);
+            ctx.font = `700 ${12 / zoom}px 'Plus Jakarta Sans', sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(monogram.letter, badgeX + iconSize / 2, badgeY + iconSize / 2 + 0.5 / zoom);
         }
-        displayTitle += '...';
+
+        // Text handling
+        ctx.fillStyle = '#F4F1EA';
+        ctx.font = `500 ${14 / zoom}px 'Plus Jakarta Sans', sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+
+        const textX = x + padding + iconSize + 10 / zoom;
+        const title = (item.title != null && item.title !== '') ? String(item.title) : 'Link';
+
+        // Quick Go button metrics
+        const btnSize = 24 / zoom;
+        const btnPadding = 8 / zoom;
+        const btnX = w / 2 - btnSize - btnPadding;
+        const btnY = -btnSize / 2;
+
+        // Recalculate maxWidth to avoid covering the button
+        const maxWidth = w - (textX - x) - btnSize - btnPadding - 10 / zoom;
+
+        let displayTitle = title;
+        // Iteratively truncate to fit maxWidth
+        if (ctx.measureText(displayTitle).width > maxWidth) {
+            while (displayTitle.length > 0 && ctx.measureText(displayTitle + '...').width > maxWidth) {
+                displayTitle = displayTitle.substring(0, displayTitle.length - 1);
+            }
+            displayTitle += '...';
+        }
+
+        ctx.fillText(displayTitle, textX, y + h / 2);
+
+        // Quick Go button rendering with hover effect
+        ctx.fillStyle = item.isHovered ? '#3A342C' : '#121110';
+        ctx.fillRect(btnX, btnY, btnSize, btnSize);
+
+        ctx.strokeStyle = '#7A6E60';
+        ctx.lineWidth = 1 / zoom;
+        ctx.strokeRect(btnX, btnY, btnSize, btnSize);
+
+        // External link icon arrow
+        ctx.beginPath();
+        ctx.lineWidth = 2 / zoom;
+        ctx.strokeStyle = '#F4F1EA';
+        const arrowPadding = 6 / zoom;
+        const ax = btnX + arrowPadding;
+        const ay = btnY + btnSize - arrowPadding;
+        const ax2 = btnX + btnSize - arrowPadding;
+        const ay2 = btnY + arrowPadding;
+
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(ax2, ay2);
+        ctx.moveTo(ax2 - 6 / zoom, ay2);
+        ctx.lineTo(ax2, ay2);
+        ctx.lineTo(ax2, ay2 + 6 / zoom);
+        ctx.stroke();
+    } finally {
+        ctx.restore();
     }
-
-    ctx.fillText(displayTitle, textX, y + item.height / 2);
-
-    // Quick Go button rendering with hover effect
-    ctx.fillStyle = item.isHovered ? '#3A342C' : '#121110';
-    ctx.fillRect(btnX, btnY, btnSize, btnSize);
-
-    ctx.strokeStyle = '#7A6E60';
-    ctx.lineWidth = 1 / cameraZoom;
-    ctx.strokeRect(btnX, btnY, btnSize, btnSize);
-
-    // External link icon arrow
-    ctx.beginPath();
-    ctx.lineWidth = 2 / cameraZoom;
-    ctx.strokeStyle = '#F4F1EA';
-    const arrowPadding = 6 / cameraZoom;
-    const ax = btnX + arrowPadding;
-    const ay = btnY + btnSize - arrowPadding;
-    const ax2 = btnX + btnSize - arrowPadding;
-    const ay2 = btnY + arrowPadding;
-
-    ctx.moveTo(ax, ay);
-    ctx.lineTo(ax2, ay2);
-    ctx.moveTo(ax2 - 6 / cameraZoom, ay2);
-    ctx.lineTo(ax2, ay2);
-    ctx.lineTo(ax2, ay2 + 6 / cameraZoom);
-    ctx.stroke();
-
-    ctx.restore();
 }
 
 // --- COLOR UTILITIES (shared by Moodtone Canvas Object) ---
 function hexToHsl(hex) {
+    if (typeof hex !== 'string') return { h: 0, s: 0, l: 0 };
     let result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
     if (!result) return { h: 0, s: 0, l: 0 };
     let r = parseInt(result[1], 16) / 255, g = parseInt(result[2], 16) / 255, b = parseInt(result[3], 16) / 255;
@@ -13338,11 +15497,13 @@ function paletteFromImage(img, count) {
 }
 
 function hexToRgb(hex) {
+    if (typeof hex !== 'string') return '';
     let result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
     return result ? `${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)}` : '';
 }
 
 function hexToCmyk(hex) {
+    if (typeof hex !== 'string') return '';
     let result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
     if (!result) return '';
     let r = parseInt(result[1], 16) / 255, g = parseInt(result[2], 16) / 255, b = parseInt(result[3], 16) / 255;
@@ -13355,6 +15516,13 @@ function hexToCmyk(hex) {
 }
 
 function generatePalette(baseHex, mode, lockedColors) {
+    if (typeof baseHex !== 'string' || !baseHex.trim()) {
+        baseHex = '#D4A359';
+    } else {
+        let cleanBase = baseHex.trim().replace(/^#/, '');
+        if (cleanBase.length === 3) cleanBase = cleanBase[0] + cleanBase[0] + cleanBase[1] + cleanBase[1] + cleanBase[2] + cleanBase[2];
+        baseHex = /^[0-9a-fA-F]{6}$/.test(cleanBase) ? ('#' + cleanBase) : '#D4A359';
+    }
     const hsl = hexToHsl(baseHex);
     let colors = [];
 
@@ -13495,9 +15663,9 @@ function generatePalette(baseHex, mode, lockedColors) {
     }
 
     // Apply locked colors — locked slots keep their existing value
-    if (lockedColors && lockedColors.length) {
+    if (Array.isArray(lockedColors) && lockedColors.length) {
         lockedColors.forEach((lockedHex, i) => {
-            if (lockedHex && i < colors.length) colors[i] = lockedHex;
+            if (typeof lockedHex === 'string' && lockedHex && i < colors.length) colors[i] = lockedHex;
         });
     }
 
@@ -13505,11 +15673,12 @@ function generatePalette(baseHex, mode, lockedColors) {
 }
 
 function getContrastTextColor(hex) {
-    let clean = (hex || '').replace('#', '').trim();
+    if (typeof hex !== 'string' || !hex) return '#000000';
+    let clean = hex.replace('#', '').trim();
     if (clean.length === 3) {
         clean = clean.split('').map(c => c + c).join('');
     }
-    if (clean.length !== 6) return '#000000';
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) return '#000000';
     const r = parseInt(clean.substring(0, 2), 16) / 255;
     const g = parseInt(clean.substring(2, 4), 16) / 255;
     const b = parseInt(clean.substring(4, 6), 16) / 255;
@@ -13553,6 +15722,111 @@ function stopStoryflowAnimatic() {
     }
 }
 
+const STORY_SKETCH_SWATCHES = Object.freeze([
+    { color: '#ff4d6a', label: 'Coral Red' },
+    { color: '#D4A359', label: 'Gold' },
+    { color: '#2589BD', label: 'Cobalt' },
+    { color: '#F4F1EA', label: 'Ivory' },
+    { color: '#121110', label: 'Ink' }
+]);
+const STORY_SKETCH_WIDTHS = Object.freeze([2, 4, 8]);
+
+function parseStoryflowDuration(raw, fallback = 3) {
+    const parsed = parseFloat(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+    return Math.max(0.2, Math.round(parsed * 10) / 10);
+}
+
+function renderSketchToCanvas(canvasEl, strokes, fallbackW = 320, fallbackH = 180) {
+    if (!canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect ? canvasEl.getBoundingClientRect() : null;
+    const w = Math.max(1, Math.round((rect && rect.width) || canvasEl.clientWidth || fallbackW || 320));
+    const h = Math.max(1, Math.round((rect && rect.height) || canvasEl.clientHeight || fallbackH || 180));
+    if (canvasEl.width !== w) canvasEl.width = w;
+    if (canvasEl.height !== h) canvasEl.height = h;
+    const g = canvasEl.getContext('2d');
+    if (!g) return;
+    g.clearRect(0, 0, w, h);
+    if (!Array.isArray(strokes) || strokes.length === 0) return;
+    const widthScale = Math.max(0.75, Math.min(3, w / 320));
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    strokes.forEach(stroke => {
+        if (!stroke || !Array.isArray(stroke.points) || stroke.points.length < 2) return;
+        const baseWidth = Number.isFinite(Number(stroke.width)) ? Math.max(1, Math.min(24, Number(stroke.width))) : 4;
+        g.beginPath();
+        g.strokeStyle = (typeof stroke.color === 'string' && stroke.color) ? stroke.color : MOODFLOW_EXPORT_THEME.sketchColor;
+        g.lineWidth = Math.max(1, baseWidth * widthScale);
+        stroke.points.forEach((p, i) => {
+            if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+            const x = p.x * w;
+            const y = p.y * h;
+            if (i === 0) g.moveTo(x, y);
+            else g.lineTo(x, y);
+        });
+        g.stroke();
+    });
+}
+
+function syncOverlaySketchCanvas(canvasEl, imgEl, containerEl, strokes) {
+    if (!canvasEl) return;
+    const validStrokes = Array.isArray(strokes) ? strokes.filter(s => s && Array.isArray(s.points) && s.points.length >= 2) : [];
+    if (validStrokes.length === 0) {
+        canvasEl.style.left = '';
+        canvasEl.style.top = '';
+        canvasEl.style.width = '';
+        canvasEl.style.height = '';
+        const g = canvasEl.getContext('2d');
+        if (g) g.clearRect(0, 0, canvasEl.width, canvasEl.height);
+        canvasEl.hidden = true;
+        return;
+    }
+    canvasEl.hidden = false;
+    const paintAligned = () => {
+        if (imgEl && !imgEl.hidden && containerEl) {
+            if (imgEl.offsetParent === containerEl && imgEl.offsetWidth > 0 && imgEl.offsetHeight > 0) {
+                canvasEl.style.left = `${imgEl.offsetLeft}px`;
+                canvasEl.style.top = `${imgEl.offsetTop}px`;
+                canvasEl.style.width = `${imgEl.offsetWidth}px`;
+                canvasEl.style.height = `${imgEl.offsetHeight}px`;
+                renderSketchToCanvas(canvasEl, validStrokes, imgEl.offsetWidth, imgEl.offsetHeight);
+                return;
+            }
+            const imgRect = imgEl.getBoundingClientRect();
+            const parentRect = containerEl.getBoundingClientRect();
+            if (imgRect.width > 0 && imgRect.height > 0 && parentRect.width > 0) {
+                canvasEl.style.left = `${imgRect.left - parentRect.left}px`;
+                canvasEl.style.top = `${imgRect.top - parentRect.top}px`;
+                canvasEl.style.width = `${imgRect.width}px`;
+                canvasEl.style.height = `${imgRect.height}px`;
+                renderSketchToCanvas(canvasEl, validStrokes, imgRect.width, imgRect.height);
+                return;
+            }
+        }
+        canvasEl.style.left = '0';
+        canvasEl.style.top = '0';
+        canvasEl.style.width = '100%';
+        canvasEl.style.height = '100%';
+        const fallbackRect = containerEl ? containerEl.getBoundingClientRect() : null;
+        renderSketchToCanvas(canvasEl, validStrokes, fallbackRect?.width || 640, fallbackRect?.height || 360);
+    };
+    requestAnimationFrame(paintAligned);
+    if (imgEl && !imgEl.complete) {
+        imgEl.addEventListener('load', () => requestAnimationFrame(paintAligned), { once: true });
+    }
+}
+
+let _storyflowFullscreenActiveStrokes = null;
+function _syncFullscreenSketchOnResize() {
+    const root = document.getElementById('storyflow-fullscreen');
+    if (!root || root.hidden) return;
+    const img = document.getElementById('storyflow-fullscreen-image');
+    const sketchCanvas = document.getElementById('storyflow-fullscreen-sketch');
+    const still = root.querySelector('.storyflow-fullscreen-still');
+    syncOverlaySketchCanvas(sketchCanvas, img, still, _storyflowFullscreenActiveStrokes);
+}
+window.addEventListener('resize', _syncFullscreenSketchOnResize);
+
 function playStoryflowAnimatic(project) {
     const btn = document.getElementById('storyflow-play-btn');
     if (btn && btn.classList.contains('is-playing')) {
@@ -13576,7 +15850,7 @@ function playStoryflowAnimatic(project) {
         cards.forEach((card, i) => card.classList.toggle('animatic-current', i === index));
         if (cards[index] && cards[index].scrollIntoView) cards[index].scrollIntoView({ inline: 'center', block: 'nearest' });
         const frame = project.data.frames[index];
-        const seconds = Math.max(1, parseFloat(frame && frame.meta && frame.meta.duration) || 3);
+        const seconds = parseStoryflowDuration(frame && frame.meta && frame.meta.duration, 3);
         if (index + 1 < project.data.frames.length) {
             storyflowAnimaticTimer = setTimeout(() => showFrame(index + 1), seconds * 1000);
         } else {
@@ -13599,6 +15873,13 @@ function stopStoryflowFullscreen() {
         clearTimeout(storyflowFullscreenTimer);
         storyflowFullscreenTimer = 0;
     }
+    _storyflowFullscreenActiveStrokes = null;
+    const sketchCanvas = document.getElementById('storyflow-fullscreen-sketch');
+    if (sketchCanvas) {
+        const g = sketchCanvas.getContext('2d');
+        if (g) g.clearRect(0, 0, sketchCanvas.width, sketchCanvas.height);
+        sketchCanvas.hidden = true;
+    }
     const root = document.getElementById('storyflow-fullscreen');
     if (root) root.hidden = true;
     const btn = document.getElementById('storyflow-fullscreen-btn');
@@ -13618,6 +15899,8 @@ function showStoryflowFullscreenFrame(project, index) {
     const empty = document.getElementById('storyflow-fullscreen-empty');
     const title = document.getElementById('storyflow-fullscreen-title');
     const text = document.getElementById('storyflow-fullscreen-text');
+    const sketchCanvas = document.getElementById('storyflow-fullscreen-sketch');
+    const still = root.querySelector('.storyflow-fullscreen-still');
     if (img) {
         const safeImg = (typeof frame.image === 'string' && globalImageCache[frame.image])
             ? globalImageCache[frame.image]
@@ -13632,6 +15915,8 @@ function showStoryflowFullscreenFrame(project, index) {
             if (empty) empty.hidden = false;
         }
     }
+    _storyflowFullscreenActiveStrokes = frame.sketch || [];
+    syncOverlaySketchCanvas(sketchCanvas, img, still, _storyflowFullscreenActiveStrokes);
     if (title) title.textContent = frame.title || '';
     if (text) text.textContent = frame.description || '';
 }
@@ -13665,7 +15950,7 @@ function playStoryflowFullscreen(project) {
         if (!playing || !playing.classList.contains('is-playing')) return;
         showStoryflowFullscreenFrame(project, index);
         const frame = project.data.frames[index];
-        const seconds = Math.max(1, parseFloat(frame && frame.meta && frame.meta.duration) || 3);
+        const seconds = parseStoryflowDuration(frame && frame.meta && frame.meta.duration, 3);
         if (index + 1 < project.data.frames.length) {
             storyflowFullscreenTimer = setTimeout(() => show(index + 1), seconds * 1000);
         } else {
@@ -13784,7 +16069,9 @@ function renderStoryflowView(project) {
         if (window.isShareReadOnly()) return;
         const oldIndexStr = e.dataTransfer.getData('text/story-frame-index');
         if (!oldIndexStr) return;
-        const oldIndex = parseInt(oldIndexStr, 10);
+        const oldIndex = Number.parseInt(oldIndexStr, 10);
+        const frames = project.data.frames;
+        if (!Array.isArray(frames) || !Number.isInteger(oldIndex) || oldIndex < 0 || oldIndex >= frames.length) return;
         const dropTargetCard = e.target.closest('.story-card');
         if (!dropTargetCard) return;
 
@@ -13793,9 +16080,9 @@ function renderStoryflowView(project) {
 
         document.querySelectorAll('.story-card.drag-target').forEach(c => c.classList.remove('drag-target'));
 
-        if (oldIndex !== newIndex) {
-            const [movedFrame] = project.data.frames.splice(oldIndex, 1);
-            project.data.frames.splice(newIndex, 0, movedFrame);
+        if (Number.isInteger(newIndex) && newIndex >= 0 && newIndex < frames.length && oldIndex !== newIndex) {
+            const [movedFrame] = frames.splice(oldIndex, 1);
+            frames.splice(newIndex, 0, movedFrame);
             renderStoryflowView(project);
             saveToBrowser();
         }
@@ -14184,9 +16471,8 @@ function createStoryCard(project, frame, index) {
     
     const durationSlider = document.createElement('input');
     durationSlider.type = 'range';
-    durationSlider.min = '1';
-    durationSlider.max = '60';
-    durationSlider.step = '1';
+    durationSlider.min = '0.2';
+    durationSlider.step = '0.1';
     durationSlider.className = 'story-duration-slider';
     durationSlider.disabled = ro;
     
@@ -14194,8 +16480,9 @@ function createStoryCard(project, frame, index) {
     durationSlider.addEventListener('pointerdown', (e) => e.stopPropagation());
     durationSlider.addEventListener('mousedown', (e) => e.stopPropagation());
     
-    let currentDuration = Math.max(1, parseInt(frame.meta.duration) || 3);
-    durationSlider.value = currentDuration;
+    let currentDuration = parseStoryflowDuration(frame.meta.duration, 3);
+    durationSlider.max = String(Math.max(60, Math.ceil(currentDuration)));
+    durationSlider.value = String(currentDuration);
     
     const durationValueDisplay = document.createElement('div');
     durationValueDisplay.className = 'story-duration-value';
@@ -14204,8 +16491,9 @@ function createStoryCard(project, frame, index) {
     
     durationSlider.oninput = (e) => {
         if (ro) return;
-        durationValueDisplay.textContent = e.target.value + 's';
-        frame.meta.duration = e.target.value + 's';
+        const val = parseStoryflowDuration(e.target.value, 0.2);
+        durationValueDisplay.textContent = val + 's';
+        frame.meta.duration = val + 's';
         scheduleAutoSave();
         updateStoryflowStats(project);
     };
@@ -14214,25 +16502,38 @@ function createStoryCard(project, frame, index) {
         if (ro) return;
         const input = document.createElement('input');
         input.type = 'number';
-        input.min = '1';
-        input.value = Math.max(1, parseInt(frame.meta.duration) || 3);
+        input.min = '0.2';
+        input.step = '0.1';
+        input.value = String(parseStoryflowDuration(frame.meta.duration, 3));
         input.className = 'story-meta-input';
-        input.style.width = '40px';
+        input.style.width = '48px';
         input.style.padding = '0';
         input.style.textAlign = 'center';
         
+        let finished = false;
         const finishEdit = () => {
-            let val = Math.max(1, parseInt(input.value) || 1);
+            if (finished) return;
+            finished = true;
+            const val = parseStoryflowDuration(input.value, 0.2);
             frame.meta.duration = val + 's';
-            durationSlider.value = val;
+            durationSlider.max = String(Math.max(60, Math.ceil(val)));
+            durationSlider.value = String(val);
             durationValueDisplay.textContent = val + 's';
-            durationContainer.replaceChild(durationValueDisplay, input);
+            if (input.parentNode === durationContainer) {
+                durationContainer.replaceChild(durationValueDisplay, input);
+            }
             scheduleAutoSave();
             updateStoryflowStats(project);
         };
         
         input.onblur = finishEdit;
-        input.onkeydown = (e) => { if(e.key === 'Enter') input.blur(); };
+        input.onkeydown = (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                if (e.isComposing || e.keyCode === 229) return;
+                input.blur();
+            }
+        };
         
         durationContainer.replaceChild(input, durationValueDisplay);
         input.focus();
@@ -14412,29 +16713,57 @@ function createStoryCard(project, frame, index) {
 (function () {
     const lightbox = document.getElementById('storyflow-lightbox');
     const lightboxImg = document.getElementById('storyflow-lightbox-img');
+    const lightboxSketch = document.getElementById('storyflow-lightbox-sketch');
+    const lightboxMedia = lightbox ? lightbox.querySelector('.storyflow-lightbox-media') : null;
     const lightboxClose = document.getElementById('storyflow-lightbox-close');
+    let activeLightboxStrokes = [];
+
+    function syncLightboxSketch() {
+        if (!lightbox || !lightbox.classList.contains('open')) return;
+        syncOverlaySketchCanvas(lightboxSketch, lightboxImg, lightboxMedia || lightbox, activeLightboxStrokes);
+    }
 
     function closeLightbox() {
         if (!lightbox) return;
         lightbox.classList.remove('open');
+        activeLightboxStrokes = [];
+        if (lightboxSketch) {
+            const g = lightboxSketch.getContext('2d');
+            if (g) g.clearRect(0, 0, lightboxSketch.width, lightboxSketch.height);
+            lightboxSketch.hidden = true;
+        }
         // Clear src after fade out to free memory
         setTimeout(() => { if (!lightbox.classList.contains('open')) lightboxImg.src = ''; }, 250);
     }
 
-    window.openStoryLightbox = function (src) {
+    window.openStoryLightbox = function (src, sketchStrokes = []) {
         if (!lightbox || !lightboxImg) return;
         if (!_isSafeInlineImageDataUrl(src)) return;
+        activeLightboxStrokes = Array.isArray(sketchStrokes) ? sketchStrokes : [];
         lightboxImg.src = src.trim();
         lightbox.classList.add('open');
+        syncLightboxSketch();
     };
     window.closeStoryLightbox = closeLightbox;
     window.closeLightbox = closeLightbox;
+
+    if (lightboxImg) {
+        lightboxImg.addEventListener('load', syncLightboxSketch);
+    }
+    if (lightboxMedia) {
+        lightboxMedia.addEventListener('transitionend', (e) => {
+            if (e.target === lightboxMedia && e.propertyName === 'transform') {
+                syncLightboxSketch();
+            }
+        });
+    }
+    window.addEventListener('resize', syncLightboxSketch);
 
     if (lightboxClose) lightboxClose.addEventListener('click', (e) => { e.stopPropagation(); closeLightbox(); });
 
     // Click on backdrop (not on the image) closes
     if (lightbox) lightbox.addEventListener('click', (e) => {
-        if (e.target === lightbox || e.target === lightboxImg) closeLightbox();
+        if (e.target === lightbox || e.target === lightboxImg || e.target === lightboxMedia) closeLightbox();
     });
 
     // Escape key handled centrally in main document.addEventListener('keydown')
@@ -14462,7 +16791,7 @@ function createStoryImageSlot(project, frame) {
         // Click on the image itself opens the lightbox
         img.addEventListener('click', (e) => {
             e.stopPropagation();
-            window.openStoryLightbox(safeSlotSrc);
+            window.openStoryLightbox(safeSlotSrc, frame.sketch || []);
         });
     } else {
         slot.innerHTML = `<iconify-icon icon="${ro ? 'lucide:image' : 'lucide:plus'}" width="24" height="24" style="color:var(--text-color-light)"></iconify-icon>`;
@@ -14500,7 +16829,7 @@ function createStoryImageSlot(project, frame) {
     zoomBtn.innerHTML = `<iconify-icon icon="lucide:zoom-in" width="20" height="20"></iconify-icon>`;
     zoomBtn.onclick = (e) => {
         e.stopPropagation();
-        if (hasValidSlotImage) window.openStoryLightbox(resolvedSlotImage.trim());
+        if (hasValidSlotImage) window.openStoryLightbox(resolvedSlotImage.trim(), frame.sketch || []);
     };
 
     // Drag & Drop
@@ -14555,40 +16884,121 @@ function createStoryImageSlot(project, frame) {
         e.stopPropagation();
         if (ro) return;
         frame.image = null;
+        frame.sketch = [];
         renderStoryflowView(project);
         saveToBrowser();
     };
 
     const sketch = document.createElement('canvas');
     sketch.className = 'story-sketch';
+
+    let currentSketchColor = STORY_SKETCH_SWATCHES[0].color;
+    let currentSketchWidth = 4;
+
+    const sketchToolbar = document.createElement('div');
+    sketchToolbar.className = 'story-sketch-toolbar';
+    sketchToolbar.setAttribute('role', 'toolbar');
+    sketchToolbar.setAttribute('aria-label', 'Sketch tools');
+    sketchToolbar.hidden = ro;
+    sketchToolbar.addEventListener('pointerdown', (e) => e.stopPropagation());
+    sketchToolbar.addEventListener('click', (e) => e.stopPropagation());
+
+    const swatchGroup = document.createElement('div');
+    swatchGroup.className = 'story-sketch-group';
+    swatchGroup.setAttribute('role', 'group');
+    swatchGroup.setAttribute('aria-label', 'Sketch color');
+    const swatchBtns = [];
+    STORY_SKETCH_SWATCHES.forEach((sw, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'story-sketch-swatch' + (idx === 0 ? ' is-active' : '');
+        b.dataset.color = sw.color;
+        b.setAttribute('aria-label', `Sketch color: ${sw.label}`);
+        b.setAttribute('aria-pressed', idx === 0 ? 'true' : 'false');
+        b.title = sw.label;
+        b.style.background = sw.color;
+        b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            currentSketchColor = sw.color;
+            swatchBtns.forEach(btn => {
+                const active = btn === b;
+                btn.classList.toggle('is-active', active);
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+        });
+        swatchBtns.push(b);
+        swatchGroup.appendChild(b);
+    });
+
+    const widthGroup = document.createElement('div');
+    widthGroup.className = 'story-sketch-group';
+    widthGroup.setAttribute('role', 'group');
+    widthGroup.setAttribute('aria-label', 'Stroke width');
+    const widthBtns = [];
+    STORY_SKETCH_WIDTHS.forEach((w) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'story-sketch-width' + (w === currentSketchWidth ? ' is-active' : '');
+        b.dataset.width = String(w);
+        b.setAttribute('aria-label', `Stroke width ${w}px`);
+        b.setAttribute('aria-pressed', w === currentSketchWidth ? 'true' : 'false');
+        b.title = `${w}px`;
+        b.textContent = `${w}`;
+        b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            currentSketchWidth = w;
+            widthBtns.forEach(btn => {
+                const active = btn === b;
+                btn.classList.toggle('is-active', active);
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+        });
+        widthBtns.push(b);
+        widthGroup.appendChild(b);
+    });
+
+    const undoSketchBtn = document.createElement('button');
+    undoSketchBtn.type = 'button';
+    undoSketchBtn.className = 'story-sketch-action story-sketch-undo';
+    undoSketchBtn.setAttribute('aria-label', 'Undo last stroke');
+    undoSketchBtn.title = 'Undo stroke';
+    undoSketchBtn.innerHTML = '<iconify-icon icon="lucide:undo-2" width="14" height="14" aria-hidden="true"></iconify-icon>';
+
+    const clearSketchBtn = document.createElement('button');
+    clearSketchBtn.type = 'button';
+    clearSketchBtn.className = 'story-sketch-action story-sketch-clear';
+    clearSketchBtn.setAttribute('aria-label', 'Clear sketch');
+    clearSketchBtn.title = 'Clear sketch';
+    clearSketchBtn.innerHTML = '<iconify-icon icon="lucide:eraser" width="14" height="14" aria-hidden="true"></iconify-icon>';
+
     const sketchDone = document.createElement('button');
     sketchDone.type = 'button';
     sketchDone.className = 'story-sketch-done';
     sketchDone.textContent = 'Done';
     sketchDone.hidden = ro;
+
+    sketchToolbar.append(swatchGroup, widthGroup, undoSketchBtn, clearSketchBtn, sketchDone);
+
     const paintFrameSketch = () => {
-        const w = Math.max(1, Math.round(sketch.clientWidth || slot.clientWidth || 320));
-        const h = Math.max(1, Math.round(sketch.clientHeight || slot.clientHeight || 180));
-        if (sketch.width !== w) sketch.width = w;
-        if (sketch.height !== h) sketch.height = h;
-        const g = sketch.getContext('2d');
-        g.clearRect(0, 0, w, h);
-        g.lineCap = 'round';
-        g.lineJoin = 'round';
-        g.lineWidth = 4;
-        (frame.sketch || []).forEach(stroke => {
-            if (!stroke.points || stroke.points.length < 2) return;
-            g.beginPath();
-            g.strokeStyle = stroke.color || '#ff4d6a';
-            stroke.points.forEach((p, i) => {
-                const x = p.x * w;
-                const y = p.y * h;
-                if (i === 0) g.moveTo(x, y);
-                else g.lineTo(x, y);
-            });
-            g.stroke();
-        });
+        renderSketchToCanvas(sketch, frame.sketch || [], slot.clientWidth || 320, slot.clientHeight || 180);
     };
+
+    undoSketchBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (ro || !Array.isArray(frame.sketch) || frame.sketch.length === 0) return;
+        frame.sketch.pop();
+        paintFrameSketch();
+        saveToBrowser();
+    });
+
+    clearSketchBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (ro) return;
+        frame.sketch = [];
+        paintFrameSketch();
+        saveToBrowser();
+    });
+
     let activeStroke = null;
     const sketchPoint = (e) => {
         const rect = sketch.getBoundingClientRect();
@@ -14597,21 +17007,11 @@ function createStoryImageSlot(project, frame) {
             y: Math.min(1, Math.max(0, (e.clientY - rect.top) / (rect.height || 1))),
         };
     };
-    sketch.addEventListener('pointerdown', (e) => {
-        if (ro || !slot.classList.contains('is-sketching')) return;
-        e.preventDefault();
-        e.stopPropagation();
-        sketch.setPointerCapture(e.pointerId);
-        activeStroke = { color: '#ff4d6a', points: [sketchPoint(e)] };
-    });
-    sketch.addEventListener('pointermove', (e) => {
+    const finishSketchStroke = (e) => {
         if (!activeStroke || ro) return;
-        activeStroke.points.push(sketchPoint(e));
-        frame.sketch = [...(frame.sketch || []).filter(stroke => stroke !== activeStroke), activeStroke];
-        paintFrameSketch();
-    });
-    sketch.addEventListener('pointerup', () => {
-        if (!activeStroke || ro) return;
+        if (e && e.pointerId !== undefined) {
+            try { sketch.releasePointerCapture(e.pointerId); } catch (_) {}
+        }
         if (activeStroke.points.length >= 2) {
             if (!frame.sketch) frame.sketch = [];
             if (!frame.sketch.includes(activeStroke)) frame.sketch.push(activeStroke);
@@ -14619,12 +17019,27 @@ function createStoryImageSlot(project, frame) {
         }
         activeStroke = null;
         paintFrameSketch();
+    };
+    sketch.addEventListener('pointerdown', (e) => {
+        if (ro || !slot.classList.contains('is-sketching')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try { sketch.setPointerCapture(e.pointerId); } catch (_) {}
+        activeStroke = { color: currentSketchColor, width: currentSketchWidth, points: [sketchPoint(e)] };
     });
+    sketch.addEventListener('pointermove', (e) => {
+        if (!activeStroke || ro) return;
+        activeStroke.points.push(sketchPoint(e));
+        frame.sketch = [...(frame.sketch || []).filter(stroke => stroke !== activeStroke), activeStroke];
+        paintFrameSketch();
+    });
+    sketch.addEventListener('pointerup', finishSketchStroke);
+    sketch.addEventListener('pointercancel', finishSketchStroke);
     sketchDone.addEventListener('click', (e) => {
         e.stopPropagation();
         slot.classList.remove('is-sketching');
     });
-    slot.append(sketch, sketchDone);
+    slot.append(sketch, sketchToolbar);
     requestAnimationFrame(paintFrameSketch);
 
     const drawOnFrameBtn = document.createElement('button');
@@ -14863,19 +17278,26 @@ function formatMoodflowDuration(raw) {
 }
 
 function getMoodflowTotalSeconds(frames) {
-    return frames.reduce((sum, frame) => sum + (parseInt(frame && frame.meta && frame.meta.duration, 10) || 0), 0);
+    const sum = frames.reduce((acc, frame) => {
+        const val = parseFloat(frame && frame.meta && frame.meta.duration);
+        return acc + (Number.isFinite(val) && val > 0 ? val : 0);
+    }, 0);
+    return Math.round(sum * 10) / 10;
 }
 
 function formatMoodflowTotalDuration(totalSeconds) {
-    if (totalSeconds < 60) return totalSeconds + 's';
-    return `${totalSeconds}s (${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s)`;
+    const clean = Math.round((Number(totalSeconds) || 0) * 10) / 10;
+    if (clean < 60) return clean + 's';
+    const mins = Math.floor(clean / 60);
+    const rem = Math.round((clean - mins * 60) * 10) / 10;
+    return `${clean}s (${mins}m ${rem}s)`;
 }
 
 function formatMoodflowExportDate(date) {
     return (date || new Date()).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
-// Sketch strokes are stored per frame as [{ color, points: [{ x, y }] }] with x and y in 0..1 of the image slot.
+// Sketch strokes are stored per frame as [{ color, width, points: [{ x, y }] }] with x and y in 0..1 of the image slot.
 function getMoodflowSketchStrokes(frame) {
     const strokes = frame && Array.isArray(frame.sketch) ? frame.sketch : [];
     const clamp = (n) => Math.min(1, Math.max(0, n));
@@ -14884,7 +17306,8 @@ function getMoodflowSketchStrokes(frame) {
             .filter((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y))
             .map((p) => ({ x: clamp(p.x), y: clamp(p.y) }));
         const color = stroke && typeof stroke.color === 'string' && /^#[0-9a-f]{6}$/i.test(stroke.color) ? stroke.color : MOODFLOW_EXPORT_THEME.sketchColor;
-        return { color, points };
+        const width = stroke && Number.isFinite(Number(stroke.width)) ? Math.max(1, Math.min(16, Number(stroke.width))) : 4;
+        return { color, width, points };
     }).filter((stroke) => stroke.points.length >= 2);
 }
 
@@ -15047,7 +17470,10 @@ function buildMoodflowSheetHtml(project, exportDate) {
 }
 
 function moodflowHexToRgb(hex) {
-    const n = parseInt(hex.slice(1), 16);
+    if (typeof hex !== 'string' || !hex) return [0, 0, 0];
+    const clean = hex.trim().replace(/^#/, '');
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) return [0, 0, 0];
+    const n = parseInt(clean, 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
@@ -15055,7 +17481,7 @@ function moodflowHexToRgb(hex) {
 function buildStoryflowPdf(project, exportDate) {
     const frames = project && project.data && Array.isArray(project.data.frames) ? project.data.frames : [];
     const { jsPDF } = window.jspdf;
-    const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: false });
+    const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
     const T = MOODFLOW_EXPORT_THEME;
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
@@ -15348,7 +17774,8 @@ function updateStoryflowStats(project) {
     let notStartedFrames = 0;
 
     project.data.frames.forEach(frame => {
-        totalDuration += parseInt(frame.meta?.duration) || 0;
+        const d = parseFloat(frame.meta?.duration);
+        totalDuration += (Number.isFinite(d) && d > 0) ? d : 0;
         if (frame.image || (frame.title && frame.description)) completedFrames++;
         
         if (frame.meta?.status === 'approved') {
@@ -15360,6 +17787,7 @@ function updateStoryflowStats(project) {
         }
     });
     
+    totalDuration = Math.round(totalDuration * 10) / 10;
     const total = project.data.frames.length;
     framesCountEl.textContent = `${total} Frames`;
     totalDurEl.textContent = `${totalDuration}s Total`;
@@ -15463,8 +17891,9 @@ window.addEventListener('mouseup', () => {
     }
 });
 
-function prepareAndPrint() {
+async function prepareAndPrint() {
     const activeProject = projects.find(p => p.id === activeProjectId);
+    let activeRoot = document.getElementById('content-area') || document.body;
     if (activeProject) {
         const nameEl = document.getElementById('print-project-name');
         const typeEl = document.getElementById('print-board-type');
@@ -15483,12 +17912,44 @@ function prepareAndPrint() {
         // Stamp the active tab type so CSS print rules only show the correct container
         document.body.dataset.printTab = activeProject.type;
         window.MoodMetrics?.track?.('export_pdf', { boardType: activeProject?.type });
+
         if (activeProject.type === 'storyflow') {
-            document.querySelectorAll('#storyflow-scroll-area img[data-src]').forEach((img) => {
-                img.src = img.dataset.src;
-                img.removeAttribute('data-src');
-                img.classList.remove('lazy-load');
+            activeRoot = document.getElementById('storyflow-container') || activeRoot;
+        } else if (activeProject.type === 'moodprompt') {
+            activeRoot = document.getElementById('moodprompt-container') || activeRoot;
+        } else if (activeProject.type === 'moodgantt') {
+            activeRoot = document.getElementById('gantt-container') || activeRoot;
+        } else if (activeProject.type === 'moodinfinite') {
+            activeRoot = document.getElementById('moodinfinite-container') || activeRoot;
+        }
+
+        // Hydrate all lazy images in the active board before printing
+        const lazyImgs = Array.from(activeRoot.querySelectorAll('img.lazy-load[data-src], img[data-src]'));
+        lazyImgs.forEach((img) => {
+            const rawSrc = img.dataset.src;
+            if (rawSrc && (_isSafeInlineImageDataUrl(rawSrc) || !/^[a-z][a-z0-9+.-]*:/i.test(rawSrc.trim()))) {
+                img.src = rawSrc;
+            }
+            img.removeAttribute('data-src');
+            img.classList.remove('lazy-load');
+        });
+
+        const imgsToDecode = Array.from(activeRoot.querySelectorAll('img')).filter(img => img.getAttribute('src'));
+        if (imgsToDecode.length > 0) {
+            const decodePromises = imgsToDecode.map((img) => {
+                if (typeof img.decode === 'function') {
+                    return img.decode().catch(() => {});
+                }
+                if (img.complete) return Promise.resolve();
+                return new Promise((res) => {
+                    img.addEventListener('load', res, { once: true });
+                    img.addEventListener('error', res, { once: true });
+                });
             });
+            await Promise.race([
+                Promise.allSettled(decodePromises),
+                new Promise((res) => setTimeout(res, 1500))
+            ]);
         }
     }
 
@@ -15523,6 +17984,7 @@ Object.defineProperty(window, 'cameraZoom',       { get: () => cameraZoom, confi
 Object.defineProperty(window, 'accentColor',      { get: () => accentColor, configurable: true });
 window.updateToolbarPosition = updateToolbarPosition;
 window.syncActiveMoodboard   = syncActiveMoodboard;
+window.getCanvasSettings     = () => ({ showGrid, snapToGrid, showDropShadow, gridSize, gridOpacity });
 window.syncCanvasChrome      = syncCanvasChrome;
 window.serializeItems     = serializeItems;
 window.loadFileFromObject = loadFileFromObject;
@@ -15762,6 +18224,12 @@ window.cloneSharedBoardToLocalWorkspace = async function() {
 
     if (activeProj.type === 'moodinfinite') {
         collectItemMediaIds(clonedData.items);
+    } else if (activeProj.type === 'storyflow') {
+        (clonedData.frames || []).forEach(f => {
+            if (f && typeof f.image === 'string' && Object.prototype.hasOwnProperty.call(sharedImages, f.image)) {
+                usedImgIds.add(f.image);
+            }
+        });
     } else if (activeProj.type === 'moodgantt') {
         (clonedData.groups || []).forEach(g => {
             (g.tasks || []).forEach(t => {
@@ -15812,9 +18280,7 @@ window.cloneSharedBoardToLocalWorkspace = async function() {
     const visitorProjects = (projRes.status === 'fulfilled' && Array.isArray(projRes.value)) ? projRes.value : [];
     visitorProjects.forEach(p => {
         migrateLegacyProject(p);
-        if (p.type === 'moodinfinite' && p.data && p.data.items) {
-            restoreImages(p.data.items);
-        }
+        _restoreProjectItemsAndAlignHistory(p);
     });
 
     const imgRemap = {};
@@ -15858,6 +18324,12 @@ window.cloneSharedBoardToLocalWorkspace = async function() {
 
     if (activeProj.type === 'moodinfinite') {
         rewriteMediaIds(clonedData.items);
+    } else if (activeProj.type === 'storyflow') {
+        (clonedData.frames || []).forEach(f => {
+            if (f && typeof f.image === 'string' && imgRemap[f.image]) {
+                f.image = imgRemap[f.image];
+            }
+        });
     } else if (activeProj.type === 'moodgantt') {
         (clonedData.groups || []).forEach(g => {
             (g.tasks || []).forEach(t => {
@@ -15951,9 +18423,9 @@ window.startMovingGenNode = (node, e) => {
             si.originalEndX = si.endX;
             si.originalEndY = si.endY;
         } else if (si.type === 'stroke') {
-            si.originalPoints = JSON.parse(JSON.stringify(si.points));
+            si.originalPoints = Array.isArray(si.points) ? JSON.parse(JSON.stringify(si.points)) : [];
         } else if (si.type === 'group') {
-            si.originalItems = JSON.parse(JSON.stringify(si.items));
+            si.originalItems = Array.isArray(si.items) ? JSON.parse(JSON.stringify(si.items)) : [];
             reattachImages(si, { items: si.originalItems });
         }
     });
@@ -15961,16 +18433,24 @@ window.startMovingGenNode = (node, e) => {
     updateLeftBarState();
     requestUpdate();
 
+    if (_activeGenNodeDragCleanup) _activeGenNodeDragCleanup();
     const onGenPointerMove = (ev) => {
         if (isMovingItems) onMouseMove(ev);
     };
-    const onGenPointerUp = (ev) => {
+    const cleanupGenListeners = () => {
         window.removeEventListener('pointermove', onGenPointerMove);
         window.removeEventListener('pointerup', onGenPointerUp);
-        if (isMovingItems) onMouseUp(ev);
+        window.removeEventListener('pointercancel', onGenPointerUp);
+        if (_activeGenNodeDragCleanup === cleanupGenListeners) _activeGenNodeDragCleanup = null;
     };
+    const onGenPointerUp = (ev) => {
+        cleanupGenListeners();
+        if (isMovingItems) onMouseUp(ev || { button: 0, type: 'pointercancel', buttons: 0 });
+    };
+    _activeGenNodeDragCleanup = cleanupGenListeners;
     window.addEventListener('pointermove', onGenPointerMove);
     window.addEventListener('pointerup', onGenPointerUp);
+    window.addEventListener('pointercancel', onGenPointerUp);
 };
 
 window.openComfySettings = () => {
@@ -16263,7 +18743,9 @@ function renderGanttView(project) {
             if (ro) return;
             
             const doDelete = () => {
+                const deletedTaskIds = (group.tasks || []).map(t => t.id);
                 project.data.groups = project.data.groups.filter(g => g.id !== group.id);
+                ganttCleanOrphanDependencies(project, deletedTaskIds);
                 if (ganttDetailTarget && ganttDetailTarget.groupId === group.id) {
                     ganttCloseDetail();
                 }
@@ -16414,6 +18896,7 @@ function renderGanttView(project) {
                     
                     const doDelete = () => {
                         group.tasks = group.tasks.filter(t => t.id !== task.id);
+                        ganttCleanOrphanDependencies(project, [task.id]);
                         if (ganttDetailTarget && ganttDetailTarget.taskId === task.id) {
                             ganttCloseDetail();
                         }
@@ -16628,9 +19111,13 @@ function renderGanttView(project) {
                                     const daysShift = Math.round((ganttParseDate(task.startDate).getTime() - ganttParseDate(previousStart).getTime()) / GANTT_MS_DAY);
                                     if (daysShift) ganttPushDependents(project, task.id, daysShift);
                                 } else {
+                                    const prevEnd = ganttParseDate(task.endDate);
                                     const foundDate = ganttRoundToDay(ganttPixelToDate(endAnchor + deltaX, cols, colWidth, zoom));
                                     task.endDate = ganttFormatDate(ganttAddDays(foundDate, -1));
                                     if (ganttParseDate(task.endDate) < ganttParseDate(task.startDate)) task.endDate = task.startDate;
+                                    const newEnd = ganttParseDate(task.endDate);
+                                    const endDelta = Math.round((newEnd.getTime() - prevEnd.getTime()) / GANTT_MS_DAY);
+                                    ganttCascadeDependentsFromEnd(project, task.id, newEnd, endDelta);
                                 }
                                 renderGanttView(project);
                                 scheduleAutoSave();
@@ -16716,6 +19203,45 @@ function renderGanttView(project) {
 // ══════════════════════════════════════════════════════════════════════════
 // MOODGANTT — Interactions
 // ══════════════════════════════════════════════════════════════════════════
+function getGanttDescendants(project, rootTaskId) {
+    const descendants = new Set();
+    const rootKey = String(rootTaskId);
+    descendants.add(rootKey);
+    const childrenByParent = new Map();
+    (project?.data?.groups || []).forEach(group => {
+        (group.tasks || []).forEach(t => {
+            if (!t || !t.dependsOn) return;
+            const parentKey = String(t.dependsOn);
+            if (!childrenByParent.has(parentKey)) childrenByParent.set(parentKey, []);
+            childrenByParent.get(parentKey).push(String(t.id));
+        });
+    });
+    const queue = [rootKey];
+    while (queue.length > 0) {
+        const curr = queue.shift();
+        const kids = childrenByParent.get(curr) || [];
+        for (const kid of kids) {
+            if (!descendants.has(kid)) {
+                descendants.add(kid);
+                queue.push(kid);
+            }
+        }
+    }
+    return descendants;
+}
+
+function ganttCleanOrphanDependencies(project, deletedTaskIds) {
+    const removed = new Set((deletedTaskIds || []).map(id => String(id)));
+    if (removed.size === 0) return;
+    (project?.data?.groups || []).forEach(group => {
+        (group.tasks || []).forEach(t => {
+            if (t && t.dependsOn && removed.has(String(t.dependsOn))) {
+                t.dependsOn = '';
+            }
+        });
+    });
+}
+
 function ganttPushDependents(project, predecessorId, days, seen) {
     if (!days) return;
     const guard = seen || new Set();
@@ -16732,14 +19258,38 @@ function ganttPushDependents(project, predecessorId, days, seen) {
     });
 }
 
+function ganttCascadeDependentsFromEnd(project, predecessorId, newEndDate, endDelta, seen) {
+    const guard = seen || new Set();
+    const key = String(predecessorId);
+    if (guard.has(key)) return;
+    guard.add(key);
+    const newEnd = newEndDate instanceof Date ? newEndDate : ganttParseDate(newEndDate);
+    (project.data.groups || []).forEach(group => {
+        (group.tasks || []).forEach(dep => {
+            if (String(dep.dependsOn) !== key) return;
+            const depStart = ganttParseDate(dep.startDate);
+            const overlapShift = newEnd >= depStart
+                ? Math.round((ganttAddDays(newEnd, 1).getTime() - depStart.getTime()) / GANTT_MS_DAY)
+                : 0;
+            const shift = Math.max(endDelta > 0 ? endDelta : 0, overlapShift);
+            if (shift > 0) {
+                dep.startDate = ganttFormatDate(ganttAddDays(depStart, shift));
+                dep.endDate = ganttFormatDate(ganttAddDays(ganttParseDate(dep.endDate), shift));
+                ganttPushDependents(project, dep.id, shift, guard);
+            }
+        });
+    });
+}
+
 function ganttFillDepends(project, task) {
     const sel = document.getElementById('gantt-detail-depends');
     if (!sel) return;
     const current = task.dependsOn ? String(task.dependsOn) : '';
+    const forbidden = getGanttDescendants(project, task.id);
     sel.innerHTML = '<option value="">None</option>';
     (project.data.groups || []).forEach(group => {
         (group.tasks || []).forEach(other => {
-            if (String(other.id) === String(task.id)) return;
+            if (forbidden.has(String(other.id))) return;
             const opt = document.createElement('option');
             opt.value = String(other.id);
             opt.textContent = other.name || 'Untitled';
@@ -16976,7 +19526,7 @@ function ganttCloseDetail() {
     ganttDetailTarget = null;
 }
 
-function ganttSyncDetailToTask() {
+function ganttSyncDetailToTask(ev) {
     if (window.isShareReadOnly()) return;
     if (!ganttDetailTarget) return;
     const { project, groupId, taskId } = ganttDetailTarget;
@@ -16984,6 +19534,7 @@ function ganttSyncDetailToTask() {
     const task  = group && group.tasks.find(t => t.id === taskId);
     if (!task) return;
     const previousStart = ganttParseDate(task.startDate);
+    const prevEnd = ganttParseDate(task.endDate);
     task.name      = document.getElementById('gantt-detail-name').value;
     const startInput = document.getElementById('gantt-detail-start');
     const endInput = document.getElementById('gantt-detail-end');
@@ -16994,9 +19545,28 @@ function ganttSyncDetailToTask() {
         if (endInput) endInput.value = task.endDate;
     }
     const dependsEl = document.getElementById('gantt-detail-depends');
-    task.dependsOn = dependsEl && dependsEl.value && dependsEl.value !== String(task.id) ? dependsEl.value : '';
-    const daysShift = Math.round((ganttParseDate(task.startDate).getTime() - previousStart.getTime()) / GANTT_MS_DAY);
+    const candidateDep = dependsEl ? String(dependsEl.value || '') : '';
+    if (candidateDep) {
+        const forbidden = getGanttDescendants(project, task.id);
+        if (forbidden.has(candidateDep)) {
+            showToast('Circular dependency is not allowed.', 'error');
+            if (dependsEl) dependsEl.value = task.dependsOn ? String(task.dependsOn) : '';
+        } else {
+            task.dependsOn = candidateDep;
+        }
+    } else {
+        task.dependsOn = '';
+    }
+    const newStart = ganttParseDate(task.startDate);
+    const newEnd = ganttParseDate(task.endDate);
+    const daysShift = Math.round((newStart.getTime() - previousStart.getTime()) / GANTT_MS_DAY);
+    const endDelta = Math.round((newEnd.getTime() - prevEnd.getTime()) / GANTT_MS_DAY);
     if (daysShift) ganttPushDependents(project, task.id, daysShift);
+    const endFieldEdited = !!(ev && ev.target === endInput);
+    if (endDelta > 0 || endFieldEdited) {
+        const extraEndDelta = daysShift > 0 ? Math.max(0, endDelta - daysShift) : endDelta;
+        ganttCascadeDependentsFromEnd(project, task.id, newEnd, extraEndDelta);
+    }
     task.progress  = parseInt(document.getElementById('gantt-detail-progress').value) || 0;
     task.status    = document.getElementById('gantt-detail-status').value;
     task.assignee  = document.getElementById('gantt-detail-assignee').value;
@@ -17014,6 +19584,7 @@ function ganttDeleteTask(e) {
 
     const doDelete = () => {
         group.tasks = group.tasks.filter(t => t.id !== taskId);
+        ganttCleanOrphanDependencies(project, [taskId]);
         ganttCloseDetail();
         renderGanttView(project);
         scheduleAutoSave();
@@ -17226,19 +19797,50 @@ function setupGanttListeners() {
         if (window.isShareReadOnly()) return;
         if (!ganttContextTarget) return;
         const center = screenToWorld({ x: canvas.width / 2, y: canvas.height / 2 });
-        clipboard = [{
+        const srcProj = projects.find(p => String(p.id) === String(ganttContextTarget.projectId) && p.type === 'moodgantt');
+        let srcTask = null;
+        if (srcProj && srcProj.data && Array.isArray(srcProj.data.groups)) {
+            for (const grp of srcProj.data.groups) {
+                srcTask = (grp.tasks || []).find(t => String(t.id) === String(ganttContextTarget.taskId));
+                if (srcTask) break;
+            }
+        }
+        const cachedTitle = srcTask ? (srcTask.name || 'Untitled Task') : '';
+        const cachedText = srcTask
+            ? `**Status:** ${srcTask.status || 'None'}\n**Progress:** ${srcTask.progress || 0}%\n**Assignee:** ${srcTask.assignee || 'Unassigned'}\n**Dates:** ${srcTask.startDate || 'TBD'} to ${srcTask.endDate || 'TBD'}`
+            : '';
+        let cachedColor = accentColor || '#D4A359';
+        if (srcTask?.status === 'done') cachedColor = '#D4A359';
+        else if (srcTask?.status === 'blocked') cachedColor = '#E8A0A0';
+        else if (srcTask?.status === 'review') cachedColor = '#2589BD';
+        const cachedStatus = srcTask?.status || '';
+
+        const ganttNote = {
             type: 'text',
             x: center.x,
             y: center.y,
             width: 250,
             height: 150,
-            title: '',
-            text: '',
-            ganttLink: { ...ganttContextTarget },
+            fontSize: 14,
+            fontFamily: 'Nunito',
+            title: cachedTitle,
+            text: cachedText,
+            color: cachedColor,
+            ganttLink: {
+                ...ganttContextTarget,
+                cachedTitle,
+                cachedText,
+                cachedColor,
+                cachedStatus
+            },
             bgColor: '#ffffff',
             opacity: 1,
-            rotation: 0
-        }];
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1
+        };
+        normalizeTextNoteDimensions(ganttNote, { preserveLargerHeight: true });
+        clipboard = [ganttNote];
         internalClipboardTimestamp = Date.now();
         navigator.clipboard?.writeText(JSON.stringify({ type: 'moodinfinite-items', items: clipboard })).catch(() => {});
         showToast("Task link copied! Paste in any canvas board.");
@@ -17275,13 +19877,12 @@ function setupGanttListeners() {
     if (zoomInBtn) zoomInBtn.addEventListener('click', () => updateZoomFromWheelOrBtn(0.1));
     if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => updateZoomFromWheelOrBtn(-0.1));
 
-    // Mouse wheel to zoom and pan on timeline
+    // Mouse wheel zooms ONLY with modifier key (Ctrl/Meta/Alt); plain vertical wheel scrolls natively
     const timeline = document.getElementById('gantt-timeline');
     const sidebarBody = document.getElementById('gantt-sidebar-body');
     if (timeline) {
         timeline.addEventListener('wheel', (e) => {
-            // Zoom if no shift key is pressed, or if ctrl key is pressed
-            if (e.deltaY !== 0 && !e.shiftKey) {
+            if (e.deltaY !== 0 && (e.ctrlKey || e.metaKey || e.altKey)) {
                 e.preventDefault();
                 updateZoomFromWheelOrBtn(e.deltaY > 0 ? -0.1 : 0.1);
             }

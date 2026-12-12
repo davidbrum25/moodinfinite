@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import puppeteer from 'puppeteer';
+import { getChromeExecutable } from './helpers/chrome.mjs';
 import { measureHotPath } from './hotpath.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -281,7 +282,7 @@ async function exerciseBoardInteractions(page) {
 
 async function assertNowTierPolish(page) {
     await page.evaluate(() => {
-        (0, eval)('selectedItems.length = 0');
+        selectedItems.length = 0;
         if (typeof updateSelectionToolbar === 'function') updateSelectionToolbar();
         draw();
     });
@@ -314,7 +315,7 @@ async function assertNowTierPolish(page) {
     assert.ok(Math.hypot(reset.x - zoomed.world.x, reset.y - zoomed.world.y) < 2, `zoom reset moved the view: ${JSON.stringify({ zoomed: zoomed.world, reset })}`);
 
     const guide = await page.evaluate(() => {
-        (0, eval)('selectedItems.length = 0');
+        selectedItems.length = 0;
         items.length = 0;
         draw();
         const el = document.getElementById('canvas-empty-guide');
@@ -388,7 +389,7 @@ async function assertNextImprovements(page) {
     const mini = await page.evaluate(() => {
         const board = projects.find((p) => p.type === 'moodinfinite');
         switchTab(board.id);
-        (0, eval)('selectedItems.length = 0');
+        selectedItems.length = 0;
         items.length = 0;
         const shape = (id, x, y) => ({
             id, type: 'box', color: '#429eff', x, y, width: 140, height: 90,
@@ -408,13 +409,13 @@ async function assertNextImprovements(page) {
     assert.equal(mini.hidden, false, 'minimap hidden while the board is larger than the window');
     assert.equal(mini.farOffscreen, true, 'far item was already inside the window');
     await page.evaluate(() => {
-        (0, eval)('cameraOffset.x -= 2400');
+        cameraOffset.x -= 2400;
         draw();
     });
     const afterLeft = await page.$eval('#canvas-minimap-viewport', (el) => parseFloat(el.style.left));
     assert.ok(afterLeft > mini.left + 8, `minimap viewport did not track the pan (${mini.left} -> ${afterLeft})`);
     const beforeDrag = await page.evaluate(() => ({
-        ox: (0, eval)('cameraOffset.x'),
+        ox: cameraOffset.x,
         left: parseFloat(document.getElementById('canvas-minimap-viewport').style.left),
     }));
     const mapBox = await (await page.$('#canvas-minimap-map')).boundingBox();
@@ -422,11 +423,11 @@ async function assertNextImprovements(page) {
     await page.mouse.down();
     await page.mouse.move(mapBox.x + mapBox.width - 12, mapBox.y + mapBox.height / 2, { steps: 6 });
     await page.mouse.up();
-    await page.waitForFunction((ox) => (0, eval)('cameraOffset.x') < ox - 8, {}, beforeDrag.ox);
+    await page.waitForFunction((ox) => cameraOffset.x < ox - 8, {}, beforeDrag.ox);
     const afterDrag = await page.evaluate(() => {
         draw();
         return {
-            ox: (0, eval)('cameraOffset.x'),
+            ox: cameraOffset.x,
             left: parseFloat(document.getElementById('canvas-minimap-viewport').style.left),
         };
     });
@@ -442,10 +443,10 @@ async function assertNextImprovements(page) {
     const toPage = (x, y) => ({ x: canvasBox.x + x, y: canvasBox.y + y });
 
     const dragSpot = await page.evaluate(() => {
-        (0, eval)('cameraZoom = 1');
-        (0, eval)('cameraOffset.x = canvas.width / 2');
-        (0, eval)('cameraOffset.y = canvas.height / 2');
-        (0, eval)('selectedItems.length = 0');
+        cameraZoom = 1;
+        cameraOffset.x = canvas.width / 2;
+        cameraOffset.y = canvas.height / 2;
+        selectedItems.length = 0;
         items.length = 0;
         items.push({
             id: 'snap-box', type: 'box', color: '#ff40c0', x: 180, y: 160, width: 120, height: 80,
@@ -484,7 +485,7 @@ async function assertNextImprovements(page) {
             id: 'cap-img', type: 'image', img, imageId: 'cap-img-id', caption: '', x: 260, y: 180, width: 220, height: 160,
             rotation: 0, isPinned: false, opacity: 1, scaleX: 1, scaleY: 1,
         });
-        (0, eval)('selectedItems.length = 0');
+        selectedItems.length = 0;
         saveStateForUndo();
         draw();
         return worldToScreen({ x: 370, y: 260 });
@@ -552,8 +553,8 @@ async function assertNextImprovements(page) {
     });
 
     await page.evaluate(() => {
-        (0, eval)('moodpromptFilterPlatform = "all"');
-        (0, eval)('moodpromptSearchQuery = ""');
+        moodpromptFilterPlatform = "all";
+        moodpromptSearchQuery = "";
         createNewProject('moodprompt');
     });
     await page.click('#moodprompt-empty-add');
@@ -710,7 +711,7 @@ async function assertNextImprovements(page) {
     await page.evaluate(() => {
         const board = projects.find((p) => p.type === 'moodinfinite');
         switchTab(board.id);
-        (0, eval)('selectedItems.length = 0');
+        selectedItems.length = 0;
         items.length = 0;
         draw();
     });
@@ -752,9 +753,14 @@ async function assertNextImprovements(page) {
     await page.click('.story-sketch-toggle');
     await page.waitForSelector('.story-image-slot.is-sketching .story-sketch');
     const sketchBox = await (await page.$('.story-sketch')).boundingBox();
-    await page.mouse.move(sketchBox.x + 24, sketchBox.y + 36);
+    const toolbarEl = await page.$('.story-image-slot.is-sketching .story-sketch-toolbar');
+    const toolbarBox = toolbarEl ? await toolbarEl.boundingBox() : null;
+    const sketchStartY = toolbarBox
+        ? Math.min(sketchBox.y + sketchBox.height - 40, Math.max(sketchBox.y + 36, toolbarBox.y + toolbarBox.height + 12))
+        : sketchBox.y + 36;
+    await page.mouse.move(sketchBox.x + 24, sketchStartY);
     await page.mouse.down();
-    await page.mouse.move(sketchBox.x + sketchBox.width - 24, sketchBox.y + sketchBox.height - 30, { steps: 8 });
+    await page.mouse.move(sketchBox.x + sketchBox.width - 24, sketchBox.y + sketchBox.height - 20, { steps: 8 });
     await page.mouse.up();
     const sketch = await page.evaluate(() => {
         const project = projects.find((p) => p.id === activeProjectId);
@@ -879,7 +885,7 @@ async function assertNextImprovements(page) {
         const img = new Image();
         img.src = sample.toDataURL();
         await img.decode();
-        (0, eval)('selectedItems.length = 0');
+        selectedItems.length = 0;
         items.length = 0;
         items.push({
             id: 'pal-src', type: 'image', img, x: 80, y: 80, width: 120, height: 40,
@@ -925,8 +931,8 @@ async function assertNextImprovements(page) {
     }
 
     await page.evaluate(() => {
-        (0, eval)('moodpromptFilterPlatform = "all"');
-        (0, eval)('moodpromptSearchQuery = ""');
+        moodpromptFilterPlatform = "all";
+        moodpromptSearchQuery = "";
         createNewProject('moodprompt');
     });
     await page.click('#moodprompt-empty-add');
@@ -1037,14 +1043,14 @@ async function assertQoLUpgrades(page) {
     await page.evaluate(() => {
         const board = projects.find((p) => p.type === 'moodinfinite');
         switchTab(board.id);
-        (0, eval)('selectedItems.length = 0');
+        selectedItems.length = 0;
         items.length = 0;
         const box = (id, x, y) => ({
             id, type: 'box', color: '#ff40c0', x, y, width: 80, height: 60,
             rotation: 0, isPinned: false, style: 'fill', opacity: 1, scaleX: 1, scaleY: 1,
         });
         items.push(box('b1', 100, 100), box('b2', 250, 100));
-        (0, eval)('selectedItems = [items[0], items[1]]');
+        selectedItems = [items[0], items[1]];
         if (typeof updateSelectionToolbar === 'function') updateSelectionToolbar();
         draw();
     });
@@ -1062,8 +1068,8 @@ async function assertQoLUpgrades(page) {
 
     // 2. Moodprompt: live character/word counter badge + quick duplicate prompt card
     await page.evaluate(() => {
-        (0, eval)('moodpromptFilterPlatform = "all"');
-        (0, eval)('moodpromptSearchQuery = ""');
+        moodpromptFilterPlatform = "all";
+        moodpromptSearchQuery = "";
         createNewProject('moodprompt');
     });
     await page.click('#moodprompt-empty-add');
@@ -1145,14 +1151,14 @@ async function assertRound2Upgrades(page) {
     await page.evaluate(() => {
         const board = projects.find((p) => p.type === 'moodinfinite');
         switchTab(board.id);
-        (0, eval)('selectedItems.length = 0');
+        selectedItems.length = 0;
         items.length = 0;
         const box = (id, x, y) => ({
             id, type: 'box', color: '#429eff', x, y, width: 200, height: 150,
             rotation: 0, isPinned: false, style: 'fill', opacity: 1, scaleX: 1, scaleY: 1,
         });
         items.push(box('f1', 50, 50), box('f2', 800, 600));
-        (0, eval)('cameraZoom = 2.5');
+        cameraZoom = 2.5;
         draw();
     });
     const fitBtn = await page.$('#canvas-fit-view-btn');
@@ -1163,8 +1169,8 @@ async function assertRound2Upgrades(page) {
 
     // 2. Moodprompt: Board count badge & Copy All button
     await page.evaluate(() => {
-        (0, eval)('moodpromptFilterPlatform = "all"');
-        (0, eval)('moodpromptSearchQuery = ""');
+        moodpromptFilterPlatform = "all";
+        moodpromptSearchQuery = "";
         createNewProject('moodprompt');
     });
     await page.click('#moodprompt-empty-add');
@@ -1263,8 +1269,8 @@ async function assertNonCanvasRound1(page) {
     await page.setViewport({ width: 1280, height: 800 });
 
     const promptFix = await page.evaluate(() => {
-        (0, eval)('moodpromptFilterPlatform = "all"');
-        (0, eval)('moodpromptSearchQuery = ""');
+        moodpromptFilterPlatform = "all";
+        moodpromptSearchQuery = "";
         createNewProject('moodprompt');
         const project = projects.find((p) => p.id === activeProjectId);
         const blank = (id, title, platform) => ({
@@ -1280,6 +1286,10 @@ async function assertNonCanvasRound1(page) {
         filter.dispatchEvent(new Event('change', { bubbles: true }));
         const visibleBefore = [...document.querySelectorAll('.prompt-title-input')].map((el) => el.value);
         document.querySelector('.prompt-delete-btn').click();
+        const confirmOverlay = document.getElementById('confirmation-modal-overlay');
+        if (confirmOverlay && confirmOverlay.style.display === 'flex') {
+            document.getElementById('confirm-new-btn').click();
+        }
         const afterDelete = projects.find((p) => p.id === project.id).data.prompts.map((p) => p.id);
 
         createNewProject('moodprompt');
@@ -1289,7 +1299,7 @@ async function assertNonCanvasRound1(page) {
             blank('b', 'Beta', 'sora'),
             blank('c', 'Gamma', 'sora'),
         ];
-        (0, eval)('moodpromptFilterPlatform = "all"');
+        moodpromptFilterPlatform = "all";
         renderMoodpromptView(board);
         const filter2 = document.querySelector('.moodprompt-top-bar select.bar-input');
         filter2.value = 'sora';
@@ -1300,8 +1310,8 @@ async function assertNonCanvasRound1(page) {
         cards[0].dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
         const afterDrag = projects.find((p) => p.id === board.id).data.prompts.map((p) => p.id);
 
-        (0, eval)('moodpromptFilterPlatform = "all"');
-        renderMoodpromptView(board);
+        filter2.value = 'all';
+        filter2.dispatchEvent(new Event('change', { bubbles: true }));
         const search = document.querySelector('.moodprompt-top-bar input.bar-input[type="text"]');
         search.focus();
         search.value = 'Alpha';
@@ -1312,7 +1322,7 @@ async function assertNonCanvasRound1(page) {
         const platformHits = [...document.querySelectorAll('.prompt-title-input')].map((el) => el.value).sort();
         search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         const afterEscape = {
-            query: (0, eval)('moodpromptSearchQuery'),
+            query: moodpromptSearchQuery,
             value: search.value,
             count: document.querySelectorAll('.prompt-card').length,
         };
@@ -1649,7 +1659,7 @@ try {
     }
 
     const browser = await puppeteer.launch({
-        executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome-stable',
+        executablePath: getChromeExecutable(),
         headless: true,
         args: ['--no-sandbox', '--disable-dev-shm-usage'],
     });
@@ -2004,6 +2014,7 @@ try {
     await assertInteractiveFlowchart(page);
     await assertNewBoardMenuAndTemplates(page);
     await assertTextListCanvasQoL(page);
+    await assertPhase1Regressions(page);
 
     const lateErrors = pageErrors.filter(isFirstParty);
     assert.deepEqual(lateErrors, [], `first-party errors:\n${lateErrors.join('\n')}`);
@@ -2075,7 +2086,7 @@ async function assertConnectorHoverClearBug(page) {
     // We must expose hoveredItem and selectedItems for the test
     await page.evaluate(() => {
         if (!Object.getOwnPropertyDescriptor(window, 'selectedItems')) {
-            Object.defineProperty(window, 'selectedItems', { get: () => { try { return eval('selectedItems'); } catch(e){return [];} } });
+            Object.defineProperty(window, 'selectedItems', { get: () => { try { return selectedItems; } catch(e){return [];} } });
         }
         // Force close all modals and ensure we can click the canvas
         if (typeof helpModalOverlay !== 'undefined' && helpModalOverlay) helpModalOverlay.style.display = 'none';
@@ -2545,13 +2556,15 @@ async function assertUndoPriority(page) {
     console.log('Testing Undo Priority...');
     await page.evaluate(async () => {
         historyStack = []; historyIndex = -1;
-        const proj = { id: 'p1', data: { items: [{ id: 'b1', type: 'box', x: 0, y: 0, width: 10, height: 10 }] } };
+        const proj = { id: 'p1', type: 'moodinfinite', name: 'Undo Priority', data: { items: [{ id: 'b1', type: 'box', x: 0, y: 0, width: 10, height: 10 }] } };
         projects.push(proj);
         loadProject(JSON.stringify(proj));
         saveStateForUndo();
         items.push({ id: 'b2', type: 'box', x: 20, y: 20, width: 10, height: 10 });
         undoLastAction();
         if (items.length !== 1) throw new Error("Undo after load failed to revert to initial state");
+        const p1Idx = projects.findIndex((p) => p.id === 'p1');
+        if (p1Idx !== -1 && activeProjectId !== 'p1') projects.splice(p1Idx, 1);
     });
     console.log('Undo Priority passed.');
 }
@@ -3693,8 +3706,8 @@ async function assertShellCanvasFixes(page) {
             const loadedId = activeProjectId;
             const active = projects.find((p) => p.id === loadedId);
             const read = () => ({
-                zoom: (0, eval)('cameraZoom'),
-                cam: (0, eval)('cameraOffset'),
+                zoom: cameraZoom,
+                cam: cameraOffset,
                 canvas: document.getElementById('moodinfinite-container').style.display,
                 prompt: document.getElementById('moodprompt-container').style.display,
                 hasItem: items.some((item) => item.id === 'loaded-box'),
@@ -3777,7 +3790,7 @@ async function assertShellCanvasFixes(page) {
         await page.keyboard.up('Control');
         const noteUndo = await page.evaluate(() => ({
             focus: document.activeElement && document.activeElement.id,
-            editing: (0, eval)('currentlyEditingText'),
+            editing: currentlyEditingText,
         }));
         assert.ok(noteUndo.focus !== 'note-title-input' && noteUndo.focus !== 'note-body-input', `note focus stayed in ${noteUndo.focus}`);
         assert.ok(!noteUndo.editing, `note edit still open: ${noteUndo.focus}`);
@@ -3815,7 +3828,7 @@ async function assertShellCanvasFixes(page) {
         assert.equal(noteRedone.hidden, false);
 
         await page.evaluate(() => {
-            if ((0, eval)('currentlyEditingText')) cancelNoteEditing();
+            if (currentlyEditingText) cancelNoteEditing();
             const board = projects.find((p) => p.type === 'moodinfinite');
             switchTab(board.id);
             items.length = 0;
@@ -3841,7 +3854,7 @@ async function assertShellCanvasFixes(page) {
             const item = items.find((entry) => entry.type === 'comment');
             return {
                 text: item && item.text,
-                tool: (0, eval)('currentTool'),
+                tool: currentTool,
                 focus: document.activeElement && document.activeElement.id,
             };
         });
@@ -3856,7 +3869,7 @@ async function assertShellCanvasFixes(page) {
                 text: item && item.text,
                 hidden: !item || item.isHidden === true,
                 editor: document.getElementById('text-editor').style.display,
-                tool: (0, eval)('currentTool'),
+                tool: currentTool,
             };
         });
         assert.equal(commentUndone.text, 'Note...', `comment undo text ${commentUndone.text}`);
@@ -3873,7 +3886,7 @@ async function assertShellCanvasFixes(page) {
                 { id: 'gb', type: 'box', color: '#429eff', x: 80, y: 30, width: 50, height: 40, rotation: 0, isPinned: false, style: 'fill', opacity: 1, scaleX: 1, scaleY: 1 },
             );
             saveStateForUndo();
-            (0, eval)('selectedItems = items.slice()');
+            selectedItems = items.slice();
             groupSelectedItems();
             const groupedOk = items.length === 1 && items[0].type === 'group';
             undoLastAction();
@@ -3912,7 +3925,7 @@ async function assertShellCanvasFixes(page) {
                 image1: null, image2: null, text: 'body', tags: [],
             }];
             renderMoodpromptView(project);
-            (0, eval)('clipboard = [{ id: "paste-src", type: "box", x: 30, y: 30, width: 24, height: 24, rotation: 0, opacity: 1, scaleX: 1, scaleY: 1 }]');
+            clipboard = [{ id: "paste-src", type: "box", x: 30, y: 30, width: 24, height: 24, rotation: 0, opacity: 1, scaleX: 1, scaleY: 1 }];
         });
         const pasteTarget = await page.$('.prompt-text-area');
         assert.ok(pasteTarget, 'prompt text area missing');
@@ -3926,15 +3939,15 @@ async function assertShellCanvasFixes(page) {
         });
         assert.equal(pastedInField.after, pastedInField.before, 'paste while a prompt field was focused added a canvas item');
         const guarded = await page.evaluate(() => ({
-            tool: (0, eval)('currentTool'),
+            tool: currentTool,
             count: items.length,
-            index: (0, eval)('historyIndex'),
+            index: historyIndex,
         }));
         await pressEditingKeys(page);
         const promptKeys = await page.evaluate(() => ({
-            tool: (0, eval)('currentTool'),
+            tool: currentTool,
             count: items.length,
-            index: (0, eval)('historyIndex'),
+            index: historyIndex,
         }));
         assert.equal(promptKeys.tool, guarded.tool, 'tool shortcut fired in a prompt field');
         assert.equal(promptKeys.count, guarded.count, 'delete shortcut fired in a prompt field');
@@ -3954,15 +3967,15 @@ async function assertShellCanvasFixes(page) {
         await wait(40);
         await page.focus('#note-body-input');
         const noteBefore = await page.evaluate(() => ({
-            tool: (0, eval)('currentTool'),
+            tool: currentTool,
             count: items.length,
-            index: (0, eval)('historyIndex'),
+            index: historyIndex,
         }));
         await pressEditingKeys(page);
         const noteKeys = await page.evaluate(() => ({
-            tool: (0, eval)('currentTool'),
+            tool: currentTool,
             count: items.length,
-            index: (0, eval)('historyIndex'),
+            index: historyIndex,
         }));
         assert.equal(noteKeys.tool, noteBefore.tool, 'tool shortcut fired in the note editor');
         assert.equal(noteKeys.count, noteBefore.count);
@@ -3980,17 +3993,17 @@ async function assertShellCanvasFixes(page) {
             input.select();
         });
         const renameBefore = await page.evaluate(() => ({
-            tool: (0, eval)('currentTool'),
+            tool: currentTool,
             count: items.length,
-            index: (0, eval)('historyIndex'),
+            index: historyIndex,
             tag: document.activeElement && document.activeElement.className,
         }));
         assert.ok(String(renameBefore.tag).includes('tab-name-input'), `tab rename field was not focused (${renameBefore.tag})`);
         await pressEditingKeys(page);
         const renameKeys = await page.evaluate(() => ({
-            tool: (0, eval)('currentTool'),
+            tool: currentTool,
             count: items.length,
-            index: (0, eval)('historyIndex'),
+            index: historyIndex,
         }));
         assert.equal(renameKeys.tool, renameBefore.tool, 'tool shortcut fired while renaming a tab');
         assert.equal(renameKeys.count, renameBefore.count);
@@ -4002,7 +4015,7 @@ async function assertShellCanvasFixes(page) {
             setCurrentTool(null);
         });
         await page.keyboard.press('t');
-        const bareTool = await page.evaluate(() => (0, eval)('currentTool'));
+        const bareTool = await page.evaluate(() => currentTool);
         assert.equal(bareTool, 'text', 'tool shortcut did not run when focus was outside a text field');
         await page.evaluate(() => setCurrentTool(null));
 
@@ -4011,7 +4024,7 @@ async function assertShellCanvasFixes(page) {
             switchTab(board.id);
             if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
             saveStateForUndo();
-            (0, eval)('clipboard = [{ id: "paste-src", type: "box", x: 30, y: 30, width: 24, height: 24, rotation: 0, opacity: 1, scaleX: 1, scaleY: 1 }]');
+            clipboard = [{ id: "paste-src", type: "box", x: 30, y: 30, width: 24, height: 24, rotation: 0, opacity: 1, scaleX: 1, scaleY: 1 }];
             const before = items.length;
             const data = new DataTransfer();
             data.setData('text/plain', 'plain');
@@ -4027,7 +4040,7 @@ async function assertShellCanvasFixes(page) {
         const renameId = await page.evaluate(async (name) => {
             projects.forEach((p) => { p.pinned = false; });
             renderTabs();
-            (0, eval)('clearTimeout(autoSaveTimeout); autoSaveTimeout = null');
+            clearTimeout(autoSaveTimeout); autoSaveTimeout = null;
             await saveToBrowser();
             const tab = document.querySelector('#tabs-list .tab-item.active');
             const nameEl = tab.querySelector('.tab-name');
@@ -4049,7 +4062,7 @@ async function assertShellCanvasFixes(page) {
         );
 
         const orderChange = await page.evaluate(() => {
-            (0, eval)('clearTimeout(autoSaveTimeout); autoSaveTimeout = null');
+            clearTimeout(autoSaveTimeout); autoSaveTimeout = null;
             const before = projects.map((p) => p.id);
             const list = document.getElementById('tabs-list');
             const tabs = [...list.querySelectorAll('.tab-item')];
@@ -4174,11 +4187,11 @@ async function assertShellCanvasFixes(page) {
             document.querySelectorAll('.toast-notification').forEach((el) => el.remove());
             window.dispatchEvent(new Event('resize'));
             if (typeof resizeCanvas === 'function') resizeCanvas();
-            (0, eval)('snapToGrid = false');
-            (0, eval)('cameraZoom = 1');
-            (0, eval)('currentTool = null');
-            (0, eval)('selectedItems = []');
-            (0, eval)('lastTap = 0');
+            snapToGrid = false;
+            cameraZoom = 1;
+            currentTool = null;
+            selectedItems = [];
+            lastTap = 0;
             const canvas = document.getElementById('moodboard-canvas');
             const mid = screenToWorld({ x: canvas.clientWidth / 2, y: Math.min(canvas.clientHeight * 0.3, 220) });
             items.length = 0;
@@ -4568,7 +4581,7 @@ async function assertRound5NoteTabCommit(page) {
         const before = {
             hidden: items[0].isHidden === true,
             overlay: document.getElementById('note-editor-overlay').style.display,
-            editing: !!(0, eval)('currentlyEditingText'),
+            editing: !!currentlyEditingText,
         };
         createNewProject('moodprompt');
         switchTab(boardId);
@@ -4586,7 +4599,7 @@ async function assertRound5NoteTabCommit(page) {
             hidden: !!(note && note.isHidden),
             overlay: document.getElementById('note-editor-overlay').style.display,
             editor: document.getElementById('text-editor').style.display,
-            editing: !!(0, eval)('currentlyEditingText'),
+            editing: !!currentlyEditingText,
             comment: comment && comment.text,
             commentHidden: !!(comment && comment.isHidden),
             storedHidden: Object.prototype.hasOwnProperty.call(stored, 'isHidden'),
@@ -4704,10 +4717,10 @@ async function assertRound5TextAlign(page) {
             && canvas.width === area.clientWidth && canvas.height === area.clientHeight;
     }, { timeout: 10000 });
     await page.evaluate(() => {
-        (0, eval)('cameraZoom = 1');
-        (0, eval)('cameraOffset = { x: canvas.width / 2, y: canvas.height / 2 }');
-        (0, eval)('showDropShadow = false');
-        (0, eval)('showGrid = false');
+        cameraZoom = 1;
+        cameraOffset = { x: canvas.width / 2, y: canvas.height / 2 };
+        showDropShadow = false;
+        showGrid = false;
         items.length = 0;
         items.push({
             id: 'align-note', type: 'text', title: 'Hi', text: 'Go',
@@ -4715,7 +4728,7 @@ async function assertRound5TextAlign(page) {
             isPinned: false, opacity: 1, fontFamily: 'Nunito', color: '#429eff',
             bgColor: '#ffffff', textAlign: 'left', scaleX: 1, scaleY: 1,
         });
-        (0, eval)('selectedItems = [items[0]]');
+        selectedItems = [items[0]];
         updateSelectionToolbar();
         draw();
     });
@@ -4728,7 +4741,7 @@ async function assertRound5TextAlign(page) {
             fontWeight: 'bold', fontStyle: 'normal', color: '#f5e6c8', scaleX: 1, scaleY: 1, icon: 'none',
         };
         items.push(comment);
-        (0, eval)('selectedItems = [items.find((item) => item.id === "align-comment")]');
+        selectedItems = [items.find((item) => item.id === "align-comment")];
         updateSelectionToolbar();
         const commentDisplay = getComputedStyle(document.getElementById('text-align-right-btn')).display;
         const list = {
@@ -4739,7 +4752,7 @@ async function assertRound5TextAlign(page) {
             fontWeight: 'bold', fontStyle: 'normal', color: '#f5e6c8', scaleX: 1, scaleY: 1,
         };
         items.push(list);
-        (0, eval)('selectedItems = [items.find((item) => item.id === "align-list")]');
+        selectedItems = [items.find((item) => item.id === "align-list")];
         updateSelectionToolbar();
         const listDisplay = getComputedStyle(document.getElementById('text-align-center-btn')).display;
         const padding = 15;
@@ -4753,7 +4766,7 @@ async function assertRound5TextAlign(page) {
         const hitBefore = getCheckboxHitIndex(list, hitPoint);
         document.getElementById('text-align-right-btn').click();
         const hitAfter = getCheckboxHitIndex(list, hitPoint);
-        (0, eval)('selectedItems = [items.find((item) => item.id === "align-note")]');
+        selectedItems = [items.find((item) => item.id === "align-note")];
         updateSelectionToolbar();
         return {
             note: getComputedStyle(btn).display,
@@ -4803,7 +4816,7 @@ async function assertRound5TextAlign(page) {
             isPinned: false, opacity: 1, fontFamily: 'Nunito', color: '#429eff',
             bgColor: '#ffffff', textAlign: 'left', scaleX: 1, scaleY: 1,
         });
-        (0, eval)('selectedItems = [items[0]]');
+        selectedItems = [items[0]];
         updateSelectionToolbar();
         const btn = document.getElementById('text-align-right-btn');
         const rect = btn.getBoundingClientRect();
@@ -4827,8 +4840,8 @@ async function assertRound5RerouteDelete(page) {
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
     const result = await page.evaluate(() => {
         createNewProject('moodinfinite');
-        (0, eval)('cameraZoom = 1');
-        (0, eval)('cameraOffset = { x: canvas.width / 2, y: canvas.height / 2 }');
+        cameraZoom = 1;
+        cameraOffset = { x: canvas.width / 2, y: canvas.height / 2 };
         items.length = 0;
         const box = (id, x) => ({
             id, type: 'box', color: '#429eff', x, y: 80, width: 80, height: 60,
@@ -4858,7 +4871,7 @@ async function assertRound5RerouteDelete(page) {
             reroutes: items.filter((item) => item.type === 'reroute').length,
             connectors: items.filter((item) => item.type === 'connector').length,
         };
-        (0, eval)('selectedItems = items.filter((item) => item.type === "reroute").slice(0, 1)');
+        selectedItems = items.filter((item) => item.type === "reroute").slice(0, 1);
         deleteSelectedItems();
         draw();
         const joined = items.filter((item) => item.type === 'connector');
@@ -4867,7 +4880,7 @@ async function assertRound5RerouteDelete(page) {
         source.x += 80;
         draw();
         const moved = items.find((item) => item.type === 'connector');
-        (0, eval)('selectedItems = [items.find((item) => item.id === "box-a")]');
+        selectedItems = [items.find((item) => item.id === "box-a")];
         deleteSelectedItems();
         const afterSource = {
             connectors: items.filter((item) => item.type === 'connector').length,
@@ -4883,7 +4896,7 @@ async function assertRound5RerouteDelete(page) {
             { id: 'c2', type: 'connector', sourceId: 'r1', sourcePort: 'right', targetId: 'r2', targetPort: 'left', color: '#429eff', label: 'mid' },
             { id: 'c3', type: 'connector', sourceId: 'r2', sourcePort: 'right', targetId: 'box-b', targetPort: 'left', color: '#429eff', label: 'end' },
         );
-        (0, eval)('selectedItems = items.filter((item) => item.type === "reroute")');
+        selectedItems = items.filter((item) => item.type === "reroute");
         deleteSelectedItems();
         const chain = items.filter((item) => item.type === 'connector');
 
@@ -4894,7 +4907,7 @@ async function assertRound5RerouteDelete(page) {
             { id: 'c-in', type: 'connector', sourceId: 'box-a', sourcePort: 'right', targetId: 'r1', targetPort: 'left', color: '#429eff' },
             { id: 'c-out', type: 'connector', sourceId: 'r1', sourcePort: 'right', targetId: 'box-b', targetPort: 'left', color: '#429eff' },
         );
-        (0, eval)('selectedItems = items.filter((item) => item.id === "r1" || item.id === "c-out")');
+        selectedItems = items.filter((item) => item.id === "r1" || item.id === "c-out");
         deleteSelectedItems();
         return {
             split,
@@ -4934,7 +4947,7 @@ async function assertRound5RerouteDelete(page) {
             { id: 'c1', type: 'connector', sourceId: 'box-a', sourcePort: 'right', targetId: 'r1', targetPort: 'left', color: '#429eff' },
             { id: 'c2', type: 'connector', sourceId: 'r1', sourcePort: 'right', targetId: 'box-b', targetPort: 'left', color: '#429eff', label: 'via' },
         );
-        (0, eval)('selectedItems = [items.find((item) => item.id === "r1")]');
+        selectedItems = [items.find((item) => item.id === "r1")];
         deleteSelectedItems();
         const left = items.filter((item) => item.type === 'connector');
         return {
@@ -4970,8 +4983,8 @@ async function assertToolCreationHistory(page) {
             && canvas.width === area.clientWidth && canvas.height === area.clientHeight;
     }, { timeout: 10000 });
     await page.evaluate(() => {
-        (0, eval)('cameraZoom = 1');
-        (0, eval)('cameraOffset = { x: canvas.width / 2, y: canvas.height / 2 }');
+        cameraZoom = 1;
+        cameraOffset = { x: canvas.width / 2, y: canvas.height / 2 };
         items.length = 0;
         selectedItems = [];
         saveStateForUndo();
@@ -5042,10 +5055,22 @@ async function assertToolCreationHistory(page) {
 }
 
 function extractPdfText(raw) {
+    // Inflate any FlateDecode compressed PDF streams (M-34 jsPDF compress: true) before scanning text operators
+    let expanded = raw;
+    const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+    let streamMatch;
+    while ((streamMatch = streamRe.exec(raw))) {
+        try {
+            const inflated = zlib.inflateSync(Buffer.from(streamMatch[1], 'latin1')).toString('latin1');
+            expanded += '\n' + inflated;
+        } catch {
+            // Non-flate or image stream; ignore
+        }
+    }
     let out = '';
     const re = /<([0-9A-Fa-f\s]*)>|\((?:\\[0-7]{1,3}|\\.|[^\\)])*\)/g;
     let match;
-    while ((match = re.exec(raw))) {
+    while ((match = re.exec(expanded))) {
         if (match[0][0] === '<') {
             const hex = match[1].replace(/\s+/g, '');
             if (hex.length < 4 || hex.length % 4 !== 0) continue;
@@ -5236,11 +5261,12 @@ async function assertBaseStyle(page) {
         'modules/comfy-ui.js',
         'modules/moodtone-node.js',
         'modules/pwa.js',
+        'modules/share.js',
+        'modules/metrics.js',
+        'modules/storage-shim.js',
+        'analytics.html',
         'sw.js',
         'cloud.js',
-        'core/state.js',
-        'core/storage.js',
-        'script.backup.js',
     ];
     for (const rel of productFiles) {
         const content = readFileSync(path.join(ROOT, rel), 'utf8');
@@ -5906,7 +5932,9 @@ async function assertMoodflowExports(page) {
     assert.ok(radii.every((value) => value === '0'), `sheet radius: ${radii.join(', ')}`);
     assert.equal(banned.test(html), false, 'sheet html names the borrowed palette');
 
-    const pdfText = extractPdfText(Buffer.from(built.pdf, 'base64').toString('latin1'));
+    const pdfLatin1 = Buffer.from(built.pdf, 'base64').toString('latin1');
+    assert.ok(pdfLatin1.includes('/FlateDecode'), 'M-34: Storyflow PDF should use FlateDecode compression');
+    const pdfText = extractPdfText(pdfLatin1);
     assert.ok(built.pages >= 3, `pdf pages ${built.pages}`);
     for (const bit of [
         'Lucía Fernández', 'Mateo Ríos', 'Approved', 'WIP', 'Not started',
@@ -5928,7 +5956,7 @@ async function assertMoodflowExports(page) {
     assert.equal(narrow.rows, 3);
     assert.ok(narrow.scroll <= narrow.inner + 1, `sheet overflowed at 390px (${narrow.scroll} > ${narrow.inner})`);
 
-    await page.evaluate((sample) => {
+    await page.evaluate(async (sample) => {
         createNewProject('storyflow');
         const project = projects.find((entry) => entry.id === activeProjectId);
         const mk = (i) => {
@@ -5950,7 +5978,7 @@ async function assertMoodflowExports(page) {
         }));
         renderStoryflowView(project);
         window.print = () => { window.__printStubbed = true; };
-        prepareAndPrint();
+        await prepareAndPrint();
     }, sample);
     await page.emulateMediaType('print');
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -6092,7 +6120,7 @@ async function assertMultiResolutionAndQoLFixes(page) {
         return {
             exists: !!btn,
             active: btn ? btn.classList.contains('active') : false,
-            tool: (0, eval)('currentTool'),
+            tool: currentTool,
         };
     });
     assert.equal(textListCheck.exists, true, '#add-text-list-btn should exist');
@@ -6197,7 +6225,7 @@ async function assertMultiResolutionAndQoLFixes(page) {
     assert.equal(stillOpenInGap, 'flex', 'flyout dropped hover while cursor paused in gap between trigger and popup');
     await page.mouse.move(gapTraversal.subX, gapTraversal.subY, { steps: 3 });
     await page.mouse.click(gapTraversal.subX, gapTraversal.subY);
-    const chosenTool = await page.evaluate(() => (0, eval)('currentTool'));
+    const chosenTool = await page.evaluate(() => currentTool);
     assert.equal(chosenTool, 'textList', 'clicking sub-tool after crossing hover gap should activate tool');
     await page.evaluate(() => setCurrentTool(null));
 
@@ -7110,8 +7138,8 @@ async function assertOAuthLegalPagesAndLinks(page) {
     });
     assert.equal(helpLinks.hasPrivacy, true, '#help-modal must contain a link to privacy.html');
     assert.equal(helpLinks.hasTerms, true, '#help-modal must contain a link to terms.html');
-    assert.equal(helpLinks.privacyHref, '/privacy.html');
-    assert.equal(helpLinks.termsHref, '/terms.html');
+    assert.equal(helpLinks.privacyHref, 'privacy.html');
+    assert.equal(helpLinks.termsHref, 'terms.html');
 
     // Check #cloud-user-menu links
     const cloudLinks = await page.evaluate(() => {
@@ -7130,8 +7158,8 @@ async function assertOAuthLegalPagesAndLinks(page) {
     assert.equal(cloudLinks.hasDiv, true, '#cloud-user-menu must contain .cloud-menu-legal');
     assert.equal(cloudLinks.hasPrivacy, true, '.cloud-menu-legal must contain privacy link');
     assert.equal(cloudLinks.hasTerms, true, '.cloud-menu-legal must contain terms link');
-    assert.equal(cloudLinks.privacyHref, '/privacy.html');
-    assert.equal(cloudLinks.termsHref, '/terms.html');
+    assert.equal(cloudLinks.privacyHref, 'privacy.html');
+    assert.equal(cloudLinks.termsHref, 'terms.html');
 
     // 5. Check always-visible legal pill at 1280x720 and 390x844
     await page.evaluate(() => {
@@ -7250,8 +7278,8 @@ async function assertMoodpromptReorderAndCollapse(page) {
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
 
     const reorderCheck = await page.evaluate(async () => {
-        (0, eval)('moodpromptFilterPlatform = "all"');
-        (0, eval)('moodpromptSearchQuery = ""');
+        moodpromptFilterPlatform = "all";
+        moodpromptSearchQuery = "";
         createNewProject('moodprompt');
         const project = projects.find((p) => p.id === activeProjectId);
         project.data.prompts = [
@@ -8806,15 +8834,35 @@ async function assertGridImageCells(page) {
             delete g.cells;
             selectedItems = [g];
             updateSelectionToolbar();
+            const btn = document.getElementById('grid-add-image-btn');
+            if (btn && typeof btn.scrollIntoView === 'function') btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         });
+        await settleForHitTest(page);
         const addBtnPos = await page.evaluate(() => {
-            const r = document.getElementById('grid-add-image-btn').getBoundingClientRect();
-            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            const btn = document.getElementById('grid-add-image-btn');
+            const r = btn.getBoundingClientRect();
+            const cx = r.left + r.width / 2;
+            const cy = r.top + r.height / 2;
+            const hit = document.elementFromPoint(cx, cy);
+            return {
+                x: cx,
+                y: cy,
+                w: r.width,
+                h: r.height,
+                hitId: hit ? (hit.id || hit.className || hit.tagName) : null,
+                hitMatchesBtn: Boolean(hit && (hit === btn || btn.contains(hit))),
+            };
         });
-        const [multiChooser] = await Promise.all([
-            page.waitForFileChooser(),
-            page.touchscreen.tap(addBtnPos.x, addBtnPos.y),
-        ]);
+        assert.ok(addBtnPos.w > 0 && addBtnPos.h > 0, `expected visible #grid-add-image-btn, got ${JSON.stringify(addBtnPos)}`);
+        let multiChooser;
+        try {
+            [multiChooser] = await Promise.all([
+                page.waitForFileChooser({ timeout: 10000 }),
+                page.touchscreen.tap(addBtnPos.x, addBtnPos.y),
+            ]);
+        } catch (err) {
+            throw new Error(`${err.message} | addBtnPos=${JSON.stringify(addBtnPos)}`);
+        }
         await multiChooser.accept([tmpPngPath, tmpPngPath]);
         await page.waitForFunction(() => {
             const g = items.find((it) => it.id === 'mobile-grid-1');
@@ -8869,6 +8917,7 @@ async function assertGridImageCells(page) {
         console.log('Grid cell hover image upload & Asset Library passed.');
     } finally {
         await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false }).catch(() => {});
+        await page.waitForFunction(() => window.innerWidth === 1280 && window.innerHeight === 800 && window.projects && window.projects.length > 0 && typeof switchTab === 'function').catch(() => {});
         try { unlinkSync(tmpPngPath); } catch (_) { }
     }
 }
@@ -9378,6 +9427,7 @@ async function assertTextListCanvasQoL(page) {
     console.log('Testing TextList canvas QoL (add button, quick delete X, inline edit, toolbar actions)...');
     const shotDir = process.env.POLISH_SHOT_DIR;
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await page.waitForFunction(() => window.innerWidth === 1280 && window.innerHeight === 800);
 
     // 1. Create a board with a sample textList item centered on screen
     await page.evaluate(() => {
@@ -9690,4 +9740,2253 @@ async function assertTextListCanvasQoL(page) {
     assert.equal(afterTitleEscape, '', 'Escape must cancel #textlist-title-form without saving title');
 
     console.log('TextList canvas QoL passed.');
+}
+
+async function assertPhase1Regressions(page) {
+    console.log('Testing Phase 1 regressions (T2-48 pasteItems/handlePaste, M-16, M-22, M-25, M-33, M-35, M-41)...');
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+
+    // 1. T2-48 & M-16: pasteItems() / handlePaste() — ID remapping + exact 1x paste (no undefined .length crash, no double paste)
+    const pasteCheck = await page.evaluate(() => {
+        const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        createNewProject('moodinfinite');
+        const dispatchJsonPaste = (payloadItems) => {
+            const ev = new Event('paste', { bubbles: true, cancelable: true });
+            const json = JSON.stringify({ type: 'moodinfinite-items', items: payloadItems });
+            Object.defineProperty(ev, 'clipboardData', {
+                value: {
+                    getData: (t) => (t === 'text/plain' || t === 'text' ? json : ''),
+                    items: [],
+                },
+            });
+            window.dispatchEvent(ev);
+        };
+
+        // Case A (T2-48 regression): historyStack uninitialized/undefined on active board -> pasting 1 item via handlePaste must insert EXACTLY 1 item and recover historyStack
+        items.length = 0;
+        clipboard = [];
+        historyStack = undefined;
+        historyIndex = undefined;
+        dispatchJsonPaste([{ id: 't248-box', type: 'box', x: 10, y: 10, width: 80, height: 60, color: '#D4A359' }]);
+        const t248Count = items.length;
+        const t248HistoryRecovered = Array.isArray(historyStack) && historyStack.length >= 1;
+
+        // Case B (M-16): subgraph copy/paste remaps box/nested-group IDs, connector sourceId/targetId, genSourceNodeId, resets genNode, cleans link icons, attaches img.onload, and inserts EXACTLY ONCE
+        items.length = 0;
+        globalImageCache['p1_img_key'] = TINY_PNG;
+        const b1 = { id: 'orig-b1', type: 'box', x: 0, y: 0, width: 100, height: 80, rotation: 0, color: '#D4A359' };
+        const b2 = { id: 'orig-b2', type: 'box', x: 200, y: 0, width: 100, height: 80, rotation: 0, color: '#2589BD' };
+        const conn = { id: 'orig-conn', type: 'connector', sourceId: 'orig-b1', targetId: 'orig-b2', sourcePort: 'right', targetPort: 'left' };
+        const gn = { id: 'orig-gn', type: 'genNode', x: 0, y: 160, width: 240, height: 140, outputs: ['stale_out'], _runtime: { status: 'running' } };
+        const img = { id: 'orig-img', type: 'image', imageId: 'p1_img_key', x: 280, y: 160, width: 120, height: 90, genSourceNodeId: 'orig-gn' };
+        const grp = {
+            id: 'orig-grp',
+            type: 'group',
+            x: 0,
+            y: 340,
+            width: 120,
+            height: 80,
+            items: [{ id: 'orig-nested-child', type: 'box', x: 10, y: 10, width: 40, height: 40 }],
+        };
+        const lnk = { id: 'orig-lnk', type: 'link', x: 200, y: 340, width: 180, height: 50, url: 'https://example.com', title: 'Ref', iconImage: {}, iconLoading: true, iconError: true };
+        items.push(b1, b2, conn, gn, img, grp, lnk);
+        selectedItems = [b1, b2, conn, gn, img, grp, lnk];
+        copyItems(false);
+        dispatchJsonPaste(clipboard);
+
+        const pastedSlice = items.slice(7);
+        const pB1 = pastedSlice.find((i) => i.type === 'box' && i.color === '#D4A359');
+        const pB2 = pastedSlice.find((i) => i.type === 'box' && i.color === '#2589BD');
+        const pConn = pastedSlice.find((i) => i.type === 'connector');
+        const pGn = pastedSlice.find((i) => i.type === 'genNode');
+        const pImg = pastedSlice.find((i) => i.type === 'image');
+        const pGrp = pastedSlice.find((i) => i.type === 'group');
+        const pLnk = pastedSlice.find((i) => i.type === 'link');
+
+        // Case C (M1 Backlog #1): clipboard JSON paste sanitizes javascript: links and hostile external imgSrc URLs
+        items.length = 0;
+        clipboard = [];
+        dispatchJsonPaste([
+            { id: 'bad-lnk', type: 'link', x: 0, y: 0, width: 160, height: 50, url: 'javascript:alert(1)', title: 'Bad' },
+            { id: 'bad-img', type: 'image', x: 200, y: 0, width: 100, height: 100, imgSrc: 'https://evil.example/tracker.png', imageId: '../bad' },
+        ]);
+        const sanLnk = items.find((i) => i.type === 'link');
+        const sanImg = items.find((i) => i.type === 'image');
+
+        return {
+            t248Count,
+            t248HistoryRecovered,
+            totalAfterSubgraphPaste: items.length,
+            subgraphPastedCount: pastedSlice.length,
+            freshTopIds: pastedSlice.every((i) => !String(i.id).startsWith('orig-')),
+            freshNestedId: pGrp && pGrp.items[0] && pGrp.items[0].id !== 'orig-nested-child',
+            connRemapped: Boolean(pConn && pB1 && pB2 && pConn.sourceId === pB1.id && pConn.targetId === pB2.id),
+            genSourceRemapped: Boolean(pImg && pGn && pImg.genSourceNodeId === pGn.id),
+            genNodeReset: Boolean(pGn && Array.isArray(pGn.outputs) && pGn.outputs.length === 0 && !('_runtime' in pGn)),
+            linkIconsCleaned: Boolean(pLnk && !('iconImage' in pLnk) && !('iconLoading' in pLnk) && !('iconError' in pLnk)),
+            imgHasOnload: Boolean(pImg && pImg.img && typeof pImg.img.onload === 'function'),
+            sanitizedLinkUrl: sanLnk ? sanLnk.url : 'missing',
+            sanitizedImgSrc: sanImg && sanImg.img ? sanImg.img.getAttribute('src') : 'missing',
+            sanitizedCount: items.length,
+        };
+    });
+    assert.equal(pasteCheck.t248Count, 1, `T2-48: pasting 1 item via handlePaste must insert exactly 1 item (got ${pasteCheck.t248Count})`);
+    assert.equal(pasteCheck.t248HistoryRecovered, true, 'T2-48: saveStateForUndo must recover undefined historyStack cleanly');
+    assert.equal(pasteCheck.subgraphPastedCount, 7, `M-16/T2-48: pasting 7-item subgraph must insert exactly 7 items (got ${pasteCheck.subgraphPastedCount})`);
+    assert.equal(pasteCheck.freshTopIds, true, 'M-16: all pasted top-level items must get fresh IDs');
+    assert.equal(pasteCheck.freshNestedId, true, 'M-16: nested group child items must get fresh IDs');
+    assert.equal(pasteCheck.connRemapped, true, 'M-16: pasted connector sourceId/targetId must remap to pasted boxes');
+    assert.equal(pasteCheck.genSourceRemapped, true, 'M-16: pasted image genSourceNodeId must remap to pasted genNode');
+    assert.equal(pasteCheck.genNodeReset, true, 'M-16: pasted genNode must reset outputs=[] and strip _runtime');
+    assert.equal(pasteCheck.linkIconsCleaned, true, 'M-16: pasted link must clean transient iconImage/iconLoading/iconError');
+    assert.equal(pasteCheck.imgHasOnload, true, 'M-16: pasted image must attach img.onload');
+    assert.equal(pasteCheck.sanitizedCount, 2, 'Clipboard JSON paste with 2 items must insert exactly 2 items');
+    assert.equal(pasteCheck.sanitizedLinkUrl, '', 'Clipboard JSON paste must strip javascript: link URLs');
+    assert.equal(pasteCheck.sanitizedImgSrc, null, 'Clipboard JSON paste must reject external http(s) imgSrc URLs');
+
+    // 2. M-22, M-25, M-33, M-41, M-35 focused regressions
+    const phase1Quick = await page.evaluate(() => {
+        const vp = document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '';
+
+        // M-33: .tool-active overlay pass-through
+        setCurrentTool('draw');
+        const mtOverlay = document.getElementById('moodtone-nodes-overlay');
+        const genOverlay = document.getElementById('comfy-gen-nodes-overlay');
+        const activeToolOverlayState = {
+            mtClass: mtOverlay?.classList.contains('tool-active') || false,
+            genClass: genOverlay?.classList.contains('tool-active') || false,
+            mtPe: mtOverlay ? getComputedStyle(mtOverlay).pointerEvents : '',
+            genPe: genOverlay ? getComputedStyle(genOverlay).pointerEvents : '',
+        };
+        setCurrentTool(null);
+
+        // M-25: groupSelectedItems excludes reroute & genNode
+        items.length = 0;
+        const gBox1 = { id: 'gb1', type: 'box', x: 0, y: 0, width: 60, height: 60 };
+        const gBox2 = { id: 'gb2', type: 'box', x: 100, y: 0, width: 60, height: 60 };
+        const gReroute = { id: 'gr1', type: 'reroute', x: 50, y: 50 };
+        items.push(gBox1, gBox2, gReroute);
+        selectedItems = [gBox1, gBox2, gReroute];
+        groupSelectedItems();
+        const rerouteKeptTopLevel = items.some((i) => i.id === 'gr1' && i.type === 'reroute');
+        const groupItem = items.find((i) => i.type === 'group');
+        const groupExcludesReroute = Boolean(groupItem && !groupItem.items.some((c) => c.type === 'reroute'));
+
+        // M-41: validateAndNormalizeLinkUrl rejects javascript: & accepts hostnames
+        const badProto = validateAndNormalizeLinkUrl('javascript:alert(1)');
+        const okHost = validateAndNormalizeLinkUrl('example.com/path');
+
+        // M-35: Gantt transitive cycle detection
+        createNewProject('moodgantt');
+        const gp = projects.find((p) => p.id === activeProjectId);
+        gp.data.groups = [{
+            id: 1,
+            name: 'Phase',
+            color: '#D4A359',
+            collapsed: false,
+            tasks: [
+                { id: 10, name: 'A', startDate: '2026-12-01', endDate: '2026-12-03', progress: 0, status: 'todo', dependsOn: '' },
+                { id: 20, name: 'B', startDate: '2026-12-04', endDate: '2026-12-06', progress: 0, status: 'todo', dependsOn: 10 },
+                { id: 30, name: 'C', startDate: '2026-12-07', endDate: '2026-12-09', progress: 0, status: 'todo', dependsOn: 20 },
+            ],
+        }];
+        const descOf10 = Array.from(getGanttDescendants(gp, 10));
+        ganttCleanOrphanDependencies(gp, [10]);
+        const bDependsAfterDelete10 = gp.data.groups[0].tasks[1].dependsOn;
+
+        return {
+            vp,
+            activeToolOverlayState,
+            rerouteKeptTopLevel,
+            groupExcludesReroute,
+            badProtoOk: badProto.ok,
+            okHostUrl: okHost.ok ? okHost.url : '',
+            descOf10Has20And30: descOf10.includes('20') && descOf10.includes('30'),
+            bDependsAfterDelete10,
+        };
+    });
+    assert.equal(phase1Quick.vp.includes('user-scalable=no'), false, 'M-22: viewport meta must allow pinch-zoom');
+    assert.equal(phase1Quick.vp.includes('maximum-scale=1'), false, 'M-22: viewport meta must not cap maximum-scale=1');
+    assert.equal(phase1Quick.activeToolOverlayState.mtClass, true, 'M-33: moodtone overlay must have .tool-active');
+    assert.equal(phase1Quick.activeToolOverlayState.genClass, true, 'M-33: genNode overlay must have .tool-active');
+    assert.equal(phase1Quick.activeToolOverlayState.mtPe, 'none', 'M-33: moodtone overlay must pass through pointer events');
+    assert.equal(phase1Quick.activeToolOverlayState.genPe, 'none', 'M-33: genNode overlay must pass through pointer events');
+    assert.equal(phase1Quick.rerouteKeptTopLevel, true, 'M-25: reroute must remain at top level on groupSelectedItems');
+    assert.equal(phase1Quick.groupExcludesReroute, true, 'M-25: group must exclude reroute');
+    assert.equal(phase1Quick.badProtoOk, false, 'M-41: javascript: URL must be rejected');
+    assert.equal(phase1Quick.okHostUrl, 'https://example.com/path', 'M-41: bare domain must normalize to https://');
+    assert.equal(phase1Quick.descOf10Has20And30, true, 'M-35: getGanttDescendants must find transitive dependents');
+    assert.equal(phase1Quick.bDependsAfterDelete10, '', 'M-35: orphan dependsOn must be cleared');
+
+    // 3. M-14 / History (Bug F1): multi-step Undo & Redo on genNode + reroute + connector across draw() frames
+    const historyUndoRedo = await page.evaluate(() => {
+        createNewProject('moodinfinite');
+        items.length = 0;
+        selectedItems = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+
+        // Sequence A: 2 genNodes + reroute/connector (no scaleX/scaleY on reroute/connector) + draw() between every step
+        const g1 = window.ComfyGenNodeManager.createGenNodeAtCenter({ x: 100, y: 100 });
+        const g1DefaultsOk = Boolean(g1 && g1.scaleX === 1 && g1.scaleY === 1 && g1.rotation === 0);
+        draw();
+        const g2 = window.ComfyGenNodeManager.createGenNodeAtCenter({ x: 500, y: 100 });
+        draw();
+        items.push(
+            { id: 'rr_f1', type: 'reroute', x: 300, y: 150 },
+            { id: 'cn_f1', type: 'connector', sourceId: g1.id, targetId: g2.id, sourcePort: 'right', targetPort: 'left' }
+        );
+        saveStateForUndo();
+        draw();
+
+        const snap = () => ({ len: items.length, hLen: historyStack.length, hIdx: historyIndex });
+        const seqABefore = snap();
+        undoLastAction(); draw(); const seqAUndo1 = snap();
+        undoLastAction(); draw(); const seqAUndo2 = snap();
+        undoLastAction(); draw(); const seqAUndo3 = snap();
+        redoLastAction(); draw(); const seqARedo1 = snap();
+        redoLastAction(); draw(); const seqARedo2 = snap();
+        redoLastAction(); draw(); const seqARedo3 = snap();
+
+        // Sequence B: Step 1 snapshot itself contains a legacy reroute & connector lacking scaleX/scaleY
+        items.length = 0;
+        selectedItems = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+        items.push({ id: 'legacy_rr', type: 'reroute', x: 120, y: 120 });
+        saveStateForUndo();
+        draw();
+        window.ComfyGenNodeManager.createGenNodeAtCenter({ x: 420, y: 120 });
+        draw();
+
+        const seqBBefore = snap();
+        undoLastAction(); draw(); const seqBUndo1 = snap();
+        undoLastAction(); draw(); const seqBUndo2 = snap();
+        redoLastAction(); draw(); const seqBRedo1 = snap();
+        redoLastAction(); draw(); const seqBRedo2 = snap();
+
+        return {
+            g1DefaultsOk,
+            seqABefore, seqAUndo1, seqAUndo2, seqAUndo3, seqARedo1, seqARedo2, seqARedo3,
+            seqBBefore, seqBUndo1, seqBUndo2, seqBRedo1, seqBRedo2,
+        };
+    });
+    assert.equal(historyUndoRedo.g1DefaultsOk, true, 'F1/M-14: createGenNode must initialize scaleX=1, scaleY=1, rotation=0');
+    assert.deepEqual(historyUndoRedo.seqABefore, { len: 4, hLen: 4, hIdx: 3 });
+    assert.deepEqual(historyUndoRedo.seqAUndo1, { len: 2, hLen: 4, hIdx: 2 }, 'F1: Undo #1 must step to 2 genNodes');
+    assert.deepEqual(historyUndoRedo.seqAUndo2, { len: 1, hLen: 4, hIdx: 1 }, 'F1: Undo #2 must step to 1 genNode');
+    assert.deepEqual(historyUndoRedo.seqAUndo3, { len: 0, hLen: 4, hIdx: 0 }, 'F1: Undo #3 must reach 0 items without infinite trap');
+    assert.deepEqual(historyUndoRedo.seqARedo1, { len: 1, hLen: 4, hIdx: 1 }, 'F1: Redo #1 must restore genNode #1');
+    assert.deepEqual(historyUndoRedo.seqARedo2, { len: 2, hLen: 4, hIdx: 2 }, 'F1: Redo #2 must restore genNode #2');
+    assert.deepEqual(historyUndoRedo.seqARedo3, { len: 4, hLen: 4, hIdx: 3 }, 'F1: Redo #3 must restore reroute+connector (Redo not wiped)');
+    assert.deepEqual(historyUndoRedo.seqBBefore, { len: 2, hLen: 3, hIdx: 2 });
+    assert.deepEqual(historyUndoRedo.seqBUndo1, { len: 1, hLen: 3, hIdx: 1 }, 'F1: Legacy reroute Undo #1');
+    assert.deepEqual(historyUndoRedo.seqBUndo2, { len: 0, hLen: 3, hIdx: 0 }, 'F1: Legacy reroute Undo #2 must NOT loop at index 1');
+    assert.deepEqual(historyUndoRedo.seqBRedo1, { len: 1, hLen: 3, hIdx: 1 }, 'F1: Legacy reroute Redo #1');
+    assert.deepEqual(historyUndoRedo.seqBRedo2, { len: 2, hLen: 3, hIdx: 2 }, 'F1: Legacy reroute Redo #2');
+
+    // 3b. Bug F1-R2 / M-31: drawTextItem() strictly read-only — all 3 real-user Undo/Redo paths
+    const f1r2Check = await page.evaluate(() => {
+        const snap = () => ({ len: items.length, hLen: historyStack.length, hIdx: historyIndex });
+
+        // Path 1: #gantt-copy-link-btn -> pasteItems() -> draw() -> add box -> full Undo to 0 & Redo
+        createNewProject('moodgantt');
+        const gp = projects.find((p) => p.id === activeProjectId);
+        gp.data.groups = [{
+            id: 'grp_f1r2',
+            name: 'Deliverables',
+            color: '#D4A359',
+            collapsed: false,
+            tasks: [{
+                id: 'task_f1r2',
+                name: 'Deliver Full Storyboard Animatic Package With Audio',
+                status: 'in_progress',
+                progress: 40,
+                assignee: 'Alex',
+                startDate: '2026-12-01',
+                endDate: '2026-12-10',
+                dependsOn: '',
+            }],
+        }];
+        renderGanttView(gp);
+        ganttContextTarget = { projectId: gp.id, groupId: 'grp_f1r2', taskId: 'task_f1r2' };
+        document.getElementById('gantt-copy-link-btn').click();
+        const clipboardHeightAfterCopy = clipboard[0] ? clipboard[0].height : 0;
+
+        createNewProject('moodinfinite');
+        const canvasBoardId = activeProjectId;
+        items.length = 0;
+        selectedItems = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+
+        pasteItems();
+        const p1HeightAfterPaste = items[0] ? items[0].height : 0;
+        draw();
+        draw();
+        const p1HeightAfterDraw = items[0] ? items[0].height : 0;
+
+        items.push({ id: 'p1-box', type: 'box', x: 400, y: 100, width: 100, height: 80, rotation: 0, scaleX: 1, scaleY: 1, color: '#D4A359' });
+        saveStateForUndo();
+        draw();
+
+        const p1Before = snap();
+        undoLastAction(); draw(); const p1Undo1 = snap(); const p1Undo1H = items[0] ? items[0].height : 0;
+        undoLastAction(); draw(); const p1Undo2 = snap();
+        redoLastAction(); draw(); const p1Redo1 = snap();
+        redoLastAction(); draw(); const p1Redo2 = snap();
+
+        // Path 2: Linked Gantt task updated live on Moodgantt (20% -> 85%) -> return to canvas -> draw() -> Undo box & note to 0 & Redo
+        // Also verify serializeItems() refreshes snapshot on clone without mutating live item, and task deletion preserves cached snapshot!
+        const liveTask = gp.data.groups[0].tasks[0];
+        liveTask.name = 'Shoot Opening Scene';
+        liveTask.status = 'wip';
+        liveTask.progress = 20;
+
+        items.length = 0;
+        selectedItems = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+
+        const linkedNote = {
+            id: 'p2-gantt-note',
+            type: 'text',
+            x: 80,
+            y: 80,
+            width: 260,
+            height: 400,
+            title: 'Shoot Opening Scene',
+            text: '**Status:** wip\n**Progress:** 20%\n**Assignee:** Alex\n**Dates:** 2026-12-01 to 2026-12-10',
+            color: '#D4A359',
+            bgColor: '#ffffff',
+            opacity: 1,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+            ganttLink: {
+                projectId: gp.id,
+                groupId: 'grp_f1r2',
+                taskId: 'task_f1r2',
+                cachedTitle: 'Shoot Opening Scene',
+                cachedText: '**Status:** wip\n**Progress:** 20%\n**Assignee:** Alex\n**Dates:** 2026-12-01 to 2026-12-10',
+                cachedColor: '#D4A359',
+                cachedStatus: 'wip',
+            },
+        };
+        items.push(linkedNote);
+        saveStateForUndo();
+        items.push({ id: 'p2-box', type: 'box', x: 420, y: 120, width: 100, height: 80, rotation: 0, scaleX: 1, scaleY: 1, color: '#2589BD' });
+        saveStateForUndo();
+        draw();
+
+        // Update task live on Moodgantt then return to canvas & draw()
+        switchTab(gp.id);
+        liveTask.name = 'Shoot Opening Scene v2';
+        liveTask.status = 'review';
+        liveTask.progress = 85;
+        switchTab(canvasBoardId);
+        draw();
+        draw();
+
+        const p2LiveNoteUnmutated =
+            items[0].title === 'Shoot Opening Scene' &&
+            items[0].text.includes('20%') &&
+            items[0].ganttLink.cachedStatus === 'wip';
+
+        // serializeItems() must produce a fresh export snapshot without mutating live items
+        const serializedClone = serializeItems(items);
+        const p2ExportFresh =
+            serializedClone[0].title === 'Shoot Opening Scene v2' &&
+            serializedClone[0].text.includes('85%') &&
+            serializedClone[0].color === '#2589BD' &&
+            serializedClone[0].ganttLink.cachedTitle === 'Shoot Opening Scene v2' &&
+            serializedClone[0].ganttLink.cachedStatus === 'review';
+        const p2LiveStillUnmutatedAfterSerialize =
+            items[0].title === 'Shoot Opening Scene' &&
+            items[0].ganttLink.cachedTitle === 'Shoot Opening Scene';
+
+        const p2Before = snap();
+        undoLastAction(); draw(); const p2Undo1 = snap();
+        undoLastAction(); draw(); const p2Undo2 = snap();
+        redoLastAction(); draw(); const p2Redo1 = snap();
+        redoLastAction(); draw(); const p2Redo2 = snap();
+
+        // M-31 non-destructive fallback when Gantt task is deleted
+        gp.data.groups[0].tasks = [];
+        draw();
+        const p2AfterTaskDeleteTitle = items[0] ? items[0].title : '';
+        const p2AfterTaskDeleteHasDeletedMarker = items[0] ? String(items[0].text || '').includes('(Gantt Task deleted)') : true;
+        undoLastAction(); draw(); const p2UndoAfterDel1 = snap();
+        undoLastAction(); draw(); const p2UndoAfterDel2 = snap();
+
+        // Path 3: Multi-line text note narrowed/shortened -> draw() -> add box -> full Undo to 0 & Redo
+        items.length = 0;
+        selectedItems = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+
+        const multiNote = {
+            id: 'p3-multiline-note',
+            type: 'text',
+            x: 100,
+            y: 100,
+            width: 240,
+            height: 180,
+            title: 'Production Notes',
+            text: '# Scene Breakdown\n- Lighting key warm amber bounce\n- Camera 35mm anamorphic dolly track\n- Sound foley footsteps and distant wind\n- Color grade shadow lift with subtle grain',
+            fontSize: 16,
+            fontFamily: 'Nunito',
+            color: '#D4A359',
+            bgColor: '#ffffff',
+            opacity: 1,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+        };
+        updateNoteDimensions(multiNote);
+        items.push(multiNote);
+        saveStateForUndo();
+        draw();
+
+        // Narrow & shorten manually (below wrapped height AND also verify width < 120 read-only safety)
+        multiNote.width = 140;
+        multiNote.height = 130;
+        saveStateForUndo();
+        draw();
+        draw();
+        const p3WidthAfterDraw = multiNote.width;
+        const p3HeightAfterDraw = multiNote.height;
+
+        items.push({ id: 'p3-box', type: 'box', x: 420, y: 120, width: 90, height: 70, rotation: 0, scaleX: 1, scaleY: 1, color: '#D4A359' });
+        saveStateForUndo();
+        draw();
+
+        const p3Before = snap();
+        undoLastAction(); draw(); const p3Undo1 = snap(); const p3Undo1H = items[0] ? items[0].height : 0;
+        undoLastAction(); draw(); const p3Undo2 = snap();
+        undoLastAction(); draw(); const p3Undo3 = snap();
+        redoLastAction(); draw(); const p3Redo1 = snap();
+        redoLastAction(); draw(); const p3Redo2 = snap();
+        redoLastAction(); draw(); const p3Redo3 = snap();
+
+        // Also verify width < 120 is never mutated by drawTextItem(), and normalizeTextNoteDimensions() clamps cleanly
+        const narrowNote = {
+            id: 'p3-narrow-note',
+            type: 'text',
+            x: 100,
+            y: 350,
+            width: 80,
+            height: 90,
+            title: 'Tight',
+            text: 'Wrapped body text that exceeds ninety pixels vertically when narrow',
+            fontSize: 16,
+            fontFamily: 'Nunito',
+            color: '#D4A359',
+            bgColor: '#ffffff',
+            opacity: 1,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+        };
+        items.push(narrowNote);
+        draw();
+        const narrowUnmutatedByDraw = narrowNote.width === 80 && narrowNote.height === 90;
+        normalizeTextNoteDimensions(narrowNote, { preserveLargerHeight: true });
+        const narrowNormalizedOk = narrowNote.width === 120 && narrowNote.height > 90;
+
+        return {
+            clipboardHeightAfterCopy,
+            p1HeightAfterPaste,
+            p1HeightAfterDraw,
+            p1Before, p1Undo1, p1Undo1H, p1Undo2, p1Redo1, p1Redo2,
+            p2LiveNoteUnmutated,
+            p2ExportFresh,
+            p2LiveStillUnmutatedAfterSerialize,
+            p2Before, p2Undo1, p2Undo2, p2Redo1, p2Redo2,
+            p2AfterTaskDeleteTitle,
+            p2AfterTaskDeleteHasDeletedMarker,
+            p2UndoAfterDel1, p2UndoAfterDel2,
+            p3WidthAfterDraw,
+            p3HeightAfterDraw,
+            p3Before, p3Undo1, p3Undo1H, p3Undo2, p3Undo3, p3Redo1, p3Redo2, p3Redo3,
+            narrowUnmutatedByDraw,
+            narrowNormalizedOk,
+        };
+    });
+    assert.ok(f1r2Check.clipboardHeightAfterCopy > 150, `F1-R2 Path 1: #gantt-copy-link-btn must normalize initial height >150 (got ${f1r2Check.clipboardHeightAfterCopy})`);
+    assert.equal(f1r2Check.p1HeightAfterDraw, f1r2Check.p1HeightAfterPaste, 'F1-R2 Path 1: draw() must NOT mutate pasted ganttLink note height');
+    assert.deepEqual(f1r2Check.p1Before, { len: 2, hLen: 3, hIdx: 2 });
+    assert.deepEqual(f1r2Check.p1Undo1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R2 Path 1: Undo #1 must remove box cleanly');
+    assert.equal(f1r2Check.p1Undo1H, f1r2Check.p1HeightAfterPaste, 'F1-R2 Path 1: restored ganttLink height must stay stable across draw()');
+    assert.deepEqual(f1r2Check.p1Undo2, { len: 0, hLen: 3, hIdx: 0 }, 'F1-R2 Path 1: Undo #2 must step cleanly to 0 without infinite trap');
+    assert.deepEqual(f1r2Check.p1Redo1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R2 Path 1: Redo #1 must restore ganttLink note');
+    assert.deepEqual(f1r2Check.p1Redo2, { len: 2, hLen: 3, hIdx: 2 }, 'F1-R2 Path 1: Redo #2 must restore box');
+
+    assert.equal(f1r2Check.p2LiveNoteUnmutated, true, 'F1-R2 Path 2: drawTextItem() must NOT mutate live ganttLink item fields on live task update');
+    assert.equal(f1r2Check.p2ExportFresh, true, 'F1-R2 Path 2 / M-31: serializeItems() must refresh live ganttLink snapshot on export clone');
+    assert.equal(f1r2Check.p2LiveStillUnmutatedAfterSerialize, true, 'F1-R2 Path 2: serializeItems() must NOT mutate live ganttLink item');
+    assert.deepEqual(f1r2Check.p2Before, { len: 2, hLen: 3, hIdx: 2 });
+    assert.deepEqual(f1r2Check.p2Undo1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R2 Path 2: Undo #1 after live Gantt update must immediately remove box (NOT lock out Undo)');
+    assert.deepEqual(f1r2Check.p2Undo2, { len: 0, hLen: 3, hIdx: 0 }, 'F1-R2 Path 2: Undo #2 must reach 0');
+    assert.deepEqual(f1r2Check.p2Redo1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R2 Path 2: Redo #1 must restore linked note');
+    assert.deepEqual(f1r2Check.p2Redo2, { len: 2, hLen: 3, hIdx: 2 }, 'F1-R2 Path 2: Redo #2 must restore box');
+    assert.equal(f1r2Check.p2AfterTaskDeleteTitle, 'Shoot Opening Scene', 'F1-R2 / M-31: deleting Gantt task must preserve cached title');
+    assert.equal(f1r2Check.p2AfterTaskDeleteHasDeletedMarker, false, 'F1-R2 / M-31: deleting Gantt task must NEVER write "(Gantt Task deleted)"');
+    assert.deepEqual(f1r2Check.p2UndoAfterDel1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R2 / M-31: Undo #1 after task deletion must still work cleanly');
+    assert.deepEqual(f1r2Check.p2UndoAfterDel2, { len: 0, hLen: 3, hIdx: 0 }, 'F1-R2 / M-31: Undo #2 after task deletion must reach 0');
+
+    assert.equal(f1r2Check.p3WidthAfterDraw, 140, 'F1-R2 Path 3: drawTextItem() must NOT mutate narrowed text note width');
+    assert.equal(f1r2Check.p3HeightAfterDraw, 130, 'F1-R2 Path 3: drawTextItem() must NOT mutate shortened text note height');
+    assert.deepEqual(f1r2Check.p3Before, { len: 2, hLen: 4, hIdx: 3 });
+    assert.deepEqual(f1r2Check.p3Undo1, { len: 1, hLen: 4, hIdx: 2 }, 'F1-R2 Path 3: Undo #1 must remove box');
+    assert.equal(f1r2Check.p3Undo1H, 130, 'F1-R2 Path 3: restored shortened note height must stay 130 across draw()');
+    assert.deepEqual(f1r2Check.p3Undo2, { len: 1, hLen: 4, hIdx: 1 }, 'F1-R2 Path 3: Undo #2 must step cleanly past shortened note');
+    assert.deepEqual(f1r2Check.p3Undo3, { len: 0, hLen: 4, hIdx: 0 }, 'F1-R2 Path 3: Undo #3 must reach 0 without trap');
+    assert.deepEqual(f1r2Check.p3Redo1, { len: 1, hLen: 4, hIdx: 1 }, 'F1-R2 Path 3: Redo #1');
+    assert.deepEqual(f1r2Check.p3Redo2, { len: 1, hLen: 4, hIdx: 2 }, 'F1-R2 Path 3: Redo #2');
+    assert.deepEqual(f1r2Check.p3Redo3, { len: 2, hLen: 4, hIdx: 3 }, 'F1-R2 Path 3: Redo #3');
+    assert.equal(f1r2Check.narrowUnmutatedByDraw, true, 'F1-R2 Path 3: width < 120 must NOT mutate inside drawTextItem()');
+    assert.equal(f1r2Check.narrowNormalizedOk, true, 'F1-R2 Path 3: normalizeTextNoteDimensions() must clamp width=120 and fit height');
+
+    // 3c. Bug F1-R3A: Live-grown ganttLink note + narrowed 140x130 text note + grouped ganttLink — PNG export zero clipping,
+    // lower-half hit-testing, ports, scale gizmo, viewport culling, getItemBoundingBox() parity, and ZERO item.height mutation
+    const f1r3aCheck = await page.evaluate(async () => {
+        const prevGrid = showGrid;
+        const prevShadow = showDropShadow;
+        const prevBg = canvasBackgroundColor;
+        const prevZoom = cameraZoom;
+        const prevOffset = { ...cameraOffset };
+        const prevGizmo = activeGizmo;
+
+        const captureExportMetrics = async (triggerExport) => {
+            let capturedHref = '';
+            const origClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function () {
+                capturedHref = this.href || '';
+            };
+            try {
+                triggerExport();
+            } finally {
+                HTMLAnchorElement.prototype.click = origClick;
+            }
+            if (!capturedHref.startsWith('data:image/png;base64,')) {
+                return { ok: false, width: 0, height: 0, bottomEdgeNonBgPx: -1, bottomMarginPx: -1 };
+            }
+            const img = new Image();
+            await new Promise((resolve, reject) => {
+                img.onload = resolve;
+                img.onerror = () => reject(new Error('Failed to decode exported PNG'));
+                img.src = capturedHref;
+            });
+            const off = document.createElement('canvas');
+            off.width = img.width;
+            off.height = img.height;
+            const g = off.getContext('2d');
+            g.drawImage(img, 0, 0);
+            const data = g.getImageData(0, 0, off.width, off.height).data;
+            const isBg = (r, gr, b) => Math.abs(r - 18) <= 3 && Math.abs(gr - 17) <= 3 && Math.abs(b - 16) <= 3;
+
+            let bottomEdgeNonBgPx = 0;
+            const lastRow = off.height - 1;
+            for (let x = 0; x < off.width; x++) {
+                const idx = (lastRow * off.width + x) * 4;
+                if (!isBg(data[idx], data[idx + 1], data[idx + 2])) bottomEdgeNonBgPx++;
+            }
+            let lastContentY = -1;
+            for (let y = off.height - 1; y >= 0 && lastContentY === -1; y--) {
+                for (let x = 0; x < off.width; x++) {
+                    const idx = (y * off.width + x) * 4;
+                    if (!isBg(data[idx], data[idx + 1], data[idx + 2])) {
+                        lastContentY = y;
+                        break;
+                    }
+                }
+            }
+            const bottomMarginPx = lastContentY === -1 ? -1 : (off.height - 1) - lastContentY;
+            return { ok: true, width: off.width, height: off.height, bottomEdgeNonBgPx, bottomMarginPx };
+        };
+
+        try {
+            // Case 1: Live-grown ganttLink note (short task -> long multi-line task)
+            createNewProject('moodgantt');
+            const gp = projects.find((p) => p.id === activeProjectId);
+            gp.data.groups = [{
+                id: 'grp_r3a',
+                name: 'Production',
+                color: '#D4A359',
+                collapsed: false,
+                tasks: [{
+                    id: 'task_r3a',
+                    name: 'Short Task',
+                    status: 'wip',
+                    progress: 25,
+                    assignee: 'Li',
+                    startDate: '2026-12-01',
+                    endDate: '2026-12-05',
+                    dependsOn: '',
+                }],
+            }];
+            renderGanttView(gp);
+            ganttContextTarget = { projectId: gp.id, groupId: 'grp_r3a', taskId: 'task_r3a' };
+            document.getElementById('gantt-copy-link-btn').click();
+
+            createNewProject('moodinfinite');
+            const canvasBoardId = activeProjectId;
+            resizeCanvas();
+            canvasBackgroundColor = '#121110';
+            showGrid = false;
+            showDropShadow = false;
+            cameraZoom = 1;
+            cameraOffset = { x: 0, y: 0 };
+            items.length = 0;
+            selectedItems = [];
+            historyStack = [JSON.stringify(items, historyReplacer)];
+            historyIndex = 0;
+
+            pasteItems();
+            const gNote = items[0];
+            gNote.x = 100;
+            gNote.y = 100;
+            delete gNote._cachedBox;
+            gNote._isDirty = true;
+            selectedItems = [];
+            draw(); // Populates initial _cachedBox for short task
+            const initialModelH = gNote.height;
+
+            // Update task on Moodgantt to a realistic multi-line title & assignee, then return WITHOUT invalidating _cachedBox
+            switchTab(gp.id);
+            const liveTask = gp.data.groups[0].tasks[0];
+            liveTask.name = 'Finalize Act 2 Lighting, Sound Design, Color Grading, VFX Compositing & Client Delivery Package';
+            liveTask.assignee = 'Senior Technical Director & Compositing Lead';
+            liveTask.status = 'review';
+            liveTask.progress = 75;
+
+            switchTab(canvasBoardId);
+            resizeCanvas();
+            canvasBackgroundColor = '#121110';
+            showGrid = false;
+            showDropShadow = false;
+            cameraZoom = 1;
+            cameraOffset = { x: 0, y: 0 };
+            selectedItems = [];
+            draw();
+
+            const gNoteHeightAfterGrowDraw = gNote.height;
+            const resolvedGantt = _resolveGanttLinkDisplay(gNote);
+            const renderW = Math.max(120, gNote.width);
+            const layoutGantt = _measureTextNoteLayout(ctx, gNote, resolvedGantt.title, resolvedGantt.text, renderW);
+            const expectedGanttRenderH = Math.max(gNote.height, layoutGantt.necessaryHeight);
+            const ganttBbox = getItemBoundingBox(gNote);
+
+            // Connector ports & scale gizmo must align with rendered card geometry
+            const ports = getItemPorts(gNote);
+            const pBottom = ports.find((p) => p.side === 'bottom');
+            const pRight = ports.find((p) => p.side === 'right');
+            const portsAligned = Boolean(
+                pBottom && Math.abs(pBottom.y - (gNote.y + expectedGanttRenderH)) <= 1 &&
+                pRight && Math.abs(pRight.y - (gNote.y + expectedGanttRenderH / 2)) <= 1
+            );
+            selectedItems = [gNote];
+            activeGizmo = 'scale';
+            const scaleGizmoHit = getGizmoAtPosition({ x: gNote.x + renderW, y: gNote.y + expectedGanttRenderH });
+            activeGizmo = null;
+            selectedItems = [];
+
+            const ganttFullPng = await captureExportMetrics(() => saveAsPng());
+            selectedItems = [gNote];
+            const ganttSelPng = await captureExportMetrics(() => exportSelectionAsPng());
+            selectedItems = [];
+            const gNoteHeightAfterExport = gNote.height;
+
+            // Hit-testing upper & grown lower halves of the visible card
+            const hitUpper = getItemAtPosition({ x: gNote.x + 100, y: gNote.y + 40 });
+            const lowerProbeY = gNote.y + initialModelH + Math.floor((expectedGanttRenderH - initialModelH) / 2);
+            const hitLower = getItemAtPosition({ x: gNote.x + 100, y: lowerProbeY });
+
+            // Viewport culling: pan camera so raw model bottom (initialModelH) is >50px past top edge (culled under old code),
+            // while rendered bottom (expectedGanttRenderH) remains visibly onscreen
+            cameraZoom = 1;
+            cameraOffset = { x: 0, y: -(gNote.y + initialModelH + 60) };
+            draw();
+            const visibleBottomScreenY = expectedGanttRenderH - initialModelH - 60;
+            const sampleY = Math.max(4, Math.min(24, Math.floor(visibleBottomScreenY / 2)));
+            const patch = ctx.getImageData(Math.round(gNote.x + 20), sampleY, 40, 12).data;
+            let culledVisibleWhitePx = 0;
+            for (let i = 0; i < patch.length; i += 4) {
+                if (patch[i] >= 245 && patch[i + 1] >= 245 && patch[i + 2] >= 245 && patch[i + 3] >= 250) {
+                    culledVisibleWhitePx++;
+                }
+            }
+            cameraOffset = { x: 0, y: 0 };
+            const gNoteHeightAfterCull = gNote.height;
+
+            // Grouped ganttLink live growth: bbox, hit-test, _getItemSelectionFrame, getItemPorts, scale gizmo & rotated scale drag must match rendered bounds with ZERO mutation
+            const siblingBox = { id: 'r3a_grp_box', type: 'box', x: 400, y: 100, width: 80, height: 80, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, color: '#D4A359' };
+            items.push(siblingBox);
+            selectedItems = [gNote, siblingBox];
+            groupSelectedItems();
+            const grp = items.find((i) => i.type === 'group');
+            selectedItems = [];
+            draw();
+            const grpBoxBeforeGrow = getItemBoundingBox(grp);
+            liveTask.name = liveTask.name + ' — Extra Extended Delivery Notes, Final QC Signoff, Archival Backup & Multi-Platform Mastering Checklist';
+            draw();
+            const grpModelHBefore = grp.height;
+            const grpChildHBefore = grp.items[0].height;
+            const grpBoxAfterGrow = getItemBoundingBox(grp);
+            const grpHitLower = getItemAtPosition({ x: grp.x + 80, y: grpBoxAfterGrow.y + grpBoxAfterGrow.height - 20 });
+
+            // F1-R3A-GRP unrotated: _getItemSelectionFrame, getItemPorts, and scale gizmo match rendered bottom without mutating group or child
+            const grpFrame = _getItemSelectionFrame(grp);
+            const grpPorts = getItemPorts(grp);
+            const grpBottomPort = grpPorts.find((p) => p.side === 'bottom');
+            const grpRightPort = grpPorts.find((p) => p.side === 'right');
+            const grpRenderedBottom = grpBoxAfterGrow.y + grpBoxAfterGrow.height;
+            const grpFrameAligned = Boolean(
+                Math.abs(grpFrame.height - grpBoxAfterGrow.height) <= 1 &&
+                Math.abs((grpFrame.cy + grpFrame.bottom) - grpRenderedBottom) <= 1
+            );
+            const grpPortsAligned = Boolean(
+                grpBottomPort && Math.abs(grpBottomPort.y - grpRenderedBottom) <= 1 &&
+                grpRightPort && Math.abs(grpRightPort.y - (grpBoxAfterGrow.y + grpBoxAfterGrow.height / 2)) <= 1
+            );
+            selectedItems = [grp];
+            activeGizmo = 'scale';
+            const grpScaleGizmoHit = getGizmoAtPosition({ x: grpFrame.cx + grpFrame.right, y: grpFrame.cy + grpFrame.bottom });
+
+            // F1-R3A-GRP rotated 30 deg: frame, ports, gizmo hit, and 1px real mouse scale-gizmo drag have zero jump & zero prior mutation
+            grp.rotation = Math.PI / 6;
+            delete grp._cachedBox;
+            grp._isDirty = true;
+            draw();
+            const grpRotFrame = _getItemSelectionFrame(grp);
+            const grpRotPorts = getItemPorts(grp);
+            const grpRotCos = Math.cos(grpRotFrame.rot);
+            const grpRotSin = Math.sin(grpRotFrame.rot);
+            const grpRotMidX = (grpRotFrame.left + grpRotFrame.right) / 2;
+            const expectedRotBottomX = grpRotFrame.cx + grpRotMidX * grpRotCos - grpRotFrame.bottom * grpRotSin;
+            const expectedRotBottomY = grpRotFrame.cy + grpRotMidX * grpRotSin + grpRotFrame.bottom * grpRotCos;
+            const grpRotBottomPort = grpRotPorts.find((p) => p.side === 'bottom');
+            const grpRotPortsAligned = Boolean(
+                Math.abs(grpRotFrame.height - grpFrame.height) <= 1 &&
+                grpRotBottomPort &&
+                Math.abs(grpRotBottomPort.x - expectedRotBottomX) <= 1 &&
+                Math.abs(grpRotBottomPort.y - expectedRotBottomY) <= 1
+            );
+            const rotHandleWorldX = grpRotFrame.cx + grpRotFrame.right * grpRotCos - grpRotFrame.bottom * grpRotSin;
+            const rotHandleWorldY = grpRotFrame.cy + grpRotFrame.right * grpRotSin + grpRotFrame.bottom * grpRotCos;
+            const grpRotScaleGizmoHit = getGizmoAtPosition({ x: rotHandleWorldX, y: rotHandleWorldY });
+            const grpZeroMutationBeforeDrag = grp.height === grpModelHBefore && grp.items[0].height === grpChildHBefore;
+
+            const grpWidthBeforeDrag = grp.width;
+            const grpBoxChildHBeforeDrag = grp.items[1].height;
+            const grpCvRect = canvas.getBoundingClientRect();
+            const rotHandleScreen = worldToScreen({ x: rotHandleWorldX, y: rotHandleWorldY });
+            const rotClientX = grpCvRect.left + rotHandleScreen.x;
+            const rotClientY = grpCvRect.top + rotHandleScreen.y;
+            canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: rotClientX, clientY: rotClientY, bubbles: true }));
+            canvas.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: rotClientX + 2, clientY: rotClientY + 2, bubbles: true }));
+            canvas.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: rotClientX + 2, clientY: rotClientY + 2, bubbles: true }));
+            const grpRotDragZeroJump = Boolean(
+                Math.abs(grp.width / grpWidthBeforeDrag - 1) < 0.05 &&
+                Math.abs(grp.items[1].height / grpBoxChildHBeforeDrag - 1) < 0.05
+            );
+            activeGizmo = null;
+            selectedItems = [];
+
+            // Case 2: Narrowed 140x130 text note with tall wrapped body
+            items.length = 0;
+            selectedItems = [];
+            const narrowedNote = {
+                id: 'r3a-narrowed-note',
+                type: 'text',
+                x: 100,
+                y: 100,
+                width: 140,
+                height: 130,
+                title: 'Production Breakdown Checklist',
+                text: '# Scene Notes\n- Warm key lighting on hero talent\n- 35mm anamorphic dolly move across room\n- Capture clean room tone and footsteps\n- Deliver graded ProRes master to client',
+                fontSize: 16,
+                fontFamily: 'Nunito',
+                color: '#D4A359',
+                bgColor: '#ffffff',
+                opacity: 1,
+                rotation: 0,
+                scaleX: 1,
+                scaleY: 1,
+            };
+            items.push(narrowedNote);
+            draw();
+
+            const narrowLayout = _measureTextNoteLayout(ctx, narrowedNote, narrowedNote.title, narrowedNote.text, Math.max(120, narrowedNote.width));
+            const expectedNarrowRenderH = Math.max(narrowedNote.height, narrowLayout.necessaryHeight);
+            const narrowBbox = getItemBoundingBox(narrowedNote);
+            const narrowFullPng = await captureExportMetrics(() => saveAsPng());
+            selectedItems = [narrowedNote];
+            const narrowSelPng = await captureExportMetrics(() => exportSelectionAsPng());
+            selectedItems = [];
+            const narrowHitLower = getItemAtPosition({
+                x: narrowedNote.x + 70,
+                y: narrowedNote.y + 130 + Math.floor((expectedNarrowRenderH - 130) / 2),
+            });
+            const narrowModelUnmutated = narrowedNote.width === 140 && narrowedNote.height === 130;
+
+            return {
+                initialModelH,
+                gNoteHeightAfterGrowDraw,
+                gNoteHeightAfterExport,
+                gNoteHeightAfterCull,
+                expectedGanttRenderH,
+                ganttBboxH: ganttBbox.height,
+                portsAligned,
+                scaleGizmoHit,
+                ganttFullPng,
+                ganttSelPng,
+                hitUpperFound: Boolean(hitUpper && hitUpper.id === gNote.id),
+                hitLowerFound: Boolean(hitLower && hitLower.id === gNote.id),
+                visibleBottomScreenY,
+                culledVisibleWhitePx,
+                grpGrewLive: grpBoxAfterGrow.height > grpBoxBeforeGrow.height + 20,
+                grpHitLowerFound: Boolean(grpHitLower && grpHitLower.id === grp.id),
+                grpFrameAligned,
+                grpPortsAligned,
+                grpScaleGizmoHit,
+                grpRotPortsAligned,
+                grpRotScaleGizmoHit,
+                grpZeroMutationBeforeDrag,
+                grpRotDragZeroJump,
+                expectedNarrowRenderH,
+                narrowBboxH: narrowBbox.height,
+                narrowFullPng,
+                narrowSelPng,
+                narrowHitLowerFound: Boolean(narrowHitLower && narrowHitLower.id === narrowedNote.id),
+                narrowModelUnmutated,
+            };
+        } finally {
+            showGrid = prevGrid;
+            showDropShadow = prevShadow;
+            canvasBackgroundColor = prevBg;
+            cameraZoom = prevZoom;
+            cameraOffset = prevOffset;
+            activeGizmo = prevGizmo;
+            selectedItems = [];
+        }
+    });
+    assert.ok(f1r3aCheck.expectedGanttRenderH >= f1r3aCheck.initialModelH + 100,
+        `F1-R3A: live ganttLink task update must grow renderH by >=100px (${f1r3aCheck.initialModelH} -> ${f1r3aCheck.expectedGanttRenderH})`);
+    assert.equal(f1r3aCheck.gNoteHeightAfterGrowDraw, f1r3aCheck.initialModelH, 'F1-R3A: draw() must NOT mutate live-grown ganttLink item.height');
+    assert.equal(f1r3aCheck.gNoteHeightAfterExport, f1r3aCheck.initialModelH, 'F1-R3A: PNG export must NOT mutate live-grown ganttLink item.height');
+    assert.equal(f1r3aCheck.gNoteHeightAfterCull, f1r3aCheck.initialModelH, 'F1-R3A: viewport culling must NOT mutate live-grown ganttLink item.height');
+    assert.ok(Math.abs(f1r3aCheck.ganttBboxH - f1r3aCheck.expectedGanttRenderH) <= 1,
+        `F1-R3A: getItemBoundingBox().height (${f1r3aCheck.ganttBboxH}) must match rendered height (${f1r3aCheck.expectedGanttRenderH})`);
+    assert.equal(f1r3aCheck.portsAligned, true, 'F1-R3A: getItemPorts() must align with rendered text note bottom/side edges');
+    assert.equal(f1r3aCheck.scaleGizmoHit, 'scale', 'F1-R3A: getGizmoAtPosition() must hit scale handle at rendered bottom-right corner');
+    assert.equal(f1r3aCheck.ganttFullPng.ok, true, 'F1-R3A: saveAsPng() must succeed on live-grown ganttLink note');
+    assert.equal(f1r3aCheck.ganttFullPng.bottomEdgeNonBgPx, 0, `F1-R3A: saveAsPng() clipped bottom of live-grown ganttLink note (${JSON.stringify(f1r3aCheck.ganttFullPng)})`);
+    assert.ok(f1r3aCheck.ganttFullPng.bottomMarginPx >= 48 && f1r3aCheck.ganttFullPng.bottomMarginPx <= 52,
+        `F1-R3A: saveAsPng() must preserve ~50px bottom margin (${JSON.stringify(f1r3aCheck.ganttFullPng)})`);
+    assert.equal(f1r3aCheck.ganttSelPng.ok, true, 'F1-R3A: exportSelectionAsPng() must succeed on live-grown ganttLink note');
+    assert.equal(f1r3aCheck.ganttSelPng.bottomEdgeNonBgPx, 0, `F1-R3A: exportSelectionAsPng() clipped bottom of live-grown ganttLink note (${JSON.stringify(f1r3aCheck.ganttSelPng)})`);
+    assert.ok(f1r3aCheck.ganttSelPng.bottomMarginPx >= 48 && f1r3aCheck.ganttSelPng.bottomMarginPx <= 52,
+        `F1-R3A: exportSelectionAsPng() must preserve ~50px bottom margin (${JSON.stringify(f1r3aCheck.ganttSelPng)})`);
+    assert.equal(f1r3aCheck.hitUpperFound, true, 'F1-R3A: getItemAtPosition() must select upper half of live-grown ganttLink note');
+    assert.equal(f1r3aCheck.hitLowerFound, true, 'F1-R3A: getItemAtPosition() must select lower grown half of live-grown ganttLink note');
+    assert.ok(f1r3aCheck.visibleBottomScreenY >= 40 && f1r3aCheck.culledVisibleWhitePx >= 100,
+        `F1-R3A: viewport culling must keep visible lower card rendered when top scrolls offscreen (visibleBottom=${f1r3aCheck.visibleBottomScreenY}, whitePx=${f1r3aCheck.culledVisibleWhitePx})`);
+    assert.equal(f1r3aCheck.grpGrewLive, true, 'F1-R3A: group containing live ganttLink note must grow getItemBoundingBox() dynamically');
+    assert.equal(f1r3aCheck.grpHitLowerFound, true, 'F1-R3A: getItemAtPosition() must hit lower grown region of grouped ganttLink note');
+    assert.equal(f1r3aCheck.grpFrameAligned, true, 'F1-R3A-GRP: _getItemSelectionFrame(group) must wrap full rendered bottom of live-grown grouped ganttLink note');
+    assert.equal(f1r3aCheck.grpPortsAligned, true, 'F1-R3A-GRP: getItemPorts(group) must place bottom/right ports on rendered edges of expanded group');
+    assert.equal(f1r3aCheck.grpScaleGizmoHit, 'scale', 'F1-R3A-GRP: getGizmoAtPosition() must hit scale handle at rendered bottom-right of expanded group');
+    assert.equal(f1r3aCheck.grpRotPortsAligned, true, 'F1-R3A-GRP: rotated 30deg expanded group frame & bottom port must match rendered edge');
+    assert.equal(f1r3aCheck.grpRotScaleGizmoHit, 'scale', 'F1-R3A-GRP: rotated 30deg expanded group scale handle must hit rendered corner');
+    assert.equal(f1r3aCheck.grpZeroMutationBeforeDrag, true, 'F1-R3A-GRP: frame/port/gizmo queries must NOT mutate group.height or child height');
+    assert.equal(f1r3aCheck.grpRotDragZeroJump, true, 'F1-R3A-GRP: 1px real mouse scale-gizmo drag on rotated expanded group must have zero initial scale jump');
+
+    assert.ok(f1r3aCheck.expectedNarrowRenderH > 300, `F1-R3A: narrowed 140x130 text note should wrap beyond 300px (got ${f1r3aCheck.expectedNarrowRenderH})`);
+    assert.equal(f1r3aCheck.narrowModelUnmutated, true, 'F1-R3A: narrowed 140x130 text note must keep item.width=140, item.height=130 unmutated');
+    assert.ok(Math.abs(f1r3aCheck.narrowBboxH - f1r3aCheck.expectedNarrowRenderH) <= 1,
+        `F1-R3A: narrowed text note getItemBoundingBox().height (${f1r3aCheck.narrowBboxH}) must match renderH (${f1r3aCheck.expectedNarrowRenderH})`);
+    assert.equal(f1r3aCheck.narrowFullPng.bottomEdgeNonBgPx, 0, `F1-R3A: saveAsPng() clipped narrowed 140x130 note (${JSON.stringify(f1r3aCheck.narrowFullPng)})`);
+    assert.ok(f1r3aCheck.narrowFullPng.bottomMarginPx >= 48 && f1r3aCheck.narrowFullPng.bottomMarginPx <= 52,
+        `F1-R3A: saveAsPng() narrowed note bottom margin must be ~50px (${JSON.stringify(f1r3aCheck.narrowFullPng)})`);
+    assert.equal(f1r3aCheck.narrowSelPng.bottomEdgeNonBgPx, 0, `F1-R3A: exportSelectionAsPng() clipped narrowed 140x130 note (${JSON.stringify(f1r3aCheck.narrowSelPng)})`);
+    assert.ok(f1r3aCheck.narrowSelPng.bottomMarginPx >= 48 && f1r3aCheck.narrowSelPng.bottomMarginPx <= 52,
+        `F1-R3A: exportSelectionAsPng() narrowed note bottom margin must be ~50px (${JSON.stringify(f1r3aCheck.narrowSelPng)})`);
+    assert.equal(f1r3aCheck.narrowHitLowerFound, true, 'F1-R3A: getItemAtPosition() must select lower wrapped half of narrowed 140x130 note');
+
+    // 3d. Bug F1-R3B: Strictly read-only Moodtone render/sync/copy/bbox + ComfyUI genNode hydration & guards +
+    // drag-scratch transient keys & saveStateForUndo() Redo preservation
+    const f1r3bCheck = await page.evaluate(async () => {
+        const nextFrames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const snap = () => ({ len: items.length, hLen: historyStack.length, hIdx: historyIndex });
+        const makeLegacyMt = (id) => ({
+            id,
+            type: 'moodtone',
+            x: 80,
+            y: 80,
+            width: 400,
+            height: 220,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+            opacity: 1,
+            mode: 'shades',
+            baseColor: '#D4A359',
+            colors: ['#D4A359', '#3A342C', '#2589BD'],
+        });
+
+        createNewProject('moodinfinite');
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+
+        // Sub-check A: Direct draw() (1x DOM sync + 0.2x canvas fallback), getItemBoundingBox(), copyCss(), copyHex() perform ZERO mutation on raw legacy moodtone
+        items.length = 0;
+        selectedItems = [];
+        const rawMt = makeLegacyMt('mt_raw_readonly');
+        items.push(rawMt);
+        const rawBefore = JSON.stringify(items, historyReplacer);
+        draw();
+        await nextFrames();
+        cameraZoom = 0.2;
+        draw();
+        await nextFrames();
+        cameraZoom = 1;
+        const rawBbox = getItemBoundingBox(rawMt);
+        await window.MoodtoneNodeManager.copyCss(rawMt);
+        await window.MoodtoneNodeManager.copyHex(rawMt);
+        const rawAfter = JSON.stringify(items, historyReplacer);
+        const rawDrawZeroMutation =
+            rawAfter === rawBefore &&
+            rawMt.width === 400 &&
+            rawMt.height === 220 &&
+            rawMt.lockedColors === undefined;
+
+        // Sub-check B: Legacy/undersized moodtone JSON pasted via real ClipboardEvent('paste')
+        items.length = 0;
+        selectedItems = [];
+        clipboard = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+        const dt = new DataTransfer();
+        dt.setData('text/plain', JSON.stringify({ type: 'moodinfinite-items', items: [makeLegacyMt('mt_paste_r3b')] }));
+        window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        const pasteCount = items.length;
+        const pastedMtNormalized = Boolean(
+            items[0] &&
+            items[0].width === 660 &&
+            items[0].height === 360 &&
+            Array.isArray(items[0].lockedColors) &&
+            items[0].lockedColors.length === 3
+        );
+        const pasteBeforeDraw = JSON.stringify(items, historyReplacer);
+        draw();
+        await nextFrames();
+        const pasteAfterDraw = JSON.stringify(items, historyReplacer);
+        const pasteDrawZeroMutation = pasteAfterDraw === pasteBeforeDraw;
+
+        items.push({ id: 'mt_paste_box', type: 'box', x: 780, y: 80, width: 90, height: 70, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, color: '#D4A359' });
+        saveStateForUndo();
+        draw();
+        await nextFrames();
+
+        const pasteBefore = snap();
+        undoLastAction(); draw(); await nextFrames(); const pasteU1 = snap();
+        undoLastAction(); draw(); await nextFrames(); const pasteU2 = snap();
+        redoLastAction(); draw(); await nextFrames(); const pasteR1 = snap();
+        redoLastAction(); draw(); await nextFrames(); const pasteR2 = snap();
+
+        // Sub-check C: Legacy/undersized moodtone JSON injected directly into historyStack
+        items.length = 0;
+        selectedItems = [];
+        const histMt = makeLegacyMt('mt_hist_r3b');
+        const histBox = { id: 'mt_hist_box', type: 'box', x: 780, y: 80, width: 90, height: 70, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, color: '#2589BD' };
+        historyStack = [
+            JSON.stringify([]),
+            JSON.stringify([histMt]),
+            JSON.stringify([histMt, histBox]),
+        ];
+        historyIndex = 2;
+        loadStateFromHistory(historyStack[2]);
+        const histBeforeDraw = JSON.stringify(items, historyReplacer);
+        draw();
+        await nextFrames();
+        const histAfterDraw = JSON.stringify(items, historyReplacer);
+        const histDrawZeroMutation = histAfterDraw === histBeforeDraw;
+
+        const histBefore = snap();
+        undoLastAction();
+        const histU1BeforeDraw = JSON.stringify(items, historyReplacer);
+        draw();
+        await nextFrames();
+        const histU1AfterDraw = JSON.stringify(items, historyReplacer);
+        const histU1 = snap();
+        undoLastAction(); draw(); await nextFrames(); const histU2 = snap();
+        redoLastAction(); draw(); await nextFrames(); const histR1 = snap();
+        redoLastAction(); draw(); await nextFrames(); const histR2 = snap();
+
+        // Sub-check D: Proactive malformed/legacy genNode paste + <0.25 canvas fallback + ports + Undo/Redo
+        items.length = 0;
+        selectedItems = [];
+        clipboard = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+        const dtGn = new DataTransfer();
+        dtGn.setData('text/plain', JSON.stringify({
+            type: 'moodinfinite-items',
+            items: [{
+                id: 'gn_legacy_r3b',
+                type: 'genNode',
+                x: 80,
+                y: 80,
+                prompt: 42,
+                workflowId: 123,
+                outputs: ['stale_out'],
+                _runtime: { status: 'running' },
+            }],
+        }));
+        window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dtGn, bubbles: true, cancelable: true }));
+        const pGn = items[0];
+        const gnNormalized = Boolean(
+            pGn &&
+            pGn.width === 340 &&
+            pGn.height === 420 &&
+            pGn.prompt === '42' &&
+            pGn.workflowId === 'moss-image-t2i' &&
+            Array.isArray(pGn.outputs) && pGn.outputs.length === 0 &&
+            !('_runtime' in pGn)
+        );
+        let gnGuardErr = '';
+        let gnPortsLen = 0;
+        try {
+            const off = document.createElement('canvas');
+            off.width = 400;
+            off.height = 500;
+            const offCtx = off.getContext('2d');
+            if (window.ComfyGenNodeManager && typeof window.ComfyGenNodeManager.drawGenNodeOnCanvas === 'function') {
+                window.ComfyGenNodeManager.drawGenNodeOnCanvas(offCtx, { id: 'raw_gn_hostile', type: 'genNode', prompt: 42, workflowId: 123 });
+            }
+            gnPortsLen = getItemPorts({ id: 'raw_gn_hostile', type: 'genNode', workflowId: 123 }).length;
+            draw();
+            await nextFrames();
+        } catch (err) {
+            gnGuardErr = String(err);
+        }
+        items.push({ id: 'gn_box', type: 'box', x: 500, y: 80, width: 80, height: 60, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, color: '#D4A359' });
+        saveStateForUndo();
+        draw();
+        await nextFrames();
+        undoLastAction(); draw(); await nextFrames(); const gnU1 = snap();
+        undoLastAction(); draw(); await nextFrames(); const gnU2 = snap();
+        redoLastAction(); draw(); await nextFrames(); const gnR1 = snap();
+        redoLastAction(); draw(); await nextFrames(); const gnR2 = snap();
+
+        // Sub-check E: Real click-to-select (mousedown + mouseup without dragging) writes drag-scratch keys,
+        // strips them from historyReplacer, cleans them up on mouseup, and preserves the Redo stack intact
+        items.length = 0;
+        selectedItems = [];
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+        items.push({ id: 'ds_box1', type: 'box', x: 120, y: 120, width: 100, height: 80, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, color: '#D4A359' });
+        saveStateForUndo();
+        items.push({ id: 'ds_box2', type: 'box', x: 280, y: 120, width: 100, height: 80, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, color: '#2589BD' });
+        saveStateForUndo();
+        undoLastAction(); // Now at hIdx=1, hLen=3 (1 Redo step available)
+        draw();
+        const cvRect = canvas.getBoundingClientRect();
+        const boxSp = worldToScreen({ x: 170, y: 160 });
+        const clickClientX = cvRect.left + boxSp.x;
+        const clickClientY = cvRect.top + boxSp.y;
+        canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: clickClientX, clientY: clickClientY, bubbles: true }));
+        const hasScratchDuringHold = items[0] && items[0].originalX === 120 && !JSON.stringify(items, historyReplacer).includes('originalX');
+        canvas.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: clickClientX, clientY: clickClientY, bubbles: true }));
+        const scratchCleanedOnUp = items[0] && !('originalX' in items[0]) && !('originalY' in items[0]);
+        const dsAfterNoop = snap();
+        redoLastAction();
+        const dsAfterRedo = snap();
+
+        // Sub-check F (Bug F1-R3B-CANCEL): Real PointerEvent('pointercancel', { button: -1 }) mid-drag on BOTH
+        // #moodtone-dom-<id> .moodtone-header AND a canvas box terminates isMovingItems, cleans DRAG_SCRATCH_KEYS,
+        // and prevents runaway hover dragging on subsequent mousemove (buttons: 0)
+        const leakedScratchKeys = (obj) => Array.from(DRAG_SCRATCH_KEYS).filter((k) => obj && Object.prototype.hasOwnProperty.call(obj, k));
+
+        // Path 1: Moodtone DOM header pointercancel (button: -1)
+        items.length = 0;
+        selectedItems = [];
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        const mtCancel = window.MoodtoneNodeManager.createItem(100, 100);
+        items.push(mtCancel);
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+        draw();
+        await nextFrames();
+        const mtHeader = document.querySelector(`#moodtone-dom-${mtCancel.id} .moodtone-header`);
+        let mtCancelCheck = { headerFound: false };
+        if (mtHeader) {
+            const hr = mtHeader.getBoundingClientRect();
+            const hx = hr.left + Math.min(40, hr.width / 2);
+            const hy = hr.top + hr.height / 2;
+            const mtStartX = mtCancel.x;
+            const mtStartY = mtCancel.y;
+            mtHeader.dispatchEvent(new PointerEvent('pointerdown', { button: 0, buttons: 1, clientX: hx, clientY: hy, bubbles: true, cancelable: true }));
+            const movingDuringHold = isMovingItems === true;
+            window.dispatchEvent(new PointerEvent('pointercancel', { button: -1, buttons: 0, clientX: hx, clientY: hy, bubbles: true }));
+            const movingAfterCancel = isMovingItems === true;
+            const leakedAfterCancel = leakedScratchKeys(mtCancel);
+            window.dispatchEvent(new MouseEvent('mousemove', { buttons: 0, clientX: hx + 200, clientY: hy + 150, bubbles: true }));
+            canvas.dispatchEvent(new MouseEvent('mousemove', { buttons: 0, clientX: hx + 200, clientY: hy + 150, bubbles: true }));
+            mtCancelCheck = {
+                headerFound: true,
+                movingDuringHold,
+                movingAfterCancel,
+                leakedAfterCancel,
+                hoverDeltaX: mtCancel.x - mtStartX,
+                hoverDeltaY: mtCancel.y - mtStartY,
+            };
+        }
+
+        // Path 2: Canvas box pointercancel (button: -1)
+        items.length = 0;
+        selectedItems = [];
+        const cancelBox = { id: 'r3b_cancel_box', type: 'box', x: 150, y: 150, width: 100, height: 80, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, color: '#D4A359' };
+        items.push(cancelBox);
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+        draw();
+        const boxSp2 = worldToScreen({ x: 200, y: 190 });
+        const bx = cvRect.left + boxSp2.x;
+        const by = cvRect.top + boxSp2.y;
+        canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: bx, clientY: by, bubbles: true }));
+        const boxMovingDuringHold = isMovingItems === true;
+        canvas.dispatchEvent(new PointerEvent('pointercancel', { button: -1, buttons: 0, clientX: bx, clientY: by, bubbles: true }));
+        const boxMovingAfterCancel = isMovingItems === true;
+        const boxLeakedAfterCancel = leakedScratchKeys(cancelBox);
+        canvas.dispatchEvent(new MouseEvent('mousemove', { buttons: 0, clientX: bx + 150, clientY: by + 120, bubbles: true }));
+        const boxCancelCheck = {
+            boxMovingDuringHold,
+            boxMovingAfterCancel,
+            boxLeakedAfterCancel,
+            hoverDeltaX: cancelBox.x - 150,
+            hoverDeltaY: cancelBox.y - 150,
+        };
+
+        // Sub-check G (Bug F1-R3B-SCALE-NOOP): 0px scale-gizmo pointercancel AND 0px scale-gizmo mouseup click on a
+        // live-grown ganttLink note AND on a narrowed 140x130 text note must leave item.height UNMUTATED and preserve Redo,
+        // while a real >= 1px scale-gizmo drag on a text note STILL normalizes via normalizeTextNoteDimensions() on mouseup.
+        const prevGizmoG = activeGizmo;
+        const prevSnapG = snapToGrid;
+        snapToGrid = false;
+        createNewProject('moodgantt');
+        const gpNoop = projects.find((p) => p.id === activeProjectId);
+        gpNoop.data.groups = [{
+            id: 'grp_r3b_noop',
+            name: 'Delivery',
+            color: '#D4A359',
+            collapsed: false,
+            tasks: [{
+                id: 'task_r3b_noop',
+                name: 'Short Task',
+                status: 'wip',
+                progress: 25,
+                assignee: 'Li',
+                startDate: '2026-12-01',
+                endDate: '2026-12-05',
+                dependsOn: '',
+            }],
+        }];
+        renderGanttView(gpNoop);
+        ganttContextTarget = { projectId: gpNoop.id, groupId: 'grp_r3b_noop', taskId: 'task_r3b_noop' };
+        document.getElementById('gantt-copy-link-btn').click();
+
+        createNewProject('moodinfinite');
+        resizeCanvas();
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        items.length = 0;
+        selectedItems = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+
+        pasteItems();
+        items[0].x = 100;
+        items[0].y = 100;
+        delete items[0]._cachedBox;
+        items[0]._isDirty = true;
+        historyStack[historyIndex] = JSON.stringify(items, historyReplacer);
+        const ganttInitialH = items[0].height;
+        items.push({ id: 'r3b_gantt_noop_box', type: 'box', x: 520, y: 100, width: 80, height: 80, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, color: '#D4A359' });
+        saveStateForUndo();
+        undoLastAction(); // hLen=3, hIdx=1, items.length=1
+
+        // Live-grow the linked Gantt task so rendered height > 300px while model height remains unchanged
+        const liveNoopTask = gpNoop.data.groups[0].tasks[0];
+        liveNoopTask.name = 'Finalize Act 2 Lighting, Sound Design, Color Grading, VFX Compositing, Archival Backup & Client Delivery Package';
+        liveNoopTask.assignee = 'Senior Technical Director & Compositing Pipeline Lead';
+        liveNoopTask.status = 'review';
+        liveNoopTask.progress = 80;
+
+        const gNoteCur = items[0];
+        selectedItems = [gNoteCur];
+        activeGizmo = 'scale';
+        draw();
+        const gNoteRenderH = getItemBoundingBox(gNoteCur).height;
+        const gCvRect = canvas.getBoundingClientRect();
+        const gFrame = _getItemSelectionFrame(gNoteCur);
+        const gHandleSp = worldToScreen({ x: gFrame.cx + gFrame.right, y: gFrame.cy + gFrame.bottom });
+        const gHx = gCvRect.left + gHandleSp.x;
+        const gHy = gCvRect.top + gHandleSp.y;
+
+        // G1: 0px scale-gizmo pointercancel on live-grown ganttLink note
+        canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: gHx, clientY: gHy, bubbles: true }));
+        const ganttTransformStartedCancel = isTransforming === true;
+        canvas.dispatchEvent(new PointerEvent('pointercancel', { button: -1, buttons: 0, clientX: gHx, clientY: gHy, bubbles: true }));
+        const ganttAfterCancel = {
+            transformEnded: isTransforming === false,
+            height: gNoteCur.height,
+            snap: snap(),
+        };
+
+        // G2: 0px scale-gizmo mouseup click on live-grown ganttLink note
+        canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: gHx, clientY: gHy, bubbles: true }));
+        const ganttTransformStartedClick = isTransforming === true;
+        canvas.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: gHx, clientY: gHy, bubbles: true }));
+        const ganttAfterClick = {
+            transformEnded: isTransforming === false,
+            height: gNoteCur.height,
+            snap: snap(),
+        };
+        redoLastAction();
+        const ganttAfterRedo = {
+            snap: snap(),
+            restoredBox: items.some((it) => it.id === 'r3b_gantt_noop_box'),
+        };
+
+        // G3 & G4: 0px scale-gizmo pointercancel & mouseup click on narrowed 140x130 text note
+        items.length = 0;
+        selectedItems = [];
+        activeGizmo = null;
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+        items.push({
+            id: 'r3b_narrow_noop',
+            type: 'text',
+            x: 100,
+            y: 100,
+            width: 140,
+            height: 130,
+            title: 'Production Breakdown Checklist',
+            text: '# Scene Notes\n- Warm key lighting on hero talent\n- 35mm anamorphic dolly move across room\n- Capture clean room tone and footsteps\n- Deliver graded ProRes master to client',
+            fontSize: 16,
+            fontFamily: 'Nunito',
+            color: '#D4A359',
+            bgColor: '#ffffff',
+            opacity: 1,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+        });
+        saveStateForUndo();
+        items.push({ id: 'r3b_narrow_noop_box', type: 'box', x: 520, y: 100, width: 80, height: 80, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, color: '#2589BD' });
+        saveStateForUndo();
+        undoLastAction(); // hLen=3, hIdx=1, items.length=1
+
+        const nNoteCur = items[0];
+        selectedItems = [nNoteCur];
+        activeGizmo = 'scale';
+        draw();
+        const narrowRenderH = getItemBoundingBox(nNoteCur).height;
+        const nFrame = _getItemSelectionFrame(nNoteCur);
+        const nHandleSp = worldToScreen({ x: nFrame.cx + nFrame.right, y: nFrame.cy + nFrame.bottom });
+        const nHx = gCvRect.left + nHandleSp.x;
+        const nHy = gCvRect.top + nHandleSp.y;
+
+        canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: nHx, clientY: nHy, bubbles: true }));
+        const narrowTransformStartedCancel = isTransforming === true;
+        canvas.dispatchEvent(new PointerEvent('pointercancel', { button: -1, buttons: 0, clientX: nHx, clientY: nHy, bubbles: true }));
+        const narrowAfterCancel = {
+            transformEnded: isTransforming === false,
+            height: nNoteCur.height,
+            snap: snap(),
+        };
+
+        canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: nHx, clientY: nHy, bubbles: true }));
+        const narrowTransformStartedClick = isTransforming === true;
+        canvas.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: nHx, clientY: nHy, bubbles: true }));
+        const narrowAfterClick = {
+            transformEnded: isTransforming === false,
+            height: nNoteCur.height,
+            snap: snap(),
+        };
+        redoLastAction();
+        const narrowAfterRedo = {
+            snap: snap(),
+            restoredBox: items.some((it) => it.id === 'r3b_narrow_noop_box'),
+        };
+
+        // G5: Real >= 1px scale-gizmo drag on a narrowed text note STILL normalizes via normalizeTextNoteDimensions() on mouseup
+        undoLastAction();
+        const nNoteDrag = items[0];
+        selectedItems = [nNoteDrag];
+        activeGizmo = 'scale';
+        draw();
+        const dFrame = _getItemSelectionFrame(nNoteDrag);
+        const dHandleSp = worldToScreen({ x: dFrame.cx + dFrame.right, y: dFrame.cy + dFrame.bottom });
+        const dHx = gCvRect.left + dHandleSp.x;
+        const dHy = gCvRect.top + dHandleSp.y;
+        canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: dHx, clientY: dHy, bubbles: true }));
+        canvas.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: dHx + 24, clientY: dHy + 16, bubbles: true }));
+        canvas.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: dHx + 24, clientY: dHy + 16, bubbles: true }));
+        const dLayoutAfter = _measureTextNoteLayout(ctx, nNoteDrag, nNoteDrag.title, nNoteDrag.text, Math.max(120, nNoteDrag.width));
+        const realScaleDragNormalized = {
+            widthGrew: nNoteDrag.width > 140,
+            heightNormalized: nNoteDrag.height >= Math.floor(dLayoutAfter.necessaryHeight) && nNoteDrag.height > 200,
+            snap: snap(),
+        };
+        // Sub-check H (Bug M2-I6-REARRANGE-NOOP): 0px click (mousedown+mouseup, button:0) on a textList row drag handle
+        // with Redo available (hLen:3, hIdx:1) must preserve Redo ({ hLen:3, hIdx:1 } -> redoLastAction() restores undone item),
+        // while a real row reorder drag still records Undo history.
+        activeGizmo = null;
+        items.length = 0;
+        selectedItems = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+        const rList = {
+            id: 'r3b_rearrange_list',
+            type: 'textList',
+            x: 100,
+            y: 100,
+            width: 240,
+            height: 150,
+            title: 'Sprint',
+            fontSize: 16,
+            fontFamily: 'Nunito',
+            color: '#D4A359',
+            bgColor: '#1f1e1d',
+            opacity: 1,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+            items: [
+                { text: 'First Row', completed: false, indent: 0 },
+                { text: 'Second Row', completed: false, indent: 0 },
+            ],
+        };
+        syncTextListProperty(rList);
+        updateTextListDimensions(rList);
+        items.push(rList);
+        saveStateForUndo();
+        items.push({ id: 'r3b_rearrange_canary_box', type: 'box', x: 520, y: 100, width: 80, height: 80, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, color: '#2589BD' });
+        saveStateForUndo();
+        undoLastAction(); // hLen=3, hIdx=1, items.length=1
+
+        const rListCur = items[0];
+        draw();
+        const rLayout = getTextListLayout(rListCur);
+        const rHandleWorld0 = { x: rListCur.x + rLayout.padding + rLayout.handleSize / 2, y: rListCur.y + rLayout.itemsStartY + rLayout.rowH / 2 };
+        const rHandleWorld1 = { x: rListCur.x + rLayout.padding + rLayout.handleSize / 2, y: rListCur.y + rLayout.itemsStartY + rLayout.rowH * 1.5 };
+        const rHandleHit0 = getHandleHitIndex(rListCur, rHandleWorld0);
+        const rSp0 = worldToScreen(rHandleWorld0);
+        const rSp1 = worldToScreen(rHandleWorld1);
+        const rHx0 = gCvRect.left + rSp0.x;
+        const rHy0 = gCvRect.top + rSp0.y;
+        const rHx1 = gCvRect.left + rSp1.x;
+        const rHy1 = gCvRect.top + rSp1.y;
+
+        canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: rHx0, clientY: rHy0, bubbles: true }));
+        const rearrangeStartedNoop = isRearrangingList === true;
+        canvas.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: rHx0, clientY: rHy0, bubbles: true }));
+        const rearrangeAfterNoop = {
+            ended: isRearrangingList === false,
+            snap: snap(),
+            rowOrder: rListCur.items.map((it) => it.text),
+        };
+        redoLastAction();
+        const rearrangeAfterRedo = {
+            snap: snap(),
+            restoredCanary: items.some((it) => it.id === 'r3b_rearrange_canary_box'),
+        };
+
+        // Real row drag (row 0 -> row 1) must still reorder and record Undo
+        undoLastAction();
+        const rListDrag = items[0];
+        draw();
+        canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: rHx0, clientY: rHy0, bubbles: true }));
+        canvas.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: rHx1, clientY: rHy1, bubbles: true }));
+        canvas.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: rHx1, clientY: rHy1, bubbles: true }));
+        const rearrangeAfterRealDrag = {
+            ended: isRearrangingList === false,
+            snap: snap(),
+            rowOrder: rListDrag.items.map((it) => it.text),
+        };
+
+        activeGizmo = prevGizmoG;
+        snapToGrid = prevSnapG;
+        selectedItems = [];
+
+        return {
+            rawDrawZeroMutation,
+            rawBboxW: rawBbox.width,
+            rawBboxH: rawBbox.height,
+            pasteCount,
+            pastedMtNormalized,
+            pasteDrawZeroMutation,
+            pasteBefore, pasteU1, pasteU2, pasteR1, pasteR2,
+            histDrawZeroMutation,
+            histU1DrawZeroMutation: histU1AfterDraw === histU1BeforeDraw,
+            histBefore, histU1, histU2, histR1, histR2,
+            gnNormalized,
+            gnGuardErr,
+            gnPortsLen,
+            gnU1, gnU2, gnR1, gnR2,
+            hasScratchDuringHold,
+            scratchCleanedOnUp,
+            dsAfterNoop,
+            dsAfterRedo,
+            mtCancelCheck,
+            boxCancelCheck,
+            scaleNoopCheck: {
+                ganttInitialH,
+                gNoteRenderH,
+                ganttTransformStartedCancel,
+                ganttAfterCancel,
+                ganttTransformStartedClick,
+                ganttAfterClick,
+                ganttAfterRedo,
+                narrowRenderH,
+                narrowTransformStartedCancel,
+                narrowAfterCancel,
+                narrowTransformStartedClick,
+                narrowAfterClick,
+                narrowAfterRedo,
+                realScaleDragNormalized,
+            },
+            rearrangeNoopCheck: {
+                rHandleHit0,
+                rearrangeStartedNoop,
+                rearrangeAfterNoop,
+                rearrangeAfterRedo,
+                rearrangeAfterRealDrag,
+            },
+        };
+    });
+    assert.equal(f1r3bCheck.rawDrawZeroMutation, true, 'F1-R3B: draw() (DOM sync + 0.2x canvas fallback) & copyCss/copyHex must perform ZERO mutation on legacy 400x220 moodtone');
+    assert.equal(f1r3bCheck.rawBboxW, 660, 'F1-R3B: getItemBoundingBox() must resolve legacy moodtone display width 660 read-only');
+    assert.equal(f1r3bCheck.rawBboxH, 360, 'F1-R3B: getItemBoundingBox() must resolve legacy moodtone display height 360 read-only');
+    assert.equal(f1r3bCheck.pasteCount, 1, 'F1-R3B: ClipboardEvent paste must insert legacy moodtone');
+    assert.equal(f1r3bCheck.pastedMtNormalized, true, 'F1-R3B: pasteItems() must normalize legacy moodtone before saveStateForUndo()');
+    assert.equal(f1r3bCheck.pasteDrawZeroMutation, true, 'F1-R3B: draw() must perform ZERO mutation after pasting legacy moodtone');
+    assert.deepEqual(f1r3bCheck.pasteBefore, { len: 2, hLen: 3, hIdx: 2 });
+    assert.deepEqual(f1r3bCheck.pasteU1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R3B paste: Undo #1 must step 2->1');
+    assert.deepEqual(f1r3bCheck.pasteU2, { len: 0, hLen: 3, hIdx: 0 }, 'F1-R3B paste: Undo #2 must step 1->0 without trap');
+    assert.deepEqual(f1r3bCheck.pasteR1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R3B paste: Redo #1 must step 0->1');
+    assert.deepEqual(f1r3bCheck.pasteR2, { len: 2, hLen: 3, hIdx: 2 }, 'F1-R3B paste: Redo #2 must step 1->2 without Redo wipe');
+    assert.equal(f1r3bCheck.histDrawZeroMutation, true, 'F1-R3B historyStack: draw() must perform ZERO mutation on injected legacy moodtone');
+    assert.equal(f1r3bCheck.histU1DrawZeroMutation, true, 'F1-R3B historyStack: draw() after Undo #1 must perform ZERO mutation');
+    assert.deepEqual(f1r3bCheck.histBefore, { len: 2, hLen: 3, hIdx: 2 });
+    assert.deepEqual(f1r3bCheck.histU1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R3B historyStack: Undo #1 must step 2->1');
+    assert.deepEqual(f1r3bCheck.histU2, { len: 0, hLen: 3, hIdx: 0 }, 'F1-R3B historyStack: Undo #2 must step 1->0 without trap');
+    assert.deepEqual(f1r3bCheck.histR1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R3B historyStack: Redo #1 must step 0->1');
+    assert.deepEqual(f1r3bCheck.histR2, { len: 2, hLen: 3, hIdx: 2 }, 'F1-R3B historyStack: Redo #2 must step 1->2');
+    assert.equal(f1r3bCheck.gnNormalized, true, 'F1-R3B genNode: malformed legacy genNode must normalize cleanly at paste boundary without _runtime');
+    assert.equal(f1r3bCheck.gnGuardErr, '', `F1-R3B genNode: drawGenNodeOnCanvas/getItemPorts must guard non-string prompt & workflowId (${f1r3bCheck.gnGuardErr})`);
+    assert.ok(f1r3bCheck.gnPortsLen >= 2, 'F1-R3B genNode: getItemPorts() must return valid ports for malformed workflowId');
+    assert.deepEqual(f1r3bCheck.gnU1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R3B genNode: Undo #1 must step 2->1');
+    assert.deepEqual(f1r3bCheck.gnU2, { len: 0, hLen: 3, hIdx: 0 }, 'F1-R3B genNode: Undo #2 must step 1->0');
+    assert.deepEqual(f1r3bCheck.gnR1, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R3B genNode: Redo #1 must step 0->1');
+    assert.deepEqual(f1r3bCheck.gnR2, { len: 2, hLen: 3, hIdx: 2 }, 'F1-R3B genNode: Redo #2 must step 1->2');
+    assert.equal(f1r3bCheck.hasScratchDuringHold, true, 'F1-R3B drag-scratch: historyReplacer must strip originalX/originalY during hold');
+    assert.equal(f1r3bCheck.scratchCleanedOnUp, true, 'F1-R3B drag-scratch: onMouseUp must clean drag-scratch keys off items');
+    assert.deepEqual(f1r3bCheck.dsAfterNoop, { len: 1, hLen: 3, hIdx: 1 }, 'F1-R3B drag-scratch: click-to-select without drag must NOT wipe Redo stack');
+    assert.deepEqual(f1r3bCheck.dsAfterRedo, { len: 2, hLen: 3, hIdx: 2 }, 'F1-R3B drag-scratch: Redo must remain intact after click-to-select');
+    assert.equal(f1r3bCheck.mtCancelCheck.headerFound, true, 'F1-R3B-CANCEL: moodtone header DOM element must mount for pointercancel test');
+    assert.equal(f1r3bCheck.mtCancelCheck.movingDuringHold, true, 'F1-R3B-CANCEL: moodtone header pointerdown must begin drag');
+    assert.equal(f1r3bCheck.mtCancelCheck.movingAfterCancel, false, 'F1-R3B-CANCEL: pointercancel(button:-1) on moodtone header must set isMovingItems=false');
+    assert.deepEqual(f1r3bCheck.mtCancelCheck.leakedAfterCancel, [], 'F1-R3B-CANCEL: pointercancel on moodtone header must leak 0 DRAG_SCRATCH_KEYS');
+    assert.equal(f1r3bCheck.mtCancelCheck.hoverDeltaX, 0, 'F1-R3B-CANCEL: subsequent hover after moodtone pointercancel must cause 0px X drift');
+    assert.equal(f1r3bCheck.mtCancelCheck.hoverDeltaY, 0, 'F1-R3B-CANCEL: subsequent hover after moodtone pointercancel must cause 0px Y drift');
+    assert.equal(f1r3bCheck.boxCancelCheck.boxMovingDuringHold, true, 'F1-R3B-CANCEL: canvas box mousedown must begin drag');
+    assert.equal(f1r3bCheck.boxCancelCheck.boxMovingAfterCancel, false, 'F1-R3B-CANCEL: pointercancel(button:-1) on canvas box must set isMovingItems=false');
+    assert.deepEqual(f1r3bCheck.boxCancelCheck.boxLeakedAfterCancel, [], 'F1-R3B-CANCEL: pointercancel on canvas box must leak 0 DRAG_SCRATCH_KEYS');
+    assert.equal(f1r3bCheck.boxCancelCheck.hoverDeltaX, 0, 'F1-R3B-CANCEL: subsequent hover after canvas pointercancel must cause 0px X drift');
+    assert.equal(f1r3bCheck.boxCancelCheck.hoverDeltaY, 0, 'F1-R3B-CANCEL: subsequent hover after canvas pointercancel must cause 0px Y drift');
+    assert.ok(f1r3bCheck.scaleNoopCheck.gNoteRenderH > 300 && f1r3bCheck.scaleNoopCheck.gNoteRenderH > f1r3bCheck.scaleNoopCheck.ganttInitialH + 100,
+        `F1-R3B-SCALE-NOOP: live-grown ganttLink note must render > 300px (init=${f1r3bCheck.scaleNoopCheck.ganttInitialH}, render=${f1r3bCheck.scaleNoopCheck.gNoteRenderH})`);
+    assert.equal(f1r3bCheck.scaleNoopCheck.ganttTransformStartedCancel, true, 'F1-R3B-SCALE-NOOP: scale-gizmo mousedown on ganttLink must start transform');
+    assert.equal(f1r3bCheck.scaleNoopCheck.ganttAfterCancel.transformEnded, true, 'F1-R3B-SCALE-NOOP: pointercancel must end scale transform on ganttLink');
+    assert.equal(f1r3bCheck.scaleNoopCheck.ganttAfterCancel.height, f1r3bCheck.scaleNoopCheck.ganttInitialH,
+        'F1-R3B-SCALE-NOOP: 0px scale-gizmo pointercancel on live-grown ganttLink must leave item.height UNMUTATED');
+    assert.deepEqual(f1r3bCheck.scaleNoopCheck.ganttAfterCancel.snap, { len: 1, hLen: 3, hIdx: 1 },
+        'F1-R3B-SCALE-NOOP: 0px scale-gizmo pointercancel on live-grown ganttLink must preserve Redo');
+    assert.equal(f1r3bCheck.scaleNoopCheck.ganttTransformStartedClick, true, 'F1-R3B-SCALE-NOOP: scale-gizmo click mousedown on ganttLink must start transform');
+    assert.equal(f1r3bCheck.scaleNoopCheck.ganttAfterClick.transformEnded, true, 'F1-R3B-SCALE-NOOP: mouseup must end scale transform on ganttLink');
+    assert.equal(f1r3bCheck.scaleNoopCheck.ganttAfterClick.height, f1r3bCheck.scaleNoopCheck.ganttInitialH,
+        'F1-R3B-SCALE-NOOP: 0px scale-gizmo mouseup click on live-grown ganttLink must leave item.height UNMUTATED');
+    assert.deepEqual(f1r3bCheck.scaleNoopCheck.ganttAfterClick.snap, { len: 1, hLen: 3, hIdx: 1 },
+        'F1-R3B-SCALE-NOOP: 0px scale-gizmo mouseup click on live-grown ganttLink must preserve Redo');
+    assert.deepEqual(f1r3bCheck.scaleNoopCheck.ganttAfterRedo.snap, { len: 2, hLen: 3, hIdx: 2 },
+        'F1-R3B-SCALE-NOOP: redoLastAction() after 0px ganttLink scale-gizmo interactions must step to hIdx=2');
+    assert.equal(f1r3bCheck.scaleNoopCheck.ganttAfterRedo.restoredBox, true,
+        'F1-R3B-SCALE-NOOP: redoLastAction() after 0px ganttLink scale-gizmo interactions must restore undone box');
+    assert.ok(f1r3bCheck.scaleNoopCheck.narrowRenderH > 300,
+        `F1-R3B-SCALE-NOOP: narrowed 140x130 text note must render > 300px (got ${f1r3bCheck.scaleNoopCheck.narrowRenderH})`);
+    assert.equal(f1r3bCheck.scaleNoopCheck.narrowTransformStartedCancel, true, 'F1-R3B-SCALE-NOOP: scale-gizmo mousedown on narrowed text note must start transform');
+    assert.equal(f1r3bCheck.scaleNoopCheck.narrowAfterCancel.transformEnded, true, 'F1-R3B-SCALE-NOOP: pointercancel must end scale transform on narrowed text note');
+    assert.equal(f1r3bCheck.scaleNoopCheck.narrowAfterCancel.height, 130,
+        'F1-R3B-SCALE-NOOP: 0px scale-gizmo pointercancel on narrowed 140x130 text note must leave item.height=130 UNMUTATED');
+    assert.deepEqual(f1r3bCheck.scaleNoopCheck.narrowAfterCancel.snap, { len: 1, hLen: 3, hIdx: 1 },
+        'F1-R3B-SCALE-NOOP: 0px scale-gizmo pointercancel on narrowed text note must preserve Redo');
+    assert.equal(f1r3bCheck.scaleNoopCheck.narrowTransformStartedClick, true, 'F1-R3B-SCALE-NOOP: scale-gizmo click mousedown on narrowed text note must start transform');
+    assert.equal(f1r3bCheck.scaleNoopCheck.narrowAfterClick.transformEnded, true, 'F1-R3B-SCALE-NOOP: mouseup must end scale transform on narrowed text note');
+    assert.equal(f1r3bCheck.scaleNoopCheck.narrowAfterClick.height, 130,
+        'F1-R3B-SCALE-NOOP: 0px scale-gizmo mouseup click on narrowed 140x130 text note must leave item.height=130 UNMUTATED');
+    assert.deepEqual(f1r3bCheck.scaleNoopCheck.narrowAfterClick.snap, { len: 1, hLen: 3, hIdx: 1 },
+        'F1-R3B-SCALE-NOOP: 0px scale-gizmo mouseup click on narrowed text note must preserve Redo');
+    assert.deepEqual(f1r3bCheck.scaleNoopCheck.narrowAfterRedo.snap, { len: 2, hLen: 3, hIdx: 2 },
+        'F1-R3B-SCALE-NOOP: redoLastAction() after 0px narrowed text scale-gizmo interactions must step to hIdx=2');
+    assert.equal(f1r3bCheck.scaleNoopCheck.narrowAfterRedo.restoredBox, true,
+        'F1-R3B-SCALE-NOOP: redoLastAction() after 0px narrowed text scale-gizmo interactions must restore undone box');
+    assert.equal(f1r3bCheck.scaleNoopCheck.realScaleDragNormalized.widthGrew, true,
+        'F1-R3B-SCALE-NOOP: real >=1px scale-gizmo drag on text note must still scale width');
+    assert.equal(f1r3bCheck.scaleNoopCheck.realScaleDragNormalized.heightNormalized, true,
+        'F1-R3B-SCALE-NOOP: real >=1px scale-gizmo drag on text note must still normalize height via normalizeTextNoteDimensions() on mouseup');
+    assert.equal(f1r3bCheck.scaleNoopCheck.realScaleDragNormalized.snap.hIdx, 2,
+        'F1-R3B-SCALE-NOOP: real >=1px scale-gizmo drag on text note must record Undo history');
+    assert.equal(f1r3bCheck.rearrangeNoopCheck.rHandleHit0, 0,
+        'M2-I6-REARRANGE-NOOP: row 0 handle world position must hit handle index 0');
+    assert.equal(f1r3bCheck.rearrangeNoopCheck.rearrangeStartedNoop, true,
+        'M2-I6-REARRANGE-NOOP: mousedown on textList row drag handle must enter isRearrangingList');
+    assert.equal(f1r3bCheck.rearrangeNoopCheck.rearrangeAfterNoop.ended, true,
+        'M2-I6-REARRANGE-NOOP: 0px mouseup on textList row drag handle must clear isRearrangingList');
+    assert.deepEqual(f1r3bCheck.rearrangeNoopCheck.rearrangeAfterNoop.snap, { len: 1, hLen: 3, hIdx: 1 },
+        'M2-I6-REARRANGE-NOOP: 0px click on textList row drag handle must preserve Redo stack ({ hLen:3, hIdx:1 })');
+    assert.deepEqual(f1r3bCheck.rearrangeNoopCheck.rearrangeAfterNoop.rowOrder, ['First Row', 'Second Row'],
+        'M2-I6-REARRANGE-NOOP: 0px click on drag handle must leave row order unchanged');
+    assert.deepEqual(f1r3bCheck.rearrangeNoopCheck.rearrangeAfterRedo.snap, { len: 2, hLen: 3, hIdx: 2 },
+        'M2-I6-REARRANGE-NOOP: redoLastAction() after 0px handle click must advance to hIdx=2');
+    assert.equal(f1r3bCheck.rearrangeNoopCheck.rearrangeAfterRedo.restoredCanary, true,
+        'M2-I6-REARRANGE-NOOP: redoLastAction() after 0px handle click must restore the undone item');
+    assert.equal(f1r3bCheck.rearrangeNoopCheck.rearrangeAfterRealDrag.ended, true,
+        'M2-I6-REARRANGE-NOOP: real row reorder drag must end cleanly');
+    assert.deepEqual(f1r3bCheck.rearrangeNoopCheck.rearrangeAfterRealDrag.rowOrder, ['Second Row', 'First Row'],
+        'M2-I6-REARRANGE-NOOP: real row reorder drag must swap rows');
+    assert.deepEqual(f1r3bCheck.rearrangeNoopCheck.rearrangeAfterRealDrag.snap, { len: 1, hLen: 3, hIdx: 2 },
+        'M2-I6-REARRANGE-NOOP: real row reorder drag must record Undo history');
+
+    // 3e. Bug F1-R3C: #gantt-copy-link-btn initializes fontSize === 14 & fontFamily === 'Nunito', and real scale-gizmo drag on a group
+    // containing it + a legacy text child lacking fontSize yields finite fontSize >= 8 (never NaN)
+    const f1r3cSetup = await page.evaluate(() => {
+        createNewProject('moodgantt');
+        const gp = projects.find((p) => p.id === activeProjectId);
+        gp.data.groups = [{
+            id: 'grp_r3c',
+            name: 'Scale Group',
+            color: '#D4A359',
+            collapsed: false,
+            tasks: [{
+                id: 'task_r3c',
+                name: 'Grouped Link Task',
+                status: 'wip',
+                progress: 50,
+                assignee: 'Sam',
+                startDate: '2026-12-01',
+                endDate: '2026-12-08',
+                dependsOn: '',
+            }],
+        }];
+        renderGanttView(gp);
+        ganttContextTarget = { projectId: gp.id, groupId: 'grp_r3c', taskId: 'task_r3c' };
+        document.getElementById('gantt-copy-link-btn').click();
+        const copiedFontSize = clipboard[0] ? clipboard[0].fontSize : undefined;
+        const copiedFontFamily = clipboard[0] ? clipboard[0].fontFamily : undefined;
+
+        createNewProject('moodinfinite');
+        resizeCanvas();
+        const prevSnap = snapToGrid;
+        snapToGrid = false;
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        items.length = 0;
+        selectedItems = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+
+        pasteItems();
+        const ganttNote = items[0];
+        ganttNote.x = 120;
+        ganttNote.y = 120;
+        delete ganttNote._cachedBox;
+        ganttNote._isDirty = true;
+
+        const legacyNoFontNote = {
+            id: 'r3c_legacy_no_font',
+            type: 'text',
+            x: 420,
+            y: 120,
+            width: 180,
+            height: 140,
+            title: 'Legacy',
+            text: 'Lacks fontSize field',
+            color: '#D4A359',
+            bgColor: '#ffffff',
+            opacity: 1,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+        };
+        items.push(legacyNoFontNote);
+        selectedItems = [ganttNote, legacyNoFontNote];
+        groupSelectedItems();
+
+        const grp = items.find((i) => i.type === 'group');
+        selectedItems = [grp];
+        activeGizmo = null;
+        setActiveGizmo('scale');
+        document.querySelectorAll('.toast-notification').forEach((el) => el.remove());
+        draw();
+
+        const rect = document.getElementById('moodboard-canvas').getBoundingClientRect();
+        const handleScreen = worldToScreen({ x: grp.x + grp.width, y: grp.y + grp.height });
+        const pivotScreen = worldToScreen({ x: grp.x, y: grp.y });
+        return {
+            prevSnap,
+            copiedFontSize,
+            copiedFontFamily,
+            groupWidthBefore: grp.width,
+            handleX: rect.left + handleScreen.x,
+            handleY: rect.top + handleScreen.y,
+            pivotX: rect.left + pivotScreen.x,
+            pivotY: rect.top + pivotScreen.y,
+        };
+    });
+    assert.equal(f1r3cSetup.copiedFontSize, 14, `F1-R3C: #gantt-copy-link-btn note must initialize fontSize === 14 (got ${f1r3cSetup.copiedFontSize})`);
+    assert.equal(f1r3cSetup.copiedFontFamily, 'Nunito', `F1-R3C: #gantt-copy-link-btn note must initialize fontFamily === 'Nunito' (got ${f1r3cSetup.copiedFontFamily})`);
+
+    // Drag scale handle outward (+120, +60) to scale group up
+    await page.mouse.move(f1r3cSetup.handleX, f1r3cSetup.handleY);
+    await page.mouse.down();
+    await page.mouse.move(f1r3cSetup.handleX + 120, f1r3cSetup.handleY + 60, { steps: 6 });
+    await page.mouse.up();
+
+    const f1r3cAfterUp = await page.evaluate(() => {
+        const grp = items.find((i) => i.type === 'group');
+        draw();
+        const rect = document.getElementById('moodboard-canvas').getBoundingClientRect();
+        const handleScreen = worldToScreen({ x: grp.x + grp.width, y: grp.y + grp.height });
+        return {
+            groupWidth: grp.width,
+            handleX: rect.left + handleScreen.x,
+            handleY: rect.top + handleScreen.y,
+            children: grp.items.map((c) => ({
+                hasGantt: Boolean(c.ganttLink),
+                fontSize: c.fontSize,
+                isFiniteNumber: typeof c.fontSize === 'number' && Number.isFinite(c.fontSize),
+            })),
+        };
+    });
+    assert.ok(f1r3cAfterUp.groupWidth > f1r3cSetup.groupWidthBefore + 20,
+        `F1-R3C: real mouse scale-gizmo drag must widen group (${f1r3cSetup.groupWidthBefore} -> ${f1r3cAfterUp.groupWidth})`);
+    for (const child of f1r3cAfterUp.children) {
+        assert.equal(child.isFiniteNumber, true, `F1-R3C: scaled group text child fontSize must be finite (not NaN): ${JSON.stringify(child)}`);
+        assert.ok(child.fontSize >= 8, `F1-R3C: scaled group text child fontSize must be >= 8: ${JSON.stringify(child)}`);
+    }
+
+    // Drag scale handle sharply inward toward pivot to verify >= 8 floor
+    await page.mouse.move(f1r3cAfterUp.handleX, f1r3cAfterUp.handleY);
+    await page.mouse.down();
+    await page.mouse.move(f1r3cSetup.pivotX + 45, f1r3cSetup.pivotY + 35, { steps: 6 });
+    await page.mouse.up();
+
+    const f1r3cAfterDown = await page.evaluate((prevSnap) => {
+        const grp = items.find((i) => i.type === 'group');
+        draw();
+        const result = {
+            groupWidth: grp.width,
+            children: grp.items.map((c) => ({
+                hasGantt: Boolean(c.ganttLink),
+                fontSize: c.fontSize,
+                isFiniteNumber: typeof c.fontSize === 'number' && Number.isFinite(c.fontSize),
+            })),
+        };
+        activeGizmo = null;
+        snapToGrid = prevSnap;
+        selectedItems = [];
+        updateSelectionToolbar();
+        return result;
+    }, f1r3cSetup.prevSnap);
+    assert.ok(f1r3cAfterDown.groupWidth < f1r3cAfterUp.groupWidth - 20,
+        `F1-R3C: inward scale-gizmo drag must shrink group (${f1r3cAfterUp.groupWidth} -> ${f1r3cAfterDown.groupWidth})`);
+    for (const child of f1r3cAfterDown.children) {
+        assert.equal(child.isFiniteNumber, true, `F1-R3C: downscaled group text child fontSize must stay finite: ${JSON.stringify(child)}`);
+        assert.ok(child.fontSize >= 8, `F1-R3C: downscaled group text child fontSize must clamp >= 8: ${JSON.stringify(child)}`);
+    }
+
+    // 3f. Defect R4-1 / R4-1B: Hostile non-string & malformed clipboard JSON paste (text, textList, box, circle, groups w/ null stroke / bad items / null items) + duplicateItems + null guards + editText/cancel + PNG export + zero console.error + exact 1:1 ctx.save()/restore() balance
+    const pageErrorsBeforeR41 = pageErrors.length;
+    const r41Check = await page.evaluate(async () => {
+        createNewProject('moodinfinite');
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        items.length = 0;
+        selectedItems = [];
+        clipboard = [];
+        historyStack = [JSON.stringify(items, historyReplacer)];
+        historyIndex = 0;
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+
+        const capturedConsoleErrors = [];
+        const origConsoleError = console.error;
+        console.error = function (...args) {
+            capturedConsoleErrors.push(args.map((a) => (a instanceof Error ? a.message : String(a))).join(' '));
+            return origConsoleError.apply(this, args);
+        };
+
+        try {
+            // 1. Paste hostile non-string & malformed clipboard JSON payloads
+            let pasteErr = '';
+            try {
+                const dt = new DataTransfer();
+                dt.setData('text/plain', JSON.stringify({
+                    type: 'moodinfinite-items',
+                    items: [
+                        { id: 'r41_num', type: 'text', x: 80, y: 80, width: 200, height: 140, title: 2026, text: 42, bgColor: 123, fontSize: -5 },
+                        { id: 'r41_obj', type: 'text', x: 340, y: 80, width: 200, height: 140, title: true, text: {}, ganttLink: 'invalid' },
+                        { id: 'r41_list', type: 'textList', x: 80, y: 260, width: 200, height: 150, title: 2026, color: 123, fontSize: true, items: [{ text: 42, completed: true }, null, 'bad'] },
+                        { id: 'r41_box', type: 'box', x: 320, y: 260, width: 120, height: 80, color: 123, text: 2026 },
+                        { id: 'r41_circle', type: 'circle', x: 470, y: 260, width: 100, height: 100, color: 123, text: 2026 },
+                        { id: 'r41_grp_stroke', type: 'group', x: 600, y: 80, width: 100, height: 100, items: [{ id: 's_null', type: 'stroke', x: 0, y: 0, width: 10, height: 10, points: null, color: 123 }] },
+                        { id: 'r41_grp_bad', type: 'group', x: 600, y: 220, width: 100, height: 100, items: 'bad' },
+                        { id: 'r41_grp_null', type: 'group', x: 600, y: 350, width: 100, height: 100, items: null },
+                        { id: 'r41_dirty_stroke', type: 'stroke', x: 640, y: 500, width: 100, height: 100, color: 123, points: [null, 'bad', { x: 650, y: 510 }, { x: 700, y: 550 }] },
+                    ],
+                }));
+                window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+            } catch (err) {
+                pasteErr = String(err);
+            }
+            const pastedCount = items.length;
+            const pastedFirstFontSize = items[0] ? items[0].fontSize : null;
+            const historyAfterPaste = historyStack.length;
+
+            // 1b. duplicateItems() & serializeItems() on malformed groups (items: null / items: 'bad')
+            let dupErr = '';
+            try {
+                const nullGrp = items.find((it) => it.type === 'group' && it.items === null);
+                const badGrp = items.find((it) => it.type === 'group' && it.items === 'bad');
+                selectedItems = [nullGrp, badGrp].filter(Boolean);
+                duplicateItems();
+                selectedItems = [];
+            } catch (err) {
+                dupErr = String(err);
+            }
+            let serializeErr = '';
+            try {
+                serializeItems(items);
+            } catch (err) {
+                serializeErr = String(err);
+            }
+
+            // 1c. Bug R4-1C: getItemAtPosition(), live canvas mousemove hover, and groupSelectedItems() on pasted hostile stroke with non-object points + bulk actions on hostile textList
+            let dirtyStrokeHitErr = '';
+            let dirtyStrokeHitFound = false;
+            let dirtyStrokeGroupErr = '';
+            let dirtyStrokeGrouped = false;
+            let listBulkErr = '';
+            try {
+                const dirtyStroke = items.find((it) => it.type === 'stroke');
+                getItemAtPosition({ x: 675, y: 530 });
+                const validPts = (dirtyStroke && Array.isArray(dirtyStroke.points))
+                    ? dirtyStroke.points.filter((p) => p && typeof p === 'object' && Number.isFinite(p.x) && Number.isFinite(p.y))
+                    : [];
+                if (validPts.length >= 2) {
+                    const midX = (validPts[0].x + validPts[1].x) / 2;
+                    const midY = (validPts[0].y + validPts[1].y) / 2;
+                    const hitRes = getItemAtPosition({ x: midX, y: midY });
+                    dirtyStrokeHitFound = Boolean(hitRes && dirtyStroke && hitRes.id === dirtyStroke.id);
+                    const sRect = canvas.getBoundingClientRect();
+                    const sPos = worldToScreen({ x: midX, y: midY });
+                    canvas.dispatchEvent(new MouseEvent('mousemove', { buttons: 0, clientX: sRect.left + sPos.x, clientY: sRect.top + sPos.y, bubbles: true }));
+                }
+            } catch (err) {
+                dirtyStrokeHitErr = String(err);
+            }
+            try {
+                const dirtyStroke = items.find((it) => it.type === 'stroke');
+                const hostBox = items.find((it) => it.type === 'box');
+                if (dirtyStroke && hostBox) {
+                    const groupsBefore = items.filter((it) => it.type === 'group').length;
+                    selectedItems = [dirtyStroke, hostBox];
+                    groupSelectedItems();
+                    const groupsAfter = items.filter((it) => it.type === 'group').length;
+                    dirtyStrokeGrouped = groupsAfter === groupsBefore + 1;
+                    selectedItems = [];
+                }
+            } catch (err) {
+                dirtyStrokeGroupErr = String(err);
+            }
+            try {
+                const hostList = items.find((it) => it.type === 'textList');
+                if (hostList) {
+                    selectedItems = [hostList];
+                    applyTextListBulkAction('toggle-all');
+                    applyTextListBulkAction('sort-pending');
+                    applyTextListBulkAction('clear-done');
+                    selectedItems = [];
+                }
+            } catch (err) {
+                listBulkErr = String(err);
+            }
+
+            // 1d. Bug M2-I6-TEXTLIST-EDIT-CRASH: applyTextListBulkAction('edit-bulk') + finishEditingText() on hostile r41_list
+            // (items: [{ text: 42, completed: true }, null, 'bad']) AND direct editText() + finishEditingText() on textList with items: 'not-an-array'
+            let listEditBulkErr = '';
+            let listEditBulkState = null;
+            try {
+                const hostList = items.find((it) => it.type === 'textList');
+                if (hostList) {
+                    // Restore completed: true alongside null/'bad' so oldItems.find() tests numeric text===string coercion AND skips null/'bad'
+                    hostList.items = [{ text: 42, completed: true }, null, 'bad'];
+                    syncTextListProperty(hostList);
+                    selectedItems = [hostList];
+                    applyTextListBulkAction('edit-bulk');
+                    finishEditingText();
+                    const editorEl = document.getElementById('text-editor');
+                    listEditBulkState = {
+                        editingCleared: currentlyEditingText === null,
+                        isHiddenFalse: hostList.isHidden === false,
+                        editorClosed: !editorEl || editorEl.style.display === 'none',
+                        preservedCompleted: Array.isArray(hostList.items) && hostList.items[0] && hostList.items[0].completed === true,
+                    };
+                    selectedItems = [];
+                }
+            } catch (err) {
+                listEditBulkErr = String(err);
+            }
+
+            let listNonArrayEditErr = '';
+            let listNonArrayEditState = null;
+            try {
+                const nonArrList = {
+                    id: 'r41_non_array_list',
+                    type: 'textList',
+                    x: 80,
+                    y: 440,
+                    width: 200,
+                    height: 120,
+                    title: 99,
+                    color: 123,
+                    fontSize: true,
+                    items: 'not-an-array',
+                };
+                items.push(nonArrList);
+                editText(nonArrList);
+                const editorEl = document.getElementById('text-editor');
+                const editorValBeforeCommit = editorEl ? editorEl.value : null;
+                finishEditingText();
+                listNonArrayEditState = {
+                    editorValBeforeCommit,
+                    editingCleared: currentlyEditingText === null,
+                    isHiddenFalse: nonArrList.isHidden === false,
+                    editorClosed: !editorEl || editorEl.style.display === 'none',
+                    itemsRepairedArray: Array.isArray(nonArrList.items) && nonArrList.items.length >= 1,
+                };
+                selectedItems = [];
+            } catch (err) {
+                listNonArrayEditErr = String(err);
+            }
+
+            // 1e. Bug R4-1D: Hostile connector paste with corrupted route: [null, 'bad', { x: 100, y: 100 }, { x: 200, y: 200 }]
+            // must complete pasteItems() + saveStateForUndo(), strip route on paste & serialization, AND tolerate corrupted route
+            // injected directly on a live connector across draw(), getItemBoundingBox(), getHoveredConnector(), getItemAtPosition(),
+            // canvas mousemove, and saveAsPng() with 0 throws and 0 pageErrors.
+            let connPasteErr = '';
+            let connPasteHistoryDelta = 0;
+            let connRouteStrippedOnPaste = false;
+            let connStorageStripped = false;
+            let connLiveOpsErr = '';
+            let connLiveBbox = null;
+            let connAllInvalidBbox = null;
+            let connHoveredMatch = false;
+            let connDrawBalanced = false;
+            let connPngOk = false;
+            try {
+                if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+                const histBeforeConnPaste = historyStack.length;
+                const connDt = new DataTransfer();
+                connDt.setData('text/plain', JSON.stringify({
+                    type: 'moodinfinite-items',
+                    items: [{
+                        id: 'r41_bad_conn',
+                        type: 'connector',
+                        sourceId: 'missing_src',
+                        targetId: 'missing_tgt',
+                        sourcePort: 'right',
+                        targetPort: 'left',
+                        color: 123,
+                        route: [null, 'bad', { x: 100, y: 100 }, { x: 200, y: 200 }],
+                        computedStartX: 10,
+                        computedStartY: 20,
+                        computedEndX: 30,
+                        computedEndY: 40,
+                    }],
+                }));
+                window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: connDt, bubbles: true, cancelable: true }));
+                connPasteHistoryDelta = historyStack.length - histBeforeConnPaste;
+                const pastedConn = items.find((it) => it.type === 'connector');
+                connRouteStrippedOnPaste = Boolean(pastedConn && pastedConn.route === undefined && pastedConn.computedStartX === undefined);
+                if (pastedConn) {
+                    // Inject corrupted route directly onto live connector
+                    pastedConn.route = [null, 'bad', { x: 100, y: 100 }, { x: 200, y: 200 }];
+                    pastedConn.computedStartX = 10;
+                    pastedConn.computedEndX = 20;
+                    const storedConn = JSON.parse(JSON.stringify(pastedConn, storageReplacer));
+                    connStorageStripped = storedConn.route === undefined && storedConn.computedStartX === undefined && storedConn.computedEndX === undefined;
+
+                    try {
+                        connLiveBbox = getItemBoundingBox(pastedConn);
+                        const hovered = getHoveredConnector({ x: 150, y: 150 });
+                        connHoveredMatch = Boolean(hovered && hovered.id === pastedConn.id);
+                        getItemAtPosition({ x: 150, y: 150 });
+                        const cRect = canvas.getBoundingClientRect();
+                        const cSp = worldToScreen({ x: 150, y: 150 });
+                        canvas.dispatchEvent(new MouseEvent('mousemove', { buttons: 0, clientX: cRect.left + cSp.x, clientY: cRect.top + cSp.y, bubbles: true }));
+
+                        let cSaves = 0;
+                        let cRestores = 0;
+                        const origCSave = ctx.save;
+                        const origCRestore = ctx.restore;
+                        ctx.save = function () { cSaves++; return origCSave.apply(this, arguments); };
+                        ctx.restore = function () { cRestores++; return origCRestore.apply(this, arguments); };
+                        try {
+                            draw();
+                        } finally {
+                            ctx.save = origCSave;
+                            ctx.restore = origCRestore;
+                        }
+                        connDrawBalanced = cSaves > 0 && cSaves === cRestores;
+
+                        let cPngHref = '';
+                        const origCClick = HTMLAnchorElement.prototype.click;
+                        HTMLAnchorElement.prototype.click = function () { cPngHref = this.href || ''; };
+                        try {
+                            saveAsPng();
+                        } finally {
+                            HTMLAnchorElement.prototype.click = origCClick;
+                        }
+                        connPngOk = cPngHref.startsWith('data:image/png;base64,') && cPngHref.length > 100;
+
+                        // Also check all-invalid route fallback produces finite bbox
+                        connAllInvalidBbox = getItemBoundingBox({
+                            type: 'connector',
+                            route: [null, 'bad', { x: NaN, y: Infinity }],
+                            computedStartX: 'bad',
+                            computedStartY: null,
+                            computedEndX: undefined,
+                            computedEndY: NaN,
+                        });
+                    } catch (err) {
+                        connLiveOpsErr = String(err);
+                    }
+                }
+            } catch (err) {
+                connPasteErr = String(err);
+            }
+
+            // 2. Verify draw() succeeds with balanced ctx.save()/ctx.restore() (zero stack leak)
+            let drawErr = '';
+            let drawSaves = 0;
+            let drawRestores = 0;
+            const origSave = ctx.save;
+            const origRestore = ctx.restore;
+            ctx.save = function () { drawSaves++; return origSave.apply(this, arguments); };
+            ctx.restore = function () { drawRestores++; return origRestore.apply(this, arguments); };
+            try {
+                draw();
+            } catch (err) {
+                drawErr = String(err);
+            } finally {
+                ctx.save = origSave;
+                ctx.restore = origRestore;
+            }
+
+            // 3. Verify editText() + cancelNoteEditing() tolerate hostile non-string title/text/ganttLink
+            let editCancelErr = '';
+            try {
+                editText(items[1]);
+                await new Promise((r) => setTimeout(r, 25));
+                cancelNoteEditing();
+                if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+            } catch (err) {
+                editCancelErr = String(err);
+            }
+
+            // 4. Verify PNG export succeeds on all hostile items
+            let pngErr = '';
+            let pngHref = '';
+            const origClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function () { pngHref = this.href || ''; };
+            try {
+                saveAsPng();
+            } catch (err) {
+                pngErr = String(err);
+            } finally {
+                HTMLAnchorElement.prototype.click = origClick;
+            }
+
+            // 5. Verify direct null-context / null-item guards
+            let nullMeasureErr = '';
+            let nullMeasureH = 0;
+            try {
+                const res = _measureTextNoteLayout(null, items[0], 2026, 42, 200);
+                nullMeasureH = res && Number.isFinite(res.necessaryHeight) ? res.necessaryHeight : 0;
+            } catch (err) {
+                nullMeasureErr = String(err);
+            }
+            let nullDrawErr = '';
+            try {
+                drawTextItem(null, items[0]);
+                drawTextItem(ctx, null);
+            } catch (err) {
+                nullDrawErr = String(err);
+            }
+
+            // 6. Prove try/finally restores measureCtx even if an exception occurs inside _measureTextNoteLayout()
+            const probeCanvas = document.createElement('canvas');
+            probeCanvas.width = 64;
+            probeCanvas.height = 64;
+            const probeCtx = probeCanvas.getContext('2d');
+            let probeSaves = 0;
+            let probeRestores = 0;
+            const origProbeSave = probeCtx.save.bind(probeCtx);
+            const origProbeRestore = probeCtx.restore.bind(probeCtx);
+            const origProbeMeasure = probeCtx.measureText.bind(probeCtx);
+            probeCtx.save = function () { probeSaves++; return origProbeSave(); };
+            probeCtx.restore = function () { probeRestores++; return origProbeRestore(); };
+            probeCtx.measureText = function () { throw new Error('injected_r41_measure_error'); };
+            let caughtInjected = false;
+            try {
+                _measureTextNoteLayout(probeCtx, { type: 'text', fontSize: 14, fontFamily: 'Nunito' }, 'Title', 'Body line', 200);
+            } catch (err) {
+                caughtInjected = String(err && err.message) === 'injected_r41_measure_error';
+            } finally {
+                probeCtx.save = origProbeSave;
+                probeCtx.restore = origProbeRestore;
+                probeCtx.measureText = origProbeMeasure;
+            }
+
+            return {
+                pasteErr,
+                pastedCount,
+                pastedFirstFontSize,
+                historyAfterPaste,
+                dupErr,
+                serializeErr,
+                dirtyStrokeHitErr,
+                dirtyStrokeHitFound,
+                dirtyStrokeGroupErr,
+                dirtyStrokeGrouped,
+                listBulkErr,
+                listEditBulkErr,
+                listEditBulkState,
+                listNonArrayEditErr,
+                listNonArrayEditState,
+                connPasteErr,
+                connPasteHistoryDelta,
+                connRouteStrippedOnPaste,
+                connStorageStripped,
+                connLiveOpsErr,
+                connLiveBbox,
+                connAllInvalidBbox,
+                connHoveredMatch,
+                connDrawBalanced,
+                connPngOk,
+                drawErr,
+                drawSaves,
+                drawRestores,
+                editCancelErr,
+                pngErr,
+                pngOk: pngHref.startsWith('data:image/png;base64,') && pngHref.length > 100,
+                nullMeasureErr,
+                nullMeasureH,
+                nullDrawErr,
+                caughtInjected,
+                probeSaves,
+                probeRestores,
+                capturedConsoleErrors,
+            };
+        } finally {
+            console.error = origConsoleError;
+        }
+    });
+    assert.equal(pageErrors.length, pageErrorsBeforeR41,
+        `R4-1/R4-1B/R4-1C/R4-1D: hostile paste/hit-test/group/draw/duplicate/export must produce 0 uncaught pageErrors (got ${JSON.stringify(pageErrors.slice(pageErrorsBeforeR41))})`);
+    assert.deepEqual(r41Check.capturedConsoleErrors, [],
+        `R4-1/R4-1B/R4-1C/R4-1D: hostile paste/hit-test/group/draw/duplicate/export must produce 0 console.errors (got ${JSON.stringify(r41Check.capturedConsoleErrors)})`);
+    assert.equal(r41Check.pasteErr, '', `R4-1/R4-1B: hostile clipboard paste must not throw (${r41Check.pasteErr})`);
+    assert.equal(r41Check.pastedCount, 9, `R4-1/R4-1B/R4-1C: all 9 hostile items must paste cleanly (got ${r41Check.pastedCount})`);
+    assert.equal(r41Check.pastedFirstFontSize, 14, `R4-1/F1-R3C: invalid negative fontSize must sanitize to 14 on paste (got ${r41Check.pastedFirstFontSize})`);
+    assert.equal(r41Check.historyAfterPaste, 2, 'R4-1/R4-1B: paste must complete through saveStateForUndo()');
+    assert.equal(r41Check.dupErr, '', `R4-1B: duplicateItems() on malformed groups (items: null / 'bad') must not throw (${r41Check.dupErr})`);
+    assert.equal(r41Check.serializeErr, '', `R4-1B: serializeItems() on malformed groups must not throw (${r41Check.serializeErr})`);
+    assert.equal(r41Check.dirtyStrokeHitErr, '', `R4-1C: getItemAtPosition()/mousemove on dirty stroke points must not throw (${r41Check.dirtyStrokeHitErr})`);
+    assert.equal(r41Check.dirtyStrokeHitFound, true, 'R4-1C: getItemAtPosition() must still hit valid segment of dirty stroke');
+    assert.equal(r41Check.dirtyStrokeGroupErr, '', `R4-1C: groupSelectedItems() on dirty stroke points must not throw (${r41Check.dirtyStrokeGroupErr})`);
+    assert.equal(r41Check.dirtyStrokeGrouped, true, 'R4-1C: groupSelectedItems() must cleanly group dirty stroke + box');
+    assert.equal(r41Check.listBulkErr, '', `R4-1C: applyTextListBulkAction() on hostile textList rows must not throw (${r41Check.listBulkErr})`);
+    assert.equal(r41Check.listEditBulkErr, '', `M2-I6-TEXTLIST-EDIT-CRASH: applyTextListBulkAction('edit-bulk') + finishEditingText() on hostile r41_list must not throw (${r41Check.listEditBulkErr})`);
+    assert.deepEqual(r41Check.listEditBulkState, {
+        editingCleared: true,
+        isHiddenFalse: true,
+        editorClosed: true,
+        preservedCompleted: true,
+    }, `M2-I6-TEXTLIST-EDIT-CRASH: edit-bulk commit on hostile r41_list must close cleanly and preserve completed status (${JSON.stringify(r41Check.listEditBulkState)})`);
+    assert.equal(r41Check.listNonArrayEditErr, '', `M2-I6-TEXTLIST-EDIT-CRASH: editText() + finishEditingText() on non-array textList.items must not throw (${r41Check.listNonArrayEditErr})`);
+    assert.deepEqual(r41Check.listNonArrayEditState, {
+        editorValBeforeCommit: '',
+        editingCleared: true,
+        isHiddenFalse: true,
+        editorClosed: true,
+        itemsRepairedArray: true,
+    }, `M2-I6-TEXTLIST-EDIT-CRASH: editText()+finishEditingText() on non-array textList must coerce undefined text to '' and close cleanly (${JSON.stringify(r41Check.listNonArrayEditState)})`);
+    assert.equal(r41Check.connPasteErr, '', `R4-1D: hostile connector clipboard paste must not throw (${r41Check.connPasteErr})`);
+    assert.equal(r41Check.connPasteHistoryDelta, 1, `R4-1D: hostile connector paste must complete through saveStateForUndo() (delta=${r41Check.connPasteHistoryDelta})`);
+    assert.equal(r41Check.connRouteStrippedOnPaste, true, 'R4-1D: hostile connector paste must strip transient route and computed coords');
+    assert.equal(r41Check.connStorageStripped, true, 'R4-1D: storageReplacer must strip transient route and computed coords');
+    assert.equal(r41Check.connLiveOpsErr, '', `R4-1D: live connector with corrupted route must not throw on draw/bbox/hover/mousemove/saveAsPng (${r41Check.connLiveOpsErr})`);
+    assert.deepEqual(r41Check.connLiveBbox, { x: 100, y: 100, width: 100, height: 100 }, `R4-1D: getItemBoundingBox() must ignore null/bad route entries and compute valid bounds (${JSON.stringify(r41Check.connLiveBbox)})`);
+    assert.deepEqual(r41Check.connAllInvalidBbox, { x: 0, y: 0, width: 1, height: 1 }, `R4-1D: getItemBoundingBox() with all-invalid route & computed coords must fall back to finite {0,0,1,1} (${JSON.stringify(r41Check.connAllInvalidBbox)})`);
+    assert.equal(r41Check.connHoveredMatch, true, 'R4-1D: getHoveredConnector() must skip null/bad entries and still hit valid route segment');
+    assert.equal(r41Check.connDrawBalanced, true, 'R4-1D: draw() with corrupted live connector route must maintain 1:1 ctx.save()/restore() balance');
+    assert.equal(r41Check.connPngOk, true, 'R4-1D: saveAsPng() with corrupted live connector route must produce valid PNG');
+    assert.equal(r41Check.drawErr, '', `R4-1/R4-1B: draw() on all hostile items must not throw (${r41Check.drawErr})`);
+    assert.ok(r41Check.drawSaves > 0 && r41Check.drawSaves === r41Check.drawRestores,
+        `R4-1/R4-1B: draw() must have 1:1 balanced ctx.save()/restore() (saves=${r41Check.drawSaves}, restores=${r41Check.drawRestores})`);
+    assert.equal(r41Check.editCancelErr, '', `R4-1: editText()/cancelNoteEditing() on hostile text note must not throw (${r41Check.editCancelErr})`);
+    assert.equal(r41Check.pngErr, '', `R4-1/R4-1B: saveAsPng() on all hostile items must not throw (${r41Check.pngErr})`);
+    assert.equal(r41Check.pngOk, true, 'R4-1/R4-1B: saveAsPng() must produce valid PNG data URL on hostile items');
+    assert.equal(r41Check.nullMeasureErr, '', `R4-1: _measureTextNoteLayout(null, ...) must not throw (${r41Check.nullMeasureErr})`);
+    assert.ok(r41Check.nullMeasureH > 0, `R4-1: _measureTextNoteLayout(null, ...) must return finite necessaryHeight > 0 (got ${r41Check.nullMeasureH})`);
+    assert.equal(r41Check.nullDrawErr, '', `R4-1: drawTextItem(null, ...) / drawTextItem(ctx, null) must not throw (${r41Check.nullDrawErr})`);
+    assert.equal(r41Check.caughtInjected, true, 'R4-1: injected measureText failure should propagate');
+    assert.equal(r41Check.probeSaves, 1, 'R4-1: _measureTextNoteLayout must call save() once');
+    assert.equal(r41Check.probeRestores, 1, 'R4-1: _measureTextNoteLayout must restore() in try/finally (zero Canvas save() stack leak)');
+
+    // 4. M-13 Moodflow Lightbox & Fullscreen Sketch Overlay Alignment (Bug F2)
+    await page.evaluate(() => {
+        createNewProject('storyflow');
+        const proj = projects.find((p) => p.id === activeProjectId);
+        const off = document.createElement('canvas');
+        off.width = 1280;
+        off.height = 720;
+        const g = off.getContext('2d');
+        g.fillStyle = '#1f2937';
+        g.fillRect(0, 0, 1280, 720);
+        const imgUrl = off.toDataURL('image/png');
+        const sketch = [{ color: '#ff3b30', width: 6, points: [{ x: 0.1, y: 0.1 }, { x: 0.9, y: 0.9 }] }];
+        proj.data.frames = [{
+            id: 'sf_f2_1',
+            title: 'HD Frame',
+            description: 'Lightbox alignment test',
+            image: imgUrl,
+            sketch,
+            meta: { duration: '3s', artist: '', status: 'todo' },
+        }];
+        renderStoryflowView(proj);
+        window.openStoryLightbox(imgUrl, sketch);
+    });
+    await new Promise((r) => setTimeout(r, 450));
+    const lightboxCheck = await page.evaluate(() => {
+        const img = document.getElementById('storyflow-lightbox-img');
+        const cvs = document.getElementById('storyflow-lightbox-sketch');
+        const ir = img.getBoundingClientRect();
+        const cr = cvs.getBoundingClientRect();
+        let painted = 0;
+        if (cvs.width > 0 && cvs.height > 0) {
+            const data = cvs.getContext('2d').getImageData(0, 0, cvs.width, cvs.height).data;
+            for (let i = 3; i < data.length; i += 4) if (data[i] > 0) painted++;
+        }
+        window.closeStoryLightbox();
+        return {
+            img: { left: ir.left, top: ir.top, width: ir.width, height: ir.height },
+            cvs: { left: cr.left, top: cr.top, width: cr.width, height: cr.height },
+            dLeft: Math.abs(cr.left - ir.left),
+            dTop: Math.abs(cr.top - ir.top),
+            dWidth: Math.abs(cr.width - ir.width),
+            dHeight: Math.abs(cr.height - ir.height),
+            painted,
+        };
+    });
+    assert.ok(lightboxCheck.img.width >= 300, `F2: lightbox image width too small: ${JSON.stringify(lightboxCheck)}`);
+    assert.ok(lightboxCheck.dLeft <= 1 && lightboxCheck.dTop <= 1 && lightboxCheck.dWidth <= 1 && lightboxCheck.dHeight <= 1,
+        `F2/M-13: #storyflow-lightbox-sketch must align within <=1px post-transition: ${JSON.stringify(lightboxCheck)}`);
+    assert.ok(lightboxCheck.painted > 100, `F2/M-13: lightbox sketch overlay must paint visible pixels (got ${lightboxCheck.painted})`);
+
+    await page.evaluate(() => {
+        const proj = projects.find((p) => p.id === activeProjectId);
+        showStoryflowFullscreenFrame(proj, 0);
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const fullscreenSketchCheck = await page.evaluate(() => {
+        const img = document.getElementById('storyflow-fullscreen-image');
+        const cvs = document.getElementById('storyflow-fullscreen-sketch');
+        const ir = img.getBoundingClientRect();
+        const cr = cvs.getBoundingClientRect();
+        let painted = 0;
+        if (cvs.width > 0 && cvs.height > 0) {
+            const data = cvs.getContext('2d').getImageData(0, 0, cvs.width, cvs.height).data;
+            for (let i = 3; i < data.length; i += 4) if (data[i] > 0) painted++;
+        }
+        stopStoryflowFullscreen();
+        return {
+            img: { left: ir.left, top: ir.top, width: ir.width, height: ir.height },
+            cvs: { left: cr.left, top: cr.top, width: cr.width, height: cr.height },
+            dLeft: Math.abs(cr.left - ir.left),
+            dTop: Math.abs(cr.top - ir.top),
+            dWidth: Math.abs(cr.width - ir.width),
+            dHeight: Math.abs(cr.height - ir.height),
+            painted,
+        };
+    });
+    assert.ok(fullscreenSketchCheck.dLeft <= 1 && fullscreenSketchCheck.dTop <= 1 && fullscreenSketchCheck.dWidth <= 1 && fullscreenSketchCheck.dHeight <= 1,
+        `F2/M-13: #storyflow-fullscreen-sketch must align within <=1px: ${JSON.stringify(fullscreenSketchCheck)}`);
+    assert.ok(fullscreenSketchCheck.painted > 100, `F2/M-13: fullscreen sketch overlay must paint visible pixels (got ${fullscreenSketchCheck.painted})`);
+
+    // M-22 mobile 390x844 selection-toolbar clearance above #left-bar + #moodboard-canvas touch-action (Bug F3)
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await page.waitForFunction(() => window.innerWidth === 390 && window.innerHeight === 844 && window.projects && window.projects.length > 0 && typeof switchTab === 'function');
+    const mobileClearance = await page.evaluate(() => {
+        const mb = projects.find((p) => p.type === 'moodinfinite');
+        if (mb) switchTab(mb.id);
+        else createNewProject('moodinfinite');
+        items.length = 0;
+        const box = { id: 'm22-box', type: 'box', x: 0, y: 0, width: 100, height: 80, color: '#D4A359' };
+        items.push(box);
+        selectedItems = [box];
+        updateSelectionToolbar();
+        const st = document.getElementById('selection-toolbar').getBoundingClientRect();
+        const lb = document.getElementById('left-bar').getBoundingClientRect();
+        const canvasEl = document.getElementById('moodboard-canvas');
+        return {
+            stBottom: st.bottom,
+            lbTop: lb.top,
+            gap: lb.top - st.bottom,
+            canvasTouchAction: getComputedStyle(canvasEl).touchAction,
+            htmlTouchAction: getComputedStyle(document.documentElement).touchAction,
+            bodyTouchAction: getComputedStyle(document.body).touchAction,
+        };
+    });
+    assert.ok(
+        mobileClearance.gap >= 4,
+        `M-22: #selection-toolbar (bottom=${mobileClearance.stBottom}) must clear #left-bar (top=${mobileClearance.lbTop}) at 390x844`
+    );
+    assert.equal(mobileClearance.canvasTouchAction, 'none', 'F3/M-22: #moodboard-canvas must have touch-action: none');
+    assert.equal(mobileClearance.htmlTouchAction, 'auto', 'F3/M-22: html must preserve touch-action: auto');
+    assert.equal(mobileClearance.bodyTouchAction, 'auto', 'F3/M-22: body must preserve touch-action: auto');
+
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await page.waitForFunction(() => window.innerWidth === 1280 && window.innerHeight === 800 && window.projects && window.projects.length > 0).catch(() => {});
+    console.log('Phase 1 regressions (incl. T2-48, F1/F1-R2/F1-R3A/F1-R3B/F1-R3C/R4-1/F2/F3) passed.');
 }

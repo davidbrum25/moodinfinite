@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
+import { getChromeExecutable } from './helpers/chrome.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = process.env.PWA_TEST_PORT || '41734';
@@ -83,13 +84,31 @@ try {
     );
     const manifest = await manifestRes.json();
 
+    const rootRes = await fetch(`${baseUrl}/`);
+    assert.equal(rootRes.status, 200, 'index route must return 200');
+    const rootCsp = rootRes.headers.get('content-security-policy') || '';
+    const rootScriptSrc = (rootCsp.match(/script-src\s+([^;]+)/) || [])[1] || '';
+    assert.ok(rootScriptSrc.includes("'self'"), 'root CSP must include script-src self');
+    assert.equal(rootScriptSrc.includes("'unsafe-inline'"), false, "root CSP script-src must NOT allow 'unsafe-inline'");
+    assert.equal(rootScriptSrc.includes("'unsafe-eval'"), false, "root CSP script-src must NOT allow 'unsafe-eval'");
+    assert.equal(rootRes.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups', 'COOP header must be set on /');
+
     const swRes = await fetch(`${baseUrl}/sw.js`);
     assert.equal(swRes.status, 200, 'sw.js must return 200');
     assert.ok(
         (swRes.headers.get('content-type') || '').includes('application/javascript'),
         `sw.js Content-Type must be application/javascript, got ${swRes.headers.get('content-type')}`
     );
+    assert.equal(
+        swRes.headers.get('content-security-policy'),
+        rootCsp,
+        'sw.js must carry byte-for-byte identical CSP header as /'
+    );
     const swText = await swRes.text();
+    assert.ok(swText.includes("CACHE_VERSION = 'v1.5.0-r3-1'"), 'sw.js CACHE_VERSION must be v1.5.0-r3-1');
+    assert.ok(swText.includes("event.data.type === 'SKIP_WAITING'"), 'sw.js must handle SKIP_WAITING messages');
+    assert.equal(swText.includes('cdnjs.cloudflare.com'), false, 'sw.js must not reference cdnjs');
+    assert.equal(swText.includes('code.iconify.design'), false, 'sw.js must not reference code.iconify.design');
 
     assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 4, 'manifest must define any & maskable icons');
     for (const icon of manifest.icons) {
@@ -115,6 +134,15 @@ try {
     assert.ok(precacheBlock, 'PRECACHE_PATHS must exist in sw.js');
     const precachePaths = [...precacheBlock[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
     assert.ok(precachePaths.length >= 20, `expected full precache list, got ${precachePaths.length}`);
+    for (const requiredVendor of [
+        './vendor/jszip.min.js',
+        './vendor/jspdf.umd.min.js',
+        './vendor/iconify-icon.min.js',
+        './vendor/lucide-icons.js',
+        './modules/storage-shim.js',
+    ]) {
+        assert.ok(precachePaths.includes(requiredVendor), `PRECACHE_PATHS must include self-hosted ${requiredVendor}`);
+    }
     for (const rel of precachePaths) {
         const target = rel.replace(/^\.\//, '');
         const res = await fetch(`${baseUrl}/${target}`);
@@ -122,7 +150,7 @@ try {
     }
 
     const browser = await puppeteer.launch({
-        executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome-stable',
+        executablePath: getChromeExecutable(),
         headless: true,
         args: ['--no-sandbox', '--disable-dev-shm-usage'],
     });
@@ -185,10 +213,26 @@ try {
             const runtimeUrls = runtime ? (await runtime.keys()).map((r) => r.url) : [];
             return { keys, shellName, runtimeName, shellUrls, runtimeUrls };
         });
-        assert.ok(cacheCheck.shellName, 'moodinfinite-shell cache must exist');
-        for (const required of ['/index.html', '/script.js', '/style.css', '/modules/pwa.js']) {
+        assert.equal(cacheCheck.shellName, 'moodinfinite-shell-v1.5.0-r3-1', 'moodinfinite-shell-v1.5.0-r3-1 cache must exist');
+        for (const required of [
+            '/index.html',
+            '/script.js',
+            '/style.css',
+            '/modules/pwa.js',
+            '/modules/storage-shim.js',
+            '/vendor/jszip.min.js',
+            '/vendor/jspdf.umd.min.js',
+            '/vendor/iconify-icon.min.js',
+            '/vendor/lucide-icons.js',
+        ]) {
             assert.ok(cacheCheck.shellUrls.includes(required), `shell cache missing ${required}`);
         }
+
+        // Verify posting SKIP_WAITING message to active SW does not throw
+        await page.evaluate(async () => {
+            const reg = await navigator.serviceWorker.ready;
+            reg.active.postMessage({ type: 'SKIP_WAITING' });
+        });
 
         // 4. True offline launch test
         await page.setOfflineMode(true);
@@ -224,90 +268,102 @@ try {
         assert.equal(themeCheck.restored, '#121110');
 
         // 6. Install button progressive enhancement (test beforeinstallprompt fallback on a clean mobile page)
-        const mobilePage = await browser.newPage();
-        mobilePage.on('pageerror', (err) => pageErrors.push(String((err && err.stack) || err)));
-        await mobilePage.evaluateOnNewDocument(() => {
-            try {
-                delete Navigator.prototype.install;
-            } catch {}
-            try {
-                Object.defineProperty(Navigator.prototype, 'install', {
-                    value: undefined,
-                    configurable: true,
-                });
-            } catch {}
-        });
-        await mobilePage.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-        await mobilePage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-        await mobilePage.waitForFunction(
-            () => window.projects && window.projects.length > 0 && window.__moodinfiniteBootReady === true,
-            { timeout: 15000 }
-        );
+        const mobileCtx = await browser.createBrowserContext();
+        try {
+            const mobilePage = await mobileCtx.newPage();
+            mobilePage.on('pageerror', (err) => pageErrors.push(String((err && err.stack) || err)));
+            await mobilePage.evaluateOnNewDocument(() => {
+                try {
+                    delete Navigator.prototype.install;
+                } catch {}
+                try {
+                    Object.defineProperty(Navigator.prototype, 'install', {
+                        value: undefined,
+                        configurable: true,
+                    });
+                } catch {}
+                // Suppress any late native Chromium beforeinstallprompt after test dispatches its synthetic event
+                window.addEventListener('beforeinstallprompt', (ev) => {
+                    if (window.__syntheticPromptDispatched && ev.isTrusted) {
+                        ev.stopImmediatePropagation();
+                    }
+                }, true);
+            });
+            await mobilePage.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+            await mobilePage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+            await mobilePage.waitForFunction(
+                () => window.projects && window.projects.length > 0 && window.__moodinfiniteBootReady === true,
+                { timeout: 15000 }
+            );
 
-        const indexHtml = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-        assert.match(indexHtml, /<button[^>]+id="install-app-btn"[^>]+hidden/, '#install-app-btn must declare hidden in index.html');
+            const indexHtml = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+            assert.match(indexHtml, /<button[^>]+id="install-app-btn"[^>]+hidden/, '#install-app-btn must declare hidden in index.html');
 
-        const beforePrompt = await mobilePage.evaluate(() => {
-            const btn = document.getElementById('install-app-btn');
-            return {
-                exists: !!btn,
-                hidden: btn ? btn.hidden : null,
-                nativeDeferred: !!(window.__moodinfinitePWA && window.__moodinfinitePWA.hasDeferredPrompt()),
-            };
-        });
-        assert.equal(beforePrompt.exists, true, '#install-app-btn must exist');
-        assert.equal(
-            beforePrompt.hidden,
-            !beforePrompt.nativeDeferred,
-            `#install-app-btn hidden (${beforePrompt.hidden}) must match !nativeDeferred (${beforePrompt.nativeDeferred})`
-        );
+            const beforePrompt = await mobilePage.evaluate(() => {
+                const btn = document.getElementById('install-app-btn');
+                return {
+                    exists: !!btn,
+                    hidden: btn ? btn.hidden : null,
+                    nativeDeferred: !!(window.__moodinfinitePWA && window.__moodinfinitePWA.hasDeferredPrompt()),
+                };
+            });
+            assert.equal(beforePrompt.exists, true, '#install-app-btn must exist');
+            assert.equal(
+                beforePrompt.hidden,
+                !beforePrompt.nativeDeferred,
+                `#install-app-btn hidden (${beforePrompt.hidden}) must match !nativeDeferred (${beforePrompt.nativeDeferred})`
+            );
 
-        const duringPrompt = await mobilePage.evaluate(() => {
-            window.__promptCalls = 0;
-            const ev = new Event('beforeinstallprompt', { cancelable: true });
-            ev.prompt = async () => {
-                window.__promptCalls += 1;
-            };
-            ev.userChoice = Promise.resolve({ outcome: 'accepted', platform: 'android' });
-            window.dispatchEvent(ev);
+            const duringPrompt = await mobilePage.evaluate(() => {
+                window.__promptCalls = 0;
+                window.__syntheticPromptDispatched = true;
+                const ev = new Event('beforeinstallprompt', { cancelable: true });
+                ev.prompt = async () => {
+                    window.__promptCalls += 1;
+                };
+                ev.userChoice = Promise.resolve({ outcome: 'accepted', platform: 'android' });
+                window.dispatchEvent(ev);
 
-            const btn = document.getElementById('install-app-btn');
-            const tabsTrack = document.querySelector('#tabs-bar > .h-scroll-track');
-            if (tabsTrack) tabsTrack.scrollLeft = 0;
-            const rect = btn.getBoundingClientRect();
-            const cs = getComputedStyle(btn);
-            return {
-                defaultPrevented: ev.defaultPrevented,
-                hidden: btn.hidden,
-                radius: cs.borderRadius,
-                shadow: cs.boxShadow,
-                left: rect.left,
-                right: rect.right,
-                width: rect.width,
-                height: rect.height,
-                scrollW: document.documentElement.scrollWidth,
-                innerW: window.innerWidth,
-            };
-        });
-        assert.equal(duringPrompt.defaultPrevented, true, 'beforeinstallprompt must call preventDefault()');
-        assert.equal(duringPrompt.hidden, false, '#install-app-btn must appear after beforeinstallprompt');
-        assert.equal(duringPrompt.radius, '0px', '#install-app-btn must keep Dark Mineral square corners');
-        assert.equal(duringPrompt.shadow, 'none', '#install-app-btn must have no box-shadow');
-        assert.ok(duringPrompt.width >= 44 && duringPrompt.height >= 44, '#install-app-btn mobile touch target >= 44px');
-        assert.ok(duringPrompt.left >= 0 && duringPrompt.right <= 390, '#install-app-btn must be visible at scrollLeft=0 on 390px');
-        assert.ok(duringPrompt.scrollW <= duringPrompt.innerW + 1, 'install button must not cause horizontal overflow');
+                const btn = document.getElementById('install-app-btn');
+                const tabsTrack = document.querySelector('#tabs-bar > .h-scroll-track');
+                if (tabsTrack) tabsTrack.scrollLeft = 0;
+                const rect = btn.getBoundingClientRect();
+                const cs = getComputedStyle(btn);
+                return {
+                    defaultPrevented: ev.defaultPrevented,
+                    hidden: btn.hidden,
+                    radius: cs.borderRadius,
+                    shadow: cs.boxShadow,
+                    left: rect.left,
+                    right: rect.right,
+                    width: rect.width,
+                    height: rect.height,
+                    scrollW: document.documentElement.scrollWidth,
+                    innerW: window.innerWidth,
+                };
+            });
+            assert.equal(duringPrompt.defaultPrevented, true, 'beforeinstallprompt must call preventDefault()');
+            assert.equal(duringPrompt.hidden, false, '#install-app-btn must appear after beforeinstallprompt');
+            assert.equal(duringPrompt.radius, '0px', '#install-app-btn must keep Dark Mineral square corners');
+            assert.equal(duringPrompt.shadow, 'none', '#install-app-btn must have no box-shadow');
+            assert.ok(duringPrompt.width >= 44 && duringPrompt.height >= 44, '#install-app-btn mobile touch target >= 44px');
+            assert.ok(duringPrompt.left >= 0 && duringPrompt.right <= 390, '#install-app-btn must be visible at scrollLeft=0 on 390px');
+            assert.ok(duringPrompt.scrollW <= duringPrompt.innerW + 1, 'install button must not cause horizontal overflow');
 
-        await mobilePage.click('#install-app-btn');
-        await mobilePage.waitForFunction(() => document.getElementById('install-app-btn').hidden === true, { timeout: 5000 });
-        const afterInstallClick = await mobilePage.evaluate(() => ({
-            promptCalls: window.__promptCalls,
-            status: document.getElementById('pwa-install-status')?.textContent,
-            hidden: document.getElementById('install-app-btn').hidden,
-        }));
-        assert.equal(afterInstallClick.promptCalls, 1, 'clicking #install-app-btn must invoke prompt()');
-        assert.ok(afterInstallClick.status.includes('instalada'), `unexpected status: ${afterInstallClick.status}`);
-        assert.equal(afterInstallClick.hidden, true, '#install-app-btn must hide after accepted install');
-        await mobilePage.close();
+            await mobilePage.click('#install-app-btn');
+            await mobilePage.waitForFunction(() => document.getElementById('install-app-btn').hidden === true, { timeout: 5000 });
+            const afterInstallClick = await mobilePage.evaluate(() => ({
+                promptCalls: window.__promptCalls,
+                status: document.getElementById('pwa-install-status')?.textContent,
+                hidden: document.getElementById('install-app-btn').hidden,
+            }));
+            assert.equal(afterInstallClick.promptCalls, 1, 'clicking #install-app-btn must invoke prompt()');
+            assert.ok(afterInstallClick.status.includes('instalada'), `unexpected status: ${afterInstallClick.status}`);
+            assert.equal(afterInstallClick.hidden, true, '#install-app-btn must hide after accepted install');
+            await mobilePage.close();
+        } finally {
+            await mobileCtx.close();
+        }
 
         // 7. Shortcut launch ?new=storyflow
         await page.goto(`${baseUrl}/?new=storyflow`, { waitUntil: 'domcontentloaded', timeout: 30000 });
