@@ -7,6 +7,8 @@ import { t } from './i18n.js';
 const _modalSessions = new WeakMap();
 const _defaultCancelHandlers = new WeakMap();
 const _dismissWired = new WeakSet();
+const _skipNativeCloseCounts = new WeakMap();
+const _finalizingDialogs = new WeakSet();
 const openDialogStack = [];
 const CLOUD_PROMISE_OVERLAY_IDS = new Set([
     'cloud-delete-confirm-overlay',
@@ -52,6 +54,7 @@ function _removeFromStack(el) {
 }
 
 function _finalizeModalClose(el, rawReturnValue) {
+    if (!el || _finalizingDialogs.has(el)) return;
     _removeFromStack(el);
     const rv = rawReturnValue == null ? '' : String(rawReturnValue);
     if (isDialogElement(el)) {
@@ -61,37 +64,41 @@ function _finalizeModalClose(el, rawReturnValue) {
     if (session && session.settled) return;
     if (session) {
         session.settled = true;
-        _modalSessions.delete(el);
     }
 
-    const cancelled = rv === '' || rv === 'cancel';
-    if (cancelled && el && el.id && CLOUD_PROMISE_OVERLAY_IDS.has(el.id)) {
-        if (typeof window !== 'undefined' && window.CloudSync && typeof window.CloudSync.cancelActiveModal === 'function') {
-            try { window.CloudSync.cancelActiveModal(el.id); } catch (_) { /* ignore */ }
+    _finalizingDialogs.add(el);
+    try {
+        const cancelled = rv === '' || rv === 'cancel';
+        if (cancelled && el.id && CLOUD_PROMISE_OVERLAY_IDS.has(el.id)) {
+            if (typeof window !== 'undefined' && window.CloudSync && typeof window.CloudSync.cancelActiveModal === 'function') {
+                try { window.CloudSync.cancelActiveModal(el.id); } catch (_) { /* ignore */ }
+            }
         }
-    }
 
-    const cancelFn = (session && typeof session.onCancel === 'function')
-        ? session.onCancel
-        : _defaultCancelHandlers.get(el);
+        const cancelFn = (session && typeof session.onCancel === 'function')
+            ? session.onCancel
+            : _defaultCancelHandlers.get(el);
 
-    if (cancelled && typeof cancelFn === 'function') {
-        try { cancelFn(el); } catch (err) { console.error('modal onCancel failed', err); }
-    }
-    if (session && typeof session.onClose === 'function') {
-        try { session.onClose(rv, el); } catch (err) { console.error('modal onClose failed', err); }
-    }
-
-    if (session && (session.returnFocusTo || session.fallbackFocusEl)) {
-        const focusTarget = [session.returnFocusTo, session.fallbackFocusEl]
-            .find((target) => target && typeof target.focus === 'function' && _isElementVisible(target));
-        if (focusTarget) {
-            try { focusTarget.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+        if (cancelled && typeof cancelFn === 'function') {
+            try { cancelFn(el); } catch (err) { console.error('modal onCancel failed', err); }
         }
-    }
+        if (session && typeof session.onClose === 'function') {
+            try { session.onClose(rv, el); } catch (err) { console.error('modal onClose failed', err); }
+        }
 
-    if (session && session.removeOnClose && el && el.isConnected) {
-        el.remove();
+        if (session && (session.returnFocusTo || session.fallbackFocusEl)) {
+            const focusTarget = [session.returnFocusTo, session.fallbackFocusEl]
+                .find((target) => target && typeof target.focus === 'function' && _isElementVisible(target));
+            if (focusTarget) {
+                try { focusTarget.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+            }
+        }
+
+        if (session && session.removeOnClose && el.isConnected) {
+            el.remove();
+        }
+    } finally {
+        _finalizingDialogs.delete(el);
     }
 }
 
@@ -129,6 +136,12 @@ export function setupDialogDismiss(dialog, onCancel) {
     _dismissWired.add(dialog);
 
     dialog.addEventListener('close', () => {
+        const skip = _skipNativeCloseCounts.get(dialog) || 0;
+        if (skip > 0) {
+            _skipNativeCloseCounts.set(dialog, skip - 1);
+            return;
+        }
+        if (dialog.open) return;
         _finalizeModalClose(dialog, dialog.returnValue);
     });
 
@@ -156,6 +169,7 @@ export function setupDialogDismiss(dialog, onCancel) {
 
 export function openModal(dialog, opts = {}) {
     if (!dialog) return false;
+    _finalizingDialogs.delete(dialog);
     const prev = _modalSessions.get(dialog);
     const session = {
         onClose: typeof opts.onClose === 'function' ? opts.onClose : undefined,
@@ -206,11 +220,14 @@ export function closeModal(dialog, returnValue = '') {
     if (!dialog) return;
     const rv = returnValue == null ? '' : String(returnValue);
     if (isDialogElement(dialog)) {
-        if (dialog.open) {
+        const wasOpen = Boolean(dialog.open);
+        if (wasOpen) {
+            if (typeof HTMLDialogElement !== 'undefined' && dialog instanceof HTMLDialogElement) {
+                _skipNativeCloseCounts.set(dialog, (_skipNativeCloseCounts.get(dialog) || 0) + 1);
+            }
             dialog.close(rv);
-        } else {
-            _finalizeModalClose(dialog, rv);
         }
+        _finalizeModalClose(dialog, rv);
         return;
     }
     if (dialog.style) dialog.style.display = 'none';
@@ -496,24 +513,23 @@ export function openDeleteConfirmDialog({ title, desc, confirmLabel, onConfirm, 
     const cancelBtn = document.getElementById('cancel-delete-group-btn');
     if (confirmBtn && confirmLabel != null) confirmBtn.textContent = confirmLabel;
 
-    if (confirmBtn) {
-        confirmBtn.onclick = () => {
-            closeModal(overlay, 'confirm');
-            if (typeof onConfirm === 'function') onConfirm();
-        };
-    }
-    if (cancelBtn) {
-        cancelBtn.onclick = () => {
-            closeModal(overlay, 'cancel');
-        };
-    }
+    const handleConfirm = () => {
+        closeModal(overlay, 'confirm');
+        if (typeof onConfirm === 'function') onConfirm();
+    };
+    const handleCancel = () => {
+        closeModal(overlay, 'cancel');
+    };
+
+    if (confirmBtn) confirmBtn.onclick = handleConfirm;
+    if (cancelBtn) cancelBtn.onclick = handleCancel;
 
     openModal(overlay, {
         initialFocus: cancelBtn || null,
         onCancel: typeof onCancel === 'function' ? onCancel : undefined,
         onClose: () => {
-            if (confirmBtn) confirmBtn.onclick = null;
-            if (cancelBtn) cancelBtn.onclick = null;
+            if (confirmBtn && confirmBtn.onclick === handleConfirm) confirmBtn.onclick = null;
+            if (cancelBtn && cancelBtn.onclick === handleCancel) cancelBtn.onclick = null;
         },
     });
 }
@@ -529,6 +545,7 @@ export const MoodModals = {
     dismissDialog,
     initGlobalEscapeCoordinator,
     openDeleteConfirmDialog,
+    openConfirmationModal,
 };
 
 export async function copyTextToClipboardSafe(text) {
@@ -565,10 +582,10 @@ export function openLightbox(src) {
     if (typeof document === 'undefined' || !_isSafeInlineImageDataUrl(src)) return;
     const existing = document.getElementById('image-lightbox-overlay');
     if (existing) {
-        if (isDialogElement(existing) && existing.open) {
-            try { existing.close(''); } catch (_) { /* ignore */ }
+        if (isModalOpen(existing)) {
+            closeModal(existing, '');
         }
-        existing.remove();
+        if (existing.isConnected) existing.remove();
     }
 
     const dialog = document.createElement('dialog');
@@ -616,7 +633,7 @@ export function showAndPositionMenu(menu, event) {
     menu.style.top = `${top}px`;
 }
 
-export function openConfirmationModal({ title, message, confirmLabel, onConfirm } = {}) {
+export function openConfirmationModal({ title, message, confirmLabel, onConfirm, onCancel, onClose } = {}) {
     if (!dom.confirmationModalOverlay) {
         if (typeof onConfirm === 'function') onConfirm();
         return;
@@ -632,7 +649,9 @@ export function openConfirmationModal({ title, message, confirmLabel, onConfirm 
         initialFocus: dom.cancelNewBtn || null,
         onCancel: () => {
             state._activeConfirmCallback = null;
+            if (typeof onCancel === 'function') onCancel();
         },
+        onClose: typeof onClose === 'function' ? onClose : undefined,
     });
 }
 

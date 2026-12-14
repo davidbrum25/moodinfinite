@@ -499,7 +499,29 @@ async function runBrowserE2ETests(baseUrl) {
         });
         await new Promise((r) => setTimeout(r, 250));
 
-        // M-19: setOptOut(true) removes CF beacon & blocks subsequent events
+        // M-19 / M3: Clicking UI opt-out toggles removes active CF beacon, syncs controls, & blocks subsequent events
+        await page.waitForFunction(() => window.__moodinfiniteBootReady === true && Boolean(window.MoodModals), { timeout: 8000 });
+        await page.evaluate(() => {
+            window.MoodModals.openModal(document.getElementById('help-modal-overlay'));
+            document.querySelector('#help-modal .help-prefs-section')?.scrollIntoView({ block: 'center' });
+        });
+        await page.click('label.switch:has(#help-metrics-optout-toggle)');
+        const afterHelpOptOut = await page.evaluate(() => ({
+            optedOut: window.MoodMetrics.isOptedOut(),
+            storageVal: localStorage.getItem('moodinfinite_metrics_optout'),
+            beaconPresent: Boolean(document.querySelector('script[src*="cloudflareinsights.com/beacon"]')),
+            menuChecked: document.getElementById('metrics-optout-toggle').checked,
+            helpChecked: document.getElementById('help-metrics-optout-toggle').checked,
+        }));
+        assert.equal(afterHelpOptOut.optedOut, true);
+        assert.equal(afterHelpOptOut.storageVal, '1');
+        assert.equal(afterHelpOptOut.beaconPresent, false, '#help-metrics-optout-toggle must remove active Cloudflare beacon');
+        assert.equal(afterHelpOptOut.menuChecked, false);
+        assert.equal(afterHelpOptOut.helpChecked, false);
+
+        // Toggle back on via help switch, verify API setOptOut(true) also strips beacon cleanly
+        await page.click('label.switch:has(#help-metrics-optout-toggle)');
+        await page.keyboard.press('Escape');
         const afterSetOptOut = await page.evaluate(() => {
             window.MoodMetrics.setOptOut(true);
             return {
@@ -515,10 +537,93 @@ async function runBrowserE2ETests(baseUrl) {
         assert.equal(pageErrors.length, 0, `Unexpected page errors on index.html: ${pageErrors.join('; ')}`);
         await page.close();
 
-        // Part A2 (M-19): Verify DNT=1, GPC=true, and localStorage opt-out block both /api/metrics/event & CF beacon on boot
-        const checkPrivacyOptOut = async (label, setupFn) => {
+        // Part A1b (M3): Verify #cloud-user-menu #metrics-optout-toggle removes active CF beacon, syncs #help-metrics-optout-toggle, & persists across reload
+        const menuOptCtx = await browser.createBrowserContext();
+        try {
+            const menuPage = await menuOptCtx.newPage();
+            const menuErrors = [];
+            menuPage.on('pageerror', (err) => menuErrors.push(err.message));
+            await menuPage.setRequestInterception(true);
+            menuPage.on('request', (req) => {
+                if (req.url().includes('cloudflareinsights.com') || req.url().includes('accounts.google.com/gsi')) {
+                    req.abort();
+                } else if (req.url().includes('www.googleapis.com/drive/v3/about')) {
+                    req.respond({
+                        status: 200,
+                        contentType: 'application/json',
+                        body: JSON.stringify({ storageQuota: { usage: '1024', limit: '1048576' } }),
+                    });
+                } else {
+                    req.continue();
+                }
+            });
+            await menuPage.evaluateOnNewDocument(() => {
+                window.google = {
+                    accounts: {
+                        oauth2: {
+                            initTokenClient() { return { requestAccessToken() {} }; },
+                            initCodeClient() { return { requestCode() {} }; },
+                            revoke(_t, cb) { if (typeof cb === 'function') cb(); },
+                        },
+                    },
+                };
+                try {
+                    localStorage.setItem('moodinfinite_cloud_user', JSON.stringify({
+                        name: 'Metrics UI User',
+                        email: 'metrics-ui@example.test',
+                        picture: '',
+                    }));
+                } catch (_) {}
+            });
+            await menuPage.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
+            await menuPage.waitForFunction(() => window.__moodinfiniteBootReady === true && window.CloudSync?.isLoggedIn === true, { timeout: 8000 });
+            await menuPage.waitForSelector('script[src*="cloudflareinsights.com/beacon.min.js"]', { timeout: 8000 });
+
+            await menuPage.click('#cloud-login-btn');
+            await menuPage.waitForSelector('#cloud-user-menu.open', { timeout: 5000 });
+            await menuPage.click('#cloud-user-menu label.switch:has(#metrics-optout-toggle)');
+
+            const menuOptOut = await menuPage.evaluate(() => ({
+                menuOpen: document.getElementById('cloud-user-menu').classList.contains('open'),
+                ls: localStorage.getItem('moodinfinite_metrics_optout'),
+                menuChecked: document.getElementById('metrics-optout-toggle').checked,
+                helpChecked: document.getElementById('help-metrics-optout-toggle').checked,
+                optedOut: window.MoodMetrics.isOptedOut(),
+                beaconPresent: Boolean(document.querySelector('script[src*="cloudflareinsights.com/beacon"]')),
+            }));
+            assert.equal(menuOptOut.menuOpen, true);
+            assert.equal(menuOptOut.ls, '1');
+            assert.equal(menuOptOut.menuChecked, false);
+            assert.equal(menuOptOut.helpChecked, false);
+            assert.equal(menuOptOut.optedOut, true);
+            assert.equal(menuOptOut.beaconPresent, false, '#metrics-optout-toggle must remove active Cloudflare beacon');
+
+            await menuPage.reload({ waitUntil: 'domcontentloaded' });
+            await menuPage.waitForFunction(() => window.__moodinfiniteBootReady === true && Boolean(window.MoodMetrics), { timeout: 8000 });
+            await new Promise((r) => setTimeout(r, 250));
+            const persistedOptOut = await menuPage.evaluate(() => ({
+                ls: localStorage.getItem('moodinfinite_metrics_optout'),
+                optedOut: window.MoodMetrics.isOptedOut(),
+                menuChecked: document.getElementById('metrics-optout-toggle').checked,
+                helpChecked: document.getElementById('help-metrics-optout-toggle').checked,
+                beaconPresent: Boolean(document.querySelector('script[src*="cloudflareinsights.com/beacon"]')),
+            }));
+            assert.equal(persistedOptOut.ls, '1');
+            assert.equal(persistedOptOut.optedOut, true);
+            assert.equal(persistedOptOut.menuChecked, false);
+            assert.equal(persistedOptOut.helpChecked, false);
+            assert.equal(persistedOptOut.beaconPresent, false);
+            assert.equal(menuErrors.length, 0, `Unexpected page errors in metrics UI opt-out test: ${menuErrors.join('; ')}`);
+        } finally {
+            await menuOptCtx.close();
+        }
+
+        // Part A2 (M-19 / M3): Verify DNT=1, GPC=true, and localStorage opt-out block both /api/metrics/event & CF beacon and sync UI toggles on boot
+        const checkPrivacyOptOut = async (label, setupFn, expectBrowserSignal) => {
             const pCtx = await browser.createBrowserContext();
             const p = await pCtx.newPage();
+            const pErrors = [];
+            p.on('pageerror', (err) => pErrors.push(err.message));
             const sentMetricEvents = [];
             await p.setRequestInterception(true);
             p.on('request', (req) => {
@@ -533,31 +638,46 @@ async function runBrowserE2ETests(baseUrl) {
             });
             await p.evaluateOnNewDocument(setupFn);
             await p.goto(`${baseUrl}/index.html`, { waitUntil: 'domcontentloaded' });
-            await p.waitForFunction(() => Boolean(window.MoodMetrics), { timeout: 8000 });
+            await p.waitForFunction(() => Boolean(window.MoodMetrics) && window.__moodinfiniteBootReady === true, { timeout: 8000 });
             await new Promise((r) => setTimeout(r, 300));
             const res = await p.evaluate(async () => {
                 await window.MoodMetrics.track('export_png', { boardType: 'moodinfinite' });
                 return {
                     optedOut: window.MoodMetrics.isOptedOut(),
                     hasBeacon: Boolean(document.querySelector('script[src*="cloudflareinsights.com/beacon"]')),
+                    menuChecked: document.getElementById('metrics-optout-toggle')?.checked,
+                    menuDisabled: document.getElementById('metrics-optout-toggle')?.disabled,
+                    menuNoteHidden: document.getElementById('metrics-optout-dnt-note')?.hidden,
+                    helpChecked: document.getElementById('help-metrics-optout-toggle')?.checked,
+                    helpDisabled: document.getElementById('help-metrics-optout-toggle')?.disabled,
+                    helpNoteHidden: document.getElementById('help-metrics-optout-dnt-note')?.hidden,
                 };
             });
             await new Promise((r) => setTimeout(r, 150));
             assert.equal(res.optedOut, true, `${label}: MoodMetrics.isOptedOut() must be true`);
             assert.equal(res.hasBeacon, false, `${label}: Cloudflare beacon must NOT be injected`);
             assert.equal(sentMetricEvents.length, 0, `${label}: zero /api/metrics/event requests must be sent`);
+            assert.equal(res.menuChecked, false, `${label}: #metrics-optout-toggle must be unchecked`);
+            assert.equal(res.helpChecked, false, `${label}: #help-metrics-optout-toggle must be unchecked`);
+            if (expectBrowserSignal) {
+                assert.equal(res.menuDisabled, true, `${label}: #metrics-optout-toggle must be disabled`);
+                assert.equal(res.helpDisabled, true, `${label}: #help-metrics-optout-toggle must be disabled`);
+                assert.equal(res.menuNoteHidden, false, `${label}: #metrics-optout-dnt-note must be visible`);
+                assert.equal(res.helpNoteHidden, false, `${label}: #help-metrics-optout-dnt-note must be visible`);
+            }
+            assert.equal(pErrors.length, 0, `${label}: unexpected page errors: ${pErrors.join('; ')}`);
             await pCtx.close();
         };
 
         await checkPrivacyOptOut('DNT=1', () => {
             Object.defineProperty(navigator, 'doNotTrack', { value: '1', configurable: true });
-        });
+        }, true);
         await checkPrivacyOptOut('GPC=true', () => {
             Object.defineProperty(navigator, 'globalPrivacyControl', { value: true, configurable: true });
-        });
+        }, true);
         await checkPrivacyOptOut('moodinfinite_metrics_optout=1', () => {
             try { localStorage.setItem('moodinfinite_metrics_optout', '1'); } catch {}
-        });
+        }, false);
 
         // Part B1: analytics.html unauthenticated gate (0 unauthenticated 401 console errors!)
         // -> HttpOnly cookie silent refresh from /api/auth/exchange (M-04, M-09)

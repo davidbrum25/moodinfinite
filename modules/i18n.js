@@ -450,13 +450,16 @@ export function initI18n() {
     if (typeof document !== 'undefined' && !_langClickListenerBound) {
         _langClickListenerBound = true;
         document.addEventListener('click', (e) => {
-            const btn = e.target && e.target.closest ? e.target.closest('[data-lang-btn]') : null;
+            const target = e.target && typeof e.target.closest === 'function'
+                ? e.target
+                : e.target?.parentElement;
+            const btn = target ? target.closest('[data-lang-btn]') : null;
             if (!btn) return;
             const targetLang = btn.dataset.langBtn;
             if (SUPPORTED_LANGS.includes(targetLang)) {
                 setLanguage(targetLang, { persist: true });
             }
-        });
+        }, true);
     }
     return currentLang;
 }

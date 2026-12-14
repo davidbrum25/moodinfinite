@@ -636,12 +636,13 @@ export function renderStoryflowScript(project) {
         title.value = frame.title || '';
         title.readOnly = ro;
         if (!ro) {
-            title.addEventListener('input', () => {
+            title.addEventListener('input', (e) => {
                 _ensureStoryflowHistoryBaseline(project);
                 frame.title = title.value;
                 const cardTitle = document.querySelectorAll('#storyflow-scroll-area .story-title-input')[index];
                 if (cardTitle && document.activeElement !== cardTitle) cardTitle.value = title.value;
-                _recordStoryflowHistoryMutation(project, 'sf:title:' + frameKey);
+                const isHistoryInput = typeof e?.inputType === 'string' && e.inputType.startsWith('history');
+                _recordStoryflowHistoryMutation(project, isHistoryInput ? null : ('sf:title:' + frameKey));
                 scheduleAutoSave();
                 updateStoryflowStats(project);
             });
@@ -652,12 +653,13 @@ export function renderStoryflowScript(project) {
         action.value = frame.description || '';
         action.readOnly = ro;
         if (!ro) {
-            action.addEventListener('input', () => {
+            action.addEventListener('input', (e) => {
                 _ensureStoryflowHistoryBaseline(project);
                 frame.description = action.value;
                 const cardAction = document.querySelectorAll('#storyflow-scroll-area .story-desc-area')[index];
                 if (cardAction && document.activeElement !== cardAction) cardAction.value = action.value;
-                _recordStoryflowHistoryMutation(project, 'sf:desc:' + frameKey);
+                const isHistoryInput = typeof e?.inputType === 'string' && e.inputType.startsWith('history');
+                _recordStoryflowHistoryMutation(project, isHistoryInput ? null : ('sf:desc:' + frameKey));
                 scheduleAutoSave();
                 updateStoryflowStats(project);
             });
@@ -864,7 +866,8 @@ export function createStoryCard(project, frame, index) {
         if (ro) return;
         _ensureStoryflowHistoryBaseline(project);
         frame.title = e.target.value;
-        _recordStoryflowHistoryMutation(project, 'sf:title:' + frameKey);
+        const isHistoryInput = typeof e?.inputType === 'string' && e.inputType.startsWith('history');
+        _recordStoryflowHistoryMutation(project, isHistoryInput ? null : ('sf:title:' + frameKey));
         scheduleAutoSave();
         updateStoryflowStats(project);
     };
@@ -878,7 +881,8 @@ export function createStoryCard(project, frame, index) {
         if (ro) return;
         _ensureStoryflowHistoryBaseline(project);
         frame.description = e.target.value;
-        _recordStoryflowHistoryMutation(project, 'sf:desc:' + frameKey);
+        const isHistoryInput = typeof e?.inputType === 'string' && e.inputType.startsWith('history');
+        _recordStoryflowHistoryMutation(project, isHistoryInput ? null : ('sf:desc:' + frameKey));
         scheduleAutoSave();
         updateStoryflowStats(project);
     };
@@ -901,7 +905,8 @@ export function createStoryCard(project, frame, index) {
             if (ro) return;
             _ensureStoryflowHistoryBaseline(project);
             frame.meta[key] = e.target.value;
-            _recordStoryflowHistoryMutation(project, `sf:meta:${frameKey}:${key}`);
+            const isHistoryInput = typeof e?.inputType === 'string' && e.inputType.startsWith('history');
+            _recordStoryflowHistoryMutation(project, isHistoryInput ? null : `sf:meta:${frameKey}:${key}`);
             scheduleAutoSave();
         };
         item.append(lbl, input);
@@ -944,7 +949,8 @@ export function createStoryCard(project, frame, index) {
         const val = parseStoryflowDuration(e.target.value, 0.2);
         durationValueDisplay.textContent = val + 's';
         frame.meta.duration = val + 's';
-        _recordStoryflowHistoryMutation(project, 'sf:dur:' + frameKey);
+        const isHistoryInput = typeof e?.inputType === 'string' && e.inputType.startsWith('history');
+        _recordStoryflowHistoryMutation(project, isHistoryInput ? null : ('sf:dur:' + frameKey));
         scheduleAutoSave();
         updateStoryflowStats(project);
     };

@@ -609,8 +609,18 @@ export function pauseAndReleaseVideos(itemList) {
 // Granular IndexedDB (moodinfinite_v2) + Zero-Loss v1 Migration + Idle Orphan Pruning
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 
+function getIndexedDbApi() {
+    try {
+        const idb = typeof indexedDB !== 'undefined' ? indexedDB : null;
+        return (idb && typeof idb.open === 'function') ? idb : null;
+    } catch (_) {
+        return null;
+    }
+}
+
 export function openDb() {
-    if (_useMemoryFallback || typeof indexedDB === 'undefined') {
+    const idb = getIndexedDbApi();
+    if (_useMemoryFallback || !idb) {
         _useMemoryFallback = true;
         return Promise.resolve(null);
     }
@@ -626,7 +636,7 @@ export function openDb() {
 
         let req;
         try {
-            req = indexedDB.open(DB_NAME, DB_VERSION);
+            req = idb.open(DB_NAME, DB_VERSION);
         } catch (_) {
             _useMemoryFallback = true;
             _dbPromise = null;
@@ -796,14 +806,15 @@ function serializeBoardForStorage(board) {
 }
 
 async function legacyLocalforageExists() {
-    if (typeof indexedDB === 'undefined') return false;
-    if (typeof indexedDB.databases === 'function') {
-        try {
-            const dbs = await indexedDB.databases();
+    const idb = getIndexedDbApi();
+    if (!idb) return false;
+    try {
+        if (typeof idb.databases === 'function') {
+            const dbs = await idb.databases();
             return Array.isArray(dbs) && dbs.some((d) => d && d.name === 'localforage');
-        } catch (_) {
-            // fall through to safe abort probe
         }
+    } catch (_) {
+        // fall through to safe abort probe
     }
     return new Promise((resolve) => {
         let abortedNew = false;
@@ -815,7 +826,7 @@ async function legacyLocalforageExists() {
         };
         let req;
         try {
-            req = indexedDB.open('localforage');
+            req = idb.open('localforage');
         } catch (_) {
             done(false);
             return;
@@ -838,7 +849,8 @@ async function legacyLocalforageExists() {
 }
 
 async function readLegacyV1Bundle() {
-    if (typeof indexedDB === 'undefined') return null;
+    const idb = getIndexedDbApi();
+    if (!idb) return null;
     return new Promise((resolve) => {
         let abortedNew = false;
         let settled = false;
@@ -849,7 +861,7 @@ async function readLegacyV1Bundle() {
         };
         let req;
         try {
-            req = indexedDB.open('localforage');
+            req = idb.open('localforage');
         } catch (_) {
             done(null);
             return;

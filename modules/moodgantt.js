@@ -1158,8 +1158,9 @@ export function ganttSyncDetailToTask(ev) {
     if (assigneeEl) task.assignee = assigneeEl.value;
     if (notesEl) task.notes = notesEl.value;
 
+    const isHistoryInput = typeof ev?.inputType === 'string' && ev.inputType.startsWith('history');
     let coalesceKey = null;
-    if (ev && ev.type === 'input' && ev.target) {
+    if (!isHistoryInput && ev && ev.type === 'input' && ev.target) {
         if (ev.target.id === 'gantt-detail-name') coalesceKey = 'gantt:name:' + taskId;
         else if (ev.target.id === 'gantt-detail-progress') coalesceKey = 'gantt:prog:' + taskId;
     }
@@ -1385,7 +1386,8 @@ export function setupGanttListeners() {
         if (!task) return;
         _ensureGanttHistoryBaseline(project);
         task.notes = e.target.value;
-        _recordGanttHistoryMutation(project, 'gantt:notes:' + taskId);
+        const isHistoryInput = typeof e?.inputType === 'string' && e.inputType.startsWith('history');
+        _recordGanttHistoryMutation(project, isHistoryInput ? null : ('gantt:notes:' + taskId));
         scheduleAutoSave();
     });
 

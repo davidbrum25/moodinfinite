@@ -921,7 +921,12 @@ const CloudSync = (() => {
                 return true;
             }
             const el = document.getElementById(overlayId);
-            if (el) _closeCloudDialog(el, 'cancel');
+            const isOpen = Boolean(el && (
+                (window.MoodModals && typeof window.MoodModals.isModalOpen === 'function')
+                    ? window.MoodModals.isModalOpen(el)
+                    : (el.open || (el.style && el.style.display && el.style.display !== 'none'))
+            ));
+            if (isOpen) _closeCloudDialog(el, 'cancel');
             return false;
         }
         const order = ['cloud-delete-confirm-overlay', 'cloud-conflict-overlay', 'cloud-picker-overlay'];
@@ -2041,16 +2046,17 @@ const CloudSync = (() => {
 
         });
 
-        // Keep menu open when interacting with embedded preference/autosave controls
-        document.getElementById('cloud-user-menu')?.addEventListener('click', (e) => {
-            if (e.target.closest('.cloud-menu-prefs, .cloud-menu-autosave-section')) {
-                e.stopPropagation();
+        // Close menu on outside click (keep open when interacting with embedded preference/autosave controls)
+        document.addEventListener('click', (e) => {
+            const menu = document.getElementById('cloud-user-menu');
+            if (!menu) return;
+            const targetEl = e.target && typeof e.target.closest === 'function'
+                ? e.target
+                : e.target?.parentElement;
+            if (targetEl && menu.contains(targetEl) && targetEl.closest('.cloud-menu-prefs, .cloud-menu-autosave-section')) {
+                return;
             }
-        });
-
-        // Close menu on outside click
-        document.addEventListener('click', () => {
-            document.getElementById('cloud-user-menu')?.classList.remove('open');
+            menu.classList.remove('open');
         });
 
         // Menu item: Save to Drive

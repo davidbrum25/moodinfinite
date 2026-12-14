@@ -1376,6 +1376,20 @@ describe('dist/ Build Security Gate (M-02)', () => {
             assert.ok(fs.statSync(full).size > 100, `dist/${rel} must be non-empty`);
         }
 
+        const requiredM3Outputs = [
+            'modules/app-boot.js',
+            'modules/storage.js',
+            'modules/history.js',
+            'modules/i18n.js',
+            'styles/base.css',
+            'styles/chrome-overrides.css',
+        ];
+        for (const rel of requiredM3Outputs) {
+            const full = path.join(distDir, rel);
+            assert.equal(fs.existsSync(full), true, `dist/${rel} must exist`);
+            assert.ok(fs.statSync(full).size > 0, `dist/${rel} must be non-empty`);
+        }
+
         const forbiddenPaths = [
             'server.js',
             'package.json',
@@ -1385,6 +1399,8 @@ describe('dist/ Build Security Gate (M-02)', () => {
             'tests',
             '_media',
             '.agents',
+            'script.js',
+            'style.css',
         ];
         for (const rel of forbiddenPaths) {
             assert.equal(

@@ -174,9 +174,9 @@ export function openVariableManager(project) {
     const existing = document.getElementById('variable-manager-overlay');
     if (existing) {
         if (typeof HTMLDialogElement !== 'undefined' && existing instanceof HTMLDialogElement && existing.open) {
-            try { existing.close(''); } catch (_) {}
+            closeModal(existing, '');
         }
-        existing.remove();
+        if (existing.isConnected) existing.remove();
     }
 
     const overlay = document.createElement('dialog');
@@ -769,7 +769,8 @@ export function createPromptCard(project, prompt, index) {
         const currentProject = state.projects.find((p) => p.id === state.activeProjectId) || project;
         _ensurePromptHistoryBaseline(currentProject);
         prompt.title = e.target.value;
-        _recordPromptHistoryMutation(currentProject, 'mp:title:' + String(prompt.id));
+        const isHistoryInput = typeof e?.inputType === 'string' && e.inputType.startsWith('history');
+        _recordPromptHistoryMutation(currentProject, isHistoryInput ? null : ('mp:title:' + String(prompt.id)));
         scheduleAutoSave();
     };
     titleInput.addEventListener('input', rememberTitle);
@@ -952,7 +953,8 @@ export function createPromptCard(project, prompt, index) {
         const currentProject = state.projects.find((p) => p.id === state.activeProjectId) || project;
         _ensurePromptHistoryBaseline(currentProject);
         prompt.text = e.target.value;
-        _recordPromptHistoryMutation(currentProject, 'mp:text:' + String(prompt.id));
+        const isHistoryInput = typeof e?.inputType === 'string' && e.inputType.startsWith('history');
+        _recordPromptHistoryMutation(currentProject, isHistoryInput ? null : ('mp:text:' + String(prompt.id)));
         scheduleAutoSave();
         if (isExpanded) {
             promptText.style.height = 'auto';

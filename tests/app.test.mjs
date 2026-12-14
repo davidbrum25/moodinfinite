@@ -3376,7 +3376,7 @@ async function measureFittedItems(page, sceneItems) {
     }, sceneItems);
 }
 
-// Mirrors computeFitSafeRect's edge choice. GAP and MIN match script.js and
+// Mirrors computeFitSafeRect's edge choice. GAP and MIN match modules/canvas-core.js and
 // are used only to decide which single side a corner widget reserves. The
 // returned rect is the chrome-free area itself (no extra padding).
 function freeRectForChrome(canvas, chrome) {
@@ -3966,23 +3966,44 @@ async function assertShellCanvasFixes(page) {
         await page.keyboard.press('Delete');
         await page.keyboard.press('Backspace');
         await page.keyboard.press('b');
-        const beforeCtrlZIndex = await page.evaluate(() => historyIndex);
+        const beforeCtrlZ = await page.evaluate(() => {
+            window.__guardedPromptArea = document.querySelector('.prompt-text-area');
+            const scope = window.HistoryManager.getScope('board:' + String(activeProjectId));
+            return {
+                index: historyIndex,
+                len: scope ? scope.stack.length : 0,
+                text: window.__guardedPromptArea?.value || '',
+            };
+        });
         await page.keyboard.down('Control');
         try {
             await page.keyboard.press('z');
         } finally {
             await page.keyboard.up('Control');
         }
-        const promptKeys = await page.evaluate(() => ({
-            tool: currentTool,
-            count: items.length,
-            index: historyIndex,
-            canvasScopeIndex: window.HistoryManager.getScope('board:' + String(projects.find((p) => p.type === 'moodinfinite').id))?.index ?? -1,
-        }));
+        const promptKeys = await page.evaluate(() => {
+            const area = document.querySelector('.prompt-text-area');
+            const scope = window.HistoryManager.getScope('board:' + String(activeProjectId));
+            const prevCoalescedText = (scope && scope.index > 0)
+                ? JSON.parse(scope.stack[scope.index - 1])?.prompts?.[0]?.text
+                : null;
+            return {
+                tool: currentTool,
+                count: items.length,
+                index: historyIndex,
+                len: scope ? scope.stack.length : 0,
+                sameAreaFocused: area === window.__guardedPromptArea && document.activeElement === area,
+                prevCoalescedText,
+                currentText: area?.value || '',
+                canvasScopeIndex: window.HistoryManager.getScope('board:' + String(projects.find((p) => p.type === 'moodinfinite').id))?.index ?? -1,
+            };
+        });
         assert.equal(promptKeys.tool, guarded.tool, 'tool shortcut fired in a prompt field');
         assert.equal(promptKeys.count, guarded.count, 'delete shortcut fired in a prompt field');
         assert.equal(promptKeys.canvasScopeIndex, guarded.canvasScopeIndex, 'undo shortcut fired on canvas scope from a prompt field');
-        assert.equal(promptKeys.index, beforeCtrlZIndex, 'board-level undo shortcut fired while prompt field was focused');
+        assert.equal(promptKeys.sameAreaFocused, true, 'board-level undo shortcut fired (re-rendered/blurred prompt field)');
+        assert.equal(promptKeys.index, beforeCtrlZ.index + 1, 'native historyUndo must push a distinct forward step rather than triggering board-level undo or overwriting coalesced snapshot');
+        assert.equal(promptKeys.prevCoalescedText, beforeCtrlZ.text, 'coalesced prompt text snapshot must remain preserved after native historyUndo');
 
         await page.evaluate(() => {
             const board = projects.find((p) => p.type === 'moodinfinite');
@@ -12321,6 +12342,39 @@ async function assertMilestone3Architecture(page, browser, port) {
     const promptCountWhileFocused = await page.evaluate(() => window.projects.find((p) => p.id === window.activeProjectId).data.prompts.length);
     assert.equal(promptCountWhileFocused, 1, 'Ctrl+Z inside focused prompt input must NOT trigger board-level undo');
 
+    // Edge Case 3 regression: native historyUndo inside coalesced Storyflow field must NOT overwrite freshly coalesced snapshot
+    await page.evaluate((sId) => {
+        window.switchTab(sId);
+        const area = document.querySelector('#storyflow-scroll-area .story-desc-area');
+        if (area) area.focus();
+    }, undoBoards.sId);
+    await page.keyboard.type('abc');
+    await wait(650);
+    await page.keyboard.type('XYZ');
+    const beforeNativeUndo = await page.evaluate((sId) => {
+        const scope = window.HistoryManager.getScope('board:' + String(sId));
+        return {
+            index: scope ? scope.index : -1,
+            len: scope ? scope.stack.length : 0,
+            val: document.querySelector('#storyflow-scroll-area .story-desc-area')?.value || '',
+        };
+    }, undoBoards.sId);
+    assert.equal(beforeNativeUndo.val, 'abcXYZ');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('z');
+    await page.keyboard.up('Control');
+    const afterNativeUndo = await page.evaluate((sId) => {
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        const scope = window.HistoryManager.getScope('board:' + String(sId));
+        return {
+            index: scope ? scope.index : -1,
+            len: scope ? scope.stack.length : 0,
+            stackTailPrev: scope && scope.index > 0 ? JSON.parse(scope.stack[scope.index - 1]).frames?.[0]?.description : null,
+        };
+    }, undoBoards.sId);
+    assert.ok(afterNativeUndo.len > beforeNativeUndo.len, `native historyUndo must push a distinct history step instead of coalescing over "abcXYZ" (before=${beforeNativeUndo.len}, after=${afterNativeUndo.len})`);
+    assert.equal(afterNativeUndo.stackTailPrev, 'abcXYZ', 'previous coalesced snapshot "abcXYZ" must remain intact');
+
     // 4. Native <dialog> Modals, closedby, returnValue reset & Escape dismissal
     const dialogAudit = await page.evaluate(() => {
         const ids = [
@@ -12370,7 +12424,110 @@ async function assertMilestone3Architecture(page, browser, port) {
     assert.equal(helpClosed.open, false);
     assert.equal(helpClosed.rv, '');
 
-    // 5. EN <-> ES Language Toggle + Persistence
+    // Blocker 2 regression: chained synchronous reopen on static <dialog> inside onConfirm
+    await page.evaluate(() => {
+        window.__m3DeleteChain = { secondConfirmed: false, secondCancelled: false };
+        window.MoodModals.openDeleteConfirmDialog({
+            title: 'Delete Step 1',
+            desc: 'First confirmation',
+            confirmLabel: 'Confirm Step 1',
+            onConfirm: () => {
+                window.MoodModals.openDeleteConfirmDialog({
+                    title: 'Delete Step 2',
+                    desc: 'Second confirmation',
+                    confirmLabel: 'Confirm Step 2',
+                    onConfirm: () => { window.__m3DeleteChain.secondConfirmed = true; },
+                    onCancel: () => { window.__m3DeleteChain.secondCancelled = true; },
+                });
+            },
+        });
+    });
+    await page.click('#confirm-delete-group-btn');
+    await wait(80);
+    const deleteChainStep2Open = await page.evaluate(() => {
+        const dlg = document.getElementById('delete-group-modal-overlay');
+        return {
+            open: dlg.open,
+            modalMatch: dlg.matches(':modal'),
+            title: document.getElementById('delete-modal-title')?.textContent || '',
+            topId: window.MoodModals.getTopOpenDialog()?.id || null,
+            hasOpenModal: window.MoodModals.hasOpenModalDialog(),
+            secondCancelled: window.__m3DeleteChain.secondCancelled,
+            secondConfirmed: window.__m3DeleteChain.secondConfirmed,
+        };
+    });
+    assert.equal(deleteChainStep2Open.open, true, 'Chained delete dialog Step 2 must stay open after queued close task');
+    assert.equal(deleteChainStep2Open.modalMatch, true);
+    assert.equal(deleteChainStep2Open.title, 'Delete Step 2');
+    assert.equal(deleteChainStep2Open.topId, 'delete-group-modal-overlay');
+    assert.equal(deleteChainStep2Open.hasOpenModal, true);
+    assert.equal(deleteChainStep2Open.secondCancelled, false, 'Stale close must NOT trigger Step 2 onCancel');
+    assert.equal(deleteChainStep2Open.secondConfirmed, false);
+    await page.click('#confirm-delete-group-btn');
+    await wait(40);
+    const deleteChainDone = await page.evaluate(() => ({
+        open: document.getElementById('delete-group-modal-overlay').open,
+        secondCancelled: window.__m3DeleteChain.secondCancelled,
+        secondConfirmed: window.__m3DeleteChain.secondConfirmed,
+    }));
+    assert.equal(deleteChainDone.open, false);
+    assert.equal(deleteChainDone.secondCancelled, false);
+    assert.equal(deleteChainDone.secondConfirmed, true, 'Clicking Step 2 Confirm must fire secondConfirmed');
+
+    await page.evaluate(() => {
+        window.__m3ConfirmChain = { secondConfirmed: false, secondCancelled: false, secondClosed: false };
+        window.MoodModals.openConfirmationModal({
+            title: 'Confirm Step 1',
+            message: 'Step 1',
+            confirmLabel: 'Next',
+            onConfirm: () => {
+                window.MoodModals.openConfirmationModal({
+                    title: 'Confirm Step 2',
+                    message: 'Step 2',
+                    confirmLabel: 'Finish',
+                    onConfirm: () => { window.__m3ConfirmChain.secondConfirmed = true; },
+                    onCancel: () => { window.__m3ConfirmChain.secondCancelled = true; },
+                    onClose: () => { window.__m3ConfirmChain.secondClosed = true; },
+                });
+            },
+        });
+    });
+    await page.click('#confirm-new-btn');
+    await wait(80);
+    const confirmChainStep2Open = await page.evaluate(() => {
+        const dlg = document.getElementById('confirmation-modal-overlay');
+        return {
+            open: dlg.open,
+            modalMatch: dlg.matches(':modal'),
+            title: dlg.querySelector('h2')?.textContent || '',
+            topId: window.MoodModals.getTopOpenDialog()?.id || null,
+            hasOpenModal: window.MoodModals.hasOpenModalDialog(),
+            secondCancelled: window.__m3ConfirmChain.secondCancelled,
+            secondClosed: window.__m3ConfirmChain.secondClosed,
+            secondConfirmed: window.__m3ConfirmChain.secondConfirmed,
+        };
+    });
+    assert.equal(confirmChainStep2Open.open, true);
+    assert.equal(confirmChainStep2Open.modalMatch, true);
+    assert.equal(confirmChainStep2Open.title, 'Confirm Step 2');
+    assert.equal(confirmChainStep2Open.topId, 'confirmation-modal-overlay');
+    assert.equal(confirmChainStep2Open.hasOpenModal, true);
+    assert.equal(confirmChainStep2Open.secondCancelled, false);
+    assert.equal(confirmChainStep2Open.secondClosed, false);
+    await page.click('#confirm-new-btn');
+    await wait(40);
+    const confirmChainDone = await page.evaluate(() => ({
+        open: document.getElementById('confirmation-modal-overlay').open,
+        secondCancelled: window.__m3ConfirmChain.secondCancelled,
+        secondConfirmed: window.__m3ConfirmChain.secondConfirmed,
+        secondClosed: window.__m3ConfirmChain.secondClosed,
+    }));
+    assert.equal(confirmChainDone.open, false);
+    assert.equal(confirmChainDone.secondCancelled, false);
+    assert.equal(confirmChainDone.secondConfirmed, true);
+    assert.equal(confirmChainDone.secondClosed, true);
+
+    // 5. EN <-> ES Language Toggle + Persistence (Help modal & #cloud-user-menu #lang-switcher)
     await page.evaluate(() => {
         const help = document.getElementById('help-modal-overlay');
         window.MoodModals.openModal(help);
@@ -12402,6 +12559,86 @@ async function assertMilestone3Architecture(page, browser, port) {
     assert.equal(enState.genEmpty, 'No generation metadata');
     assert.equal(enState.shareCheck, 'Include generation metadata (.mood)');
 
+    // Blocker 1 regression: #cloud-login-btn -> #cloud-user-menu #lang-switcher [data-lang-btn="es"] -> [data-lang-btn="en"]
+    const cloudLangCtx = await browser.createBrowserContext();
+    try {
+        const cloudLangPage = await cloudLangCtx.newPage();
+        const cloudLangErrors = [];
+        cloudLangPage.on('pageerror', (err) => cloudLangErrors.push(String((err && err.stack) || err)));
+        await cloudLangPage.setRequestInterception(true);
+        cloudLangPage.on('request', (req) => {
+            if (req.url().startsWith('https://accounts.google.com/gsi/client')) {
+                req.respond({ status: 200, contentType: 'application/javascript', body: '' });
+                return;
+            }
+            if (req.url().includes('www.googleapis.com/drive/v3/about')) {
+                req.respond({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ storageQuota: { usage: '1024', limit: '1048576' } }),
+                });
+                return;
+            }
+            req.continue();
+        });
+        await cloudLangPage.evaluateOnNewDocument(() => {
+            window.google = {
+                accounts: {
+                    oauth2: {
+                        initTokenClient() { return { requestAccessToken() {} }; },
+                        initCodeClient() { return { requestCode() {} }; },
+                        revoke(_t, cb) { if (typeof cb === 'function') cb(); },
+                    },
+                },
+            };
+            try {
+                localStorage.setItem('moodinfinite_cloud_user', JSON.stringify({
+                    name: 'Cloud Lang Test',
+                    email: 'cloud-lang@example.test',
+                    picture: '',
+                }));
+            } catch (_) {}
+        });
+        await cloudLangPage.setViewport({ width: 1280, height: 800 });
+        await cloudLangPage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await cloudLangPage.waitForFunction(() => window.__moodinfiniteBootReady === true && window.CloudSync && window.CloudSync.isLoggedIn === true, { timeout: 15000 });
+
+        await cloudLangPage.click('#cloud-login-btn');
+        await cloudLangPage.waitForSelector('#cloud-user-menu.open', { timeout: 5000 });
+        await cloudLangPage.click('#cloud-user-menu #lang-switcher [data-lang-btn="es"]');
+        const cloudEs = await cloudLangPage.evaluate(() => ({
+            lang: document.documentElement.lang,
+            stored: localStorage.getItem('moodinfinite_lang'),
+            menuOpen: document.getElementById('cloud-user-menu').classList.contains('open'),
+            esPressed: document.querySelector('#cloud-user-menu #lang-switcher [data-lang-btn="es"]')?.getAttribute('aria-pressed'),
+            helpEsPressed: document.querySelector('#help-lang-switcher [data-lang-btn="es"]')?.getAttribute('aria-pressed'),
+        }));
+        assert.equal(cloudEs.lang, 'es', '#cloud-user-menu [data-lang-btn="es"] must switch documentElement.lang to es');
+        assert.equal(cloudEs.stored, 'es', '#cloud-user-menu [data-lang-btn="es"] must persist moodinfinite_lang=es');
+        assert.equal(cloudEs.menuOpen, true, 'clicking #lang-switcher inside #cloud-user-menu must keep the menu open');
+        assert.equal(cloudEs.esPressed, 'true');
+        assert.equal(cloudEs.helpEsPressed, 'true');
+
+        await cloudLangPage.click('#cloud-user-menu #lang-switcher [data-lang-btn="en"]');
+        const cloudEn = await cloudLangPage.evaluate(() => ({
+            lang: document.documentElement.lang,
+            stored: localStorage.getItem('moodinfinite_lang'),
+            menuOpen: document.getElementById('cloud-user-menu').classList.contains('open'),
+            enPressed: document.querySelector('#cloud-user-menu #lang-switcher [data-lang-btn="en"]')?.getAttribute('aria-pressed'),
+        }));
+        assert.equal(cloudEn.lang, 'en', '#cloud-user-menu [data-lang-btn="en"] must restore documentElement.lang to en');
+        assert.equal(cloudEn.stored, 'en');
+        assert.equal(cloudEn.menuOpen, true);
+        assert.equal(cloudEn.enPressed, 'true');
+
+        await cloudLangPage.mouse.click(20, 20);
+        const menuClosedAfterOutside = await cloudLangPage.evaluate(() => document.getElementById('cloud-user-menu').classList.contains('open'));
+        assert.equal(menuClosedAfterOutside, false, 'outside click must still close #cloud-user-menu');
+        assert.deepEqual(cloudLangErrors.filter(isFirstParty), [], `cloud menu lang errors: ${cloudLangErrors.join('; ')}`);
+    } finally {
+        await cloudLangCtx.close();
+    }
+
     // 6. Telemetry Opt-Out Sync + DNT/GPC enforcement
     await page.evaluate(() => {
         const help = document.getElementById('help-modal-overlay');
@@ -12425,6 +12662,8 @@ async function assertMilestone3Architecture(page, browser, port) {
     const dntCtx = await browser.createBrowserContext();
     try {
         const dntPage = await dntCtx.newPage();
+        const dntErrors = [];
+        dntPage.on('pageerror', (err) => dntErrors.push(String((err && err.stack) || err)));
         await dntPage.evaluateOnNewDocument(() => {
             Object.defineProperty(navigator, 'doNotTrack', { value: '1', configurable: true });
         });
@@ -12444,6 +12683,7 @@ async function assertMilestone3Architecture(page, browser, port) {
         assert.equal(dntUi.helpChecked, false);
         assert.equal(dntUi.helpDisabled, true);
         assert.equal(dntUi.helpNoteHidden, false);
+        assert.equal(dntErrors.length, 0, `DNT=1 page errors: ${dntErrors.join('; ')}`);
     } finally {
         await dntCtx.close();
     }
