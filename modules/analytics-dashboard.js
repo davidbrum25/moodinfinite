@@ -36,7 +36,7 @@ const EVENT_LABELS = {
 const BOARD_LABELS = {
     moodinfinite: 'Moodinfinite (Canvas)',
     storyflow: 'Storyflow / Moodflow',
-    moodprompt: 'Moodprompt',
+    moodprompt: 'Moodprompt (Legacy)',
     moodgantt: 'Moodgantt',
     moodbundle: 'Proyecto (.moodbundle)',
 };

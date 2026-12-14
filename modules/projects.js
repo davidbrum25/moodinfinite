@@ -7,6 +7,8 @@ import {
     state,
     dom,
     callHook,
+    hasHook,
+    isShareReadOnly,
     CANVAS_TEMPLATES,
     _isSafeImportedImageRef,
     _isSafeInlineImageDataUrl,
@@ -230,22 +232,7 @@ export function nextProjectId() {
 export function createNewProject(type) {
     const newId = nextProjectId();
     let newProject;
-    if (type === 'moodinfinite') {
-        const projectCount = state.projects.filter((p) => p.type === 'moodinfinite').length;
-        newProject = {
-            id: newId,
-            type: 'moodinfinite',
-            name: `Board ${projectCount + 1}`,
-            data: {
-                items: [],
-                cameraOffset: { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 },
-                cameraZoom: 1,
-                canvasBackgroundColor: state.defaultCanvasBg,
-                accentColor: state.defaultAccent,
-                gridColor: state.defaultGridColor,
-            },
-        };
-    } else if (type === 'storyflow') {
+    if (type === 'storyflow') {
         const projectCount = state.projects.filter((p) => p.type === 'storyflow').length;
         newProject = {
             id: newId,
@@ -276,15 +263,18 @@ export function createNewProject(type) {
             },
         };
     } else {
-        const projectCount = state.projects.filter((p) => p.type === 'moodprompt').length;
+        const projectCount = state.projects.filter((p) => p.type === 'moodinfinite').length;
         newProject = {
             id: newId,
-            type: 'moodprompt',
-            name: `Prompts ${projectCount + 1}`,
-            uiState: { filterPlatform: 'all', searchQuery: '' },
+            type: 'moodinfinite',
+            name: `Board ${projectCount + 1}`,
             data: {
-                prompts: [],
+                items: [],
+                cameraOffset: { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 },
+                cameraZoom: 1,
                 canvasBackgroundColor: state.defaultCanvasBg,
+                accentColor: state.defaultAccent,
+                gridColor: state.defaultGridColor,
             },
         };
     }
@@ -523,79 +513,76 @@ function _realSwitchTab(projectId, options) {
     state.gridColor = newActiveProject.data.gridColor || '#F4F1EA';
 
     const scopeKey = 'board:' + String(projectId);
+    const legacyViewerEl = dom.shareLegacyMoodpromptViewer
+        || (typeof document !== 'undefined' ? document.getElementById('share-legacy-moodprompt-viewer') : null);
+    const storyflowMinimapEl = typeof document !== 'undefined' ? document.getElementById('storyflow-minimap') : null;
+    const ganttContEl = typeof document !== 'undefined' ? document.getElementById('gantt-container') : null;
 
-    if (newActiveProject.type === 'moodinfinite') {
-        if (!Array.isArray(newActiveProject.data.items)) newActiveProject.data.items = [];
-        if (!newActiveProject.data.cameraOffset || typeof newActiveProject.data.cameraOffset !== 'object') {
-            newActiveProject.data.cameraOffset = { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 };
-        }
-        if (typeof newActiveProject.data.cameraZoom !== 'number' || !Number.isFinite(newActiveProject.data.cameraZoom) || newActiveProject.data.cameraZoom <= 0) {
-            newActiveProject.data.cameraZoom = 1;
-        }
-        state.items = newActiveProject.data.items;
-        state.cameraOffset = newActiveProject.data.cameraOffset;
-        state.cameraZoom = newActiveProject.data.cameraZoom;
-        state.currentProjectName = newActiveProject.name;
-
-        // Absorb any legacy transient historyStack if present (e.g. legacy runtime migration), then strip it
-        if (Array.isArray(newActiveProject.data.historyStack) && newActiveProject.data.historyStack.length > 0) {
-            const entry = HistoryManager.ensureRawScope(scopeKey);
-            if (entry.stack.length === 0) {
-                entry.stack = newActiveProject.data.historyStack.slice();
-                const idx = newActiveProject.data.historyIndex;
-                entry.index = (typeof idx === 'number' && Number.isFinite(idx)) ? idx : (entry.stack.length - 1);
-            }
-            delete newActiveProject.data.historyStack;
-            delete newActiveProject.data.historyIndex;
+    if (isShareReadOnly() && newActiveProject.type === 'moodprompt') {
+        if (dom.moodinfiniteContainer) dom.moodinfiniteContainer.style.display = 'none';
+        if (dom.storyflowContainer) dom.storyflowContainer.style.display = 'none';
+        if (storyflowMinimapEl) storyflowMinimapEl.style.display = 'none';
+        if (ganttContEl) ganttContEl.style.display = 'none';
+        if (legacyViewerEl) legacyViewerEl.style.display = 'flex';
+        HistoryManager.ensureScope(scopeKey, serializeBoardForHistory(newActiveProject));
+        if (hasHook('renderLegacyMoodpromptShareViewer')) {
+            callHook('renderLegacyMoodpromptShareViewer', legacyViewerEl, newActiveProject);
         } else {
-            delete newActiveProject.data.historyStack;
-            delete newActiveProject.data.historyIndex;
-            HistoryManager.ensureScope(scopeKey, serializeBoardForHistory(newActiveProject));
+            callHook('renderMoodpromptView', newActiveProject);
         }
-
-        if (dom.moodinfiniteContainer) dom.moodinfiniteContainer.style.display = 'block';
-        if (dom.moodpromptContainer) dom.moodpromptContainer.style.display = 'none';
-        if (dom.storyflowContainer) dom.storyflowContainer.style.display = 'none';
-        const storyflowMinimap = document.getElementById('storyflow-minimap');
-        if (storyflowMinimap) storyflowMinimap.style.display = 'none';
-        const ganttCont = document.getElementById('gantt-container');
-        if (ganttCont) ganttCont.style.display = 'none';
-        callHook('resizeCanvas');
-    } else if (newActiveProject.type === 'storyflow') {
-        if (dom.moodinfiniteContainer) dom.moodinfiniteContainer.style.display = 'none';
-        if (dom.moodpromptContainer) dom.moodpromptContainer.style.display = 'none';
-        if (dom.storyflowContainer) dom.storyflowContainer.style.display = 'flex';
-        const storyflowMinimap = document.getElementById('storyflow-minimap');
-        if (storyflowMinimap) storyflowMinimap.style.display = 'flex';
-        const ganttCont = document.getElementById('gantt-container');
-        if (ganttCont) ganttCont.style.display = 'none';
-        HistoryManager.ensureScope(scopeKey, serializeBoardForHistory(newActiveProject));
-        callHook('renderStoryflowView', newActiveProject);
-    } else if (newActiveProject.type === 'moodgantt') {
-        if (dom.moodinfiniteContainer) dom.moodinfiniteContainer.style.display = 'none';
-        if (dom.storyflowContainer) dom.storyflowContainer.style.display = 'none';
-        const sfm2 = document.getElementById('storyflow-minimap');
-        if (sfm2) sfm2.style.display = 'none';
-        if (dom.moodpromptContainer) dom.moodpromptContainer.style.display = 'none';
-        const ganttCont = document.getElementById('gantt-container');
-        if (ganttCont) ganttCont.style.display = 'flex';
-        HistoryManager.ensureScope(scopeKey, serializeBoardForHistory(newActiveProject));
-        callHook('ganttCloseDetail');
-        callHook('renderGanttView', newActiveProject);
     } else {
-        if (dom.moodinfiniteContainer) dom.moodinfiniteContainer.style.display = 'none';
-        if (dom.storyflowContainer) dom.storyflowContainer.style.display = 'none';
-        const storyflowMinimap = document.getElementById('storyflow-minimap');
-        if (storyflowMinimap) storyflowMinimap.style.display = 'none';
-        const ganttCont2 = document.getElementById('gantt-container');
-        if (ganttCont2) ganttCont2.style.display = 'none';
-        const fallbackUiState = newActiveProject.uiState || { filterPlatform: 'all', searchQuery: '' };
-        const mpUiState = callHook('getMoodpromptUiState', newActiveProject) || fallbackUiState;
-        state.moodpromptFilterPlatform = mpUiState.filterPlatform || 'all';
-        state.moodpromptSearchQuery = mpUiState.searchQuery || '';
-        if (dom.moodpromptContainer) dom.moodpromptContainer.style.display = 'flex';
-        HistoryManager.ensureScope(scopeKey, serializeBoardForHistory(newActiveProject));
-        callHook('renderMoodpromptView', newActiveProject);
+        if (legacyViewerEl) legacyViewerEl.style.display = 'none';
+
+        if (newActiveProject.type === 'storyflow') {
+            if (dom.moodinfiniteContainer) dom.moodinfiniteContainer.style.display = 'none';
+            if (dom.storyflowContainer) dom.storyflowContainer.style.display = 'flex';
+            if (storyflowMinimapEl) storyflowMinimapEl.style.display = 'flex';
+            if (ganttContEl) ganttContEl.style.display = 'none';
+            HistoryManager.ensureScope(scopeKey, serializeBoardForHistory(newActiveProject));
+            callHook('renderStoryflowView', newActiveProject);
+        } else if (newActiveProject.type === 'moodgantt') {
+            if (dom.moodinfiniteContainer) dom.moodinfiniteContainer.style.display = 'none';
+            if (dom.storyflowContainer) dom.storyflowContainer.style.display = 'none';
+            if (storyflowMinimapEl) storyflowMinimapEl.style.display = 'none';
+            if (ganttContEl) ganttContEl.style.display = 'flex';
+            HistoryManager.ensureScope(scopeKey, serializeBoardForHistory(newActiveProject));
+            callHook('ganttCloseDetail');
+            callHook('renderGanttView', newActiveProject);
+        } else {
+            if (!Array.isArray(newActiveProject.data.items)) newActiveProject.data.items = [];
+            if (!newActiveProject.data.cameraOffset || typeof newActiveProject.data.cameraOffset !== 'object') {
+                newActiveProject.data.cameraOffset = { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 };
+            }
+            if (typeof newActiveProject.data.cameraZoom !== 'number' || !Number.isFinite(newActiveProject.data.cameraZoom) || newActiveProject.data.cameraZoom <= 0) {
+                newActiveProject.data.cameraZoom = 1;
+            }
+            state.items = newActiveProject.data.items;
+            state.cameraOffset = newActiveProject.data.cameraOffset;
+            state.cameraZoom = newActiveProject.data.cameraZoom;
+            state.currentProjectName = newActiveProject.name;
+
+            // Absorb any legacy transient historyStack if present (e.g. legacy runtime migration), then strip it
+            if (Array.isArray(newActiveProject.data.historyStack) && newActiveProject.data.historyStack.length > 0) {
+                const entry = HistoryManager.ensureRawScope(scopeKey);
+                if (entry.stack.length === 0) {
+                    entry.stack = newActiveProject.data.historyStack.slice();
+                    const idx = newActiveProject.data.historyIndex;
+                    entry.index = (typeof idx === 'number' && Number.isFinite(idx)) ? idx : (entry.stack.length - 1);
+                }
+                delete newActiveProject.data.historyStack;
+                delete newActiveProject.data.historyIndex;
+            } else {
+                delete newActiveProject.data.historyStack;
+                delete newActiveProject.data.historyIndex;
+                HistoryManager.ensureScope(scopeKey, serializeBoardForHistory(newActiveProject));
+            }
+
+            if (dom.moodinfiniteContainer) dom.moodinfiniteContainer.style.display = 'block';
+            if (dom.storyflowContainer) dom.storyflowContainer.style.display = 'none';
+            if (storyflowMinimapEl) storyflowMinimapEl.style.display = 'none';
+            if (ganttContEl) ganttContEl.style.display = 'none';
+            callHook('resizeCanvas');
+        }
     }
 
     if (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.syncAllNodes === 'function') {
@@ -646,6 +633,12 @@ function _realSwitchTab(projectId, options) {
     callHook('requestUpdate');
     callHook('syncGenMetaSearchVisibility');
     updateUndoRedoButtonState();
+
+    if (hasHook('onMoodpromptsBoardChanged')) {
+        callHook('onMoodpromptsBoardChanged', newActiveProject);
+    } else if (typeof window !== 'undefined' && window.MoodpromptsManager && typeof window.MoodpromptsManager.onActiveBoardChanged === 'function') {
+        window.MoodpromptsManager.onActiveBoardChanged(newActiveProject);
+    }
 
     if (typeof window !== 'undefined') {
         if (window.CloudSync && typeof window.CloudSync.updateIndicator === 'function') {
@@ -797,13 +790,12 @@ export function renderTabs() {
 
         const icon = document.createElement('span');
         icon.className = 'tab-icon';
-        icon.innerHTML = project.type === 'moodinfinite'
-            ? `<iconify-icon icon="lucide:image" width="16" height="16"></iconify-icon>`
-            : project.type === 'storyflow'
-                ? `<iconify-icon icon="lucide:clapperboard" width="16" height="16"></iconify-icon>`
-                : project.type === 'moodgantt'
-                    ? `<iconify-icon icon="lucide:gantt-chart" width="16" height="16"></iconify-icon>`
-                    : `<iconify-icon icon="lucide:pen-tool" width="16" height="16"></iconify-icon>`;
+        const tabIconName = project.type === 'storyflow'
+            ? 'lucide:clapperboard'
+            : project.type === 'moodgantt'
+                ? 'lucide:gantt-chart'
+                : 'lucide:image';
+        icon.innerHTML = `<iconify-icon icon="${tabIconName}" width="16" height="16"></iconify-icon>`;
 
         const nameSpan = document.createElement('span');
         nameSpan.className = 'tab-name';
@@ -917,10 +909,9 @@ export function renderMobileTabsPopup() {
         item.classList.toggle('active', project.id === state.activeProjectId);
         item.dataset.type = project.type;
 
-        const iconName = project.type === 'moodinfinite' ? 'lucide:image'
-            : project.type === 'storyflow' ? 'lucide:clapperboard'
+        const iconName = project.type === 'storyflow' ? 'lucide:clapperboard'
             : project.type === 'moodgantt' ? 'lucide:gantt-chart'
-            : 'lucide:pen-tool';
+            : 'lucide:image';
 
         const nameSpan = document.createElement('span');
         nameSpan.className = 'mobile-tab-name';
@@ -1216,7 +1207,7 @@ export function getDeduplicatedTabName(baseName) {
 }
 
 export function paletteSupportsPreview(project) {
-    return !!(project && (project.type === 'moodinfinite' || project.type === 'moodprompt' || project.type === 'storyflow' || project.type === 'moodgantt'));
+    return !!(project && (project.type === 'moodinfinite' || project.type === 'storyflow' || project.type === 'moodgantt'));
 }
 
 export function buildPaletteMenu() {
@@ -1395,12 +1386,6 @@ export function openAssetLibrary(callback) {
             p.data.frames.forEach((frame) => {
                 if (frame && frame.image) addSafeAssetRef(frame.image, projectImages);
             });
-        } else if (p.type === 'moodprompt' && p.data && p.data.prompts) {
-            p.data.prompts.forEach((prompt) => {
-                if (!prompt) return;
-                if (prompt.image1) addSafeAssetRef(prompt.image1, projectImages);
-                if (prompt.image2) addSafeAssetRef(prompt.image2, projectImages);
-            });
         } else if (p.type === 'moodgantt' && p.data && Array.isArray(p.data.groups)) {
             p.data.groups.forEach((group) => {
                 if (!group || !Array.isArray(group.tasks)) return;
@@ -1416,12 +1401,19 @@ export function openAssetLibrary(callback) {
         }
     });
 
+    const moodpromptsImages = new Set();
     if (state.moodpromptsStore && Array.isArray(state.moodpromptsStore.prompts)) {
         state.moodpromptsStore.prompts.forEach((prompt) => {
             if (!prompt) return;
-            if (prompt.image1) addSafeAssetRef(prompt.image1, allImages);
-            if (prompt.image2) addSafeAssetRef(prompt.image2, allImages);
+            if (prompt.image1Id) addSafeAssetRef(prompt.image1Id, moodpromptsImages);
+            if (prompt.image2Id) addSafeAssetRef(prompt.image2Id, moodpromptsImages);
+            if (prompt.image1) addSafeAssetRef(prompt.image1, moodpromptsImages);
+            if (prompt.image2) addSafeAssetRef(prompt.image2, moodpromptsImages);
         });
+    }
+    if (moodpromptsImages.size > 0) {
+        moodpromptsImages.forEach((img) => allImages.add(img));
+        imagesByProject.moodprompts = moodpromptsImages;
     }
 
     imagesByProject.all = allImages;
@@ -1436,6 +1428,12 @@ export function openAssetLibrary(callback) {
                 dom.assetLibraryFilter.appendChild(opt);
             }
         });
+        if (moodpromptsImages.size > 0) {
+            const mpOpt = document.createElement('option');
+            mpOpt.value = 'moodprompts';
+            mpOpt.textContent = t('moodpromptsTitle') || 'Moodprompts';
+            dom.assetLibraryFilter.appendChild(mpOpt);
+        }
 
         dom.assetLibraryFilter.onchange = (e) => {
             renderAssetGrid(imagesByProject[e.target.value], callback);
@@ -1787,7 +1785,6 @@ export function setupProjectListeners() {
             }
         });
     }
-    if (dom.addMoodpromptTabBtn) dom.addMoodpromptTabBtn.addEventListener('click', () => createNewProject('moodprompt'));
     if (dom.addStoryflowTabBtn) dom.addStoryflowTabBtn.addEventListener('click', () => createNewProject('storyflow'));
 
     const renameTabBtn = document.getElementById('rename-tab-btn');

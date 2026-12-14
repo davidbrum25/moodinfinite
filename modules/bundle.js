@@ -1,6 +1,7 @@
 // Layer 2 (Rank R22) — .mood ZIP Bundle Export/Import, Lossless GIF/SVG Preservation & Share Cloning
 // Imports only ./state.js (R10), ./ui-modals.js (R11), ./storage.js (R12), ./history.js (R13), ./projects.js (R20).
 
+import { t } from './i18n.js';
 import {
     state,
     dom,
@@ -10,6 +11,7 @@ import {
     _isSafeInlineVideoDataUrl,
     getSharedWorkers,
     stripGenMetaFromItems,
+    normalizeMoodpromptsStore,
 } from './state.js';
 import { showToast } from './ui-modals.js';
 import {
@@ -26,9 +28,11 @@ import {
     _stripSyncMetadata,
     pauseAndReleaseVideos,
     restoreImages,
+    saveMoodpromptsStore,
     saveToBrowser,
     scheduleAutoSave,
     serializeItems,
+    storageReplacer,
 } from './storage.js';
 import {
     HistoryManager,
@@ -43,6 +47,11 @@ import {
     renderTabs,
     switchTab,
 } from './projects.js';
+import {
+    importLegacyMoodpromptData,
+    migrateLegacyMoodpromptTabs,
+    openMoodprompts,
+} from './moodprompts.js';
 
 let _bundleListenersBound = false;
 
@@ -192,7 +201,7 @@ export function saveProject(options) {
             console.error('saveProject packaging failed:', err);
             showToast('Failed to export project.', 'error');
         });
-    } else if (activeBoard.type === 'moodprompt' || activeBoard.type === 'storyflow' || activeBoard.type === 'moodgantt') {
+    } else if (activeBoard.type === 'storyflow' || activeBoard.type === 'moodgantt') {
         eJSON = JSON.parse(JSON.stringify(activeBoard.data || {}, (k, v) => (k === 'historyStack' || k === 'historyIndex') ? undefined : v));
         _stripSyncMetadata(eJSON);
         if (activeBoard.type === 'moodgantt' && Array.isArray(eJSON.groups)) {
@@ -348,16 +357,16 @@ export function _rewriteBoardMediaRefs(data, imgRemap, vidRemap) {
         if (!hasImgRemap || !Array.isArray(prompts)) return;
         prompts.forEach((p) => {
             if (!p || typeof p !== 'object') return;
-            if (typeof p.image1 === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, p.image1)) {
-                p.image1 = imgRemap[p.image1];
-            }
-            if (typeof p.image2 === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, p.image2)) {
-                p.image2 = imgRemap[p.image2];
+            for (const key of ['image1Id', 'image2Id', 'image1', 'image2']) {
+                if (typeof p[key] === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, p[key])) {
+                    p[key] = imgRemap[p[key]];
+                }
             }
         });
     };
     rewritePrompts(data.prompts);
     if (data.data) rewritePrompts(data.data.prompts);
+    if (data.moodprompts) rewritePrompts(data.moodprompts.prompts);
 
     const rewriteGanttGroups = (groups) => {
         if (!hasImgRemap || !Array.isArray(groups)) return;
@@ -476,36 +485,105 @@ export async function _extractZipMediaWithRemap(zip, rootDirName, data) {
     return { imgRemap, vidRemap };
 }
 
-export function loadFileAsNewTab(fileContent, fileName) {
+async function _extractMoodpromptZipImages(zip, rootDirName, data) {
+    const extractedImages = {};
+    const imgEntries = Object.entries(data?.globalImageCache || {});
+    await Promise.all(imgEntries.map(async ([id, relativePath]) => {
+        if (!_isSafeImportedCacheKey(id)) return;
+        let dataUrl = null;
+        if (typeof relativePath === 'string' && relativePath.startsWith('images/')) {
+            const file = zip.file(rootDirName + relativePath) || zip.file(relativePath);
+            if (file) {
+                const bytes = await file.async('uint8array');
+                const mime = _detectImageMimeFromBytes(bytes, relativePath);
+                const b64 = _bytesToBase64(bytes);
+                dataUrl = `data:${mime};base64,${b64}`;
+            }
+        } else if (_isSafeInlineImageDataUrl(relativePath)) {
+            dataUrl = relativePath.trim();
+        }
+        if (dataUrl && _isSafeInlineImageDataUrl(dataUrl)) {
+            extractedImages[id] = dataUrl;
+        }
+    }));
+
+    let relSeq = 0;
+    const promptsList = Array.isArray(data?.prompts) ? data.prompts : [];
+    for (const p of promptsList) {
+        if (!p || typeof p !== 'object') continue;
+        for (const key of ['image1Id', 'image2Id', 'image1', 'image2']) {
+            const val = p[key];
+            if (typeof val === 'string' && val.startsWith('images/')) {
+                const file = zip.file(rootDirName + val) || zip.file(val);
+                if (file) {
+                    const bytes = await file.async('uint8array');
+                    const mime = _detectImageMimeFromBytes(bytes, val);
+                    const b64 = _bytesToBase64(bytes);
+                    const dataUrl = `data:${mime};base64,${b64}`;
+                    if (_isSafeInlineImageDataUrl(dataUrl)) {
+                        const syntheticKey = `imp_rel_${Date.now()}_${relSeq++}`;
+                        extractedImages[syntheticKey] = dataUrl;
+                        p[key] = syntheticKey;
+                    }
+                }
+            }
+        }
+    }
+    return extractedImages;
+}
+
+export function loadFileAsNewTab(fileContent, fileName, opts = null) {
     try {
         const data = typeof fileContent === 'string' ? JSON.parse(fileContent) : fileContent;
         if (!data || typeof data !== 'object') {
             showToast('Failed to load project. Unknown format.', 'error');
             return null;
         }
+        const rawName = (fileName && fileName.includes('.') ? fileName.split('.').slice(0, -1).join('.') : (fileName || '')) || 'Loaded Project';
+
+        if (data.prompts && Array.isArray(data.prompts)) {
+            const inlineImageMap = { ...((opts && opts.imageMap && typeof opts.imageMap === 'object') ? opts.imageMap : {}) };
+            if (data.globalImageCache && typeof data.globalImageCache === 'object') {
+                for (const [id, val] of Object.entries(data.globalImageCache)) {
+                    if (_isSafeImportedCacheKey(id) && _isSafeInlineImageDataUrl(val) && !Object.prototype.hasOwnProperty.call(inlineImageMap, id)) {
+                        inlineImageMap[id] = val.trim();
+                    }
+                }
+            }
+            _stripSyncMetadata(data);
+            _sanitizeImportedBoardData(data, { ...state.globalImageCache, ...inlineImageMap }, state.globalVideoCache);
+
+            const importRes = importLegacyMoodpromptData(data, {
+                sourceName: rawName,
+                imageMap: inlineImageMap,
+                skipSave: true,
+                skipOpen: true,
+                skipToast: true,
+            });
+            if (!opts || !opts.deferSave) {
+                void saveMoodpromptsStore(true);
+            }
+            const isDesktop = typeof window === 'undefined' || !window.matchMedia || !window.matchMedia('(max-width: 768px)').matches;
+            const activeProj = state.projects.find((p) => p && (p.id === state.activeProjectId || String(p.id) === String(state.activeProjectId)));
+            if (!isShareReadOnly() && isDesktop && (!activeProj || activeProj.type === 'moodinfinite' || activeProj.type === 'storyflow')) {
+                openMoodprompts({ focus: false });
+            }
+            if (!opts || !opts.silentToast) {
+                const msg = t('importedFilePromptsToast', { count: importRes.importedCount, name: importRes.sourceName });
+                showToast(msg && msg !== 'importedFilePromptsToast' ? msg : `Imported ${importRes.importedCount} prompts from "${importRes.sourceName}" into Moodprompts.`);
+            }
+            return {
+                importedToMoodprompts: true,
+                importedCount: importRes.importedCount,
+                variableCount: importRes.variableCount,
+                sourceName: importRes.sourceName,
+            };
+        }
+
         _mergeInlineCachesWithRemap(data);
         _stripSyncMetadata(data);
         _sanitizeImportedBoardData(data, state.globalImageCache, state.globalVideoCache);
-        const rawName = (fileName && fileName.includes('.') ? fileName.split('.').slice(0, -1).join('.') : (fileName || '')) || 'Loaded Project';
         const name = getDeduplicatedTabName(rawName);
-        if (data.prompts && Array.isArray(data.prompts)) {
-            const newId = nextProjectId();
-            const newProject = {
-                id: newId,
-                type: 'moodprompt',
-                name,
-                uiState: { filterPlatform: 'all', searchQuery: '' },
-                data: { ...data, prompts: data.prompts, canvasBackgroundColor: data.canvasBackgroundColor || '#121110' },
-            };
-            state.projects.push(newProject);
-            markBoardDirty(newId);
-            markMetaDirty('workspace');
-            HistoryManager.ensureScope('board:' + String(newId), serializeBoardForHistory(newProject));
-            renderTabs();
-            switchTab(newId);
-            showToast('Prompt file loaded successfully.');
-            return newProject;
-        }
         if (data.frames && Array.isArray(data.frames)) {
             const newId = nextProjectId();
             const newProject = {
@@ -622,7 +700,7 @@ export function loadProject(e) {
     }
 }
 
-export function loadFileFromObject(t) {
+export function loadFileFromObject(t, opts = null) {
     if (t.name.endsWith('.zip') || t.name.endsWith('.mood')) {
         return window.JSZip.loadAsync(t).then(async (zip) => {
             const rootKey = Object.keys(zip.files).find((k) => k.endsWith('data.json'));
@@ -633,12 +711,27 @@ export function loadFileFromObject(t) {
             const rootDirName = rootKey.split('data.json')[0];
             const jsonStr = await zip.file(rootKey).async('string');
             const data = JSON.parse(jsonStr);
+
+            if (data && Array.isArray(data.prompts)) {
+                const extractedImages = await _extractMoodpromptZipImages(zip, rootDirName, data);
+                delete data.globalImageCache;
+                delete data.globalVideoCache;
+                _stripSyncMetadata(data);
+                const created = loadFileAsNewTab(data, t.name, {
+                    imageMap: extractedImages,
+                    deferSave: true,
+                    silentToast: Boolean(opts && opts.silentToast),
+                });
+                await saveMoodpromptsStore(true);
+                return created;
+            }
+
             await _extractZipMediaWithRemap(zip, rootDirName, data);
             delete data.globalImageCache;
             delete data.globalVideoCache;
             _stripSyncMetadata(data);
             _sanitizeImportedBoardData(data, state.globalImageCache, state.globalVideoCache);
-            const created = loadFileAsNewTab(data, t.name);
+            const created = loadFileAsNewTab(data, t.name, opts);
             scheduleAutoSave();
             return created;
         }).catch((err) => {
@@ -649,9 +742,16 @@ export function loadFileFromObject(t) {
     }
     return new Promise((resolve) => {
         const reader = new FileReader();
-        reader.onload = (ev) => {
-            const created = loadFileAsNewTab(ev.target.result, t.name);
-            scheduleAutoSave();
+        reader.onload = async (ev) => {
+            const created = loadFileAsNewTab(ev.target.result, t.name, {
+                deferSave: true,
+                silentToast: Boolean(opts && opts.silentToast),
+            });
+            if (created && created.importedToMoodprompts) {
+                await saveMoodpromptsStore(true);
+            } else if (created) {
+                scheduleAutoSave();
+            }
             resolve(created);
         };
         reader.onerror = () => {
@@ -984,6 +1084,8 @@ export async function cloneSharedBoardToLocalWorkspace() {
         });
     };
 
+    const isCloningLegacyMoodprompt = activeProj.type === 'moodprompt' || Array.isArray(activeProj.data?.prompts);
+
     if (activeProj.type === 'moodinfinite') {
         collectItemMediaIds(clonedData.items);
     } else if (activeProj.type === 'storyflow') {
@@ -998,8 +1100,10 @@ export async function cloneSharedBoardToLocalWorkspace() {
                 if (t && t.attachment && sharedImages[t.attachment]) usedImgIds.add(t.attachment);
             });
         });
-    } else if (activeProj.type === 'moodprompt') {
+    } else if (isCloningLegacyMoodprompt) {
         (clonedData.prompts || []).forEach((p) => {
+            if (p?.image1Id && sharedImages[p.image1Id]) usedImgIds.add(p.image1Id);
+            if (p?.image2Id && sharedImages[p.image2Id]) usedImgIds.add(p.image2Id);
             if (p?.image1 && sharedImages[p.image1]) usedImgIds.add(p.image1);
             if (p?.image2 && sharedImages[p.image2]) usedImgIds.add(p.image2);
         });
@@ -1058,11 +1162,84 @@ export async function cloneSharedBoardToLocalWorkspace() {
     state.globalImageCache = mergedImages;
     setSavedCacheSignatures('', '');
     state.sharedWorkers = Array.from(mergedWorkers);
+    // CRITICAL: Restore visitor's global Moodprompts store BEFORE saveToBrowser() so cloning never wipes it
+    state.moodpromptsStore = normalizeMoodpromptsStore(v2Ws?.moodprompts);
 
     mergedProjects.forEach((p) => {
         migrateLegacyProject(p);
         _restoreProjectItemsAndAlignHistory(p);
     });
+
+    if (mergedProjects.some((p) => p && (p.type === 'moodprompt' || Array.isArray(p.data?.prompts)))) {
+        await migrateLegacyMoodpromptTabs(mergedProjects, { activeProjectId: v2Ws?.activeProjectId ?? null });
+    }
+
+    if (isCloningLegacyMoodprompt) {
+        importLegacyMoodpromptData(clonedData, {
+            sourceName: activeProj.name || 'Shared Moodprompts',
+            imageMap: sharedImages,
+            skipSave: true,
+            skipOpen: true,
+            skipToast: true,
+        });
+
+        state.projects = mergedProjects;
+        state.sharedWorkers = getSharedWorkers();
+
+        if (!state.projects.some((p) => p && p.type === 'moodinfinite')) {
+            const defaultBoard = {
+                id: nextProjectId(),
+                type: 'moodinfinite',
+                name: getDeduplicatedTabName('Board 1'),
+                pinned: false,
+                data: {
+                    items: [],
+                    cameraOffset: { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 },
+                    cameraZoom: 1,
+                    canvasBackgroundColor: state.defaultCanvasBg,
+                    accentColor: state.defaultAccent,
+                    gridColor: state.defaultGridColor,
+                },
+            };
+            state.projects.push(defaultBoard);
+        }
+
+        const preferredExisting = (v2Ws?.activeProjectId != null)
+            ? state.projects.find((p) => p && (p.id === v2Ws.activeProjectId || String(p.id) === String(v2Ws.activeProjectId)) && p.type !== 'moodgantt')
+            : null;
+        const targetBoard = preferredExisting
+            || state.projects.find((p) => p && p.type === 'moodinfinite')
+            || state.projects.find((p) => p && p.type === 'storyflow')
+            || state.projects[0];
+
+        state.activeProjectId = null;
+        HistoryManager.clearAllScopes();
+        state.projects.forEach((p) => {
+            if (p && p.id != null) {
+                markBoardDirty(p.id);
+                HistoryManager.ensureScope('board:' + String(p.id), serializeBoardForHistory(p));
+            }
+        });
+        markMetaDirty('workspace');
+        markMetaDirty('shared_workers');
+        markMetaDirty('moodprompts');
+
+        renderTabs();
+        switchTab(targetBoard.id, { force: true });
+        callHook('resizeCanvas');
+        callHook('updateUIColors');
+        await saveToBrowser();
+        await saveMoodpromptsStore(true);
+
+        if (window.CloudSync && typeof window.CloudSync.init === 'function') {
+            window.CloudSync.init();
+        }
+        const isDesktop = typeof window === 'undefined' || !window.matchMedia || !window.matchMedia('(max-width: 768px)').matches;
+        if (isDesktop) {
+            openMoodprompts({ focus: false });
+        }
+        return targetBoard;
+    }
 
     const imgRemap = {};
     usedImgIds.forEach((oldId) => {
@@ -1116,11 +1293,6 @@ export async function cloneSharedBoardToLocalWorkspace() {
             (g.tasks || []).forEach((t) => {
                 if (t && t.attachment && imgRemap[t.attachment]) t.attachment = imgRemap[t.attachment];
             });
-        });
-    } else if (activeProj.type === 'moodprompt') {
-        (clonedData.prompts || []).forEach((p) => {
-            if (p?.image1 && imgRemap[p.image1]) p.image1 = imgRemap[p.image1];
-            if (p?.image2 && imgRemap[p.image2]) p.image2 = imgRemap[p.image2];
         });
     }
 

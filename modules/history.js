@@ -77,6 +77,7 @@ export const HistoryManager = {
                 existing.lastCoalesceKey = null;
                 existing.lastRecordAt = 0;
                 if (key === getActiveHistoryScopeKey()) updateUndoRedoButtonState();
+                else if (key === 'moodprompts') updateMoodpromptsUndoRedoButtonState();
             }
             return existing;
         }
@@ -90,6 +91,8 @@ export const HistoryManager = {
         _scopes.set(key, entry);
         if (key === getActiveHistoryScopeKey()) {
             updateUndoRedoButtonState();
+        } else if (key === 'moodprompts') {
+            updateMoodpromptsUndoRedoButtonState();
         }
         return entry;
     },
@@ -127,6 +130,7 @@ export const HistoryManager = {
             entry.stack[entry.index] = snap;
             entry.lastRecordAt = now;
             if (key === getActiveHistoryScopeKey()) updateUndoRedoButtonState();
+            else if (key === 'moodprompts') updateMoodpromptsUndoRedoButtonState();
             return true;
         }
 
@@ -138,6 +142,7 @@ export const HistoryManager = {
         if (!force && entry.stack.length > 0 && entry.stack[entry.stack.length - 1] === snap) {
             entry.index = entry.stack.length - 1;
             if (key === getActiveHistoryScopeKey()) updateUndoRedoButtonState();
+            else if (key === 'moodprompts') updateMoodpromptsUndoRedoButtonState();
             return false;
         }
 
@@ -156,6 +161,8 @@ export const HistoryManager = {
         }
         if (key === getActiveHistoryScopeKey()) {
             updateUndoRedoButtonState();
+        } else if (key === 'moodprompts') {
+            updateMoodpromptsUndoRedoButtonState();
         }
         return true;
     },
@@ -179,6 +186,7 @@ export const HistoryManager = {
         entry.index--;
         entry.lastCoalesceKey = null;
         if (key === getActiveHistoryScopeKey()) updateUndoRedoButtonState();
+        else if (key === 'moodprompts') updateMoodpromptsUndoRedoButtonState();
         return entry.stack[entry.index];
     },
 
@@ -192,6 +200,7 @@ export const HistoryManager = {
         entry.index++;
         entry.lastCoalesceKey = null;
         if (key === getActiveHistoryScopeKey()) updateUndoRedoButtonState();
+        else if (key === 'moodprompts') updateMoodpromptsUndoRedoButtonState();
         return entry.stack[entry.index];
     },
 
@@ -217,6 +226,7 @@ export const HistoryManager = {
         _scopes.set(key, entry);
         _notifyEvict(key);
         if (key === getActiveHistoryScopeKey()) updateUndoRedoButtonState();
+        else if (key === 'moodprompts') updateMoodpromptsUndoRedoButtonState();
         return entry;
     },
 
@@ -225,6 +235,7 @@ export const HistoryManager = {
         const existed = _scopes.delete(key);
         if (existed) _notifyEvict(key);
         if (key === getActiveHistoryScopeKey()) updateUndoRedoButtonState();
+        else if (key === 'moodprompts') updateMoodpromptsUndoRedoButtonState();
         return existed;
     },
 
@@ -244,10 +255,13 @@ export const HistoryManager = {
     },
 
     alignCurrentSnapshot(scopeKey, canonicalStr) {
+        if (canonicalStr == null) return false;
         const entry = _scopes.get(String(scopeKey));
         if (entry && Array.isArray(entry.stack) && entry.index >= 0 && entry.index < entry.stack.length) {
             entry.stack[entry.index] = String(canonicalStr);
+            return true;
         }
+        return false;
     },
 
     registerScopeHandler(type, handler) {
@@ -508,6 +522,25 @@ export function loadStateFromHistory(snapStr) {
     updateUndoRedoButtonState();
 }
 
+export function updateMoodpromptsUndoRedoButtonState() {
+    if (typeof document === 'undefined') return;
+    const readOnly = isShareReadOnly();
+    const mpUndoDisabled = Boolean(readOnly || !HistoryManager.canUndo('moodprompts'));
+    const mpRedoDisabled = Boolean(readOnly || !HistoryManager.canRedo('moodprompts'));
+    const mpUndoBtn = document.getElementById('mp-undo-btn');
+    const mpRedoBtn = document.getElementById('mp-redo-btn');
+    if (mpUndoBtn) {
+        mpUndoBtn.disabled = mpUndoDisabled;
+        mpUndoBtn.setAttribute('aria-disabled', mpUndoDisabled ? 'true' : 'false');
+        mpUndoBtn.hidden = readOnly;
+    }
+    if (mpRedoBtn) {
+        mpRedoBtn.disabled = mpRedoDisabled;
+        mpRedoBtn.setAttribute('aria-disabled', mpRedoDisabled ? 'true' : 'false');
+        mpRedoBtn.hidden = readOnly;
+    }
+}
+
 export function updateUndoRedoButtonState() {
     const activeProject = state.projects.find((p) => p.id === state.activeProjectId);
     const readOnly = isShareReadOnly();
@@ -516,19 +549,21 @@ export function updateUndoRedoButtonState() {
     const undoDisabled = Boolean(readOnly || !hasActiveBoard || !HistoryManager.canUndo(scopeKey));
     const redoDisabled = Boolean(readOnly || !hasActiveBoard || !HistoryManager.canRedo(scopeKey));
 
-    if (typeof document === 'undefined') return;
-    const undoBtn = document.getElementById('undo-btn');
-    const redoBtn = document.getElementById('redo-btn');
-    if (undoBtn) {
-        undoBtn.disabled = undoDisabled;
-        undoBtn.setAttribute('aria-disabled', undoDisabled ? 'true' : 'false');
-        undoBtn.hidden = readOnly;
+    if (typeof document !== 'undefined') {
+        const undoBtn = document.getElementById('undo-btn');
+        const redoBtn = document.getElementById('redo-btn');
+        if (undoBtn) {
+            undoBtn.disabled = undoDisabled;
+            undoBtn.setAttribute('aria-disabled', undoDisabled ? 'true' : 'false');
+            undoBtn.hidden = readOnly;
+        }
+        if (redoBtn) {
+            redoBtn.disabled = redoDisabled;
+            redoBtn.setAttribute('aria-disabled', redoDisabled ? 'true' : 'false');
+            redoBtn.hidden = readOnly;
+        }
     }
-    if (redoBtn) {
-        redoBtn.disabled = redoDisabled;
-        redoBtn.setAttribute('aria-disabled', redoDisabled ? 'true' : 'false');
-        redoBtn.hidden = readOnly;
-    }
+    updateMoodpromptsUndoRedoButtonState();
 }
 
 export function undoLastAction() {

@@ -1,7 +1,7 @@
 // Layer 4 (Rank R41) — Application Entry Point (Zero Top-Level Await)
 // Runs synchronous DOM/bridge/hook/i18n/listener wiring immediately, then completes async workspace boot cleanly.
 
-import { initI18n } from './i18n.js';
+import { initI18n, t } from './i18n.js';
 import {
     state,
     initDomRefs,
@@ -35,13 +35,25 @@ import {
     hideCloseBoardModal,
     migrateLegacyProject,
     nextProjectId,
+    openAssetLibrary,
     renderTabs,
     setupProjectListeners,
     switchTab,
 } from './projects.js';
 import {
+    addPromptFromGenMeta,
+    closeMoodprompts,
+    closeMoodpromptsOnEscape,
     getMoodpromptUiState,
+    migrateLegacyMoodpromptTabs,
+    onActiveBoardChanged,
+    openMoodprompts,
+    redoMoodprompts,
+    renderLegacyMoodpromptShareViewer,
     renderMoodpromptView,
+    setupMoodpromptsListeners,
+    toggleMoodprompts,
+    undoMoodprompts,
 } from './moodprompts.js';
 import { setupBundleListeners } from './bundle.js';
 import {
@@ -64,12 +76,16 @@ import {
     updateUIColors,
 } from './canvas-core.js';
 import { draw } from './canvas-render.js';
-import { setupCanvasExportListeners } from './canvas-export.js';
+import {
+    prepareAndPrintMoodprompts,
+    setupCanvasExportListeners,
+} from './canvas-export.js';
 import {
     cancelNoteEditing,
     clearGridCellHover,
     clearHoverStates,
     closeTextListQuickAdd,
+    createPromptNoteOnCanvas,
     finishEditingText,
     finishTextListInlineEdit,
     hideLinkInputModal,
@@ -95,6 +111,7 @@ import {
     exportMoodflowAsSheet,
     renderStoryflowView,
     saveStoryflowAsPdf,
+    sendPromptToMoodflowFrame,
     setupMoodflowListeners,
     stopStoryflowAnimatic,
     stopStoryflowFullscreen,
@@ -113,11 +130,137 @@ import {
 import { installGlobalsBridge } from './globals-bridge.js';
 
 const METRICS_OPTOUT_KEY = 'moodinfinite_metrics_optout';
-const ALLOWED_SHORTCUT_BOARDS = new Set(['moodinfinite', 'storyflow', 'moodprompt', 'moodgantt']);
+const ALLOWED_SHORTCUT_BOARDS = new Set(['moodinfinite', 'storyflow', 'moodgantt']);
 
 let _optOutListenersBound = false;
 let _langRefreshBound = false;
 let _workspaceBootStarted = false;
+
+const PLATFORM_TO_GEN_META_TOOL = {
+    comfyui: 'ComfyUI',
+    veo: 'Flow',
+    kling: 'Kling',
+    seedance: 'Seedance',
+    sd: 'A1111',
+    others: 'Otro',
+};
+
+function addPromptFromGenMetaAdapter(genMeta = {}, imageId = null, item = null) {
+    const src = (genMeta && typeof genMeta === 'object') ? genMeta : {};
+    const itemMeta = (item && item.genMeta && typeof item.genMeta === 'object') ? item.genMeta : {};
+    const params = (src.params && typeof src.params === 'object') ? src.params : {};
+    const platformVal = typeof src.platform === 'string' ? src.platform.trim() : '';
+    const rawItemTool = typeof itemMeta.tool === 'string' ? itemMeta.tool.trim() : '';
+    const mappedPlatformTool = PLATFORM_TO_GEN_META_TOOL[platformVal] || platformVal;
+    let resolvedTool = src.tool != null ? String(src.tool) : '';
+    if (!resolvedTool) {
+        if (rawItemTool && (!platformVal || rawItemTool.toLowerCase() === mappedPlatformTool.toLowerCase())) {
+            resolvedTool = rawItemTool;
+        } else {
+            resolvedTool = mappedPlatformTool || rawItemTool || '';
+        }
+    }
+    const normalized = {
+        ...itemMeta,
+        ...src,
+        tool: resolvedTool,
+        prompt: src.prompt != null ? src.prompt : (src.text != null ? src.text : (itemMeta.prompt ?? '')),
+        negativePrompt: src.negativePrompt != null ? src.negativePrompt : (itemMeta.negativePrompt ?? ''),
+        model: src.model != null ? src.model : (params.model != null ? params.model : (itemMeta.model ?? '')),
+        seed: src.seed != null ? src.seed : (params.seed != null ? params.seed : (itemMeta.seed ?? '')),
+        loras: src.loras != null ? src.loras : (params.loras != null ? params.loras : (itemMeta.loras ?? [])),
+    };
+    return addPromptFromGenMeta(normalized, imageId, item);
+}
+
+function sendPromptToGenNodeAdapter(payload = {}) {
+    if (typeof window === 'undefined' || !window.ComfyGenNodeManager || typeof window.ComfyGenNodeManager.sendPromptToGenNode !== 'function') {
+        return false;
+    }
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const promptStr = p.promptText != null
+        ? String(p.promptText)
+        : (p.text != null ? String(p.text) : (typeof p.prompt === 'string' ? p.prompt : (p.prompt && typeof p.prompt.text === 'string' ? p.prompt.text : '')));
+    const imageId = p.imageId
+        ?? p.image1Id
+        ?? (typeof p.image1Ref === 'string' && !p.image1Ref.startsWith('data:') ? p.image1Ref : null)
+        ?? p.image2Id
+        ?? (typeof p.image2Ref === 'string' && !p.image2Ref.startsWith('data:') ? p.image2Ref : null)
+        ?? null;
+    const imageSrc = p.imageSrc
+        ?? p.image1DataUrl
+        ?? (typeof p.image1Ref === 'string' && p.image1Ref.startsWith('data:') ? p.image1Ref : null)
+        ?? p.image2DataUrl
+        ?? (typeof p.image2Ref === 'string' && p.image2Ref.startsWith('data:') ? p.image2Ref : null)
+        ?? null;
+    const res = window.ComfyGenNodeManager.sendPromptToGenNode({
+        title: p.title ?? '',
+        prompt: promptStr,
+        negativePrompt: p.negativePrompt ?? '',
+        params: (p.params && typeof p.params === 'object') ? p.params : {},
+        imageId,
+        imageSrc,
+    });
+    if (!res || res.ok === false) return false;
+    return res;
+}
+
+function sendPromptToCanvasNoteAdapter(payload = {}) {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const posText = p.text != null
+        ? String(p.text)
+        : (p.promptText != null ? String(p.promptText) : (typeof p.prompt === 'string' ? p.prompt : (p.prompt && typeof p.prompt.text === 'string' ? p.prompt.text : '')));
+    const negText = p.negativePrompt ? String(p.negativePrompt).trim() : '';
+    const text = negText ? `${posText}\n\nNegative: ${negText}` : posText;
+    const res = createPromptNoteOnCanvas({
+        title: p.title ?? '',
+        text,
+    });
+    if (!res || res.ok === false) return false;
+    return res;
+}
+
+function sendPromptToMoodflowFrameAdapter(payload = {}) {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const text = p.text != null
+        ? String(p.text)
+        : (p.promptText != null ? String(p.promptText) : (typeof p.prompt === 'string' ? p.prompt : (p.prompt && typeof p.prompt.text === 'string' ? p.prompt.text : '')));
+    const imageId = p.imageId
+        ?? p.image1Id
+        ?? (typeof p.image1Ref === 'string' && !p.image1Ref.startsWith('data:') ? p.image1Ref : null)
+        ?? p.image2Id
+        ?? (typeof p.image2Ref === 'string' && !p.image2Ref.startsWith('data:') ? p.image2Ref : null)
+        ?? null;
+    const imageSrc = p.imageSrc
+        ?? p.image1DataUrl
+        ?? (typeof p.image1Ref === 'string' && p.image1Ref.startsWith('data:') ? p.image1Ref : null)
+        ?? p.image2DataUrl
+        ?? (typeof p.image2Ref === 'string' && p.image2Ref.startsWith('data:') ? p.image2Ref : null)
+        ?? null;
+    const res = sendPromptToMoodflowFrame({
+        title: p.title ?? '',
+        text,
+        imageId,
+        imageSrc,
+    });
+    if (!res || res.ok === false) return false;
+    return res;
+}
+
+async function prepareAndPrintMoodpromptsAdapter() {
+    const panel = typeof document !== 'undefined' ? document.getElementById('moodprompts-panel') : null;
+    const wasHidden = Boolean(panel && panel.hidden);
+    if (wasHidden && panel) panel.hidden = false;
+    try {
+        return await prepareAndPrintMoodprompts();
+    } finally {
+        if (wasHidden && panel && typeof window !== 'undefined') {
+            window.addEventListener('afterprint', () => {
+                panel.hidden = true;
+            }, { once: true });
+        }
+    }
+}
 
 function registerAppHooks() {
     registerHooks({
@@ -174,6 +317,20 @@ function registerAppHooks() {
         closeNewBoardPanel,
         hideCloseBoardModal,
         openComfySettings,
+        openAssetLibrary,
+        onMoodpromptsBoardChanged: onActiveBoardChanged,
+        openMoodprompts,
+        closeMoodprompts,
+        toggleMoodprompts,
+        closeMoodpromptsOnEscape,
+        renderLegacyMoodpromptShareViewer,
+        addPromptFromGenMeta: addPromptFromGenMetaAdapter,
+        undoMoodprompts,
+        redoMoodprompts,
+        sendPromptToGenNode: sendPromptToGenNodeAdapter,
+        sendPromptToCanvasNote: sendPromptToCanvasNoteAdapter,
+        sendPromptToMoodflowFrame: sendPromptToMoodflowFrameAdapter,
+        prepareAndPrintMoodprompts: prepareAndPrintMoodpromptsAdapter,
     });
 }
 
@@ -306,6 +463,7 @@ function initSyncStage() {
     setupMoodflowListeners();
     setupGanttListeners();
     setupGenMetaUi();
+    setupMoodpromptsListeners();
 
     buildPaletteMenu();
     buildNewBoardMenu();
@@ -324,6 +482,7 @@ function initSyncStage() {
         state.globalVideoCache = {};
         state.sharedWorkers = [];
         state.activeProjectId = null;
+        onActiveBoardChanged(null);
         renderTabs();
         updateUndoRedoButtonState();
         resizeCanvas();
@@ -333,14 +492,27 @@ function initSyncStage() {
 async function bootLocalWorkspace() {
     let searchUrl = null;
     let requestedNewBoard = null;
+    let requestedPanel = null;
     try {
         searchUrl = new URL(window.location.href);
         requestedNewBoard = searchUrl.searchParams.get('new');
+        requestedPanel = searchUrl.searchParams.get('panel');
     } catch (_) {}
 
-    const clearNewShortcutParam = () => {
-        if (searchUrl && searchUrl.searchParams.has('new')) {
+    const wantsMoodpromptsPanel = requestedPanel === 'moodprompts' || requestedNewBoard === 'moodprompt';
+
+    const clearShortcutParams = () => {
+        if (!searchUrl) return;
+        let changed = false;
+        if (searchUrl.searchParams.has('new')) {
             searchUrl.searchParams.delete('new');
+            changed = true;
+        }
+        if (searchUrl.searchParams.has('panel')) {
+            searchUrl.searchParams.delete('panel');
+            changed = true;
+        }
+        if (changed) {
             try {
                 window.history.replaceState(null, '', searchUrl.pathname + (searchUrl.search || '') + searchUrl.hash);
             } catch (_) {}
@@ -375,7 +547,10 @@ async function bootLocalWorkspace() {
         if (ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard)) {
             createNewProject(requestedNewBoard);
         }
-        clearNewShortcutParam();
+        if (wantsMoodpromptsPanel) {
+            openMoodprompts({ focus: true });
+        }
+        clearShortcutParams();
         ensureGameLoopStarted();
         markBootReady();
         return;
@@ -399,9 +574,18 @@ async function bootLocalWorkspace() {
     }
 
     const savedProjects = Array.isArray(ws?.projects) ? ws.projects : [];
-    const savedActiveTabId = ws?.activeProjectId ?? null;
+    let savedActiveTabId = ws?.activeProjectId ?? null;
 
     if (savedProjects.length > 0) {
+        const wasLegacyMoodpromptActive = savedProjects.some((p) => (
+            p
+            && (p.type === 'moodprompt' || Array.isArray(p.data?.prompts))
+            && (p.id === savedActiveTabId || String(p.id) === String(savedActiveTabId))
+        ));
+
+        const mpMigration = await migrateLegacyMoodpromptTabs(savedProjects, { activeProjectId: savedActiveTabId });
+        savedActiveTabId = mpMigration.activeProjectId;
+
         let migratedLegacy = false;
         savedProjects.forEach((p) => {
             if (migrateLegacyProject(p)) migratedLegacy = true;
@@ -424,16 +608,28 @@ async function bootLocalWorkspace() {
             HistoryManager.ensureScope('board:' + String(targetProject.id), serializeBoardForHistory(targetProject));
         }
 
-        if (ws.recoveredFromPendingSnapshot || ws.migratedFromV1) {
+        if (ws.recoveredFromPendingSnapshot || ws.migratedFromV1 || mpMigration.migratedCount > 0) {
             await saveToBrowser();
         } else if (migratedLegacy) {
             scheduleAutoSave();
         }
 
+        if (mpMigration.migratedCount > 0 && (mpMigration.promptCount > 0 || mpMigration.variableCount > 0)) {
+            showToast(t('migratedPromptsToast', { count: mpMigration.promptCount, vars: mpMigration.variableCount }));
+        }
+
         if (ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard)) {
             createNewProject(requestedNewBoard);
         }
-        clearNewShortcutParam();
+
+        const isDesktop = typeof window === 'undefined' || !window.matchMedia || !window.matchMedia('(max-width: 768px)').matches;
+        if (wantsMoodpromptsPanel) {
+            openMoodprompts({ focus: true });
+        } else if (wasLegacyMoodpromptActive && isDesktop) {
+            openMoodprompts({ focus: false });
+        }
+
+        clearShortcutParams();
         ensureGameLoopStarted();
         markBootReady();
         return;
@@ -441,7 +637,10 @@ async function bootLocalWorkspace() {
 
     const initialType = ALLOWED_SHORTCUT_BOARDS.has(requestedNewBoard) ? requestedNewBoard : 'moodinfinite';
     createNewProject(initialType);
-    clearNewShortcutParam();
+    if (wantsMoodpromptsPanel) {
+        openMoodprompts({ focus: true });
+    }
+    clearShortcutParams();
     ensureGameLoopStarted();
     markBootReady();
 }

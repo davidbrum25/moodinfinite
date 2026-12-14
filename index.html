@@ -96,9 +96,6 @@
         <button id="add-moodinfinite-tab-btn" class="tab-add-btn" title="New Moodinfinite Board" aria-label="New Moodinfinite Board" data-i18n-title="newMoodinfinite" data-i18n-aria-label="newMoodinfinite" aria-haspopup="menu" aria-expanded="false" aria-controls="new-board-panel">
             <iconify-icon icon="lucide:image" width="22" height="22"></iconify-icon>
         </button>
-        <button id="add-moodprompt-tab-btn" class="tab-add-btn" title="New Moodprompt Board" aria-label="New Moodprompt Board" data-i18n-title="newMoodprompt" data-i18n-aria-label="newMoodprompt">
-            <iconify-icon icon="lucide:pen-tool" width="20" height="20"></iconify-icon>
-        </button>
         <button id="add-storyflow-tab-btn" class="tab-add-btn" title="New Moodflow Board" aria-label="New Moodflow Board" data-i18n-title="newStoryflow" data-i18n-aria-label="newStoryflow">
             <iconify-icon icon="lucide:clapperboard" width="20" height="20"></iconify-icon>
         </button>
@@ -147,6 +144,10 @@
             </button>
             <button id="copy-to-clipboard-btn" title="Copy to Clipboard (Shift+C)" aria-label="Copy to Clipboard (Shift+C)" data-i18n-title="copyClipboard" data-i18n-aria-label="copyClipboard" class="tab-add-btn">
                 <iconify-icon icon="lucide:copy" width="20" height="20"></iconify-icon>
+            </button>
+            <button id="moodprompts-toggle-btn" type="button" class="tab-add-btn mp-toggle-btn" title="Moodprompts" aria-label="Moodprompts" data-i18n-title="toggleMoodprompts" data-i18n-aria-label="toggleMoodprompts" aria-expanded="false" aria-controls="moodprompts-panel">
+                <iconify-icon icon="lucide:sparkles" width="16" height="16" aria-hidden="true"></iconify-icon>
+                <span id="moodprompts-toggle-count" class="mp-toggle-badge" hidden>0</span>
             </button>
             <button id="palette-btn" title="Color Palettes" aria-label="Color Palettes" data-i18n-title="colorPalettes" data-i18n-aria-label="colorPalettes" aria-haspopup="true" aria-expanded="false" class="tab-add-btn">
                 <iconify-icon icon="lucide:palette" width="20" height="20"></iconify-icon>
@@ -627,8 +628,7 @@
             </div>
         </div>
 
-        <div id="moodprompt-container" class="tab-content" style="display: none;">
-        </div>
+        <div id="share-legacy-moodprompt-viewer" class="tab-content share-legacy-moodprompt-viewer" style="display: none;" aria-label="Shared Moodprompts"></div>
 
         <div id="storyflow-container" class="tab-content" style="display: none;">
             <div id="storyflow-stats-bar">
@@ -1296,6 +1296,13 @@
                         if none selected) into view.</li>
                     <li><strong>Deselect / Cancel:</strong> Escape</li>
                 </ul>
+                <h3>Global Moodprompts Sidepanel</h3>
+                <ul>
+                    <li><strong>Quick Access:</strong> Open the global <strong>Moodprompts</strong> sidepanel from the top bar on <strong>Moodinfinite</strong> and <strong>Moodflow</strong> boards (or via the mobile drawer).</li>
+                    <li><strong>Modern Providers &amp; Custom Models:</strong> Choose from curated Image, Video, Audio/Music, 3D, and LLM providers or type any custom provider inline to add it globally across all prompts.</li>
+                    <li><strong>Variables &amp; History:</strong> Use <code>{{variable}}</code> placeholders with live resolved previews, undefined-variable quick define, negative prompts, generation parameters, and 20-step per-prompt version history.</li>
+                    <li><strong>Cross-Board Bridges:</strong> Send prompts directly to a ComfyUI Gen Node or Canvas Note on Moodinfinite, send to a storyboard frame on Moodflow, or save existing image Generation Metadata back into Moodprompts.</li>
+                </ul>
                 <h3>Credits</h3>
                 <p style="line-height:1.8">Made by H. David Brum<br><a href="mailto:davidbrum@gmail.com" target="_blank" rel="noopener noreferrer"
                         style="color:var(--switch-bg-checked);text-decoration:none">davidbrum@gmail.com</a><br><a
@@ -1532,8 +1539,94 @@
             </div>
         </div>
         <div class="gen-meta-footer">
+            <button type="button" id="gen-meta-save-prompt" class="btn-secondary" title="Save to Moodprompts" aria-label="Save to Moodprompts" data-i18n-title="saveToMoodprompts" data-i18n-aria-label="saveToMoodprompts">
+                <iconify-icon icon="lucide:bookmark-plus" width="14" height="14" aria-hidden="true"></iconify-icon>
+                <span data-i18n="saveToMoodprompts">Save to Moodprompts</span>
+            </button>
             <button type="button" id="gen-meta-copy-all" data-i18n="genMetaCopyAll">Copy all</button>
         </div>
+    </aside>
+
+    <div id="moodprompts-backdrop" class="moodprompts-backdrop" hidden aria-hidden="true"></div>
+    <aside id="moodprompts-panel" class="moodprompts-panel" aria-label="Moodprompts" aria-labelledby="moodprompts-panel-title" hidden tabindex="-1">
+        <div id="moodprompts-resize-handle" class="mp-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize Moodprompts panel" aria-valuemin="340" aria-valuemax="640" aria-valuenow="400" tabindex="0"></div>
+        <header class="mp-header">
+            <div class="mp-header-title-row">
+                <h2 id="moodprompts-panel-title" data-i18n="moodpromptsTitle">Moodprompts</h2>
+                <span id="mp-count-badge" class="mp-count-badge">0 / 0</span>
+            </div>
+            <div class="mp-header-actions">
+                <button type="button" id="mp-undo-btn" class="mp-icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" data-i18n-title="undo" data-i18n-aria-label="undo" disabled aria-disabled="true">
+                    <iconify-icon icon="lucide:undo-2" width="16" height="16" aria-hidden="true"></iconify-icon>
+                </button>
+                <button type="button" id="mp-redo-btn" class="mp-icon-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" data-i18n-title="redo" data-i18n-aria-label="redo" disabled aria-disabled="true">
+                    <iconify-icon icon="lucide:redo-2" width="16" height="16" aria-hidden="true"></iconify-icon>
+                </button>
+                <button type="button" id="mp-vars-btn" class="mp-icon-btn" title="Variables" aria-label="Variables">
+                    <iconify-icon icon="lucide:braces" width="16" height="16" aria-hidden="true"></iconify-icon>
+                </button>
+                <div class="mp-export-wrap">
+                    <button type="button" id="mp-export-btn" class="mp-icon-btn" title="Export Moodprompts" aria-label="Export Moodprompts" data-i18n-title="export" data-i18n-aria-label="export" aria-haspopup="menu" aria-expanded="false" aria-controls="mp-export-menu">
+                        <iconify-icon icon="lucide:download" width="16" height="16" aria-hidden="true"></iconify-icon>
+                    </button>
+                    <div id="mp-export-menu" class="mp-export-menu" role="menu" aria-labelledby="mp-export-btn" hidden>
+                        <button type="button" role="menuitem" data-mp-export="md">
+                            <iconify-icon icon="lucide:file-text" width="14" height="14" aria-hidden="true"></iconify-icon>
+                            <span>Markdown (.md)</span>
+                        </button>
+                        <button type="button" role="menuitem" data-mp-export="csv">
+                            <iconify-icon icon="lucide:file-spreadsheet" width="14" height="14" aria-hidden="true"></iconify-icon>
+                            <span>CSV (.csv)</span>
+                        </button>
+                        <button type="button" role="menuitem" data-mp-export="json">
+                            <iconify-icon icon="lucide:file-json" width="14" height="14" aria-hidden="true"></iconify-icon>
+                            <span>JSON (.json)</span>
+                        </button>
+                        <button type="button" role="menuitem" data-mp-export="copy-all">
+                            <iconify-icon icon="lucide:copy" width="14" height="14" aria-hidden="true"></iconify-icon>
+                            <span>Copy All</span>
+                        </button>
+                        <button type="button" role="menuitem" data-mp-export="print">
+                            <iconify-icon icon="lucide:printer" width="14" height="14" aria-hidden="true"></iconify-icon>
+                            <span>Print</span>
+                        </button>
+                    </div>
+                </div>
+                <button type="button" id="mp-close-btn" class="mp-icon-btn" title="Close Moodprompts" aria-label="Close Moodprompts" data-i18n-title="closeMoodprompts" data-i18n-aria-label="closeMoodprompts">
+                    <iconify-icon icon="lucide:x" width="16" height="16" aria-hidden="true"></iconify-icon>
+                </button>
+            </div>
+        </header>
+        <search class="mp-filters" aria-label="Filter prompts">
+            <div class="mp-search-row">
+                <input type="search" id="mp-search-input" class="mp-search-input" enterkeyhint="search" autocomplete="off" placeholder="Search prompts, tags, providers..." aria-label="Search prompts, tags, providers" data-i18n-placeholder="searchPromptsPlaceholder">
+                <button type="button" id="mp-search-clear-btn" class="mp-search-clear" hidden aria-label="Clear search">×</button>
+            </div>
+            <div class="mp-selects-row">
+                <select id="mp-filter-platform" class="mp-filter-select" aria-label="Filter by provider">
+                    <option value="all">All Providers</option>
+                </select>
+                <select id="mp-filter-tag" class="mp-filter-select" aria-label="Filter by tag">
+                    <option value="all">All Tags</option>
+                </select>
+            </div>
+            <div class="mp-actions-row">
+                <button type="button" id="mp-add-btn" class="mp-primary-btn">
+                    <iconify-icon icon="lucide:plus" width="15" height="15" aria-hidden="true"></iconify-icon>
+                    <span>New Prompt</span>
+                </button>
+                <button type="button" id="mp-collapse-all-btn" class="mp-secondary-btn" title="Collapse all" aria-label="Collapse all">
+                    <iconify-icon icon="lucide:chevrons-up" width="15" height="15" aria-hidden="true"></iconify-icon>
+                    <span>Collapse All</span>
+                </button>
+                <label class="mp-preview-toggle">
+                    <input type="checkbox" id="mp-preview-toggle-cb">
+                    <span data-i18n="livePreview">Live Preview</span>
+                </label>
+            </div>
+        </search>
+        <div id="mp-list" class="mp-list" role="region" aria-label="Prompts"></div>
+        <div id="mp-empty-state" class="mp-empty-state" hidden></div>
     </aside>
 
     <dialog id="gen-share-overlay" class="modal-overlay" closedby="any" aria-labelledby="gen-share-title">

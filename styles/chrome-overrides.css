@@ -6,6 +6,9 @@
 @media (prefers-reduced-motion: reduce) {
     #palette-panel,
     #new-board-panel,
+    #moodprompts-panel,
+    #moodprompts-backdrop,
+    .mp-card,
     .palette-option,
     .new-board-option,
     .new-board-empty-btn,
@@ -73,7 +76,28 @@ h3,
 .story-card,
 #storyflow-stats-bar,
 #storyflow-minimap,
-.moodprompt-top-bar,
+#moodprompts-panel,
+#moodprompts-toggle-btn,
+.mp-header,
+.mp-filters,
+.mp-card,
+.mp-export-menu,
+.mp-provider-combobox,
+.mp-provider-listbox,
+.mp-icon-btn,
+.mp-primary-btn,
+.mp-secondary-btn,
+.mp-action-btn,
+.mp-bridge-btn,
+.mp-media-pills,
+.mp-media-pill,
+.mp-details,
+.mp-preview-box,
+.mp-image-slot,
+.mp-tag,
+#gen-meta-save-prompt,
+.share-legacy-moodprompt-viewer .moodprompt-top-bar,
+.share-legacy-moodprompt-viewer .prompt-card,
 #gantt-stats-bar,
 #gantt-bottom-bar,
 #gantt-detail-panel,
@@ -109,6 +133,10 @@ h3,
 .tool-group-flyout,
 .story-card,
 #storyflow-minimap,
+#moodprompts-panel,
+.mp-export-menu,
+.mp-provider-listbox,
+.mp-card,
 #gantt-detail-panel,
 .cloud-sync-indicator,
 #cloud-sync-indicator,
@@ -122,7 +150,12 @@ h3,
 #storyflow-context-menu {
     background: #24201B !important;
 }
-.moodprompt-top-bar,
+#moodprompts-panel,
+.mp-header,
+.mp-filters,
+.mp-export-menu,
+.mp-provider-listbox,
+.share-legacy-moodprompt-viewer .moodprompt-top-bar,
 #storyflow-stats-bar,
 #mobile-tabs-popup,
 #gantt-stats-bar,
@@ -131,14 +164,22 @@ h3,
     box-shadow: none;
 }
 .stats-item iconify-icon,
-.moodprompt-top-bar .stats-item:hover iconify-icon {
+.share-legacy-moodprompt-viewer .moodprompt-top-bar .stats-item:hover iconify-icon {
     filter: none;
 }
 .story-desc-area,
 .story-card input,
 .story-card select,
 .story-card textarea,
-.moodprompt-top-bar .form-input,
+#moodprompts-panel .mp-search-input,
+#moodprompts-panel .mp-filter-select,
+#moodprompts-panel .mp-provider-input,
+#moodprompts-panel .mp-prompt-textarea,
+#moodprompts-panel .mp-negative-textarea,
+#moodprompts-panel .mp-tag-input,
+#moodprompts-panel .mp-param-field input,
+#moodprompts-panel .mp-param-field select,
+.share-legacy-moodprompt-viewer .moodprompt-top-bar .form-input,
 .input-modal-group input,
 .gantt-zoom-group {
     background: #121110;
@@ -446,12 +487,30 @@ html[data-page-tone="light"] .board-empty-guide a {
 #gen-meta-search-clear,
 .gen-meta-copy,
 #gen-meta-copy-all,
+#gen-meta-save-prompt,
 #gen-meta-close {
     background: #121110;
     color: #F4F1EA;
     border: 1px solid #7A6E60;
     border-radius: 0;
     box-shadow: none;
+}
+
+#gen-meta-save-prompt {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 36px;
+    min-width: 44px;
+    padding: 0.3rem 0.65rem;
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+#gen-meta-save-prompt:hover {
+    background: #3A342C;
+    border-color: var(--switch-bg-checked, #D4A359);
 }
 
 button.menu-item {
@@ -575,7 +634,9 @@ button.menu-item:hover {
         border-bottom: 2px solid Highlight;
     }
 
-    .lang-switch-btn[aria-pressed="true"] {
+    .lang-switch-btn[aria-pressed="true"],
+    .mp-provider-option[aria-selected="true"],
+    .mp-media-pill[aria-pressed="true"] {
         background: Highlight;
         color: HighlightText;
     }

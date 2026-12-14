@@ -23,7 +23,7 @@
             #tabs-bar, #left-bar, #selection-toolbar, #mobile-tabs-popup, 
             #context-menu, #tab-context-menu, #storyflow-context-menu, #gantt-context-menu, #palette-panel, #new-board-panel, #icon-picker-panel,
             #storyflow-minimap, .tab-add-btn, .tool-button, .minimap-control-btn, 
-            #toast-container, .scroll-indicator, #add-prompt-btn, dialog, .modal-overlay,
+            #toast-container, .scroll-indicator, dialog, .modal-overlay,
             .story-drag-handle, .story-image-overlay, .selection-tool-btn,
             .story-card-actions, .prompt-controls, .platform-select-wrapper,
             .media-type-toggle, .story-duration-slider, .story-sketch-toolbar, .story-sketch-done,
@@ -36,7 +36,8 @@
             #gantt-add-group-btn, #gantt-toggle-collapse-btn,
             .gantt-group-del-btn, .gantt-group-add-task-btn, .gantt-task-del-btn,
             #legal-links-pill, .legal-links-pill, #canvas-fit-view-btn, #canvas-zoom-readout, #canvas-minimap,
-            #cloud-sync-indicator, #cloud-user-menu, #gen-meta-search, #gen-meta-panel {
+            #cloud-sync-indicator, #cloud-user-menu, #gen-meta-search, #gen-meta-panel,
+            #moodprompts-panel, #moodprompts-backdrop, #moodprompts-toggle-btn {
                 display: none !important;
             }
 
@@ -129,9 +130,10 @@
                 font-weight: bold !important;
             }
 
-            /* MOODPROMPT PRINT LAYOUT — only when printing a moodprompt tab */
-            body[data-print-tab="moodprompt"] #moodprompt-container {
+            /* LEGACY MOODPROMPT SHARE VIEWER PRINT LAYOUT */
+            body[data-print-tab="moodprompt"] #share-legacy-moodprompt-viewer {
                 display: block !important;
+                position: static !important;
                 padding: 0 !important;
                 background: transparent !important;
                 overflow: visible !important;
@@ -165,6 +167,91 @@
             .image-upload-slot {
                 border: 1px solid #eee !important;
                 background: #fafafa !important;
+            }
+
+            /* GLOBAL MOODPROMPTS PRINT LAYOUT — explicit sidepanel print */
+            body[data-print-tab="moodprompts"] #content-area,
+            body[data-print-tab="moodprompts"] #gantt-container {
+                display: none !important;
+            }
+
+            body[data-print-tab="moodprompts"] #moodprompts-panel {
+                display: block !important;
+                position: static !important;
+                inset: auto !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                height: auto !important;
+                overflow: visible !important;
+                border: none !important;
+                background: #fff !important;
+                color: #000 !important;
+                padding: 0 !important;
+                margin: 0 !important;
+            }
+
+            body[data-print-tab="moodprompts"] #moodprompts-resize-handle,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-header,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-filters,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-bridge-bar,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-card-actions,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-reorder-btns,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-drag-handle,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-collapse-btn,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-expand-btn,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-slot-actions,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-tag-input,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-provider-toggle,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-var-define-btn,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-history-popover {
+                display: none !important;
+            }
+
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-list {
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 16px !important;
+                padding: 0 !important;
+                overflow: visible !important;
+            }
+
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-card {
+                display: flex !important;
+                flex-direction: column !important;
+                gap: 10px !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                break-inside: avoid !important;
+                page-break-inside: avoid !important;
+                background: #fff !important;
+                color: #000 !important;
+                border: 1px solid #121110 !important;
+                padding: 14px !important;
+                box-shadow: none !important;
+            }
+
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-card.collapsed .mp-card-body {
+                display: flex !important;
+            }
+
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-prompt-textarea,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-card-title,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-provider-input,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-preview-box,
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-negative-textarea {
+                background: #fff !important;
+                color: #000 !important;
+                border-color: #d6d0c4 !important;
+            }
+
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-image-slot {
+                border: 1px solid #d6d0c4 !important;
+                background: #fafafa !important;
+                height: 120px !important;
+            }
+
+            body[data-print-tab="moodprompts"] #moodprompts-panel .mp-image-slot img {
+                opacity: 1 !important;
             }
 
             /* General text contrast */

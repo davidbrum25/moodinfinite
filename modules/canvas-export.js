@@ -6,6 +6,7 @@ import {
     dom,
     callHook,
     hasHook,
+    isShareReadOnly,
     _isSafeInlineImageDataUrl,
 } from './state.js';
 import {
@@ -154,7 +155,7 @@ export function drawItemToExportCtx(e, exportCtx) {
 
 export async function copyToClipboard() {
     const activeBoard = state.projects.find((p) => p.id === state.activeProjectId);
-    if (activeBoard && (activeBoard.type === 'moodprompt' || activeBoard.type === 'moodgantt')) {
+    if (activeBoard && (activeBoard.type === 'moodgantt' || (isShareReadOnly() && activeBoard.type === 'moodprompt'))) {
         copyBoardPlainText(activeBoard);
         return;
     }
@@ -217,7 +218,7 @@ export function saveAsPng() {
         _invokeHookOrWindow('saveStoryflowAsPdf', activeProject);
         return;
     }
-    if (activeProject.type === 'moodprompt' || activeProject.type === 'moodgantt') {
+    if (activeProject.type === 'moodgantt' || (isShareReadOnly() && activeProject.type === 'moodprompt')) {
         downloadStructuredBoardPng(activeProject);
         return;
     }
@@ -359,11 +360,43 @@ export function exportSelectionAsPng() {
     }
 }
 
+async function _hydrateAndDecodePrintImages(rootEl) {
+    if (!rootEl) return;
+    const lazyImgs = Array.from(rootEl.querySelectorAll('img.lazy-load[data-src], img[data-src]'));
+    lazyImgs.forEach((img) => {
+        const rawSrc = img.dataset.src;
+        if (rawSrc && (_isSafeInlineImageDataUrl(rawSrc) || !/^[a-z][a-z0-9+.-]*:/i.test(rawSrc.trim()))) {
+            img.src = rawSrc;
+        }
+        img.removeAttribute('data-src');
+        img.classList.remove('lazy-load');
+    });
+
+    const imgsToDecode = Array.from(rootEl.querySelectorAll('img')).filter((img) => img.getAttribute('src'));
+    if (imgsToDecode.length > 0) {
+        const decodePromises = imgsToDecode.map((img) => {
+            if (typeof img.decode === 'function') {
+                return img.decode().catch(() => {});
+            }
+            if (img.complete) return Promise.resolve();
+            return new Promise((res) => {
+                img.addEventListener('load', res, { once: true });
+                img.addEventListener('error', res, { once: true });
+            });
+        });
+        await Promise.race([
+            Promise.allSettled(decodePromises),
+            new Promise((res) => setTimeout(res, 1500)),
+        ]);
+    }
+}
+
 export async function prepareAndPrint() {
     if (typeof document === 'undefined') return;
     const activeProject = state.projects.find((p) => p.id === state.activeProjectId);
     let activeRoot = document.getElementById('content-area') || document.body;
     if (activeProject) {
+        const isLegacyPromptShare = isShareReadOnly() && activeProject.type === 'moodprompt';
         const nameEl = document.getElementById('print-project-name');
         const typeEl = document.getElementById('print-board-type');
         const dateEl = document.getElementById('print-date');
@@ -372,52 +405,30 @@ export async function prepareAndPrint() {
         if (typeEl) {
             typeEl.textContent =
                 activeProject.type === 'moodinfinite' ? 'Moodinfinite' :
-                activeProject.type === 'moodprompt' ? 'Moodprompt' :
+                isLegacyPromptShare ? 'Moodprompt (Legacy)' :
                 activeProject.type === 'storyflow' ? 'Moodflow' :
                 activeProject.type === 'moodgantt' ? 'Moodgantt' : 'Board';
         }
         if (dateEl) dateEl.textContent = new Date().toLocaleDateString();
 
-        document.body.dataset.printTab = activeProject.type;
+        if (isLegacyPromptShare) {
+            document.body.dataset.printTab = 'moodprompt';
+        } else if (activeProject.type !== 'moodprompt') {
+            document.body.dataset.printTab = activeProject.type;
+        }
         if (typeof window !== 'undefined') window.MoodMetrics?.track?.('export_pdf', { boardType: activeProject?.type });
 
         if (activeProject.type === 'storyflow') {
             activeRoot = document.getElementById('storyflow-container') || activeRoot;
-        } else if (activeProject.type === 'moodprompt') {
-            activeRoot = document.getElementById('moodprompt-container') || activeRoot;
+        } else if (isLegacyPromptShare) {
+            activeRoot = document.getElementById('share-legacy-moodprompt-viewer') || activeRoot;
         } else if (activeProject.type === 'moodgantt') {
             activeRoot = document.getElementById('gantt-container') || activeRoot;
         } else if (activeProject.type === 'moodinfinite') {
             activeRoot = document.getElementById('moodinfinite-container') || activeRoot;
         }
 
-        const lazyImgs = Array.from(activeRoot.querySelectorAll('img.lazy-load[data-src], img[data-src]'));
-        lazyImgs.forEach((img) => {
-            const rawSrc = img.dataset.src;
-            if (rawSrc && (_isSafeInlineImageDataUrl(rawSrc) || !/^[a-z][a-z0-9+.-]*:/i.test(rawSrc.trim()))) {
-                img.src = rawSrc;
-            }
-            img.removeAttribute('data-src');
-            img.classList.remove('lazy-load');
-        });
-
-        const imgsToDecode = Array.from(activeRoot.querySelectorAll('img')).filter((img) => img.getAttribute('src'));
-        if (imgsToDecode.length > 0) {
-            const decodePromises = imgsToDecode.map((img) => {
-                if (typeof img.decode === 'function') {
-                    return img.decode().catch(() => {});
-                }
-                if (img.complete) return Promise.resolve();
-                return new Promise((res) => {
-                    img.addEventListener('load', res, { once: true });
-                    img.addEventListener('error', res, { once: true });
-                });
-            });
-            await Promise.race([
-                Promise.allSettled(decodePromises),
-                new Promise((res) => setTimeout(res, 1500)),
-            ]);
-        }
+        await _hydrateAndDecodePrintImages(activeRoot);
     }
 
     if (typeof window !== 'undefined') {
@@ -426,6 +437,40 @@ export async function prepareAndPrint() {
             window.removeEventListener('afterprint', cleanup);
         };
         window.addEventListener('afterprint', cleanup);
+        window.print();
+    }
+}
+
+export async function prepareAndPrintMoodprompts() {
+    if (typeof document === 'undefined') return;
+    const rawPrevTab = document.body.dataset.printTab;
+    const prevPrintTab = rawPrevTab === 'moodprompts' ? undefined : rawPrevTab;
+    const hadPrintTab = Boolean(prevPrintTab !== undefined);
+
+    const nameEl = document.getElementById('print-project-name');
+    const typeEl = document.getElementById('print-board-type');
+    const dateEl = document.getElementById('print-date');
+    if (nameEl) nameEl.textContent = 'Moodprompts';
+    if (typeEl) typeEl.textContent = 'Moodprompts';
+    if (dateEl) dateEl.textContent = new Date().toLocaleDateString();
+
+    document.body.dataset.printTab = 'moodprompts';
+
+    const mpRoot = document.getElementById('mp-list') || document.getElementById('moodprompts-panel');
+    if (mpRoot) {
+        await _hydrateAndDecodePrintImages(mpRoot);
+    }
+
+    if (typeof window !== 'undefined') {
+        const restorePrintTab = () => {
+            if (hadPrintTab && prevPrintTab !== undefined) {
+                document.body.dataset.printTab = prevPrintTab;
+            } else {
+                delete document.body.dataset.printTab;
+            }
+            window.removeEventListener('afterprint', restorePrintTab);
+        };
+        window.addEventListener('afterprint', restorePrintTab);
         window.print();
     }
 }

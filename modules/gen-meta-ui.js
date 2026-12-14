@@ -5,7 +5,9 @@ import {
     state,
     dom,
     callHook,
+    hasHook,
     isShareReadOnly,
+    _isSafeInlineImageDataUrl,
 } from './state.js';
 import {
     openModal,
@@ -17,11 +19,33 @@ import {
     scheduleAutoSave,
     sanitizeStoredGenMeta,
     markBoardDirty,
+    ensureImageInCache,
 } from './storage.js';
 import { saveStateForUndo } from './history.js';
 import { saveProject } from './bundle.js';
 
 export const GEN_META_TOOLS = ['Flow', 'Kling', 'Seedance', 'ComfyUI', 'A1111', 'Otro'];
+
+const GEN_META_TOOL_PLATFORM_MAP = {
+    ComfyUI: 'comfyui',
+    Flow: 'veo',
+    Kling: 'kling',
+    Seedance: 'seedance',
+    A1111: 'sd',
+    Otro: 'others',
+};
+
+export function mapGenMetaToolToPlatform(rawTool) {
+    const trimmed = String(rawTool || '').trim();
+    if (!trimmed) return 'others';
+    if (Object.prototype.hasOwnProperty.call(GEN_META_TOOL_PLATFORM_MAP, trimmed)) {
+        return GEN_META_TOOL_PLATFORM_MAP[trimmed];
+    }
+    if (trimmed.toLowerCase().startsWith('comfyui')) {
+        return 'comfyui';
+    }
+    return trimmed;
+}
 
 let _genMetaListenersBound = false;
 
@@ -196,6 +220,11 @@ export function openGenMetaPanel(item, opener) {
     if (!item || item.type !== 'image' || typeof document === 'undefined') return;
     const panel = document.getElementById('gen-meta-panel');
     if (!panel) return;
+    if (hasHook('closeMoodprompts')) {
+        callHook('closeMoodprompts', { preservePreference: true });
+    } else if (typeof window !== 'undefined' && window.MoodpromptsManager && typeof window.MoodpromptsManager.close === 'function') {
+        window.MoodpromptsManager.close({ preservePreference: true });
+    }
     state.genMetaPanelItemId = item.id;
     state.genMetaReturnFocus = opener || document.activeElement;
     sanitizeStoredGenMeta(item);
@@ -203,6 +232,61 @@ export function openGenMetaPanel(item, opener) {
     panel.hidden = false;
     const prompt = document.getElementById('gen-meta-prompt');
     if (prompt) prompt.focus();
+}
+
+export function saveCurrentGenMetaToMoodprompts() {
+    if (isShareReadOnly()) return null;
+    const draft = readGenMetaDraft();
+    const item = currentGenMetaItem();
+    const platform = mapGenMetaToolToPlatform(draft.tool);
+
+    let imageId = (item && typeof item.imageId === 'string' && item.imageId.trim()) ? item.imageId.trim() : null;
+    const imgSrc = item && item.img && typeof item.img.src === 'string' ? item.img.src.trim() : '';
+    if (!imageId && imgSrc && _isSafeInlineImageDataUrl(imgSrc)) {
+        imageId = ensureImageInCache(imgSrc);
+    } else if (
+        imageId
+        && imgSrc
+        && _isSafeInlineImageDataUrl(imgSrc)
+        && state.globalImageCache
+        && !Object.prototype.hasOwnProperty.call(state.globalImageCache, imageId)
+    ) {
+        state.globalImageCache[imageId] = imgSrc;
+    }
+
+    const titleCandidate = [item?.caption, item?.label, draft.model]
+        .find((val) => typeof val === 'string' && val.trim());
+    const genMetaPayload = {
+        title: titleCandidate ? titleCandidate.trim() : 'Saved Prompt',
+        platform,
+        text: draft.prompt || '',
+        negativePrompt: draft.negativePrompt || '',
+        params: {
+            model: draft.model || '',
+            seed: draft.seed || '',
+            loras: Array.isArray(draft.loras) ? draft.loras.slice() : [],
+        },
+    };
+
+    let result = null;
+    if (hasHook('addPromptFromGenMeta')) {
+        result = callHook('addPromptFromGenMeta', genMetaPayload, imageId, item);
+    } else if (typeof window !== 'undefined' && window.MoodpromptsManager && typeof window.MoodpromptsManager.addPromptFromGenMeta === 'function') {
+        result = window.MoodpromptsManager.addPromptFromGenMeta(genMetaPayload, imageId, item);
+    }
+
+    closeGenMetaPanel();
+
+    const isDesktop = typeof window === 'undefined' || window.innerWidth > 768;
+    if (isDesktop) {
+        if (hasHook('openMoodprompts')) {
+            callHook('openMoodprompts');
+        } else if (typeof window !== 'undefined' && window.MoodpromptsManager && typeof window.MoodpromptsManager.open === 'function') {
+            window.MoodpromptsManager.open();
+        }
+    }
+
+    return result;
 }
 
 export function closeGenMetaPanel() {
@@ -324,6 +408,8 @@ export function setupGenMetaUi() {
     }
     const closeBtn = document.getElementById('gen-meta-close');
     if (closeBtn) closeBtn.addEventListener('click', () => closeGenMetaPanel());
+    const savePromptBtn = document.getElementById('gen-meta-save-prompt');
+    if (savePromptBtn) savePromptBtn.addEventListener('click', () => saveCurrentGenMetaToMoodprompts());
     const copyAll = document.getElementById('gen-meta-copy-all');
     if (copyAll) copyAll.addEventListener('click', () => copyGenMetaField('all'));
     document.querySelectorAll('.gen-meta-copy').forEach((button) => {

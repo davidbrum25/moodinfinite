@@ -899,10 +899,17 @@ async function runBrowserE2ETests(baseUrl) {
         // Verify context menu & Delete key blocked, Print works cleanly
         await visitorPage.mouse.click(640, 400, { button: 'right' });
         await visitorPage.keyboard.press('Delete');
-        const readOnlyBehavior = await visitorPage.evaluate(() => {
+        const readOnlyBehavior = await visitorPage.evaluate(async () => {
             window.__printCount = 0;
-            window.print = () => { window.__printCount++; };
-            document.getElementById('share-viewer-print-btn').click();
+            await new Promise((resolve) => {
+                const done = setTimeout(resolve, 2000);
+                window.print = () => {
+                    window.__printCount++;
+                    clearTimeout(done);
+                    resolve();
+                };
+                document.getElementById('share-viewer-print-btn').click();
+            });
             const ctxDisplay = getComputedStyle(document.getElementById('context-menu')).display;
             return {
                 ctxDisplay,
@@ -1109,16 +1116,48 @@ async function runBrowserE2ETests(baseUrl) {
         });
 
         await checkViewBoard(promptShare.id, 'moodprompt', async (tab) => {
-            const state = await tab.evaluate(() => ({
-                addHidden: document.getElementById('moodprompt-add-btn')?.hidden,
-                varsHidden: document.getElementById('moodprompt-vars-btn')?.hidden,
-                textReadOnly: document.querySelector('#moodprompt-container .prompt-text-area')?.readOnly,
-                promptCount: document.querySelectorAll('#moodprompt-container .prompt-card').length,
-            }));
-            assert.equal(state.addHidden, true);
-            assert.equal(state.varsHidden, true);
+            const state = await tab.evaluate(() => {
+                const viewer = document.getElementById('share-legacy-moodprompt-viewer');
+                const panel = document.getElementById('moodprompts-panel');
+                const toggleBtn = document.getElementById('moodprompts-toggle-btn');
+                const typePill = document.getElementById('share-viewer-type-pill');
+                const pngBtn = document.getElementById('share-viewer-png-btn');
+                const printBtn = document.getElementById('share-viewer-print-btn');
+                const titleInput = viewer?.querySelector('.prompt-title-input');
+                const textArea = viewer?.querySelector('.prompt-text-area');
+                const firstImg = viewer?.querySelector('.image-upload-slot img');
+                const searchInput = viewer?.querySelector('input[type="search"]');
+                const countBeforeFilter = viewer?.querySelectorAll('.prompt-card').length || 0;
+                if (searchInput) {
+                    searchInput.value = 'Detail Shot';
+                    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                const countAfterFilter = viewer?.querySelectorAll('.prompt-card').length || 0;
+                return {
+                    viewerDisplay: viewer ? getComputedStyle(viewer).display : 'missing',
+                    panelHidden: panel ? panel.hidden : null,
+                    toggleHidden: toggleBtn ? toggleBtn.hidden : null,
+                    typeLabel: typePill ? typePill.textContent.trim() : '',
+                    pngHidden: pngBtn ? pngBtn.hidden : null,
+                    printHidden: printBtn ? printBtn.hidden : null,
+                    titleReadOnly: titleInput ? titleInput.readOnly : null,
+                    textReadOnly: textArea ? textArea.readOnly : null,
+                    hasImageSrc: Boolean(firstImg && firstImg.getAttribute('src')?.startsWith('data:image/')),
+                    countBeforeFilter,
+                    countAfterFilter,
+                };
+            });
+            assert.equal(state.viewerDisplay, 'flex', 'Legacy moodprompt share must render in #share-legacy-moodprompt-viewer');
+            assert.equal(state.panelHidden, true, 'Global Moodprompts sidepanel must stay hidden in read-only share viewer');
+            assert.equal(state.toggleHidden, true, 'Global Moodprompts toggle must stay hidden in read-only share viewer');
+            assert.equal(state.typeLabel, 'Moodprompt (Legacy)', 'Share viewer badge must label legacy moodprompt shares');
+            assert.equal(state.pngHidden, true, 'Legacy moodprompt viewer hides PNG export button');
+            assert.equal(state.printHidden, false, 'Legacy moodprompt viewer keeps Print button visible');
+            assert.equal(state.titleReadOnly, true);
             assert.equal(state.textReadOnly, true);
-            assert.equal(state.promptCount, 2);
+            assert.equal(state.hasImageSrc, true);
+            assert.equal(state.countBeforeFilter, 2);
+            assert.equal(state.countAfterFilter, 1, 'Legacy viewer search must filter cards');
         });
 
         await checkViewBoard(ganttShare.id, 'moodgantt', async (tab) => {
@@ -1244,6 +1283,157 @@ async function runBrowserE2ETests(baseUrl) {
         const permCalls = await ownerPage.evaluate(() => window.__drivePermCalls);
         assert.ok(permCalls.some((c) => c.op === 'grant' && c.fid === 'e2e_owner_file'), 'Expected Drive public-read grant call');
         assert.ok(permCalls.filter((c) => c.op === 'revoke' && c.fid === 'e2e_owner_file').length >= 2, 'Expected initial failed + retried Drive revoke calls');
+
+        // Path D (M4A): Cloning a legacy moodprompt copy-mode share merges into visitor's global Moodprompts without adding a moodprompt tab or wiping existing store/images
+        {
+            const legacyCopyBuf = await buildMoodZipBuffer(
+                {
+                    prompts: [
+                        {
+                            id: 'leg_cp_1',
+                            title: 'Shared Legacy Hero',
+                            platform: 'custom_studio_x',
+                            mediaType: 'image',
+                            text: 'architecture in {{shared_style}}',
+                            tags: ['legacy-share'],
+                            image1: 'img_shared_1',
+                        },
+                        {
+                            id: 'leg_cp_2',
+                            title: 'Shared Legacy Detail',
+                            platform: 'midjourney',
+                            mediaType: 'image',
+                            text: 'copper detail macro',
+                            tags: [],
+                        },
+                    ],
+                    variables: { shared_style: 'brutalist limestone' },
+                    customProviders: [{ id: 'custom_studio_x', name: 'Studio X Model', category: 'image' }],
+                },
+                { img_shared_1: TINY_PNG_BASE64 }
+            );
+            await seedMock(baseUrl, {
+                files: {
+                    e2e_prompt_copy: {
+                        ownerSub: 'owner-e2e',
+                        name: 'LegacyCopyPrompts.mood',
+                        canShare: true,
+                        publicReadable: true,
+                        bytesBase64: legacyCopyBuf.toString('base64'),
+                    },
+                },
+            });
+            const promptCopyShare = await createViaApi({
+                driveFileId: 'e2e_prompt_copy',
+                boardTitle: 'Legacy Prompts Copy',
+                boardType: 'moodprompt',
+                accessMode: 'copy',
+                allowApproval: false,
+            });
+
+            const mpCloneCtx = await browser.createBrowserContext();
+            try {
+                const mpClonePage = await mpCloneCtx.newPage();
+                trackErrors(mpClonePage);
+                await mpClonePage.setViewport({ width: 1280, height: 800 });
+                await mpClonePage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+                await mpClonePage.waitForFunction(() => window.__moodinfiniteBootReady === true);
+
+                await mpClonePage.evaluate(async () => {
+                    if (typeof window.saveToBrowser === 'function') await window.saveToBrowser();
+                    try { localStorage.removeItem('moodinfinite_pending_autosave_v1'); } catch {}
+                    await window.MoodStorage.seedWorkspaceForTest({
+                        activeProjectId: 999111,
+                        projects: [
+                            {
+                                id: 999111,
+                                type: 'moodinfinite',
+                                name: 'Visitor Existing Board',
+                                pinned: false,
+                                data: {
+                                    items: [],
+                                    cameraOffset: { x: 400, y: 300 },
+                                    cameraZoom: 1,
+                                    canvasBackgroundColor: '#121110',
+                                    accentColor: '#D4A359',
+                                    gridColor: '#F4F1EA',
+                                },
+                            },
+                        ],
+                        imageCache: {
+                            img_shared_1: 'data:image/png;base64,VISITOR_MP_KEEP',
+                        },
+                        moodprompts: {
+                            schemaVersion: 2,
+                            updatedAt: 1700000000000,
+                            prompts: [
+                                {
+                                    id: 'visitor-existing-prompt',
+                                    title: 'Visitor Existing Prompt',
+                                    platform: 'flux',
+                                    mediaType: 'image',
+                                    text: 'keep my prompt safe',
+                                    tags: ['mine'],
+                                },
+                            ],
+                            variables: { my_var: 'keep_me' },
+                            customProviders: [],
+                            uiState: { desktopOpen: false, panelWidth: 400, filterPlatform: 'all', filterTag: 'all', searchQuery: '', showPreview: false },
+                        },
+                    });
+                });
+
+                await mpClonePage.goto(`${baseUrl}/?share=${encodeURIComponent(promptCopyShare.id)}`, { waitUntil: 'domcontentloaded' });
+                await mpClonePage.waitForFunction(() => {
+                    const bar = document.getElementById('share-viewer-bar');
+                    const viewer = document.getElementById('share-legacy-moodprompt-viewer');
+                    const cloneBtn = document.getElementById('share-viewer-clone-btn');
+                    return bar && !bar.hidden && viewer && getComputedStyle(viewer).display === 'flex' && cloneBtn && !cloneBtn.hidden;
+                }, { timeout: 15000 });
+
+                await mpClonePage.click('#share-viewer-clone-btn');
+                await mpClonePage.waitForFunction(() => (
+                    window.__moodShareViewerMode === false
+                    && !document.body.classList.contains('share-viewer-mode')
+                    && !new URL(window.location.href).searchParams.has('share')
+                ), { timeout: 15000 });
+
+                const clonedResult = await mpClonePage.evaluate(async () => {
+                    const persistedProjects = await window.MoodStorage.getAllProjects();
+                    const persistedMp = await window.MoodStorage.getMeta('moodprompts');
+                    const persistedImages = await window.MoodStorage.getAllMediaMap('image');
+                    const store = window.MoodpromptsManager?.getStore?.();
+                    const panel = document.getElementById('moodprompts-panel');
+                    return {
+                        ramProjectNames: (window.projects || []).map((p) => p.name),
+                        hasMoodpromptTabRam: (window.projects || []).some((p) => p && p.type === 'moodprompt'),
+                        hasMoodpromptTabIdb: (persistedProjects || []).some((p) => p && p.type === 'moodprompt'),
+                        ramTitles: (store?.prompts || []).map((p) => p.title),
+                        idbTitles: (persistedMp?.prompts || []).map((p) => p.title),
+                        vars: store?.variables || {},
+                        customProviderNames: (store?.customProviders || []).map((cp) => cp.name),
+                        visitorImgIntact: persistedImages?.img_shared_1 === 'data:image/png;base64,VISITOR_MP_KEEP',
+                        panelOpen: Boolean(panel && !panel.hidden),
+                    };
+                });
+
+                assert.ok(clonedResult.ramProjectNames.includes('Visitor Existing Board'), 'Visitor board must remain intact');
+                assert.equal(clonedResult.hasMoodpromptTabRam, false, 'Cloning legacy moodprompt share must NOT add a moodprompt tab in RAM');
+                assert.equal(clonedResult.hasMoodpromptTabIdb, false, 'Cloning legacy moodprompt share must NOT persist a moodprompt tab in IDB');
+                assert.ok(clonedResult.ramTitles.includes('Visitor Existing Prompt'), 'Visitor existing global prompts must not be wiped');
+                assert.ok(clonedResult.ramTitles.includes('Shared Legacy Hero'), 'Cloned legacy prompt 1 must import into global Moodprompts');
+                assert.ok(clonedResult.ramTitles.includes('Shared Legacy Detail'), 'Cloned legacy prompt 2 must import into global Moodprompts');
+                assert.equal(clonedResult.idbTitles.length, 3, 'All 3 prompts must be persisted to moodinfinite_v2 meta.moodprompts');
+                assert.equal(clonedResult.vars.my_var, 'keep_me');
+                assert.equal(clonedResult.vars.shared_style, 'brutalist limestone');
+                assert.ok(clonedResult.customProviderNames.includes('Studio X Model'), 'Custom provider from legacy share must merge cleanly');
+                assert.equal(clonedResult.visitorImgIntact, true, 'Visitor colliding image key must stay untouched');
+                assert.equal(clonedResult.panelOpen, true, 'Desktop Moodprompts sidepanel must open after cloning legacy moodprompt share');
+                await mpClonePage.close();
+            } finally {
+                await mpCloneCtx.close();
+            }
+        }
 
         await ownerCtx.close();
         await visitorCtx.close();

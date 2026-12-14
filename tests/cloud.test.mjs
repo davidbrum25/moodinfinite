@@ -263,7 +263,7 @@ async function runTests() {
                         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
                     }
 
-                    if (u.includes('/upload/drive/v3/files/')) {
+                    if (u.includes('/upload/drive/v3/files/') && (opts.method || 'GET') === 'PATCH') {
                         const id = u.split('/files/')[1].split('?')[0];
                         window.__driveMock.remoteVersion = String(Number(window.__driveMock.remoteVersion) + 1);
                         window.__driveMock.remoteModifiedTime = new Date(Date.now()).toISOString();
@@ -274,14 +274,53 @@ async function runTests() {
                         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
                     }
 
+                    if (u.includes('/upload/drive/v3/files') && (opts.method || 'GET') === 'POST') {
+                        let uploadMeta = null;
+                        if (opts.body instanceof FormData) {
+                            const metaPart = opts.body.get('metadata');
+                            if (metaPart && typeof metaPart.text === 'function') {
+                                try { uploadMeta = JSON.parse(await metaPart.text()); } catch (_) {}
+                            }
+                        }
+                        const createdId = `created-drive-file-${window.__driveRequests.length}`;
+                        window.__driveMock.lastUploadedMeta = uploadMeta;
+                        window.__driveMock.remoteVersion = String(Number(window.__driveMock.remoteVersion) + 1);
+                        window.__driveMock.remoteModifiedTime = new Date(Date.now()).toISOString();
+                        return new Response(JSON.stringify({
+                            id: createdId,
+                            modifiedTime: window.__driveMock.remoteModifiedTime,
+                            version: window.__driveMock.remoteVersion,
+                        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                    }
+
                     if (u.includes('/drive/v3/files?q=')) {
+                        const decodedQ = decodeURIComponent(u);
+                        if (decodedQ.includes("mimeType='application/vnd.google-apps.folder'")) {
+                            return new Response(JSON.stringify({
+                                files: [{ id: 'mock-folder-id', name: 'Moodinfinite' }],
+                            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                        }
+                        if (decodedQ.includes("name='moodprompts.mood'")) {
+                            return new Response(JSON.stringify({
+                                files: window.__driveMock.moodpromptsFiles || [],
+                            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                        }
                         return new Response(JSON.stringify({
                             files: window.__driveMock.filesList,
                         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
                     }
 
+                    if (u.endsWith('/drive/v3/files') && (opts.method || 'GET') === 'POST') {
+                        return new Response(JSON.stringify({
+                            id: 'mock-folder-id',
+                            name: 'Moodinfinite',
+                        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                    }
+
                     if (u.includes('alt=media')) {
-                        const blob = window.__driveMock.remoteBlob || new Blob(['mock'], { type: 'application/zip' });
+                        const id = u.split('/files/')[1].split('?')[0];
+                        const mappedBlob = window.__driveMock.fileBlobs && window.__driveMock.fileBlobs[id];
+                        const blob = mappedBlob || window.__driveMock.remoteBlob || new Blob(['mock'], { type: 'application/zip' });
                         return new Response(blob, { status: 200 });
                     }
 
@@ -301,6 +340,10 @@ async function runTests() {
                             return new Response('Rate limited', { status, headers });
                         }
                         const id = u.split('/files/')[1].split('?')[0];
+                        const metaOverride = window.__driveMock.fileMeta && window.__driveMock.fileMeta[id];
+                        if (metaOverride) {
+                            return new Response(JSON.stringify(metaOverride), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                        }
                         return new Response(JSON.stringify({
                             id,
                             modifiedTime: window.__driveMock.remoteModifiedTime,
@@ -334,9 +377,9 @@ async function runTests() {
             const localOnly = {
                 id: 'local-board-id',
                 name: 'LocalOnlyBoard',
-                type: 'moodprompt',
+                type: 'storyflow',
                 data: {
-                    prompts: [],
+                    frames: [],
                     _localModified: Date.now() + 5000,
                     _isDirty: true,
                 },
@@ -675,6 +718,103 @@ async function runTests() {
                 window.__nativeSleep(500).then(() => false),
             ]);
 
+            // 11. M4A Path C: Global Moodprompts Drive Sync, runAutoSave gating, and openFromDrive legacy moodprompt & moodprompts_global
+            const syncBtnExists = Boolean(document.getElementById('cloud-menu-sync-moodprompts'));
+            const mpStore = window.MoodpromptsManager.getStore();
+            const mpGifId = 'mp_cloud_gif_1';
+            window.globalImageCache[mpGifId] = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+            window.MoodpromptsManager.addCustomProvider('Drive Custom Model');
+            const addedPrompt = window.MoodpromptsManager.addPrompt({
+                title: 'Cloud Global Prompt',
+                platform: 'midjourney',
+                text: 'Hero in {{cloud_loc}}',
+                image1Id: mpGifId,
+                tags: ['cloud'],
+            });
+            mpStore.variables.cloud_loc = 'Atacama';
+            mpStore.updatedAt = Date.now();
+
+            const mpBlob = await CloudSync.buildMoodpromptsBlob();
+            const mpZip = await window.JSZip.loadAsync(mpBlob);
+            const mpDataEntry = Object.keys(mpZip.files).find((k) => k.endsWith('data.json'));
+            const mpExported = JSON.parse(await mpZip.files[mpDataEntry].async('string'));
+            const mpHasGifFile = Object.keys(mpZip.files).some((k) => k.endsWith(`images/${mpGifId}.gif`));
+
+            window.__driveRequests.length = 0;
+            const syncUploadRes = await CloudSync.syncMoodpromptsToDrive(false);
+            await window.__flushMicrotasks();
+            const syncReqs = [...window.__driveRequests];
+            const uploadedMpMeta = window.__driveMock.lastUploadedMeta;
+            const savedMpMetaInIdb = await window.MoodStorage.getMeta('moodprompts');
+
+            // Clean runAutoSave skips moodprompts.mood
+            window.projects[0].data._isDirty = false;
+            window.projects[0].data._localModified = 0;
+            window.__driveRequests.length = 0;
+            await CloudSync.runAutoSave();
+            await window.__flushMicrotasks();
+            const cleanAutoSaveReqs = [...window.__driveRequests];
+
+            // Dirty Moodprompts store triggers PATCH in runAutoSave
+            mpStore.updatedAt = Date.now() + 5000;
+            window.__driveRequests.length = 0;
+            await CloudSync.runAutoSave();
+            await window.__flushMicrotasks();
+            const dirtyAutoSaveReqs = [...window.__driveRequests];
+
+            // Path C openFromDrive on legacy moodprompt .mood file -> imports into global Moodprompts without adding tab or overwriting active board _cloudFileId
+            const legacyMpZip = new window.JSZip();
+            legacyMpZip.folder('legacy_mp').file('data.json', JSON.stringify({
+                prompts: [
+                    { id: 'drive_leg_1', title: 'Drive Legacy Prompt', platform: 'sora', mediaType: 'video', text: 'cinematic desert {{cloud_loc}}', tags: ['drive-leg'] },
+                ],
+                variables: { cloud_loc: 'Patagonia', drive_only_var: 'granite' },
+            }));
+            const legacyMpBlob = await legacyMpZip.generateAsync({ type: 'blob' });
+            window.__driveMock.fileBlobs = {
+                'file-legacy-mp': legacyMpBlob,
+            };
+            window.__driveMock.fileMeta = {
+                'file-legacy-mp': {
+                    id: 'file-legacy-mp',
+                    name: 'LegacyPrompts.mood',
+                    modifiedTime: '2026-12-01T10:00:00.000Z',
+                    version: '1',
+                    appProperties: { boardType: 'moodprompt' },
+                },
+            };
+            window.__driveMock.filesList.push({
+                id: 'file-legacy-mp',
+                name: 'LegacyPrompts.mood',
+                modifiedTime: '2026-12-01T10:00:00.000Z',
+                createdTime: '2026-12-01T09:00:00.000Z',
+                size: '512',
+                appProperties: { boardType: 'moodprompt' },
+            });
+
+            const activeBeforeDriveImport = window.projects.find((p) => p.id === window.activeProjectId);
+            const activeCloudIdBefore = activeBeforeDriveImport?.data?._cloudFileId || null;
+            const tabsCountBefore = window.projects.length;
+
+            const openLegacyPromise = CloudSync.openFromDrive();
+            let legacyPickerItem = null;
+            for (let i = 0; i < 60; i++) {
+                const items = Array.from(document.querySelectorAll('#cloud-picker-list .cloud-picker-item'));
+                legacyPickerItem = items.find((el) => el.textContent.includes('LegacyPrompts.mood')) || null;
+                if (legacyPickerItem) break;
+                await window.__flushMicrotasks(4);
+                await window.__nativeSleep(10);
+            }
+            const legacyPickerHasLabel = Boolean(legacyPickerItem && legacyPickerItem.textContent.includes('Moodprompt (Legacy)'));
+            if (legacyPickerItem) legacyPickerItem.click();
+            const openLegacyRes = await openLegacyPromise;
+            await window.__flushMicrotasks(6);
+
+            const tabsCountAfter = window.projects.length;
+            const hasMoodpromptTabAfter = window.projects.some((p) => p && p.type === 'moodprompt');
+            const activeCloudIdAfter = activeBeforeDriveImport?.data?._cloudFileId || null;
+            const mpAfterDriveImport = window.MoodpromptsManager.getStore();
+
             // M-04/M-38: Trigger persistent-session signOut so CloudSync calls POST /api/auth/logout with credentials: 'include' & X-Requested-With
             window.__authRequests.length = 0;
             localStorage.setItem('moodinfinite_cloud_session_hint', '1');
@@ -693,6 +833,31 @@ async function runTests() {
                 overlayVisible,
                 pickerSettled,
                 authReqs,
+                m4aCloud: {
+                    syncBtnExists,
+                    mpFormat: mpExported.format,
+                    mpSchema: mpExported.schemaVersion,
+                    mpHasGifFile,
+                    addedPromptId: addedPrompt?.id || null,
+                    syncUploadId: syncUploadRes?.id || null,
+                    syncReqMethods: syncReqs.map((r) => r.method),
+                    uploadedBoardType: uploadedMpMeta?.appProperties?.boardType || null,
+                    savedStoreCloudId: savedMpMetaInIdb?._cloudFileId || null,
+                    cleanAutoSaveCount: cleanAutoSaveReqs.length,
+                    dirtyAutoSaveCount: dirtyAutoSaveReqs.length,
+                    dirtyAutoSaveMethod: dirtyAutoSaveReqs[0]?.method || null,
+                    dirtyAutoSaveUrl: dirtyAutoSaveReqs[0]?.url || '',
+                    legacyPickerHasLabel,
+                    importedToMoodprompts: Boolean(openLegacyRes?.importedToMoodprompts),
+                    tabsCountBefore,
+                    tabsCountAfter,
+                    hasMoodpromptTabAfter,
+                    activeCloudIdBefore,
+                    activeCloudIdAfter,
+                    importedLegacyTitlePresent: mpAfterDriveImport.prompts.some((p) => p.title === 'Drive Legacy Prompt'),
+                    driveVarPresent: mpAfterDriveImport.variables.drive_only_var === 'granite',
+                    conflictNamespacedVar: mpAfterDriveImport.variables.cloud_loc_legacyprompts === 'Patagonia',
+                },
             };
         });
         assert.equal(blobAndModalCheck.showGrid, false, 'M-30: buildProjectBlob must preserve showGrid');
@@ -713,6 +878,27 @@ async function runTests() {
                 assert.ok(req.headers['X-Requested-With'], `M-38: POST ${req.url} must include X-Requested-With`);
             }
         }
+
+        const m4aC = blobAndModalCheck.m4aCloud;
+        assert.equal(m4aC.syncBtnExists, true, '#cloud-menu-sync-moodprompts must exist in #cloud-user-menu');
+        assert.equal(m4aC.mpFormat, 'moodprompts_global');
+        assert.equal(m4aC.mpSchema, 2);
+        assert.equal(m4aC.mpHasGifFile, true, 'buildMoodpromptsBlob must preserve lossless .gif in ZIP');
+        assert.ok(m4aC.syncUploadId, 'syncMoodpromptsToDrive must return uploaded file id');
+        assert.equal(m4aC.uploadedBoardType, 'moodprompts_global');
+        assert.equal(m4aC.savedStoreCloudId, m4aC.syncUploadId, 'Moodprompts store must persist _cloudFileId in IDB');
+        assert.equal(m4aC.cleanAutoSaveCount, 0, 'runAutoSave must skip clean moodprompts store');
+        assert.equal(m4aC.dirtyAutoSaveCount, 1, 'runAutoSave must PATCH dirty moodprompts store');
+        assert.equal(m4aC.dirtyAutoSaveMethod, 'PATCH');
+        assert.ok(m4aC.dirtyAutoSaveUrl.includes(m4aC.syncUploadId));
+        assert.equal(m4aC.legacyPickerHasLabel, true, 'Drive picker must label legacy moodprompt files as Moodprompt (Legacy)');
+        assert.equal(m4aC.importedToMoodprompts, true, 'Path C openFromDrive must import legacy moodprompt file into global Moodprompts');
+        assert.equal(m4aC.tabsCountAfter, m4aC.tabsCountBefore, 'Path C openFromDrive must NOT create a new board tab');
+        assert.equal(m4aC.hasMoodpromptTabAfter, false, 'Path C must NOT introduce a moodprompt tab');
+        assert.equal(m4aC.activeCloudIdAfter, m4aC.activeCloudIdBefore, 'M-01: openFromDrive legacy import must NOT overwrite active board _cloudFileId');
+        assert.equal(m4aC.importedLegacyTitlePresent, true);
+        assert.equal(m4aC.driveVarPresent, true);
+        assert.equal(m4aC.conflictNamespacedVar, true, 'Conflicting Drive variable must namespace cleanly without overwriting Atacama');
 
         assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
         console.log('All CloudSync optimization & smart suspension tests passed.');

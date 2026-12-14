@@ -105,10 +105,18 @@ try {
         'sw.js must carry byte-for-byte identical CSP header as /'
     );
     const swText = await swRes.text();
-    assert.ok(swText.includes("CACHE_VERSION = 'v1.6.0-r3-m3'"), 'sw.js CACHE_VERSION must be v1.6.0-r3-m3');
+    assert.ok(swText.includes("CACHE_VERSION = 'v1.6.0-r3-m4'"), 'sw.js CACHE_VERSION must be v1.6.0-r3-m4');
     assert.ok(swText.includes("event.data.type === 'SKIP_WAITING'"), 'sw.js must handle SKIP_WAITING messages');
     assert.equal(swText.includes('cdnjs.cloudflare.com'), false, 'sw.js must not reference cdnjs');
     assert.equal(swText.includes('code.iconify.design'), false, 'sw.js must not reference code.iconify.design');
+    // M4A: the per-board 'moodprompt' tab is gone; sw.js may only reference the global Moodprompts sidepanel assets.
+    assert.ok(swText.includes("'./modules/moodprompts.js'"), 'sw.js APP_SHELL must precache ./modules/moodprompts.js');
+    assert.ok(swText.includes("'./styles/moodprompts.css'"), 'sw.js APP_SHELL must precache ./styles/moodprompts.css');
+    const legacyBoardRefs = swText.match(/moodprompt(?!s)/gi) || [];
+    assert.deepEqual(legacyBoardRefs, [], `sw.js must not reference the legacy moodprompt board: ${legacyBoardRefs.join(', ')}`);
+    const manifestRaw = await (await fetch(`${baseUrl}/manifest.webmanifest`)).text();
+    assert.equal(/new=moodprompt\b/.test(manifestRaw), false, 'manifest.webmanifest must not launch ?new=moodprompt');
+    assert.ok(manifestRaw.includes('./?panel=moodprompts'), 'manifest.webmanifest must expose the ?panel=moodprompts shortcut');
 
     assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 4, 'manifest must define any & maskable icons');
     for (const icon of manifest.icons) {
@@ -178,6 +186,15 @@ try {
         assert.ok(Array.isArray(manifestCheck.manifest.screenshots) && manifestCheck.manifest.screenshots.length === 3);
         const parsedData = JSON.parse(manifestCheck.data);
         assert.equal(parsedData.file_handlers.length, 1);
+        assert.ok(
+            parsedData.shortcuts.some((s) => s && s.url === './?panel=moodprompts'),
+            `manifest shortcuts must include ./?panel=moodprompts: ${JSON.stringify(parsedData.shortcuts)}`
+        );
+        assert.equal(
+            parsedData.shortcuts.some((s) => s && s.url === './?new=moodprompt'),
+            false,
+            'manifest shortcuts must no longer reference ./?new=moodprompt'
+        );
 
         // 3. Service Worker activation + controlling after reload
         const swState = await page.evaluate(async () => {
@@ -213,11 +230,12 @@ try {
             const runtimeUrls = runtime ? (await runtime.keys()).map((r) => r.url) : [];
             return { keys, shellName, runtimeName, shellUrls, runtimeUrls };
         });
-        assert.equal(cacheCheck.shellName, 'moodinfinite-shell-v1.6.0-r3-m3', 'moodinfinite-shell-v1.6.0-r3-m3 cache must exist');
+        assert.equal(cacheCheck.shellName, 'moodinfinite-shell-v1.6.0-r3-m4', 'moodinfinite-shell-v1.6.0-r3-m4 cache must exist');
         for (const required of [
             '/index.html',
             '/styles/base.css',
             '/styles/chrome-overrides.css',
+            '/styles/moodprompts.css',
             '/styles/modals.css',
             '/styles/print.css',
             '/modules/app-boot.js',
@@ -225,6 +243,7 @@ try {
             '/modules/state.js',
             '/modules/storage.js',
             '/modules/history.js',
+            '/modules/moodprompts.js',
             '/modules/ui-modals.js',
             '/modules/i18n.js',
             '/modules/pwa.js',
@@ -389,6 +408,38 @@ try {
         });
         assert.equal(shortcutState.activeType, 'storyflow', '?new=storyflow shortcut must open a storyflow board');
         assert.equal(shortcutState.search, '', '?new=storyflow must be stripped from URL via history.replaceState');
+
+        // 8. M4A shortcut launch ?panel=moodprompts and legacy ?new=moodprompt fallback (no moodprompt board tab created)
+        for (const query of ['?panel=moodprompts', '?new=moodprompt']) {
+            const mpCtx = await browser.createBrowserContext();
+            try {
+                const mpPage = await mpCtx.newPage();
+                mpPage.on('pageerror', (err) => pageErrors.push(String((err && err.stack) || err)));
+                await mpPage.setViewport({ width: 1280, height: 800 });
+                await mpPage.goto(`${baseUrl}/${query}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+                await mpPage.waitForFunction(
+                    () => window.projects && window.projects.length > 0 && window.__moodinfiniteBootReady === true,
+                    { timeout: 15000 }
+                );
+                const mpShortcut = await mpPage.evaluate(() => {
+                    const panel = document.getElementById('moodprompts-panel');
+                    const active = window.projects.find((p) => p.id === window.activeProjectId);
+                    return {
+                        panelHidden: panel ? panel.hidden : null,
+                        hasMoodpromptTab: window.projects.some((p) => p && p.type === 'moodprompt'),
+                        activeType: active && active.type,
+                        search: window.location.search,
+                    };
+                });
+                assert.equal(mpShortcut.panelHidden, false, `${query} must open #moodprompts-panel`);
+                assert.equal(mpShortcut.hasMoodpromptTab, false, `${query} must NOT create a legacy moodprompt board tab`);
+                assert.equal(mpShortcut.activeType, 'moodinfinite', `${query} must keep active board as moodinfinite`);
+                assert.equal(mpShortcut.search, '', `${query} must be stripped from URL via history.replaceState`);
+                await mpPage.close();
+            } finally {
+                await mpCtx.close();
+            }
+        }
 
         const firstPartyErrors = pageErrors.filter(isFirstParty);
         assert.deepEqual(firstPartyErrors, [], `first-party page errors:\n${firstPartyErrors.join('\n')}`);

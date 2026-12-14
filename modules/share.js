@@ -1,7 +1,7 @@
 const BOARD_TYPE_LABELS = {
     moodinfinite: 'Moodinfinite',
     storyflow: 'Moodflow',
-    moodprompt: 'Moodprompt',
+    moodprompt: 'Moodprompt (Legacy)',
     moodgantt: 'Moodgantt',
     moodbundle: 'Proyecto',
 };
@@ -1387,6 +1387,7 @@ function updateViewerBar(share) {
 
     const activeProj = getActiveProject();
     const effectiveBoardType = (activeProj && activeProj.type) ? activeProj.type : share.boardType;
+    const isLegacyMoodprompt = effectiveBoardType === 'moodprompt';
 
     if (fitBtn) {
         fitBtn.hidden = effectiveBoardType !== 'moodinfinite';
@@ -1394,20 +1395,30 @@ function updateViewerBar(share) {
 
     const exportBtn = document.getElementById('share-viewer-png-btn');
     if (exportBtn) {
-        const isStoryflow = effectiveBoardType === 'storyflow';
-        const exportIcon = exportBtn.querySelector('iconify-icon');
-        const exportLabel = exportBtn.querySelector('span');
-        if (isStoryflow) {
-            if (exportIcon) exportIcon.setAttribute('icon', 'lucide:file-text');
-            if (exportLabel) exportLabel.textContent = 'PDF';
-            exportBtn.title = 'Exportar PDF';
-            exportBtn.setAttribute('aria-label', 'Exportar PDF');
+        if (isLegacyMoodprompt) {
+            exportBtn.hidden = true;
         } else {
-            if (exportIcon) exportIcon.setAttribute('icon', 'lucide:image-down');
-            if (exportLabel) exportLabel.textContent = 'PNG';
-            exportBtn.title = 'Exportar PNG';
-            exportBtn.setAttribute('aria-label', 'Exportar PNG');
+            exportBtn.hidden = false;
+            const isStoryflow = effectiveBoardType === 'storyflow';
+            const exportIcon = exportBtn.querySelector('iconify-icon');
+            const exportLabel = exportBtn.querySelector('span');
+            if (isStoryflow) {
+                if (exportIcon) exportIcon.setAttribute('icon', 'lucide:file-text');
+                if (exportLabel) exportLabel.textContent = 'PDF';
+                exportBtn.title = 'Exportar PDF';
+                exportBtn.setAttribute('aria-label', 'Exportar PDF');
+            } else {
+                if (exportIcon) exportIcon.setAttribute('icon', 'lucide:image-down');
+                if (exportLabel) exportLabel.textContent = 'PNG';
+                exportBtn.title = 'Exportar PNG';
+                exportBtn.setAttribute('aria-label', 'Exportar PNG');
+            }
         }
+    }
+
+    const printBtn = document.getElementById('share-viewer-print-btn');
+    if (printBtn) {
+        printBtn.hidden = false;
     }
 
     if (reviewBtn) reviewBtn.hidden = !share.allowApproval;

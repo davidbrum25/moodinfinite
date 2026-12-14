@@ -75,7 +75,23 @@ import {
     updateScrollIndicators,
     updateTabName,
 } from './projects.js';
-import { renderMoodpromptView } from './moodprompts.js';
+import {
+    MoodpromptsManager,
+    addCustomProvider,
+    closeMoodprompts,
+    openMoodprompts,
+    openVariableManager,
+    prepareAndPrintMoodprompts,
+    redoMoodprompts,
+    removeCustomProvider,
+    renderLegacyMoodpromptShareViewer,
+    renderMoodpromptView,
+    sendToGenNode,
+    sendToMoodflow,
+    sendToNote,
+    toggleMoodprompts,
+    undoMoodprompts,
+} from './moodprompts.js';
 import {
     __getReloadCurrentProjectFromBlob,
     __setReloadCurrentProjectFromBlob,
@@ -386,7 +402,21 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         updateScrollIndicators,
         updateTabName,
 
-        // moodprompts.js (1)
+        // moodprompts.js (15)
+        MoodpromptsManager,
+        openMoodprompts,
+        closeMoodprompts,
+        toggleMoodprompts,
+        undoMoodprompts,
+        redoMoodprompts,
+        openVariableManager,
+        addCustomProvider,
+        removeCustomProvider,
+        sendToGenNode,
+        sendToNote,
+        sendToMoodflow,
+        prepareAndPrintMoodprompts,
+        renderLegacyMoodpromptShareViewer,
         renderMoodpromptView,
 
         // bundle.js (6)

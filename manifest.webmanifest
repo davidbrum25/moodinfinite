@@ -78,10 +78,10 @@
       "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "Nuevo Moodprompt",
-      "short_name": "Moodprompt",
-      "description": "Crear un tablero de prompts de IA",
-      "url": "./?new=moodprompt",
+      "name": "Abrir Moodprompts",
+      "short_name": "Moodprompts",
+      "description": "Abrir el panel global de prompts de IA",
+      "url": "./?panel=moodprompts",
       "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {

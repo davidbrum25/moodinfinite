@@ -16,6 +16,58 @@ import {
     validateAgainstObjectInfo,
     autoAdjustWorkflowModels
 } from './comfy-workflows.js';
+import {
+    state,
+    isShareReadOnly,
+    _isSafeInlineImageDataUrl,
+} from './state.js';
+import {
+    ensureImageInCache,
+    restoreImages,
+    scheduleAutoSave,
+} from './storage.js';
+
+const GEN_NODE_PRESET_SIZES = new Set([
+    '1024x1024',
+    '896x1152',
+    '1152x896',
+    '768x1344',
+    '1344x768',
+]);
+
+const ASPECT_RATIO_TO_SIZE = {
+    '1:1': '1024x1024',
+    '16:9': '1344x768',
+    '9:16': '768x1344',
+    '4:3': '1152x896',
+    '3:4': '896x1152',
+};
+
+function mapAspectRatioToGenSize(aspectRatio) {
+    if (typeof aspectRatio !== 'string') return null;
+    const clean = aspectRatio.trim();
+    if (!clean) return null;
+    if (Object.prototype.hasOwnProperty.call(ASPECT_RATIO_TO_SIZE, clean)) {
+        return ASPECT_RATIO_TO_SIZE[clean];
+    }
+    const whMatch = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(clean);
+    if (whMatch) {
+        const w = parseInt(whMatch[1], 10);
+        const h = parseInt(whMatch[2], 10);
+        if (w > 0 && h > 0) return `${w}x${h}`;
+    }
+    return null;
+}
+
+function parseNonNegativeIntSeed(rawSeed) {
+    if (rawSeed === undefined || rawSeed === null || rawSeed === '' || typeof rawSeed === 'boolean') {
+        return null;
+    }
+    if (typeof rawSeed === 'string' && !rawSeed.trim()) return null;
+    const n = Number(typeof rawSeed === 'string' ? rawSeed.trim() : rawSeed);
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) return null;
+    return normalizeComfySeed(n);
+}
 
 function escapeHtml(str) {
     return String(str ?? '')
@@ -217,8 +269,11 @@ export class ComfyGenNodeManager {
 
     getLiveNode(nodeOrId) {
         const id = nodeOrId && typeof nodeOrId === 'object' ? String(nodeOrId.id) : String(nodeOrId);
-        if (typeof window !== 'undefined' && Array.isArray(window.items)) {
-            const match = window.items.find(i => i && String(i.id) === id);
+        const itemsList = (typeof window !== 'undefined' && Array.isArray(window.items))
+            ? window.items
+            : (Array.isArray(state.items) ? state.items : null);
+        if (itemsList) {
+            const match = itemsList.find(i => i && String(i.id) === id);
             if (match) return match;
         }
         return (nodeOrId && typeof nodeOrId === 'object') ? nodeOrId : null;
@@ -330,24 +385,31 @@ export class ComfyGenNodeManager {
             ...opts
         });
 
-        if (typeof window.addItemToLayeredItems === 'function') {
+        if (typeof window !== 'undefined' && typeof window.addItemToLayeredItems === 'function') {
             window.addItemToLayeredItems(node);
-        } else if (Array.isArray(window.items)) {
+        } else if (typeof window !== 'undefined' && Array.isArray(window.items)) {
             window.items.push(node);
+        } else if (Array.isArray(state.items)) {
+            state.items.push(node);
         }
-        if (Array.isArray(window.selectedItems)) {
+        if (typeof window !== 'undefined' && Array.isArray(window.selectedItems)) {
             window.selectedItems = [node];
+        } else {
+            state.selectedItems = [node];
         }
-        if (typeof window.bringSelectedToFront === 'function') window.bringSelectedToFront();
-        if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
-        if (typeof window.requestUpdate === 'function') window.requestUpdate();
+        if (typeof window !== 'undefined' && typeof window.bringSelectedToFront === 'function') window.bringSelectedToFront();
+        if (typeof window !== 'undefined' && typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
+        if (typeof window !== 'undefined' && typeof window.requestUpdate === 'function') window.requestUpdate();
 
         // Focus prompt textarea after mount
-        setTimeout(() => {
-            const el = document.getElementById(`gen-dom-${node.id}`);
-            const textarea = el?.querySelector('.gen-node-prompt');
-            if (textarea) textarea.focus();
-        }, 60);
+        if (typeof document !== 'undefined') {
+            setTimeout(() => {
+                if (typeof document === 'undefined') return;
+                const el = document.getElementById(`gen-dom-${node.id}`);
+                const textarea = el?.querySelector('.gen-node-prompt');
+                if (textarea) textarea.focus();
+            }, 60);
+        }
 
         return node;
     }
@@ -451,7 +513,9 @@ export class ComfyGenNodeManager {
     getConnectedInputs(node, itemsOverride = null) {
         const allItems = Array.isArray(itemsOverride)
             ? itemsOverride
-            : (typeof window !== 'undefined' && Array.isArray(window.items) ? window.items : null);
+            : (typeof window !== 'undefined' && Array.isArray(window.items)
+                ? window.items
+                : (Array.isArray(state.items) ? state.items : null));
         if (!allItems) return { refImages: [], promptTexts: [], seeds: [] };
 
         const incomingConnectors = allItems.filter(i =>
@@ -1008,7 +1072,10 @@ export class ComfyGenNodeManager {
         }
 
         // Keep DOM selection styling in sync with Moodinfinite selection
-        el.classList.toggle('selected', !!(window.selectedItems && window.selectedItems.includes(node)));
+        const selectedArr = (typeof window !== 'undefined' && Array.isArray(window.selectedItems))
+            ? window.selectedItems
+            : state.selectedItems;
+        el.classList.toggle('selected', !!(selectedArr && selectedArr.includes(node)));
         el.classList.toggle('is-readonly', readOnly);
 
         // Update runtime status texts/bars/error banner
@@ -1125,6 +1192,9 @@ export class ComfyGenNodeManager {
                     <option value="1152x896" ${node.size === '1152x896' ? 'selected' : ''}>4:3 (1152×896)</option>
                     <option value="768x1344" ${node.size === '768x1344' ? 'selected' : ''}>9:16 (768×1344)</option>
                     <option value="1344x768" ${node.size === '1344x768' ? 'selected' : ''}>16:9 (1344×768)</option>
+                    ${node.size && !GEN_NODE_PRESET_SIZES.has(node.size) && /^\d+x\d+$/.test(node.size)
+                        ? `<option value="${escapeHtml(node.size)}" selected>${escapeHtml(node.size)}</option>`
+                        : ''}
                 </select>
 
                 <div class="gen-batch-wrap" title="Batch count">
@@ -1596,6 +1666,213 @@ export class ComfyGenNodeManager {
         } finally {
             ctx.restore();
         }
+    }
+
+    _resolvePromptBridgeImageId(imageId, imageSrc) {
+        const winCache = (typeof window !== 'undefined' && window.globalImageCache && typeof window.globalImageCache === 'object')
+            ? window.globalImageCache
+            : null;
+        const hasCached = (key) => Boolean(
+            key
+            && (
+                (state.globalImageCache && Object.prototype.hasOwnProperty.call(state.globalImageCache, key) && state.globalImageCache[key])
+                || (winCache && Object.prototype.hasOwnProperty.call(winCache, key) && winCache[key])
+            )
+        );
+        const syncCaches = (key, dataUrl) => {
+            if (!key || !dataUrl) return;
+            if (state.globalImageCache && !Object.prototype.hasOwnProperty.call(state.globalImageCache, key)) {
+                state.globalImageCache[key] = dataUrl;
+            }
+            if (winCache && winCache !== state.globalImageCache && !Object.prototype.hasOwnProperty.call(winCache, key)) {
+                winCache[key] = dataUrl;
+            }
+        };
+
+        if (typeof imageId === 'string' && imageId.trim()) {
+            const cleanId = imageId.trim();
+            if (hasCached(cleanId)) {
+                const cachedVal = (state.globalImageCache && state.globalImageCache[cleanId]) || winCache?.[cleanId];
+                syncCaches(cleanId, cachedVal);
+                return cleanId;
+            }
+            if (_isSafeInlineImageDataUrl(cleanId)) {
+                const cachedId = ensureImageInCache(cleanId);
+                syncCaches(cachedId, state.globalImageCache[cachedId]);
+                return cachedId;
+            }
+        }
+
+        if (typeof imageSrc === 'string' && imageSrc.trim()) {
+            const cleanSrc = imageSrc.trim();
+            if (hasCached(cleanSrc)) {
+                const cachedVal = (state.globalImageCache && state.globalImageCache[cleanSrc]) || winCache?.[cleanSrc];
+                syncCaches(cleanSrc, cachedVal);
+                return cleanSrc;
+            }
+            if (_isSafeInlineImageDataUrl(cleanSrc)) {
+                const cachedId = ensureImageInCache(cleanSrc);
+                syncCaches(cachedId, state.globalImageCache[cachedId]);
+                return cachedId;
+            }
+        }
+
+        return null;
+    }
+
+    sendPromptToGenNode({ title, prompt, negativePrompt, params, imageId, imageSrc } = {}) {
+        if (this.isReadOnly() || isShareReadOnly()) {
+            return { ok: false, reason: 'readonly' };
+        }
+
+        const projectsList = (typeof window !== 'undefined' && Array.isArray(window.projects) && window.projects.length > 0)
+            ? window.projects
+            : (Array.isArray(state.projects) ? state.projects : []);
+        const activeId = (typeof window !== 'undefined' && window.activeProjectId != null)
+            ? window.activeProjectId
+            : state.activeProjectId;
+        const activeProj = projectsList.find((p) => p && (p.id === activeId || String(p.id) === String(activeId)));
+        if (!activeProj || activeProj.type !== 'moodinfinite') {
+            return { ok: false, reason: 'not-moodinfinite' };
+        }
+
+        const itemsList = (typeof window !== 'undefined' && Array.isArray(window.items))
+            ? window.items
+            : (Array.isArray(state.items) ? state.items : []);
+        const selectedList = (typeof window !== 'undefined' && Array.isArray(window.selectedItems))
+            ? window.selectedItems
+            : (Array.isArray(state.selectedItems) ? state.selectedItems : []);
+
+        const selectedGenNode = selectedList.find((it) => it && it.type === 'genNode') || null;
+        const liveSelected = selectedGenNode ? this.getLiveNode(selectedGenNode) : null;
+        const wasSelected = Boolean(
+            liveSelected
+            && liveSelected.type === 'genNode'
+            && (itemsList.length === 0 || itemsList.includes(liveSelected))
+        );
+
+        const promptText = prompt == null ? '' : String(prompt);
+        const negativeText = negativePrompt == null ? '' : String(negativePrompt);
+        const mappedSize = mapAspectRatioToGenSize(params?.aspectRatio);
+        const parsedSeed = parseNonNegativeIntSeed(params?.seed);
+        const resolvedImageId = this._resolvePromptBridgeImageId(imageId, imageSrc);
+        const hasImage = Boolean(resolvedImageId);
+
+        let targetNode = null;
+
+        if (wasSelected) {
+            targetNode = liveSelected;
+            targetNode.prompt = promptText;
+            targetNode.negativePrompt = negativeText;
+            if (mappedSize) {
+                targetNode.size = mappedSize;
+            }
+            if (parsedSeed !== null) {
+                targetNode.seed = parsedSeed;
+                targetNode.seedMode = 'fixed';
+            }
+            if (hasImage) {
+                const ports = (typeof window !== 'undefined' && typeof window.getItemPorts === 'function')
+                    ? window.getItemPorts(targetNode)
+                    : [];
+                const caps = this.getWorkflowCapabilities(targetNode.workflowId);
+                const hasRefPort = Array.isArray(ports) && ports.some((p) => p && p.side === 'ref-in');
+                if (!hasRefPort && !caps.hasRef) {
+                    targetNode.workflowId = 'qwen-image-2.1-edit';
+                }
+            }
+        } else {
+            const createOpts = {
+                prompt: promptText,
+                negativePrompt: negativeText,
+            };
+            if (hasImage) {
+                createOpts.workflowId = 'qwen-image-2.1-edit';
+            }
+            if (mappedSize) {
+                createOpts.size = mappedSize;
+            }
+            if (parsedSeed !== null) {
+                createOpts.seed = parsedSeed;
+                createOpts.seedMode = 'fixed';
+            }
+            targetNode = this.createGenNodeAtCenter(createOpts);
+            if (!targetNode) {
+                return { ok: false, reason: 'create-failed' };
+            }
+        }
+
+        if (resolvedImageId) {
+            const connected = this.getConnectedInputs(targetNode);
+            if (!connected.refImages || connected.refImages.length === 0) {
+                const accent = (typeof window !== 'undefined' && typeof window.accentColor === 'string' && window.accentColor)
+                    ? window.accentColor
+                    : (state.accentColor || '#D4A359');
+                const imgItem = {
+                    id: 'group_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+                    type: 'image',
+                    imageId: resolvedImageId,
+                    img: null,
+                    caption: (typeof title === 'string' && title.trim()) ? title.trim() : '',
+                    x: (Number.isFinite(targetNode.x) ? targetNode.x : 0) - 320,
+                    y: Number.isFinite(targetNode.y) ? targetNode.y : 0,
+                    width: 240,
+                    height: 240,
+                    originalWidth: 240,
+                    originalHeight: 240,
+                    rotation: 0,
+                    isPinned: false,
+                    opacity: 1,
+                    scaleX: 1,
+                    scaleY: 1,
+                };
+                if (typeof window !== 'undefined' && typeof window.restoreImages === 'function') {
+                    window.restoreImages([imgItem]);
+                } else if (typeof Image !== 'undefined') {
+                    restoreImages([imgItem]);
+                }
+                const conn = {
+                    id: 'group_' + (Date.now() + 1) + '_' + Math.random().toString(36).slice(2, 7),
+                    type: 'connector',
+                    sourceId: imgItem.id,
+                    sourcePort: 'right',
+                    targetId: targetNode.id,
+                    targetPort: 'ref-in',
+                    color: accent,
+                };
+                if (typeof window !== 'undefined' && typeof window.addItemToLayeredItems === 'function') {
+                    window.addItemToLayeredItems(imgItem);
+                    window.addItemToLayeredItems(conn);
+                } else if (typeof window !== 'undefined' && Array.isArray(window.items)) {
+                    window.items.push(imgItem, conn);
+                } else if (Array.isArray(state.items)) {
+                    state.items.push(imgItem, conn);
+                }
+            }
+        }
+
+        if (typeof document !== 'undefined') {
+            if (!this.container) this.setupOverlayContainer();
+            const domEl = document.getElementById(`gen-dom-${String(targetNode.id)}`);
+            if (domEl) {
+                this.renderNodeDomContent(domEl, targetNode);
+            }
+            this.syncSingleNodeDom(targetNode);
+        }
+
+        if (typeof window !== 'undefined' && typeof window.saveStateForUndo === 'function') {
+            window.saveStateForUndo();
+        }
+        if (typeof window !== 'undefined' && typeof window.scheduleAutoSave === 'function') {
+            window.scheduleAutoSave();
+        } else {
+            scheduleAutoSave();
+        }
+        if (typeof window !== 'undefined' && typeof window.requestUpdate === 'function') {
+            window.requestUpdate();
+        }
+
+        return { ok: true, mode: wasSelected ? 'updated' : 'created', nodeId: targetNode.id };
     }
 }
 

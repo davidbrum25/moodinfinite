@@ -70,14 +70,23 @@ try {
         updateSelectionToolbar();
         draw();
 
-        createNewProject('moodprompt');
-        const promptId = activeProjectId;
-        const promptProject = projects.find((p) => p.id === promptId);
-        promptProject.data.prompts = [{
-            id: 'cap-prompt', title: 'Amanecer en el muelle', platform: 'midjourney', mediaType: 'image',
-            image1: mk('#c97b3a'), image2: null, text: 'Wide shot of a wooden pier at dawn, voice over, no people.', tags: ['costa'],
-        }];
-        renderMoodpromptView(promptProject);
+        if (window.MoodpromptsManager && typeof window.MoodpromptsManager.getStore === 'function') {
+            const mpStore = window.MoodpromptsManager.getStore();
+            mpStore.prompts = [];
+            const capImgId = 'cap_mp_img_1';
+            if (window.globalImageCache) window.globalImageCache[capImgId] = mk('#c97b3a');
+            window.MoodpromptsManager.addPrompt({
+                id: 'cap-prompt',
+                title: 'Amanecer en el muelle',
+                platform: 'midjourney',
+                mediaType: 'image',
+                image1Id: capImgId,
+                image2Id: null,
+                text: 'Wide shot of a wooden pier at dawn, voice over, no people.',
+                tags: ['costa'],
+            });
+        }
+        const promptId = boardId;
 
         createNewProject('colorseeker');
         const toneId = activeProjectId;
@@ -150,6 +159,9 @@ try {
             if (script && !script.hidden) {
                 const project = projects.find((p) => p.id === activeProjectId);
                 if (project && project.type === 'storyflow' && typeof toggleStoryflowScript === 'function') toggleStoryflowScript(project);
+            }
+            if (typeof window.closeMoodprompts === 'function') {
+                window.closeMoodprompts({ preservePreference: true, restoreFocus: false });
             }
         });
     }
@@ -241,8 +253,9 @@ try {
         ['prompt', async () => {
             await page.evaluate((id) => {
                 switchTab(id);
-                const project = projects.find((p) => p.id === id);
-                renderMoodpromptView(project);
+                if (typeof window.openMoodprompts === 'function') {
+                    window.openMoodprompts({ preservePreference: true, focus: false });
+                }
             }, ids.promptId);
         }],
         ['tone', async () => {

@@ -183,6 +183,47 @@ export function clearGridCellHover() {
     state.isPointerOnGridOverlay = false;
 }
 
+export function createPromptNoteOnCanvas({ title = '', text = '' } = {}) {
+    if (isShareReadOnly()) return { ok: false, reason: 'readonly' };
+    const activeProject = state.projects.find((p) => p && (p.id === state.activeProjectId || String(p.id) === String(state.activeProjectId)));
+    if (!activeProject || activeProject.type !== 'moodinfinite') {
+        return { ok: false, reason: 'not-moodinfinite' };
+    }
+    const canvas = _canvasEl();
+    const screenW = (canvas && (canvas.width || canvas.clientWidth)) || (typeof window !== 'undefined' ? window.innerWidth : 1280);
+    const screenH = (canvas && (canvas.height || canvas.clientHeight)) || (typeof window !== 'undefined' ? window.innerHeight : 800);
+    const center = screenToWorld({ x: screenW / 2, y: screenH / 2 });
+    const noteW = 240;
+    const noteH = 180;
+    const item = {
+        id: 'group_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+        type: 'text',
+        title: title == null ? '' : String(title).trim(),
+        text: (text == null || String(text).trim() === '') ? 'Write your note here...' : String(text),
+        x: Math.round(center.x - noteW / 2),
+        y: Math.round(center.y - noteH / 2),
+        width: noteW,
+        height: noteH,
+        fontSize: 16,
+        rotation: 0,
+        isPinned: false,
+        opacity: 1,
+        fontFamily: 'Nunito',
+        color: state.accentColor || '#D4A359',
+        scaleX: 1,
+        scaleY: 1,
+    };
+    normalizeTextNoteDimensions(item, { preserveLargerHeight: false, padding: 50 });
+    addItemToLayeredItems(item);
+    state.selectedItems = [item];
+    updateSelectionToolbar();
+    updateLeftBarState();
+    saveStateForUndo();
+    requestUpdate();
+    scheduleAutoSave();
+    return { ok: true, itemId: item.id };
+}
+
 // ── Grid Cell Helpers & Overlay ─────────────────────────────────────────────
 
 export function getGridCellAtPosition(item, worldPos) {
@@ -1425,6 +1466,24 @@ export function isTextEntryTarget(el) {
     return !!el.isContentEditable;
 }
 
+function _isMoodpromptsUndoContext(targetEl, activeEl) {
+    const mpPanel = dom.moodpromptsPanel || (typeof document !== 'undefined' ? document.getElementById('moodprompts-panel') : null);
+    if (!mpPanel || mpPanel.hidden) return false;
+    if (targetEl?.closest?.('#moodprompts-panel') || activeEl?.closest?.('#moodprompts-panel')) {
+        return true;
+    }
+    return mpPanel.getAttribute('aria-modal') === 'true';
+}
+
+function _triggerMoodpromptsHistory(kind) {
+    const hookName = kind === 'redo' ? 'redoMoodprompts' : 'undoMoodprompts';
+    if (hasHook(hookName)) return callHook(hookName);
+    if (typeof window !== 'undefined' && window.MoodpromptsManager && typeof window.MoodpromptsManager[kind] === 'function') {
+        return window.MoodpromptsManager[kind]();
+    }
+    return undefined;
+}
+
 export function handleKeyDown(e) {
     if (e.defaultPrevented) return;
     if (hasOpenModalDialog()) return;
@@ -1601,9 +1660,24 @@ export function handleKeyDown(e) {
         if (e.altKey && key === 'o') { e.preventDefault(); if (typeof window !== 'undefined' && window.CloudSync) window.CloudSync.openFromDrive(); return; }
         if (!e.altKey && !e.shiftKey && key === 's') { e.preventDefault(); saveProject(); return; }
         if (!e.altKey && !e.shiftKey && key === 'o') { e.preventDefault(); dom.projectInput?.click(); return; }
-        if (!e.altKey && e.shiftKey && key === 'z') { e.preventDefault(); redoLastAction(); return; }
-        if (!e.altKey && !e.shiftKey && key === 'z') { e.preventDefault(); undoLastAction(); return; }
-        if (!e.altKey && !e.shiftKey && key === 'y') { e.preventDefault(); redoLastAction(); return; }
+        if (!e.altKey && e.shiftKey && key === 'z') {
+            e.preventDefault();
+            if (!isTextEntryTarget(e.target) && _isMoodpromptsUndoContext(e.target, activeEl)) { _triggerMoodpromptsHistory('redo'); return; }
+            redoLastAction();
+            return;
+        }
+        if (!e.altKey && !e.shiftKey && key === 'z') {
+            e.preventDefault();
+            if (!isTextEntryTarget(e.target) && _isMoodpromptsUndoContext(e.target, activeEl)) { _triggerMoodpromptsHistory('undo'); return; }
+            undoLastAction();
+            return;
+        }
+        if (!e.altKey && !e.shiftKey && key === 'y') {
+            e.preventDefault();
+            if (!isTextEntryTarget(e.target) && _isMoodpromptsUndoContext(e.target, activeEl)) { _triggerMoodpromptsHistory('redo'); return; }
+            redoLastAction();
+            return;
+        }
     }
     if (!activeProject || activeProject.type !== 'moodinfinite') return;
 

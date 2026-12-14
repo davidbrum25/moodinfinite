@@ -400,6 +400,97 @@ export function addStoryflowFrames(project, count) {
     return n;
 }
 
+export function sendPromptToMoodflowFrame({ title, text, imageId, imageSrc } = {}) {
+    if (isShareReadOnly()) return { ok: false, reason: 'readonly' };
+    const project = state.projects.find((p) => p && (p.id === state.activeProjectId || String(p.id) === String(state.activeProjectId)));
+    if (!project || project.type !== 'storyflow') {
+        return { ok: false, reason: 'not-storyflow' };
+    }
+    if (!project.data || typeof project.data !== 'object') project.data = {};
+    if (!Array.isArray(project.data.frames)) project.data.frames = [];
+
+    const selectedId = state.storyflowSelectedFrameId;
+    let targetFrame = selectedId != null
+        ? project.data.frames.find((f) => f && f.id != null && String(f.id) === String(selectedId)) || null
+        : null;
+    const wasCreated = !targetFrame;
+
+    _ensureStoryflowHistoryBaseline(project);
+
+    if (wasCreated) {
+        targetFrame = {
+            id: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+            title: '',
+            image: null,
+            description: '',
+            meta: { duration: '3s', camera: '', audio: '', artist: '' },
+        };
+        project.data.frames.push(targetFrame);
+        state.storyflowSelectedFrameId = targetFrame.id;
+    }
+
+    const cleanTitle = typeof title === 'string' ? title.trim() : '';
+    if (cleanTitle && !String(targetFrame.title || '').trim()) {
+        targetFrame.title = cleanTitle;
+    }
+
+    const rawText = typeof text === 'string' ? text : (text == null ? '' : String(text));
+    if (rawText.trim()) {
+        const existingDesc = String(targetFrame.description || '');
+        if (!existingDesc.trim()) {
+            targetFrame.description = rawText;
+        } else {
+            targetFrame.description = existingDesc.replace(/\s+$/, '') + '\n\n' + rawText;
+        }
+    }
+
+    if (!targetFrame.image && (imageId || imageSrc)) {
+        const cache = state.globalImageCache || {};
+        let resolvedImage = null;
+        if (typeof imageId === 'string' && imageId.trim()) {
+            const cleanId = imageId.trim();
+            if (Object.prototype.hasOwnProperty.call(cache, cleanId) && cache[cleanId]) {
+                resolvedImage = cleanId;
+            } else if (_isSafeInlineImageDataUrl(cleanId)) {
+                resolvedImage = cleanId;
+            }
+        }
+        if (!resolvedImage && typeof imageSrc === 'string' && imageSrc.trim()) {
+            const cleanSrc = imageSrc.trim();
+            if (Object.prototype.hasOwnProperty.call(cache, cleanSrc) && cache[cleanSrc]) {
+                resolvedImage = cleanSrc;
+            } else if (_isSafeInlineImageDataUrl(cleanSrc)) {
+                resolvedImage = cleanSrc;
+            }
+        }
+        if (!resolvedImage && typeof imageId === 'string' && /^[a-zA-Z0-9._-]+$/.test(imageId.trim())) {
+            resolvedImage = imageId.trim();
+        }
+        if (resolvedImage) {
+            targetFrame.image = resolvedImage;
+        }
+    }
+
+    _recordStoryflowHistoryMutation(project);
+    renderStoryflowView(project);
+    saveToBrowser();
+
+    if (typeof document !== 'undefined') {
+        const targetIdStr = String(targetFrame.id);
+        const cards = document.querySelectorAll('#storyflow-scroll-area .story-card, #storyflow-cards-grid .story-card, #storyflow-container .story-card');
+        for (const cardEl of cards) {
+            if (cardEl && cardEl.dataset && cardEl.dataset.frameId === targetIdStr) {
+                if (typeof cardEl.scrollIntoView === 'function') {
+                    cardEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+                }
+                break;
+            }
+        }
+    }
+
+    return { ok: true, frameId: targetFrame.id, created: wasCreated };
+}
+
 export function renderStoryflowView(project) {
     const containerEl = dom.storyflowContainer || (typeof document !== 'undefined' ? document.getElementById('storyflow-container') : null);
     if (!containerEl || !project || !project.data) return;
@@ -737,9 +828,27 @@ export const closeLightbox = closeStoryLightbox;
 export function createStoryCard(project, frame, index) {
     const ro = isShareReadOnly();
     const frameKey = frame.id != null ? frame.id : index;
+    const frameIdStr = String(frameKey);
     const card = document.createElement('div');
     card.className = 'story-card';
+    card.dataset.frameId = frameIdStr;
+    card.dataset.frameIndex = String(index);
+    if (state.storyflowSelectedFrameId != null && String(state.storyflowSelectedFrameId) === frameIdStr) {
+        card.classList.add('is-selected');
+    }
     card.draggable = false;
+
+    const selectFrameCard = () => {
+        if (ro) return;
+        state.storyflowSelectedFrameId = frameKey;
+        if (typeof document !== 'undefined') {
+            document.querySelectorAll('#storyflow-cards-grid .story-card, #storyflow-scroll-area .story-card').forEach((other) => {
+                other.classList.toggle('is-selected', other === card);
+            });
+        }
+    };
+    card.addEventListener('pointerdown', selectFrameCard);
+    card.addEventListener('focusin', selectFrameCard);
 
     if (!ro) {
         card.addEventListener('dragstart', (e) => {
@@ -1173,7 +1282,10 @@ export function createStoryCard(project, frame, index) {
     deleteBtn.onclick = () => {
         if (ro) return;
         _ensureStoryflowHistoryBaseline(project);
-        project.data.frames.splice(index, 1);
+        const [removed] = project.data.frames.splice(index, 1);
+        if (removed && state.storyflowSelectedFrameId != null && String(state.storyflowSelectedFrameId) === String(removed.id ?? index)) {
+            state.storyflowSelectedFrameId = null;
+        }
         _recordStoryflowHistoryMutation(project);
         renderStoryflowView(project);
         saveToBrowser();
@@ -1225,9 +1337,20 @@ export function createStoryImageSlot(project, frame) {
         if (ro) return;
         const promptInput = dom.promptImageInput || document.getElementById('prompt-image-input');
         if (!promptInput) return;
+        const clearPromptInputHandlers = () => {
+            promptInput.onchange = null;
+            promptInput.oncancel = null;
+        };
+        promptInput.value = '';
+        promptInput.oncancel = () => {
+            clearPromptInputHandlers();
+            promptInput.value = '';
+        };
         promptInput.onchange = (ev) => {
-            const file = ev.target.files[0];
-            ev.target.value = '';
+            clearPromptInputHandlers();
+            const file = ev.target && ev.target.files ? ev.target.files[0] : null;
+            if (ev.target) ev.target.value = '';
+            if (!file) return;
             handleImageFile(file, (dataUrl) => {
                 _ensureStoryflowHistoryBaseline(project);
                 frame.image = dataUrl;
@@ -2348,7 +2471,10 @@ export function setupMoodflowListeners() {
         const { frameIndex, proj } = getSfContext();
         if (proj && !isNaN(frameIndex)) {
             _ensureStoryflowHistoryBaseline(proj);
-            proj.data.frames.splice(frameIndex, 1);
+            const [removed] = proj.data.frames.splice(frameIndex, 1);
+            if (removed && state.storyflowSelectedFrameId != null && String(state.storyflowSelectedFrameId) === String(removed.id ?? frameIndex)) {
+                state.storyflowSelectedFrameId = null;
+            }
             _recordStoryflowHistoryMutation(proj);
             renderStoryflowView(proj);
             saveToBrowser();

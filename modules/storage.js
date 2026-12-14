@@ -11,6 +11,8 @@ import {
     _isSafeInlineVideoDataUrl,
     _resolveGanttLinkDisplay,
     getSharedWorkers,
+    createDefaultMoodpromptsStore,
+    normalizeMoodpromptsStore,
 } from './state.js';
 import { showToast } from './ui-modals.js';
 
@@ -39,6 +41,7 @@ export const imageLazyObserver = (typeof IntersectionObserver !== 'undefined')
 
 let autoSaveTimeout = null;
 let _hasPendingAutoSave = false;
+let _pendingBoardChanges = false;
 let _pendingAutosaveSeq = 0;
 let _lastFlushedAutosaveSeq = 0;
 let _lastSavedImageCacheSig = '';
@@ -108,19 +111,26 @@ export function getCacheSignature(obj) {
     return `${keys.length}:${keys.join(',')}`;
 }
 
-function _realScheduleAutoSave() {
+function _realScheduleAutoSave(opts = {}) {
     if (isShareReadOnly()) return;
+    const metaOnly = Boolean(opts && opts.metaOnly);
     clearTimeout(autoSaveTimeout);
     _hasPendingAutoSave = true;
     _pendingAutosaveSeq++;
-    const activeProject = state.projects.find((p) => p.id === state.activeProjectId);
-    if (activeProject && activeProject.data) {
-        activeProject.data._isDirty = true;
+    if (metaOnly) {
+        markMetaDirty('moodprompts');
+    } else {
+        _pendingBoardChanges = true;
+        const activeProject = state.projects.find((p) => p.id === state.activeProjectId);
+        if (activeProject && activeProject.data) {
+            activeProject.data._isDirty = true;
+        }
+        if (state.activeProjectId != null) {
+            markBoardDirty(state.activeProjectId);
+        }
     }
-    if (state.activeProjectId != null) {
-        markBoardDirty(state.activeProjectId);
-    }
-    autoSaveTimeout = setTimeout(() => { saveToBrowser(); }, 1500);
+    const runMetaOnly = metaOnly && !_pendingBoardChanges;
+    autoSaveTimeout = setTimeout(() => { saveToBrowser({ metaOnly: runMetaOnly }); }, 1500);
 }
 
 let _scheduleAutoSaveImpl = _realScheduleAutoSave;
@@ -146,9 +156,52 @@ function _cloneProjectForPendingSnapshot(proj) {
     return clone;
 }
 
-function _writePendingAutosaveSnapshot(seq, workersList, savedAt) {
-    if (typeof localStorage === 'undefined') return;
+function _cloneMoodpromptsForStorage(rawStore) {
+    const normalized = normalizeMoodpromptsStore(rawStore);
+    return JSON.parse(JSON.stringify(normalized, storageReplacer));
+}
+
+function _writePendingAutosaveSnapshot(seq, workersList, savedAt, opts = {}) {
+    const metaOnly = Boolean(opts && opts.metaOnly);
     try {
+        if (typeof localStorage === 'undefined') return;
+        const moodpromptsToSave = _cloneMoodpromptsForStorage(state.moodpromptsStore);
+        if (metaOnly) {
+            let existingSnap = null;
+            try {
+                const prevRaw = localStorage.getItem(PENDING_AUTOSAVE_KEY);
+                if (prevRaw) existingSnap = JSON.parse(prevRaw);
+            } catch (_) {
+                existingSnap = null;
+            }
+            const payload = (existingSnap && typeof existingSnap === 'object' && !Array.isArray(existingSnap))
+                ? {
+                    ...existingSnap,
+                    savedAt,
+                    seq,
+                    moodprompts: moodpromptsToSave,
+                }
+                : {
+                    savedAt,
+                    seq,
+                    metaOnly: true,
+                    activeProjectId: state.activeProjectId,
+                    moodprompts: moodpromptsToSave,
+                };
+            try {
+                localStorage.setItem(PENDING_AUTOSAVE_KEY, JSON.stringify(payload));
+                return;
+            } catch {
+                localStorage.setItem(PENDING_AUTOSAVE_KEY, JSON.stringify({
+                    savedAt,
+                    seq,
+                    metaOnly: true,
+                    activeProjectId: state.activeProjectId,
+                    moodprompts: moodpromptsToSave,
+                }));
+                return;
+            }
+        }
         const projectsToSave = state.projects.map(_cloneProjectForPendingSnapshot);
         const serialized = JSON.stringify({
             savedAt,
@@ -156,15 +209,26 @@ function _writePendingAutosaveSnapshot(seq, workersList, savedAt) {
             activeProjectId: state.activeProjectId,
             projects: projectsToSave,
             workers: workersList,
+            moodprompts: moodpromptsToSave,
         });
         localStorage.setItem(PENDING_AUTOSAVE_KEY, serialized);
         return;
     } catch {
-        // QuotaExceededError or storage limit; fall back to persisting active project only
+        // QuotaExceededError or storage limit; fall back to persisting active project + moodprompts only
     }
     try {
+        if (typeof localStorage === 'undefined') return;
+        const moodpromptsToSave = _cloneMoodpromptsForStorage(state.moodpromptsStore);
         const activeProj = state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0] || null;
-        if (!activeProj) return;
+        if (!activeProj) {
+            localStorage.setItem(PENDING_AUTOSAVE_KEY, JSON.stringify({
+                savedAt,
+                seq,
+                metaOnly: true,
+                moodprompts: moodpromptsToSave,
+            }));
+            return;
+        }
         const activeProjectToSave = _cloneProjectForPendingSnapshot(activeProj);
         const fallbackSerialized = JSON.stringify({
             savedAt,
@@ -173,6 +237,7 @@ function _writePendingAutosaveSnapshot(seq, workersList, savedAt) {
             activeOnly: true,
             project: activeProjectToSave,
             workers: workersList,
+            moodprompts: moodpromptsToSave,
         });
         localStorage.setItem(PENDING_AUTOSAVE_KEY, fallbackSerialized);
     } catch {
@@ -189,21 +254,24 @@ export function flushPendingAutoSave() {
         autoSaveTimeout = null;
     }
     const savedAt = Date.now();
-    const currentProject = state.projects.find((p) => p.id === state.activeProjectId);
-    if (currentProject) {
-        if (!currentProject.data) currentProject.data = {};
-        currentProject.data._localModified = savedAt;
-        if (currentProject.type === 'moodinfinite') {
-            callHook('syncActiveMoodboard');
-            currentProject.data.cameraOffset = state.cameraOffset;
-            currentProject.data.cameraZoom = state.cameraZoom;
+    const flushMetaOnly = !_pendingBoardChanges;
+    if (!flushMetaOnly) {
+        const currentProject = state.projects.find((p) => p.id === state.activeProjectId);
+        if (currentProject) {
+            if (!currentProject.data) currentProject.data = {};
+            currentProject.data._localModified = savedAt;
+            if (currentProject.type === 'moodinfinite') {
+                callHook('syncActiveMoodboard');
+                currentProject.data.cameraOffset = state.cameraOffset;
+                currentProject.data.cameraZoom = state.cameraZoom;
+            }
+            markBoardDirty(currentProject.id);
         }
-        markBoardDirty(currentProject.id);
     }
     const flushSeq = ++_pendingAutosaveSeq;
     const workersList = getSharedWorkers();
-    _writePendingAutosaveSnapshot(flushSeq, workersList, savedAt);
-    saveToBrowser();
+    _writePendingAutosaveSnapshot(flushSeq, workersList, savedAt, { metaOnly: flushMetaOnly });
+    saveToBrowser({ metaOnly: flushMetaOnly });
     _lastFlushedAutosaveSeq = _pendingAutosaveSeq;
 }
 
@@ -290,12 +358,24 @@ export function _sanitizeImportedBoardData(data, allowedImageCache = null, allow
             }
         }
     }
-    if (Array.isArray(data.prompts)) {
-        for (const prompt of data.prompts) {
+    const sanitizePromptList = (prompts) => {
+        if (!Array.isArray(prompts)) return;
+        for (const prompt of prompts) {
             if (!prompt || typeof prompt !== 'object') continue;
             if (prompt.image1 != null && !_isSafeImportedImageRef(prompt.image1, allowedImageCache)) prompt.image1 = null;
             if (prompt.image2 != null && !_isSafeImportedImageRef(prompt.image2, allowedImageCache)) prompt.image2 = null;
+            if (prompt.image1Id != null && !_isSafeImportedImageRef(prompt.image1Id, allowedImageCache)) prompt.image1Id = null;
+            if (prompt.image2Id != null && !_isSafeImportedImageRef(prompt.image2Id, allowedImageCache)) prompt.image2Id = null;
         }
+    };
+    if (Array.isArray(data.prompts)) {
+        sanitizePromptList(data.prompts);
+    }
+    if (data.data && Array.isArray(data.data.prompts)) {
+        sanitizePromptList(data.data.prompts);
+    }
+    if (data.moodprompts && Array.isArray(data.moodprompts.prompts)) {
+        sanitizePromptList(data.moodprompts.prompts);
     }
     if (Array.isArray(data.groups)) {
         for (const group of data.groups) {
@@ -1225,50 +1305,70 @@ export async function loadWorkspace({ applyToState = true } = {}) {
         : [];
     let loadedActiveTabId = workspaceMeta ? workspaceMeta.activeProjectId : null;
     const loadedProjectGroups = Array.isArray(groupsMeta) ? groupsMeta : [];
-    const loadedMoodprompts = (moodpromptsMeta && typeof moodpromptsMeta === 'object')
-        ? moodpromptsMeta
-        : { prompts: [], variables: {}, customProviders: [] };
+    let loadedMoodprompts = normalizeMoodpromptsStore(moodpromptsMeta);
 
     let recoveredFromPendingSnapshot = false;
-    if (applyToState && typeof localStorage !== 'undefined') {
+    if (applyToState) {
         let rawPendingSnapshot = null;
         try {
-            rawPendingSnapshot = localStorage.getItem(PENDING_AUTOSAVE_KEY);
+            if (typeof localStorage !== 'undefined') {
+                rawPendingSnapshot = localStorage.getItem(PENDING_AUTOSAVE_KEY);
+            }
         } catch {
             rawPendingSnapshot = null;
         }
         if (rawPendingSnapshot) {
             try {
                 const snapshot = JSON.parse(rawPendingSnapshot);
-                const snapSavedAt = typeof snapshot?.savedAt === 'number' && Number.isFinite(snapshot.savedAt)
-                    ? snapshot.savedAt
-                    : 0;
+                const hasValidSnapTs = typeof snapshot?.savedAt === 'number' && Number.isFinite(snapshot.savedAt);
+                const snapSavedAt = hasValidSnapTs ? snapshot.savedAt : 0;
                 const maxIdbModified = loadedProjects.reduce((max, p) => {
                     const ts = Number(p?.data?._localModified) || 0;
                     return ts > max ? ts : max;
                 }, 0);
-                const snapshotIsFresh = !maxIdbModified || (snapSavedAt > 0 && snapSavedAt >= maxIdbModified);
-                if (snapshot && typeof snapshot === 'object' && snapshotIsFresh) {
-                    if (snapshot.activeOnly && snapshot.project && typeof snapshot.project === 'object') {
-                        const nextList = loadedProjects.slice();
-                        const existingIdx = nextList.findIndex((p) => p && p.id === snapshot.project.id);
-                        if (existingIdx >= 0) nextList[existingIdx] = snapshot.project;
-                        else nextList.push(snapshot.project);
-                        loadedProjects = nextList;
-                        if (snapshot.activeProjectId != null) loadedActiveTabId = snapshot.activeProjectId;
-                        else if (snapshot.project.id != null) loadedActiveTabId = snapshot.project.id;
-                        if (Array.isArray(snapshot.workers)) {
-                            loadedWorkers = snapshot.workers.filter((name) => typeof name === 'string' && name.trim());
+                const projectsAreFresh = !maxIdbModified || (snapSavedAt > 0 && snapSavedAt >= maxIdbModified);
+                let recoveredAny = false;
+                if (snapshot && typeof snapshot === 'object') {
+                    if (projectsAreFresh) {
+                        if (snapshot.activeOnly && snapshot.project && typeof snapshot.project === 'object') {
+                            const nextList = loadedProjects.slice();
+                            const existingIdx = nextList.findIndex((p) => p && p.id === snapshot.project.id);
+                            if (existingIdx >= 0) nextList[existingIdx] = snapshot.project;
+                            else nextList.push(snapshot.project);
+                            loadedProjects = nextList;
+                            if (snapshot.activeProjectId != null) loadedActiveTabId = snapshot.activeProjectId;
+                            else if (snapshot.project.id != null) loadedActiveTabId = snapshot.project.id;
+                            if (Array.isArray(snapshot.workers)) {
+                                loadedWorkers = snapshot.workers.filter((name) => typeof name === 'string' && name.trim());
+                            }
+                            markBoardDirty(snapshot.project.id);
+                            recoveredAny = true;
+                        } else if (Array.isArray(snapshot.projects) && snapshot.projects.length > 0) {
+                            loadedProjects = snapshot.projects;
+                            if (snapshot.activeProjectId != null) loadedActiveTabId = snapshot.activeProjectId;
+                            if (Array.isArray(snapshot.workers)) {
+                                loadedWorkers = snapshot.workers.filter((name) => typeof name === 'string' && name.trim());
+                            }
+                            loadedProjects.forEach((p) => { if (p && p.id != null) markBoardDirty(p.id); });
+                            recoveredAny = true;
                         }
-                        markBoardDirty(snapshot.project.id);
-                        recoveredFromPendingSnapshot = true;
-                    } else if (Array.isArray(snapshot.projects) && snapshot.projects.length > 0) {
-                        loadedProjects = snapshot.projects;
-                        if (snapshot.activeProjectId != null) loadedActiveTabId = snapshot.activeProjectId;
-                        if (Array.isArray(snapshot.workers)) {
-                            loadedWorkers = snapshot.workers.filter((name) => typeof name === 'string' && name.trim());
+                    }
+                    const hasSnapMoodprompts = Boolean(
+                        snapshot.moodprompts
+                        && typeof snapshot.moodprompts === 'object'
+                        && !Array.isArray(snapshot.moodprompts)
+                    );
+                    const moodpromptsIdbUpdatedAt = Number(loadedMoodprompts?.updatedAt) || 0;
+                    const moodpromptsIsFresh = hasValidSnapTs && snapSavedAt >= moodpromptsIdbUpdatedAt;
+                    if (hasSnapMoodprompts && moodpromptsIsFresh) {
+                        loadedMoodprompts = normalizeMoodpromptsStore(snapshot.moodprompts);
+                        if (!loadedMoodprompts.updatedAt && snapSavedAt > 0) {
+                            loadedMoodprompts.updatedAt = snapSavedAt;
                         }
-                        loadedProjects.forEach((p) => { if (p && p.id != null) markBoardDirty(p.id); });
+                        markMetaDirty('moodprompts');
+                        recoveredAny = true;
+                    }
+                    if (recoveredAny) {
                         recoveredFromPendingSnapshot = true;
                     } else {
                         try { localStorage.removeItem(PENDING_AUTOSAVE_KEY); } catch (_) {}
@@ -1326,6 +1426,22 @@ export function collectLiveMediaIds() {
     const usedImages = new Set();
     const usedVideos = new Set();
 
+    const _addPromptMediaRef = (val) => {
+        if (typeof val === 'string' && val && !val.startsWith('data:')) {
+            usedImages.add(val);
+        }
+    };
+    const _scanPromptListMedia = (prompts) => {
+        if (!Array.isArray(prompts)) return;
+        for (const pr of prompts) {
+            if (!pr || typeof pr !== 'object') continue;
+            _addPromptMediaRef(pr.image1Id);
+            _addPromptMediaRef(pr.image2Id);
+            _addPromptMediaRef(pr.image1);
+            _addPromptMediaRef(pr.image2);
+        }
+    };
+
     for (const p of (state.projects || [])) {
         if (!p || !p.data) continue;
         if (p.type === 'moodinfinite') {
@@ -1351,22 +1467,12 @@ export function collectLiveMediaIds() {
                 }
             }
         } else if (p.type === 'moodprompt' && Array.isArray(p.data.prompts)) {
-            for (const pr of p.data.prompts) {
-                if (pr && typeof pr.image1 === 'string' && pr.image1 && !pr.image1.startsWith('data:')) {
-                    usedImages.add(pr.image1);
-                }
-                if (pr && typeof pr.image2 === 'string' && pr.image2 && !pr.image2.startsWith('data:')) {
-                    usedImages.add(pr.image2);
-                }
-            }
+            _scanPromptListMedia(p.data.prompts);
         }
     }
 
     if (state.moodpromptsStore && Array.isArray(state.moodpromptsStore.prompts)) {
-        for (const pr of state.moodpromptsStore.prompts) {
-            if (pr && typeof pr.image1 === 'string' && pr.image1 && !pr.image1.startsWith('data:')) usedImages.add(pr.image1);
-            if (pr && typeof pr.image2 === 'string' && pr.image2 && !pr.image2.startsWith('data:')) usedImages.add(pr.image2);
-        }
+        _scanPromptListMedia(state.moodpromptsStore.prompts);
     }
 
     if (typeof window !== 'undefined' && window.MoodpromptsManager && typeof window.MoodpromptsManager.getReferencedImageIds === 'function') {
@@ -1374,7 +1480,7 @@ export function collectLiveMediaIds() {
             const extra = window.MoodpromptsManager.getReferencedImageIds();
             if (extra && typeof extra[Symbol.iterator] === 'function') {
                 for (const id of extra) {
-                    if (typeof id === 'string' && id && !id.startsWith('data:')) usedImages.add(id);
+                    _addPromptMediaRef(id);
                 }
             }
         } catch (_) {}
@@ -1404,10 +1510,10 @@ export function collectLiveMediaIds() {
                                 }
                             }
                             if (Array.isArray(parsed.prompts)) {
-                                for (const pr of parsed.prompts) {
-                                    if (pr && typeof pr.image1 === 'string' && pr.image1 && !pr.image1.startsWith('data:')) usedImages.add(pr.image1);
-                                    if (pr && typeof pr.image2 === 'string' && pr.image2 && !pr.image2.startsWith('data:')) usedImages.add(pr.image2);
-                                }
+                                _scanPromptListMedia(parsed.prompts);
+                            }
+                            if (parsed.moodprompts && Array.isArray(parsed.moodprompts.prompts)) {
+                                _scanPromptListMedia(parsed.moodprompts.prompts);
                             }
                         }
                     } catch (_) {}
@@ -1516,8 +1622,9 @@ export async function saveWorkspace(opts = {}) {
     const targetVidCache = opts.globalVideoCache || state.globalVideoCache || {};
     const targetWorkers = Array.isArray(opts.sharedWorkers) ? opts.sharedWorkers : getSharedWorkers();
     const targetGroups = Array.isArray(opts.projectGroups) ? opts.projectGroups : state.projectGroups;
-    const targetMoodprompts = opts.moodprompts || state.moodpromptsStore;
+    const targetMoodprompts = _cloneMoodpromptsForStorage(opts.moodprompts || state.moodpromptsStore);
     const forceAllBoards = Boolean(opts.forceAllBoards);
+    const metaOnly = Boolean(opts.metaOnly);
 
     const now = Date.now();
     const currentIdSet = new Set();
@@ -1531,7 +1638,7 @@ export async function saveWorkspace(opts = {}) {
         const dirtySeq = _boardDirtySeq.get(idStr) || 0;
         const writtenSeq = _writtenBoardSeq.get(idStr);
         const isDirty = forceAllBoards
-            || p.id === targetActiveId
+            || (!metaOnly && p.id === targetActiveId)
             || !_persistedBoardIds.has(idStr)
             || dirtySeq !== writtenSeq
             || Boolean(p.data && p.data._isDirty);
@@ -1594,7 +1701,7 @@ export async function saveWorkspace(opts = {}) {
         _memoryStores[STORE_META].set('workspace', workspaceMeta);
         _memoryStores[STORE_META].set('shared_workers', targetWorkers);
         _memoryStores[STORE_META].set('project_groups', targetGroups || []);
-        _memoryStores[STORE_META].set('moodprompts', targetMoodprompts || { prompts: [], variables: {}, customProviders: [] });
+        _memoryStores[STORE_META].set('moodprompts', targetMoodprompts);
     } else {
         const tx = db.transaction([STORE_META, STORE_PROJECTS, STORE_MEDIA], 'readwrite');
         const metaStore = tx.objectStore(STORE_META);
@@ -1613,7 +1720,7 @@ export async function saveWorkspace(opts = {}) {
         metaStore.put(workspaceMeta, 'workspace');
         metaStore.put(targetWorkers, 'shared_workers');
         if (targetGroups) metaStore.put(targetGroups, 'project_groups');
-        if (targetMoodprompts) metaStore.put(targetMoodprompts, 'moodprompts');
+        metaStore.put(targetMoodprompts, 'moodprompts');
 
         await _txComplete(tx);
     }
@@ -1648,30 +1755,37 @@ export async function saveWorkspace(opts = {}) {
     }
 }
 
-export function saveToBrowser() {
+export function saveToBrowser(opts = {}) {
     if (isShareReadOnly()) return Promise.resolve();
+    const metaOnly = Boolean(opts && opts.metaOnly);
     clearTimeout(autoSaveTimeout);
     autoSaveTimeout = null;
     _hasPendingAutoSave = true;
     const saveSeq = ++_pendingAutosaveSeq;
 
-    if (state.activeProjectId != null) {
-        const currentProject = state.projects.find((p) => p.id === state.activeProjectId);
-        if (currentProject) {
-            if (!currentProject.data) currentProject.data = {};
-            currentProject.data._localModified = Date.now();
-            if (currentProject.type === 'moodinfinite') {
-                currentProject.data.items = state.items;
-                currentProject.data.cameraOffset = state.cameraOffset;
-                currentProject.data.cameraZoom = state.cameraZoom;
+    if (metaOnly) {
+        markMetaDirty('moodprompts');
+    } else {
+        _pendingBoardChanges = false;
+        if (state.activeProjectId != null) {
+            const currentProject = state.projects.find((p) => p.id === state.activeProjectId);
+            if (currentProject) {
+                if (!currentProject.data) currentProject.data = {};
+                currentProject.data._localModified = Date.now();
+                if (currentProject.type === 'moodinfinite') {
+                    currentProject.data.items = state.items;
+                    currentProject.data.cameraOffset = state.cameraOffset;
+                    currentProject.data.cameraZoom = state.cameraZoom;
+                }
+                markBoardDirty(currentProject.id);
             }
-            markBoardDirty(currentProject.id);
         }
     }
 
-    return saveWorkspace().then(() => {
+    return saveWorkspace({ metaOnly }).then(() => {
         if (_pendingAutosaveSeq === saveSeq && autoSaveTimeout === null) {
             _hasPendingAutoSave = false;
+            _pendingBoardChanges = false;
             try {
                 if (typeof localStorage !== 'undefined') {
                     localStorage.removeItem(PENDING_AUTOSAVE_KEY);
@@ -1684,6 +1798,30 @@ export function saveToBrowser() {
         console.error('saveToBrowser IndexedDB write failed', err);
         showToast('Failed to save locally (storage full or unavailable).', 'error');
     });
+}
+
+export function saveMoodpromptsStore(immediate = false) {
+    if (isShareReadOnly()) return Promise.resolve();
+    if (!state.moodpromptsStore || typeof state.moodpromptsStore !== 'object' || Array.isArray(state.moodpromptsStore)) {
+        state.moodpromptsStore = createDefaultMoodpromptsStore();
+    }
+    const now = Date.now();
+    state.moodpromptsStore.schemaVersion = 2;
+    state.moodpromptsStore.updatedAt = now;
+    markMetaDirty('moodprompts');
+    const workersList = getSharedWorkers();
+    const snapSeq = ++_pendingAutosaveSeq;
+    _hasPendingAutoSave = true;
+    if (immediate) {
+        clearTimeout(autoSaveTimeout);
+        autoSaveTimeout = null;
+        const flushMetaOnly = !_pendingBoardChanges;
+        _writePendingAutosaveSnapshot(snapSeq, workersList, now, { metaOnly: flushMetaOnly });
+        return saveToBrowser({ metaOnly: flushMetaOnly });
+    }
+    _writePendingAutosaveSnapshot(snapSeq, workersList, now, { metaOnly: true });
+    scheduleAutoSave({ metaOnly: true });
+    return Promise.resolve();
 }
 
 export function getStats() {
@@ -1703,10 +1841,11 @@ export async function seedWorkspaceForTest({
     videoCache = {},
     workers = [],
     projectGroups = [],
-    moodprompts = { prompts: [], variables: {}, customProviders: [] },
+    moodprompts = createDefaultMoodpromptsStore(),
 } = {}) {
     const now = Date.now();
     const cleanProjects = (Array.isArray(projects) ? projects : []).map((p) => serializeBoardForStorage(p));
+    const cleanMoodprompts = _cloneMoodpromptsForStorage(moodprompts);
     const mediaRecords = [];
     for (const [id, val] of Object.entries(imageCache || {})) {
         if (typeof val === 'string' && val) mediaRecords.push(dataUrlToMediaRecord(id, val, 'image', now));
@@ -1732,7 +1871,7 @@ export async function seedWorkspaceForTest({
         _memoryStores[STORE_META].set('workspace', workspaceMeta);
         _memoryStores[STORE_META].set('shared_workers', Array.isArray(workers) ? workers : []);
         _memoryStores[STORE_META].set('project_groups', projectGroups);
-        _memoryStores[STORE_META].set('moodprompts', moodprompts);
+        _memoryStores[STORE_META].set('moodprompts', cleanMoodprompts);
     } else {
         const tx = db.transaction([STORE_META, STORE_PROJECTS, STORE_MEDIA], 'readwrite');
         const metaStore = tx.objectStore(STORE_META);
@@ -1745,7 +1884,7 @@ export async function seedWorkspaceForTest({
         metaStore.put(workspaceMeta, 'workspace');
         metaStore.put(Array.isArray(workers) ? workers : [], 'shared_workers');
         metaStore.put(projectGroups, 'project_groups');
-        metaStore.put(moodprompts, 'moodprompts');
+        metaStore.put(cleanMoodprompts, 'moodprompts');
         await _txComplete(tx);
     }
 
@@ -1814,17 +1953,19 @@ export function saveDefaultTheme() {
     state.defaultCanvasBg = state.canvasBackgroundColor;
     state.defaultAccent = state.accentColor;
     state.defaultGridColor = state.gridColor;
-    if (typeof localStorage !== 'undefined') {
-        const savedSettings = localStorage.getItem('moodinfinite-settings');
-        let settings = {};
-        try {
-            if (savedSettings) settings = JSON.parse(savedSettings);
-        } catch (_) {}
-        settings.defaultCanvasBg = state.defaultCanvasBg;
-        settings.defaultAccent = state.defaultAccent;
-        settings.defaultGridColor = state.defaultGridColor;
-        localStorage.setItem('moodinfinite-settings', JSON.stringify(settings));
-    }
+    try {
+        if (typeof localStorage !== 'undefined') {
+            const savedSettings = localStorage.getItem('moodinfinite-settings');
+            let settings = {};
+            try {
+                if (savedSettings) settings = JSON.parse(savedSettings);
+            } catch (_) {}
+            settings.defaultCanvasBg = state.defaultCanvasBg;
+            settings.defaultAccent = state.defaultAccent;
+            settings.defaultGridColor = state.defaultGridColor;
+            localStorage.setItem('moodinfinite-settings', JSON.stringify(settings));
+        }
+    } catch (_) {}
     showToast('Current theme set as default for new boards.');
 }
 
@@ -1900,6 +2041,7 @@ export const MoodStorage = {
     scheduleAutoSave,
     flushPendingAutoSave,
     saveToBrowser,
+    saveMoodpromptsStore,
     getAllProjects,
     getProject,
     putProjectRecord,

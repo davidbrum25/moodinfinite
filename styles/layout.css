@@ -70,11 +70,13 @@
 
         #add-moodinfinite-tab-btn:hover,
         #add-moodinfinite-tab-btn[aria-expanded="true"],
-        #add-moodprompt-tab-btn:hover,
+        #moodprompts-toggle-btn:hover,
+        #moodprompts-toggle-btn[aria-expanded="true"],
         #add-storyflow-tab-btn:hover,
         #add-moodgantt-tab-btn:hover { color: var(--color-accent, #D4A359); }
 
-        #add-moodinfinite-tab-btn[aria-expanded="true"] {
+        #add-moodinfinite-tab-btn[aria-expanded="true"],
+        #moodprompts-toggle-btn[aria-expanded="true"] {
             background-color: var(--bg-ui-hover);
         }
 
@@ -1033,5 +1035,38 @@ button.menu-item .menu-label {
 #install-app-btn.pwa-install-btn[aria-disabled="true"] {
     opacity: 0.6;
     cursor: progress;
+}
+
+/* --- MOODPROMPTS GLOBAL TOGGLE BUTTON --- */
+#moodprompts-toggle-btn[hidden] {
+    display: none !important;
+}
+
+#moodprompts-toggle-btn {
+    position: relative;
+    gap: 0.25rem;
+}
+
+#moodprompts-toggle-btn[aria-expanded="true"] {
+    border-color: var(--switch-bg-checked, #D4A359);
+}
+
+.mp-toggle-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1rem;
+    height: 1rem;
+    padding: 0 0.25rem;
+    background: var(--switch-bg-checked, #D4A359);
+    color: var(--on-accent, #121110);
+    font-size: 0.65rem;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+}
+
+.mp-toggle-badge[hidden] {
+    display: none !important;
 }
 

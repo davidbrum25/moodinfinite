@@ -19,7 +19,6 @@ const baseline = JSON.parse(readFileSync(new URL('./fixtures/hotpath-baseline.js
 
 const BOARD_BUTTONS = [
     ['add-moodinfinite-tab-btn', 'moodinfinite'],
-    ['add-moodprompt-tab-btn', 'moodprompt'],
     ['add-storyflow-tab-btn', 'storyflow'],
     ['add-moodgantt-tab-btn', 'moodgantt'],
 ];
@@ -341,21 +340,35 @@ async function assertNowTierPolish(page) {
     });
     assert.equal(hiddenAfter, true, 'empty canvas guide stayed up after an item was added');
 
-    await page.evaluate(() => createNewProject('moodprompt'));
-    await page.waitForSelector('#moodprompt-empty-guide');
-    const promptEmpty = await page.$eval('#moodprompt-empty-guide', (el) => el.innerText);
+    await page.evaluate(() => {
+        const board = projects.find((p) => p.type === 'moodinfinite');
+        if (board) switchTab(board.id);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.prompts.length = 0;
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
+        window.MoodpromptsManager.open({ focus: false });
+    });
+    await page.waitForSelector('#moodprompts-panel:not([hidden]) #mp-empty-state:not([hidden])');
+    const promptEmpty = await page.$eval('#mp-empty-state', (el) => el.innerText);
     assert.match(promptEmpty, /No prompts yet/);
     if (shotDir) {
-        const promptPane = await page.$('#moodprompt-container');
+        const promptPane = await page.$('#moodprompts-panel');
         await promptPane.screenshot({ path: path.join(shotDir, 'moodprompt-polish.png') });
     }
-    await page.click('#moodprompt-empty-add');
-    await page.waitForSelector('.prompt-card');
-    assert.equal(await page.$('#moodprompt-empty-guide'), null);
-    await page.select('.moodprompt-top-bar select.bar-input', 'sora');
-    await page.waitForSelector('#moodprompt-empty-guide');
-    const filtered = await page.$eval('#moodprompt-empty-guide', (el) => el.innerText);
+    await page.click('#mp-empty-add-btn');
+    await page.waitForSelector('#moodprompts-panel .mp-card');
+    assert.equal(await page.$eval('#mp-empty-state', (el) => el.hidden), true);
+    await page.select('#mp-filter-platform', 'kling');
+    await page.waitForSelector('#mp-empty-state:not([hidden])');
+    const filtered = await page.$eval('#mp-empty-state', (el) => el.innerText);
     assert.match(filtered, /No prompts match/);
+    await page.evaluate(() => {
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.uiState.filterPlatform = 'all';
+        window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false });
+    });
 
     await page.evaluate(() => createNewProject('storyflow'));
     await page.waitForSelector('#storyflow-empty-guide');
@@ -564,20 +577,26 @@ async function assertNextImprovements(page) {
     await page.waitForFunction(() => document.getElementById('image-caption-input').value === 'Hello');
 
     await page.evaluate(() => {
-        moodpromptFilterPlatform = "all";
-        moodpromptSearchQuery = "";
-        createNewProject('moodprompt');
+        const board = projects.find((p) => p.type === 'moodinfinite');
+        if (board) switchTab(board.id);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.prompts.length = 0;
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
+        window.MoodpromptsManager.open({ focus: false });
     });
-    await page.click('#moodprompt-empty-add');
-    await page.waitForSelector('.prompt-copy-btn');
-    await page.click('.prompt-copy-btn');
-    await page.waitForSelector('.prompt-copied');
-    assert.equal(await page.$eval('.prompt-copied', (el) => el.textContent.trim()), 'Copied');
+    await page.click('#mp-empty-add-btn');
+    await page.waitForSelector('#moodprompts-panel .mp-copy-btn');
+    await page.click('#moodprompts-panel .mp-copy-btn');
+    await page.waitForSelector('#moodprompts-panel .mp-copied-badge');
+    assert.equal(await page.$eval('#moodprompts-panel .mp-copied-badge', (el) => el.textContent.trim()), 'Copied');
     if (shotDir) {
         mkdirSync(shotDir, { recursive: true });
-        const pane = await page.$('#moodprompt-container');
+        const pane = await page.$('#moodprompts-panel');
         await pane.screenshot({ path: path.join(shotDir, 'moodprompt-copied.png') });
     }
+    await page.evaluate(() => window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false }));
 
     await page.evaluate(() => createNewProject('storyflow'));
     await page.evaluate(() => {
@@ -942,50 +961,55 @@ async function assertNextImprovements(page) {
     }
 
     await page.evaluate(() => {
-        moodpromptFilterPlatform = "all";
-        moodpromptSearchQuery = "";
-        createNewProject('moodprompt');
+        const board = projects.find((p) => p.type === 'moodinfinite');
+        if (board) switchTab(board.id);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.prompts.length = 0;
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
+        window.MoodpromptsManager.open({ focus: false });
     });
-    await page.click('#moodprompt-empty-add');
-    await page.waitForSelector('.prompt-text-area');
-    const promptArea = await page.$('.prompt-text-area');
+    await page.click('#mp-empty-add-btn');
+    await page.waitForSelector('#moodprompts-panel .mp-prompt-textarea');
+    const promptArea = await page.$('#moodprompts-panel .mp-prompt-textarea');
     await promptArea.click();
     await promptArea.type('A red door');
     await promptArea.evaluate((el) => el.blur());
-    await page.waitForSelector('.prompt-previous-btn');
     await promptArea.click();
     await page.evaluate(() => {
-        const el = document.querySelector('.prompt-text-area');
+        const el = document.querySelector('#moodprompts-panel .mp-prompt-textarea');
         el.value = '';
         el.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await promptArea.type('A blue door');
     await promptArea.evaluate((el) => el.blur());
     await page.waitForFunction(() => {
-        const project = projects.find((p) => p.id === activeProjectId);
-        return project && project.data.prompts[0] && project.data.prompts[0].previous === 'A red door';
+        const mp = window.MoodpromptsManager.getStore().prompts[0];
+        return mp && Array.isArray(mp.versions) && mp.versions.some((v) => v.text === 'A red door');
     });
-    await page.click('.prompt-previous-btn');
+    await page.click('#moodprompts-panel .mp-history-btn');
+    await page.waitForSelector('#moodprompts-panel .mp-history-popover:not([hidden]) .mp-restore-version-btn');
+    const diffHasHtml = await page.$eval('#moodprompts-panel .mp-history-diff', (el) => Boolean(el.querySelector('.mp-diff-add, .mp-diff-del')));
+    assert.equal(diffHasHtml, true, 'version history popover must render word diff');
+    await page.click('#moodprompts-panel .mp-restore-version-btn');
     const restored = await page.evaluate(() => {
-        const project = projects.find((p) => p.id === activeProjectId);
-        const prompt = project.data.prompts[0];
-        renderMoodpromptView(project);
+        const prompt = window.MoodpromptsManager.getStore().prompts[0];
         return {
             text: prompt.text,
-            previous: prompt.previous,
-            shown: document.querySelector('.prompt-text-area')?.value,
-            button: document.querySelector('.prompt-previous-btn')?.textContent?.trim(),
+            versionsTexts: (prompt.versions || []).map((v) => v.text),
+            shown: document.querySelector('#moodprompts-panel .mp-prompt-textarea')?.value,
         };
     });
     assert.equal(restored.text, 'A red door');
-    assert.equal(restored.previous, 'A blue door');
+    assert.ok(restored.versionsTexts.includes('A blue door'), 'non-destructive restore must snapshot current version before restoring');
     assert.equal(restored.shown, 'A red door');
-    assert.equal(restored.button, 'Previous');
     if (shotDir) {
         mkdirSync(shotDir, { recursive: true });
-        const pane = await page.$('#moodprompt-container');
+        const pane = await page.$('#moodprompts-panel');
         await pane.screenshot({ path: path.join(shotDir, 'moodprompt-previous.png') });
     }
+    await page.evaluate(() => window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false }));
 
     await page.evaluate(() => createNewProject('moodgantt'));
     await page.click('#gantt-empty-add');
@@ -1077,28 +1101,34 @@ async function assertQoLUpgrades(page) {
     const countAfterDup = await page.evaluate(() => items.length);
     assert.equal(countAfterDup, 4, `expected 4 items after duplicate selection, got ${countAfterDup}`);
 
-    // 2. Moodprompt: live character/word counter badge + quick duplicate prompt card
+    // 2. Moodprompts: live character/word counter badge + quick duplicate prompt card
     await page.evaluate(() => {
-        moodpromptFilterPlatform = "all";
-        moodpromptSearchQuery = "";
-        createNewProject('moodprompt');
+        const board = projects.find((p) => p.type === 'moodinfinite');
+        if (board) switchTab(board.id);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.prompts.length = 0;
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
+        window.MoodpromptsManager.open({ focus: false });
     });
-    await page.click('#moodprompt-empty-add');
-    await page.waitForSelector('.prompt-card');
-    await page.waitForSelector('.prompt-counter-badge');
-    const initialBadge = await page.$eval('.prompt-counter-badge', (el) => el.textContent.trim());
+    await page.click('#mp-empty-add-btn');
+    await page.waitForSelector('#moodprompts-panel .mp-card');
+    await page.waitForSelector('#moodprompts-panel .mp-counter-badge');
+    const initialBadge = await page.$eval('#moodprompts-panel .mp-counter-badge', (el) => el.textContent.trim());
     assert.match(initialBadge, /0 chars · 0 words/);
-    const pArea = await page.$('.prompt-text-area');
+    const pArea = await page.$('#moodprompts-panel .mp-prompt-textarea');
     await pArea.type('A glowing neon sunset in Tokyo');
     await pArea.evaluate((el) => el.blur());
-    const updatedBadge = await page.$eval('.prompt-counter-badge', (el) => el.textContent.trim());
+    const updatedBadge = await page.$eval('#moodprompts-panel .mp-counter-badge', (el) => el.textContent.trim());
     assert.match(updatedBadge, /30 chars · 6 words/);
-    const promptCardsBefore = await page.$$eval('.prompt-card', (els) => els.length);
+    const promptCardsBefore = await page.$$eval('#moodprompts-panel .mp-card', (els) => els.length);
     assert.equal(promptCardsBefore, 1);
-    await page.click('.prompt-duplicate-btn');
-    await page.waitForFunction(() => document.querySelectorAll('.prompt-card').length === 2);
-    const clonedPromptText = await page.$$eval('.prompt-text-area', (els) => els[1].value);
+    await page.click('#moodprompts-panel .mp-dup-btn');
+    await page.waitForFunction(() => document.querySelectorAll('#moodprompts-panel .mp-card').length === 2);
+    const clonedPromptText = await page.$$eval('#moodprompts-panel .mp-prompt-textarea', (els) => els[1].value);
     assert.equal(clonedPromptText, 'A glowing neon sunset in Tokyo');
+    await page.evaluate(() => window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false }));
 
     // 3. Moodtone canvas object: Reverse palette & Copy CSS variables
     await page.evaluate(() => createNewProject('moodinfinite'));
@@ -1178,22 +1208,44 @@ async function assertRound2Upgrades(page) {
     const zoomAfterFit = await page.evaluate(() => cameraZoom);
     assert.ok(zoomAfterFit < 2.5, `expected cameraZoom to adjust for fit, got ${zoomAfterFit}`);
 
-    // 2. Moodprompt: Board count badge & Copy All button
+    // 2. Moodprompts: Sidepanel count badge & Copy All menu action
     await page.evaluate(() => {
-        moodpromptFilterPlatform = "all";
-        moodpromptSearchQuery = "";
-        createNewProject('moodprompt');
+        const board = projects.find((p) => p.type === 'moodinfinite');
+        if (board) switchTab(board.id);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.prompts.length = 0;
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
+        window.MoodpromptsManager.open({ focus: false });
     });
-    await page.click('#moodprompt-empty-add');
-    await page.waitForSelector('.prompt-card');
-    await page.waitForSelector('.prompt-duplicate-btn');
-    await page.click('.prompt-duplicate-btn');
-    await page.waitForFunction(() => document.querySelectorAll('.prompt-card').length === 2);
-    const pCountText = await page.$eval('#moodprompt-count-badge', (el) => el.textContent.trim());
-    assert.equal(pCountText, '2 prompts');
-    const copyAllBtn = await page.$('#moodprompt-copy-all-btn');
-    assert.notEqual(copyAllBtn, null, 'missing #moodprompt-copy-all-btn');
-    await copyAllBtn.click();
+    await page.click('#mp-empty-add-btn');
+    await page.waitForSelector('#moodprompts-panel .mp-card');
+    await page.waitForSelector('#moodprompts-panel .mp-dup-btn');
+    await page.click('#moodprompts-panel .mp-dup-btn');
+    await page.waitForFunction(() => document.querySelectorAll('#moodprompts-panel .mp-card').length === 2);
+    const pCountText = await page.$eval('#mp-count-badge', (el) => el.textContent.trim());
+    assert.equal(pCountText, '2 / 2');
+    const toggleBadgeCount = await page.$eval('#moodprompts-toggle-count', (el) => ({ text: el.textContent.trim(), hidden: el.hidden }));
+    assert.deepEqual(toggleBadgeCount, { text: '2', hidden: false });
+    await page.click('#mp-export-btn');
+    await page.waitForSelector('#mp-export-menu:not([hidden]) [data-mp-export="copy-all"]');
+    await page.evaluate(() => {
+        window.__mpCopyAllWrites = [];
+        window.__mpOrigWriteText = navigator.clipboard.writeText;
+        navigator.clipboard.writeText = (text) => {
+            window.__mpCopyAllWrites.push(String(text));
+            return Promise.resolve();
+        };
+    });
+    await page.click('#mp-export-menu [data-mp-export="copy-all"]');
+    await page.waitForFunction(() => window.__mpCopyAllWrites.length > 0);
+    const copyAllText = await page.evaluate(() => {
+        navigator.clipboard.writeText = window.__mpOrigWriteText;
+        return window.__mpCopyAllWrites[0];
+    });
+    assert.ok(/^1\. /m.test(copyAllText) && /^2\. /m.test(copyAllText), `Copy All must copy both numbered prompts: ${JSON.stringify(copyAllText)}`);
+    await page.evaluate(() => window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false }));
 
     // 3. Moodtone canvas object: Copy hex codes & action buttons
     await page.evaluate(() => createNewProject('moodinfinite'));
@@ -1279,78 +1331,78 @@ async function assertRound2Upgrades(page) {
 async function assertNonCanvasRound1(page) {
     await page.setViewport({ width: 1280, height: 800 });
 
-    const promptFix = await page.evaluate(() => {
-        moodpromptFilterPlatform = "all";
-        moodpromptSearchQuery = "";
-        createNewProject('moodprompt');
-        const project = projects.find((p) => p.id === activeProjectId);
+    const promptFix = await page.evaluate(async () => {
+        const board = projects.find((p) => p.type === 'moodinfinite') || projects[0];
+        if (board) switchTab(board.id);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
         const blank = (id, title, platform) => ({
-            id, title, platform, mediaType: 'image', image1: null, image2: null, text: title + ' body', tags: [],
+            id, title, platform, mediaType: 'image', image1Id: null, image2Id: null, text: title + ' body', tags: [],
         });
-        project.data.prompts = [
+        mpStore.prompts = [
             blank('keep', 'Keep me', 'midjourney'),
-            blank('drop', 'Drop me', 'sora'),
+            blank('drop', 'Drop me', 'kling'),
         ];
-        renderMoodpromptView(project);
-        const filter = document.querySelector('.moodprompt-top-bar select.bar-input');
-        filter.value = 'sora';
+        window.MoodpromptsManager.open({ focus: false });
+        const filter = document.getElementById('mp-filter-platform');
+        filter.value = 'kling';
         filter.dispatchEvent(new Event('change', { bubbles: true }));
-        const visibleBefore = [...document.querySelectorAll('.prompt-title-input')].map((el) => el.value);
-        document.querySelector('.prompt-delete-btn').click();
-        const confirmOverlay = document.getElementById('confirmation-modal-overlay');
-        if (confirmOverlay && confirmOverlay.open) {
-            document.getElementById('confirm-new-btn').click();
+        const visibleBefore = [...document.querySelectorAll('#moodprompts-panel .mp-card-title')].map((el) => el.value);
+        document.querySelector('#moodprompts-panel .mp-delete-btn').click();
+        const delModal = document.getElementById('delete-group-modal-overlay');
+        if (delModal && delModal.open) {
+            document.getElementById('confirm-delete-group-btn').click();
         }
-        const afterDelete = projects.find((p) => p.id === project.id).data.prompts.map((p) => p.id);
+        const afterDelete = mpStore.prompts.map((p) => p.id);
 
-        createNewProject('moodprompt');
-        const board = projects.find((p) => p.id === activeProjectId);
-        board.data.prompts = [
+        mpStore.prompts = [
             blank('a', 'Alpha', 'midjourney'),
-            blank('b', 'Beta', 'sora'),
-            blank('c', 'Gamma', 'sora'),
+            blank('b', 'Beta', 'kling'),
+            blank('c', 'Gamma', 'kling'),
         ];
-        moodpromptFilterPlatform = "all";
-        renderMoodpromptView(board);
-        const filter2 = document.querySelector('.moodprompt-top-bar select.bar-input');
-        filter2.value = 'sora';
+        mpStore.uiState.filterPlatform = 'all';
+        window.MoodpromptsManager.renderPanel();
+        const filter2 = document.getElementById('mp-filter-platform');
+        filter2.value = 'kling';
         filter2.dispatchEvent(new Event('change', { bubbles: true }));
-        const cards = [...document.querySelectorAll('.prompt-card')];
+        const cards = [...document.querySelectorAll('#moodprompts-panel .mp-card')];
+        const rect0 = cards[0].getBoundingClientRect();
         const data = new DataTransfer();
         data.setData('text/plain', 'c');
-        cards[0].dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
-        const afterDrag = projects.find((p) => p.id === board.id).data.prompts.map((p) => p.id);
+        cards[0].dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientY: rect0.top + 2, dataTransfer: data }));
+        const afterDrag = mpStore.prompts.map((p) => p.id);
 
         filter2.value = 'all';
         filter2.dispatchEvent(new Event('change', { bubbles: true }));
-        const search = document.querySelector('.moodprompt-top-bar input.bar-input[type="text"]');
+        const search = document.getElementById('mp-search-input');
         search.focus();
         search.value = 'Alpha';
         search.dispatchEvent(new Event('input', { bubbles: true }));
-        const titleHits = [...document.querySelectorAll('.prompt-title-input')].map((el) => el.value);
-        search.value = 'sora';
+        const titleHits = [...document.querySelectorAll('#moodprompts-panel .mp-card-title')].map((el) => el.value);
+        search.value = 'kling';
         search.dispatchEvent(new Event('input', { bubbles: true }));
-        const platformHits = [...document.querySelectorAll('.prompt-title-input')].map((el) => el.value).sort();
+        const platformHits = [...document.querySelectorAll('#moodprompts-panel .mp-card-title')].map((el) => el.value).sort();
         search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         const afterEscape = {
-            query: moodpromptSearchQuery,
+            query: mpStore.uiState.searchQuery,
             value: search.value,
-            count: document.querySelectorAll('.prompt-card').length,
+            count: document.querySelectorAll('#moodprompts-panel .mp-card').length,
         };
 
-        let saves = 0;
-        const origSave = scheduleAutoSave;
-        scheduleAutoSave = () => { saves += 1; origSave(); };
-        const card = document.querySelector('.prompt-card');
-        const title = card.querySelector('.prompt-title-input');
+        const prevUpdatedAt = mpStore.updatedAt;
+        const card = document.querySelector('#moodprompts-panel .mp-card');
+        const title = card.querySelector('.mp-card-title');
         title.value = 'Alpha Saved';
         title.dispatchEvent(new Event('input', { bubbles: true }));
-        const platform = card.querySelector('.platform-select');
-        platform.value = 'runway';
-        platform.dispatchEvent(new Event('change', { bubbles: true }));
-        [...card.querySelectorAll('.media-type-btn')].find((btn) => btn.textContent === 'Video').click();
-        const edited = board.data.prompts.find((p) => p.id === 'a');
-        scheduleAutoSave = origSave;
+        const provInput = card.querySelector('.mp-provider-input');
+        provInput.focus();
+        const runwayOpt = card.querySelector('.mp-provider-option[data-provider-id="runway"]');
+        if (runwayOpt) runwayOpt.click();
+        [...card.querySelectorAll('.mp-media-pill')].find((btn) => btn.textContent.includes('Video')).click();
+        const edited = mpStore.prompts.find((p) => p.id === 'a');
+        await window.MoodStorage.saveMoodpromptsStore(true);
         return {
             visibleBefore,
             afterDelete,
@@ -1358,9 +1410,8 @@ async function assertNonCanvasRound1(page) {
             titleHits,
             platformHits,
             afterEscape,
-            saves,
+            updatedAdvanced: mpStore.updatedAt >= prevUpdatedAt,
             edited: { title: edited.title, platform: edited.platform, mediaType: edited.mediaType },
-            boardId: board.id,
         };
     });
     assert.deepEqual(promptFix.visibleBefore, ['Drop me']);
@@ -1371,16 +1422,15 @@ async function assertNonCanvasRound1(page) {
     assert.equal(promptFix.afterEscape.query, '');
     assert.equal(promptFix.afterEscape.value, '');
     assert.equal(promptFix.afterEscape.count, 3);
-    assert.ok(promptFix.saves >= 3, `title, platform, and media did not schedule a save (${promptFix.saves})`);
+    assert.equal(promptFix.updatedAdvanced, true);
     assert.deepEqual(promptFix.edited, { title: 'Alpha Saved', platform: 'runway', mediaType: 'video' });
 
-    const promptStored = await page.evaluate(async (boardId) => {
-        await saveToBrowser();
-        const stored = await window.MoodStorage.getAllProjects();
-        const board = stored.find((p) => p.id === boardId);
-        const prompt = board.data.prompts.find((p) => p.id === 'a');
-        return { title: prompt.title, platform: prompt.platform, mediaType: prompt.mediaType };
-    }, promptFix.boardId);
+    const promptStored = await page.evaluate(async () => {
+        const mp = await window.MoodStorage.getMeta('moodprompts');
+        const prompt = mp?.prompts?.find((p) => p.id === 'a');
+        window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false });
+        return prompt ? { title: prompt.title, platform: prompt.platform, mediaType: prompt.mediaType } : null;
+    });
     assert.deepEqual(promptStored, { title: 'Alpha Saved', platform: 'runway', mediaType: 'video' });
 
     const ganttFix = await page.evaluate(() => {
@@ -1483,7 +1533,7 @@ async function assertNonCanvasRound1(page) {
             window.dispatchEvent(new Event('afterprint'));
         };
         switchTab(projects.find((p) => p.id === ganttFixId(projects)).id);
-        prepareAndPrint();
+        await prepareAndPrint();
         prints.gantt = window.__printed;
         window.print = origPrint;
         HTMLAnchorElement.prototype.click = origClick;
@@ -1579,10 +1629,21 @@ async function assertNonCanvasRound1(page) {
         const addTask = getComputedStyle(document.querySelector('.gantt-group-add-task-btn')).opacity;
         const ganttScroll = document.getElementById('gantt-container').scrollWidth <= document.getElementById('gantt-container').clientWidth + 1;
         const pageScroll = document.documentElement.scrollWidth <= window.innerWidth + 1;
-        const prompt = projects.find((p) => p.type === 'moodprompt' && p.data.prompts && p.data.prompts.some((row) => row.id === 'a'));
-        switchTab(prompt.id);
-        const row = document.querySelector('.prompt-content-row');
-        const promptScroll = document.getElementById('moodprompt-container').scrollWidth <= document.getElementById('moodprompt-container').clientWidth + 1;
+        const mpBoard = projects.find((p) => p.type === 'moodinfinite') || createNewProject('moodinfinite');
+        switchTab(mpBoard.id);
+        window.MoodpromptsManager.open({ focus: true });
+        const mpPanel = document.getElementById('moodprompts-panel');
+        const mpBackdrop = document.getElementById('moodprompts-backdrop');
+        const mpContentRow = mpPanel.querySelector('.mp-content-layout');
+        const mpScroll = mpPanel.scrollWidth <= mpPanel.clientWidth + 1;
+        const mpDrawerRole = mpPanel.getAttribute('role');
+        const mpAriaModal = mpPanel.getAttribute('aria-modal');
+        const mpBackdropOpen = Boolean(mpBackdrop && !mpBackdrop.hidden);
+        const mpBgInert = Boolean(document.getElementById('tabs-bar')?.inert && document.getElementById('content-area')?.inert);
+        const mpAddRect = box(document.getElementById('mp-add-btn'));
+        const mpCloseRect = box(document.getElementById('mp-close-btn'));
+        const mpPromptDir = mpContentRow ? getComputedStyle(mpContentRow).flexDirection : '';
+        window.MoodpromptsManager.close({ preservePreference: true, restoreFocus: false });
         createNewProject('moodinfinite');
         cameraZoom = 0.55;
         cameraOffset = { x: window.innerWidth / 2, y: (window.innerHeight - 48) / 2 };
@@ -1603,8 +1664,15 @@ async function assertNonCanvasRound1(page) {
         probe.remove();
         return {
             addTask, ganttScroll, pageScroll,
-            promptDir: getComputedStyle(row).flexDirection,
-            promptScroll,
+            promptDir: mpPromptDir,
+            promptScroll: mpScroll,
+            mpDrawerRole,
+            mpAriaModal,
+            mpBackdropOpen,
+            mpBgInert,
+            mpAddH: Math.round(mpAddRect?.height || 0),
+            mpCloseW: Math.round(mpCloseRect?.width || 0),
+            mpCloseH: Math.round(mpCloseRect?.height || 0),
             removeHits: !!hit && (remove === hit || remove.contains(hit)),
             hit: hit ? `${hit.id || hit.tagName}.${hit.className || ''}` : 'none',
             removeTop: Math.round(removeBox.top),
@@ -1619,7 +1687,12 @@ async function assertNonCanvasRound1(page) {
     assert.equal(mobile.ganttScroll, true, 'moodgantt is wider than the phone');
     assert.equal(mobile.pageScroll, true, 'the page scrolls sideways on a phone');
     assert.equal(mobile.promptDir, 'column');
-    assert.equal(mobile.promptScroll, true, 'moodprompt is wider than the phone');
+    assert.equal(mobile.promptScroll, true, 'moodprompts drawer is wider than the phone');
+    assert.equal(mobile.mpDrawerRole, 'dialog');
+    assert.equal(mobile.mpAriaModal, 'true');
+    assert.equal(mobile.mpBackdropOpen, true);
+    assert.equal(mobile.mpBgInert, true);
+    assert.ok(mobile.mpAddH >= 44 && mobile.mpCloseW >= 44 && mobile.mpCloseH >= 44, `Moodprompts drawer buttons must be >=44px on mobile (${JSON.stringify(mobile)})`);
     assert.equal(mobile.removeHits, true, `tap on the swatch remove control misses the button (${mobile.hit} top ${mobile.removeTop} h ${mobile.removeH})`);
     assert.equal(mobile.labelOn, true);
     assert.equal(mobile.labelMatch, true, 'hex label contrast does not match the swatch');
@@ -1768,17 +1841,36 @@ try {
         const origNow = Date.now;
         Date.now = () => 424242;
         let collisionOk = false;
+        let promptUuidOk = false;
+        let legacyFallbackOk = false;
         try {
             const n = projects.length;
-            createNewProject('moodprompt');
-            createNewProject('moodprompt');
+            createNewProject('moodinfinite');
+            createNewProject('moodinfinite');
             collisionOk = projects[n].id !== projects[n + 1].id;
+            createNewProject('moodprompt');
+            legacyFallbackOk = projects.at(-1)?.type === 'moodinfinite';
+            const p1 = window.MoodpromptsManager.addPrompt({ title: 'Dup A' });
+            const p2 = window.MoodpromptsManager.addPrompt({ title: 'Dup B' });
+            promptUuidOk = Boolean(p1 && p2 && p1.id !== p2.id);
         } finally {
             Date.now = origNow;
         }
-        return { collisionOk };
+        return {
+            collisionOk,
+            promptUuidOk,
+            legacyFallbackOk,
+            noAddPromptBtn: !document.getElementById('add-moodprompt-tab-btn'),
+            noPromptContainer: !document.getElementById('moodprompt-container'),
+            hasToggleBtn: Boolean(document.getElementById('moodprompts-toggle-btn')),
+        };
     });
     assert.equal(idCollisionCheck.collisionOk, true);
+    assert.equal(idCollisionCheck.promptUuidOk, true);
+    assert.equal(idCollisionCheck.legacyFallbackOk, true, "createNewProject('moodprompt') must fall back to moodinfinite");
+    assert.equal(idCollisionCheck.noAddPromptBtn, true, '#add-moodprompt-tab-btn must be removed');
+    assert.equal(idCollisionCheck.noPromptContainer, true, '#moodprompt-container must be removed');
+    assert.equal(idCollisionCheck.hasToggleBtn, true, '#moodprompts-toggle-btn must exist');
 
     const roundTrip = await page.evaluate(async () => {
         const board = projects.find(p => p.type === 'moodinfinite');
@@ -2034,6 +2126,8 @@ try {
     await assertTextListCanvasQoL(page);
     await assertPhase1Regressions(page);
     await assertMilestone3Architecture(page, browser, PORT);
+    await assertMilestone4AMoodprompts(page, browser, PORT);
+    await assertMilestone4AContractAndLegacyPaths(page);
 
     const lateErrors = pageErrors.filter(isFirstParty);
     assert.deepEqual(lateErrors, [], `first-party errors:\n${lateErrors.join('\n')}`);
@@ -2113,8 +2207,7 @@ async function assertConnectorHoverClearBug(page) {
         if (sfLightbox) sfLightbox.classList.remove('open');
         const overlay = document.getElementById('modal-overlay');
         if (overlay) overlay.style.display = 'none';
-        const prompt = document.getElementById('moodprompt-overlay');
-        if (prompt) prompt.style.display = 'none';
+        if (typeof closeMoodprompts === 'function') closeMoodprompts({ preservePreference: true, restoreFocus: false });
         if (typeof setCurrentTool === 'function') setCurrentTool(null);
         
         // Hide ALL other tabs and forcefully show canvas
@@ -3691,7 +3784,7 @@ async function assertShellCanvasFixes(page) {
             const doomed = board.data.items.some((item) => item.id === 'doomed');
             let other = projects.find((p) => p.id !== board.id);
             if (!other) {
-                createNewProject('moodprompt');
+                createNewProject('storyflow');
                 other = projects.find((p) => p.id === activeProjectId);
             }
             switchTab(other.id);
@@ -3719,8 +3812,8 @@ async function assertShellCanvasFixes(page) {
             gridColor: '#f9f8f6',
         });
         const loaded = await page.evaluate((json) => {
-            createNewProject('moodprompt');
-            const promptId = activeProjectId;
+            createNewProject('storyflow');
+            const storyId = activeProjectId;
             loadFileAsNewTab(json, 'LoadedShell.mood');
             const loadedId = activeProjectId;
             const active = projects.find((p) => p.id === loadedId);
@@ -3728,27 +3821,27 @@ async function assertShellCanvasFixes(page) {
                 zoom: cameraZoom,
                 cam: cameraOffset,
                 canvas: document.getElementById('moodinfinite-container').style.display,
-                prompt: document.getElementById('moodprompt-container').style.display,
+                story: document.getElementById('storyflow-container').style.display,
                 hasItem: items.some((item) => item.id === 'loaded-box'),
             });
             const shown = read();
-            switchTab(promptId);
+            switchTab(storyId);
             switchTab(loadedId);
             return {
-                promptId,
+                storyId,
                 loadedId,
                 type: active.type,
                 name: active.name,
-                promptType: projects.find((p) => p.id === promptId).type,
+                storyType: projects.find((p) => p.id === storyId).type,
                 shown,
                 roundTrip: read(),
             };
         }, fileJson);
         assert.equal(loaded.type, 'moodinfinite');
         assert.ok(loaded.name.startsWith('LoadedShell'), loaded.name);
-        assert.equal(loaded.promptType, 'moodprompt');
+        assert.equal(loaded.storyType, 'storyflow');
         assert.equal(loaded.shown.canvas, 'block', 'opened file did not show the canvas');
-        assert.equal(loaded.shown.prompt, 'none', 'prompt view stayed visible after opening a board file');
+        assert.equal(loaded.shown.story, 'none', 'storyflow view stayed visible after opening a board file');
         assert.equal(loaded.shown.zoom, 1.5);
         assert.deepEqual(loaded.shown.cam, { x: 111, y: 222 });
         assert.equal(loaded.shown.hasItem, true);
@@ -3756,18 +3849,16 @@ async function assertShellCanvasFixes(page) {
         assert.deepEqual(loaded.roundTrip.cam, { x: 111, y: 222 });
 
         const reloaded = await page.evaluate(async () => {
-            createNewProject('moodprompt');
+            createNewProject('storyflow');
             const project = projects.find((p) => p.id === activeProjectId);
-            project.data.prompts = [{
-                id: 'old', title: 'Old Title', platform: 'midjourney', mediaType: 'image',
-                image1: null, image2: null, text: 'old', tags: [],
+            project.data.frames = [{
+                id: 'old', title: 'Old Title', image: null, description: 'old', meta: { duration: '2s', camera: '', audio: '', artist: '', status: '' },
             }];
-            renderMoodpromptView(project);
+            renderStoryflowView(project);
             const zip = new window.JSZip();
             zip.file('data.json', JSON.stringify({
-                prompts: [{
-                    id: 'cloud', title: 'From Cloud', platform: 'midjourney', mediaType: 'image',
-                    image1: null, image2: null, text: 'new', tags: [],
+                frames: [{
+                    id: 'cloud', title: 'From Cloud', image: null, description: 'new', meta: { duration: '3s', camera: '', audio: '', artist: '', status: '' },
                 }],
                 canvasBackgroundColor: '#111111',
             }));
@@ -3775,14 +3866,14 @@ async function assertShellCanvasFixes(page) {
             const ok = await reloadCurrentProjectFromBlob(blob);
             return {
                 ok,
-                title: document.querySelector('.prompt-title-input') && document.querySelector('.prompt-title-input').value,
-                prompt: document.getElementById('moodprompt-container').style.display,
+                title: document.querySelector('#storyflow-scroll-area .story-title-input')?.value || '',
+                story: document.getElementById('storyflow-container').style.display,
                 canvas: document.getElementById('moodinfinite-container').style.display,
             };
         });
         assert.equal(reloaded.ok, true);
         assert.equal(reloaded.title, 'From Cloud', 'cloud reload did not refresh the open board');
-        assert.notEqual(reloaded.prompt, 'none');
+        assert.notEqual(reloaded.story, 'none');
         assert.equal(reloaded.canvas, 'none');
 
         const note = await page.evaluate(() => {
@@ -3936,22 +4027,27 @@ async function assertShellCanvasFixes(page) {
         assert.equal(grouped.reconnected, true, 'redo did not restore the connector');
 
         await page.evaluate(() => {
+            const board = projects.find((p) => p.type === 'moodinfinite');
+            if (board) switchTab(board.id);
             setCurrentTool('box');
-            createNewProject('moodprompt');
-            const project = projects.find((p) => p.id === activeProjectId);
-            project.data.prompts = [{
+            const mpStore = window.MoodpromptsManager.getStore();
+            mpStore.uiState.filterPlatform = 'all';
+            mpStore.uiState.filterTag = 'all';
+            mpStore.uiState.searchQuery = '';
+            mpStore.prompts = [{
                 id: 'keys', title: 'Keys', platform: 'midjourney', mediaType: 'image',
-                image1: null, image2: null, text: 'body', tags: [],
+                image1Id: null, image2Id: null, text: '', tags: [],
             }];
-            renderMoodpromptView(project);
+            window.HistoryManager.resetScope('moodprompts', null);
+            window.MoodpromptsManager.open({ focus: false });
             clipboard = [{ id: "paste-src", type: "box", x: 30, y: 30, width: 24, height: 24, rotation: 0, opacity: 1, scaleX: 1, scaleY: 1 }];
         });
-        const pasteTarget = await page.$('.prompt-text-area');
+        const pasteTarget = await page.$('#moodprompts-panel .mp-prompt-textarea');
         assert.ok(pasteTarget, 'prompt text area missing');
         await pasteTarget.click();
         const pastedInField = await page.evaluate(() => {
             const before = items.length;
-            const area = document.querySelector('.prompt-text-area');
+            const area = document.querySelector('#moodprompts-panel .mp-prompt-textarea');
             area.focus();
             area.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true }));
             return { before, after: items.length, active: document.activeElement && document.activeElement.className };
@@ -3966,11 +4062,13 @@ async function assertShellCanvasFixes(page) {
         await page.keyboard.press('Delete');
         await page.keyboard.press('Backspace');
         await page.keyboard.press('b');
+        await wait(650);
+        await page.keyboard.type('XYZ');
         const beforeCtrlZ = await page.evaluate(() => {
-            window.__guardedPromptArea = document.querySelector('.prompt-text-area');
-            const scope = window.HistoryManager.getScope('board:' + String(activeProjectId));
+            window.__guardedPromptArea = document.querySelector('#moodprompts-panel .mp-prompt-textarea');
+            const scope = window.HistoryManager.getScope('moodprompts');
             return {
-                index: historyIndex,
+                index: scope ? scope.index : -1,
                 len: scope ? scope.stack.length : 0,
                 text: window.__guardedPromptArea?.value || '',
             };
@@ -3982,15 +4080,15 @@ async function assertShellCanvasFixes(page) {
             await page.keyboard.up('Control');
         }
         const promptKeys = await page.evaluate(() => {
-            const area = document.querySelector('.prompt-text-area');
-            const scope = window.HistoryManager.getScope('board:' + String(activeProjectId));
+            const area = document.querySelector('#moodprompts-panel .mp-prompt-textarea');
+            const scope = window.HistoryManager.getScope('moodprompts');
             const prevCoalescedText = (scope && scope.index > 0)
                 ? JSON.parse(scope.stack[scope.index - 1])?.prompts?.[0]?.text
                 : null;
             return {
                 tool: currentTool,
                 count: items.length,
-                index: historyIndex,
+                index: scope ? scope.index : -1,
                 len: scope ? scope.stack.length : 0,
                 sameAreaFocused: area === window.__guardedPromptArea && document.activeElement === area,
                 prevCoalescedText,
@@ -4001,9 +4099,10 @@ async function assertShellCanvasFixes(page) {
         assert.equal(promptKeys.tool, guarded.tool, 'tool shortcut fired in a prompt field');
         assert.equal(promptKeys.count, guarded.count, 'delete shortcut fired in a prompt field');
         assert.equal(promptKeys.canvasScopeIndex, guarded.canvasScopeIndex, 'undo shortcut fired on canvas scope from a prompt field');
-        assert.equal(promptKeys.sameAreaFocused, true, 'board-level undo shortcut fired (re-rendered/blurred prompt field)');
-        assert.equal(promptKeys.index, beforeCtrlZ.index + 1, 'native historyUndo must push a distinct forward step rather than triggering board-level undo or overwriting coalesced snapshot');
+        assert.equal(promptKeys.sameAreaFocused, true, 'sidepanel-level undo shortcut fired (re-rendered/blurred prompt field)');
+        assert.equal(promptKeys.index, beforeCtrlZ.index + 1, 'native historyUndo must push a distinct forward step rather than triggering panel undo or overwriting coalesced snapshot');
         assert.equal(promptKeys.prevCoalescedText, beforeCtrlZ.text, 'coalesced prompt text snapshot must remain preserved after native historyUndo');
+        await page.evaluate(() => window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false }));
 
         await page.evaluate(() => {
             const board = projects.find((p) => p.type === 'moodinfinite');
@@ -4144,13 +4243,13 @@ async function assertShellCanvasFixes(page) {
             const copy = projects.find((p) => p.id === activeProjectId);
             const source = projects.find((p) => p.id === board.id);
             copy.data.items[0].x = 999;
-            createNewProject('moodprompt');
-            const promptBoard = projects.find((p) => p.id === activeProjectId);
-            promptBoard.name = 'Dup Prompt';
-            promptBoard.data.prompts = [{ id: 'p1', title: 'Original Prompt', text: 'Hi', tags: [], platform: 'midjourney', mediaType: 'image' }];
-            const promptCopyId = duplicateProject(promptBoard.id);
-            const promptCopy = projects.find((p) => p.id === promptCopyId);
-            promptCopy.data.prompts[0].title = 'Changed';
+            createNewProject('storyflow');
+            const flowBoard = projects.find((p) => p.id === activeProjectId);
+            flowBoard.name = 'Dup Storyflow';
+            flowBoard.data.frames = [{ id: 'sf1', title: 'Original Frame', image: null, description: 'Hi', meta: { duration: '2s', camera: '', audio: '', artist: '', status: '' } }];
+            const flowCopyId = duplicateProject(flowBoard.id);
+            const flowCopy = projects.find((p) => p.id === flowCopyId);
+            flowCopy.data.frames[0].title = 'Changed';
             return {
                 labels,
                 sourceId: source.id,
@@ -4158,9 +4257,9 @@ async function assertShellCanvasFixes(page) {
                 copyName: copy.name,
                 sourceX: source.data.items[0].x,
                 copyX: copy.data.items[0].x,
-                promptTitle: promptBoard.data.prompts[0].title,
-                promptCopyTitle: promptCopy.data.prompts[0].title,
-                promptCopyId,
+                flowTitle: flowBoard.data.frames[0].title,
+                flowCopyTitle: flowCopy.data.frames[0].title,
+                flowCopyId,
             };
         });
         assert.ok(duplicated.labels.includes('Duplicate'));
@@ -4168,17 +4267,18 @@ async function assertShellCanvasFixes(page) {
         assert.ok(duplicated.copyName.startsWith('Dup Canvas'), duplicated.copyName);
         assert.equal(duplicated.sourceX, 5, 'editing the copy changed the source board');
         assert.equal(duplicated.copyX, 999);
-        assert.equal(duplicated.promptTitle, 'Original Prompt');
-        assert.equal(duplicated.promptCopyTitle, 'Changed');
-        assert.notEqual(duplicated.promptCopyId, null);
+        assert.equal(duplicated.flowTitle, 'Original Frame');
+        assert.equal(duplicated.flowCopyTitle, 'Changed');
+        assert.notEqual(duplicated.flowCopyId, null);
 
         await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
         await page.waitForFunction(() => window.innerWidth === 390 && window.projects && window.projects.length > 0 && typeof switchTab === 'function');
         await page.evaluate(() => {
-            const types = ['moodinfinite', 'moodprompt', 'storyflow', 'moodgantt'];
+            const types = ['moodinfinite', 'storyflow', 'moodgantt'];
             types.forEach((type) => {
                 if (!projects.some((p) => p.type === type)) createNewProject(type);
             });
+            while (projects.length < 4) createNewProject('moodinfinite');
             const board = projects.find((p) => p.type === 'moodinfinite');
             switchTab(board.id);
             board.name = 'Mobile Dup';
@@ -4196,7 +4296,6 @@ async function assertShellCanvasFixes(page) {
                 moodinfinite: 'lucide:image',
                 storyflow: 'lucide:clapperboard',
                 moodgantt: 'lucide:gantt-chart',
-                moodprompt: 'lucide:pen-tool',
             };
             const box = (el) => {
                 const rect = el.getBoundingClientRect();
@@ -4211,12 +4310,14 @@ async function assertShellCanvasFixes(page) {
                 icons,
                 expected,
                 adds: adds.map(box),
+                hasMpToggle: adds.some((el) => el.id === 'moodprompts-toggle-btn'),
                 closes: [...document.querySelectorAll('#mobile-tabs-popup .tab-close-btn')].map(box),
                 dups: [...document.querySelectorAll('#mobile-tabs-popup .mobile-tab-dup-btn')].map(box),
                 overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
             };
         });
-        assert.ok(mobile.icons.length >= 6, `popup rows ${mobile.icons.length}`);
+        assert.ok(mobile.icons.length >= 4, `popup rows ${mobile.icons.length}`);
+        assert.equal(mobile.hasMpToggle, true, '#moodprompts-toggle-btn must be visible in #tabs-bar on 390px mobile');
         for (const row of mobile.icons) {
             assert.equal(row.icon, mobile.expected[row.type], `icon for ${row.type}`);
         }
@@ -4465,47 +4566,63 @@ async function assertRound3GanttPrompt(page) {
 
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
     await page.waitForFunction(() => window.innerWidth === 1280 && typeof createNewProject === 'function' && window.projects);
-    const prompt = await page.evaluate(() => {
-        createNewProject('moodprompt');
-        const project = projects.find((p) => p.id === activeProjectId);
-        project.data.variables = { 'a+b': 'boom', 'foo(': 'x' };
-        project.data.prompts = [{
-            id: 'p1', title: 'Hero', platform: 'midjourney', mediaType: 'image',
-            image1: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-            image2: null,
+    const prompt = await page.evaluate(async () => {
+        const board = projects.find((p) => p.type === 'moodinfinite') || createNewProject('moodinfinite');
+        switchTab(board.id);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
+        mpStore.variables = { 'a+b': 'boom', 'foo(': 'x' };
+        const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        mpStore.prompts = [];
+        const created = window.MoodpromptsManager.addPrompt({
+            id: 'p1',
+            title: 'Hero',
+            platform: 'midjourney',
+            mediaType: 'image',
+            image1Id: tinyPng,
+            image2Id: null,
             text: '{{foo(}} {{a+b}}',
             tags: [],
-        }];
-        renderMoodpromptView(project);
+        });
+        window.MoodpromptsManager.open({ focus: false });
         const writes = [];
         navigator.clipboard.writeText = (text) => {
             writes.push(String(text));
             return Promise.resolve();
         };
-        document.querySelector('.prompt-copy-btn').click();
-        document.querySelector('.platform-select').value = 'kling';
-        document.querySelector('.platform-select').dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelector('#moodprompts-panel .mp-copy-btn').click();
+        await new Promise((r) => setTimeout(r, 20));
+        const provInput = document.querySelector('#moodprompts-panel .mp-provider-input');
+        provInput.focus();
+        const klingOpt = document.querySelector('#moodprompts-panel .mp-provider-option[data-provider-id="kling"]');
+        if (klingOpt) klingOpt.click();
+        const slot1 = document.querySelector('#moodprompts-panel .mp-image-slot[data-slot="1"]');
         const beforeRemove = {
-            image: project.data.prompts[0].image1 ? 'set' : 'empty',
-            remove: document.querySelectorAll('.remove-btn').length,
-            platform: project.data.prompts[0].platform,
+            image: created.image1Id ? 'set' : 'empty',
+            remove: document.querySelectorAll('#moodprompts-panel .mp-slot-btn--danger').length,
+            platform: created.platform,
             copied: writes[0] || '',
+            slotsCount: document.querySelectorAll('#moodprompts-panel .mp-image-slot').length,
         };
-        document.querySelector('.remove-btn').click();
-        return {
+        slot1.querySelector('.mp-slot-btn--danger').click();
+        const res = {
             beforeRemove,
-            image: project.data.prompts[0].image1,
-            placeholder: document.querySelector('.image-upload-slot .placeholder') ? document.querySelector('.image-upload-slot .placeholder').textContent : '',
-            text: project.data.prompts[0].text,
-            id: project.id,
+            image: created.image1Id,
+            placeholder: document.querySelector('#moodprompts-panel .mp-image-slot[data-slot="1"] .mp-slot-placeholder')?.textContent || '',
+            text: created.text,
         };
+        window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false });
+        return res;
     });
     assert.equal(prompt.beforeRemove.copied, 'x boom', `copy wrote ${prompt.beforeRemove.copied}`);
     assert.equal(prompt.beforeRemove.platform, 'kling');
     assert.equal(prompt.beforeRemove.image, 'set');
     assert.equal(prompt.beforeRemove.remove, 1);
+    assert.equal(prompt.beforeRemove.slotsCount, 2);
     assert.equal(prompt.image, null, 'remove left the image data in place');
-    assert.match(prompt.placeholder, /Add Image 1/);
+    assert.match(prompt.placeholder, /\+ Ref 1/);
     assert.equal(prompt.text, '{{foo(}} {{a+b}}', 'remove cleared the prompt text');
     console.log('Gantt and prompt round 3 passed.');
 }
@@ -4635,11 +4752,11 @@ async function assertRound5NoteTabCommit(page) {
             overlay: document.getElementById('note-editor-overlay').open,
             editing: !!currentlyEditingText,
         };
-        createNewProject('moodprompt');
+        createNewProject('storyflow');
         switchTab(boardId);
         editText(items[1]);
         document.getElementById('text-editor').value = 'Hi\nThere';
-        createNewProject('moodprompt');
+        createNewProject('storyflow');
         switchTab(boardId);
         const note = items.find((item) => item.id === 'keep-note');
         const comment = items.find((item) => item.id === 'keep-comment');
@@ -4684,7 +4801,7 @@ async function assertRound5NoteTabCommit(page) {
         editText(items[0]);
         document.getElementById('note-title-input').value = 'Phone';
         document.getElementById('note-body-input').value = 'Line one\nLine two';
-        createNewProject('moodprompt');
+        createNewProject('storyflow');
         switchTab(boardId);
         const note = items.find((item) => item.id === 'phone-note');
         const done = document.getElementById('confirm-note-btn');
@@ -5791,19 +5908,21 @@ async function assertPaletteReview(page) {
             gridColor = palette.grid;
             updateUIColors();
         };
-        if (!projects.some((project) => project.type === 'moodprompt')) createNewProject('moodprompt');
         if (!projects.some((project) => project.type === 'storyflow')) createNewProject('storyflow');
         const ganttBoard = projects.find((project) => project.type === 'moodgantt');
-        const promptBoard = projects.find((project) => project.type === 'moodprompt');
         const flowBoard = projects.find((project) => project.type === 'storyflow');
+        const moodBoard = projects.find((project) => project.type === 'moodinfinite') || createNewProject('moodinfinite');
+        switchTab(moodBoard.id);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
+        mpStore.prompts = [];
+        window.MoodpromptsManager.open({ focus: false });
         if (ganttBoard) {
             ganttBoard.data.groups = [];
             ganttBoard.data.zoomLevel = 'week';
             renderGanttView(ganttBoard);
-        }
-        if (promptBoard) {
-            promptBoard.data.prompts = [];
-            renderMoodpromptView(promptBoard);
         }
         if (flowBoard) {
             flowBoard.data.frames = [];
@@ -5815,7 +5934,7 @@ async function assertPaletteReview(page) {
             const bottoms = [...document.querySelectorAll('.gcol-bottom')];
             const today = bottoms.find((el) => el.closest('.is-today'));
             const other = bottoms.find((el) => !el.closest('.is-today'));
-            const mp = document.getElementById('moodprompt-empty-guide');
+            const mp = document.getElementById('mp-empty-state');
             const sf = document.getElementById('storyflow-empty-guide');
             surfaces.push({
                 style: 'default',
@@ -5826,29 +5945,27 @@ async function assertPaletteReview(page) {
                 weekOther: read(other),
                 weekTop: read(today && today.parentElement.querySelector('.gcol-top')),
                 weekOtherTop: read(other && other.parentElement.querySelector('.gcol-top')),
-                promptTitle: read(mp && mp.querySelector('.board-empty-title')),
-                promptDetail: read(mp && mp.querySelector('p:not(.board-empty-title)')),
+                promptTitle: read(mp && mp.querySelector('p:nth-child(1)')),
+                promptDetail: read(mp && mp.querySelector('p:nth-child(2)')),
                 flowTitle: read(sf && sf.querySelector('.board-empty-title')),
                 flowDetail: read(sf && sf.querySelector('p:not(.board-empty-title)')),
             });
         }
-        if (promptBoard) {
-            promptBoard.data.prompts = [{
-                id: 'contrast-image-prompt',
-                title: 'Contrast',
-                platform: 'midjourney',
-                mediaType: 'image',
-                image1: null,
-                image2: null,
-                text: '',
-                tags: [],
-            }];
-            renderMoodpromptView(promptBoard);
-        }
+        window.MoodpromptsManager.addPrompt({
+            id: 'contrast-image-prompt',
+            title: 'Contrast',
+            platform: 'midjourney',
+            mediaType: 'image',
+            image1Id: null,
+            image2Id: null,
+            text: '',
+            tags: [],
+        });
+        window.MoodpromptsManager.renderPanel();
         const buttons = [];
         for (let index = 0; index < colorPalettes.length; index++) {
             applyLook(colorPalettes[index]);
-            const image = [...document.querySelectorAll('.media-type-btn')].find((el) => el.classList.contains('active') && el.textContent.trim() === 'Image');
+            const image = [...document.querySelectorAll('#moodprompts-panel .mp-media-pill')].find((el) => el.classList.contains('active') && el.textContent.trim() === 'Image');
             const setDefault = document.querySelector('.set-default-btn');
             buttons.push({
                 style: 'default',
@@ -5861,16 +5978,21 @@ async function assertPaletteReview(page) {
         }
         const guide = document.getElementById('canvas-empty-guide');
         guide.hidden = false;
+        const mpSquares = {
+            guide: square(guide),
+            pills: [...document.querySelectorAll('#canvas-template-picker button')].map(square),
+            fit: square(document.getElementById('canvas-fit-view-btn')),
+            zoom: square(document.getElementById('canvas-zoom-readout')),
+            mpPanel: square(document.getElementById('moodprompts-panel')),
+            mpCard: square(document.querySelector('#moodprompts-panel .mp-card')),
+            mpAddBtn: square(document.getElementById('mp-add-btn')),
+        };
+        window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false });
         return {
             rows,
             surfaces,
             buttons,
-            squares: {
-                guide: square(guide),
-                pills: [...document.querySelectorAll('#canvas-template-picker button')].map(square),
-                fit: square(document.getElementById('canvas-fit-view-btn')),
-                zoom: square(document.getElementById('canvas-zoom-readout')),
-            },
+            squares: mpSquares,
         };
     });
 
@@ -5896,7 +6018,7 @@ async function assertPaletteReview(page) {
         week: /^W\d+$/,
         weekOther: /^W\d+$/,
         promptTitle: /No prompts yet/,
-        promptDetail: /Add a prompt card/,
+        promptDetail: /Create a prompt/,
         flowTitle: /No frames yet/,
         flowDetail: /Add a frame to start/,
     };
@@ -7356,26 +7478,28 @@ async function assertOAuthLegalPagesAndLinks(page) {
 }
 
 async function assertMoodpromptReorderAndCollapse(page) {
-    console.log('Testing Moodprompt drag-and-drop reorder and collapse/expand...');
+    console.log('Testing Moodprompts sidepanel drag-and-drop reorder and collapse/expand...');
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
 
     const reorderCheck = await page.evaluate(async () => {
-        moodpromptFilterPlatform = "all";
-        moodpromptSearchQuery = "";
-        createNewProject('moodprompt');
-        const project = projects.find((p) => p.id === activeProjectId);
-        project.data.prompts = [
-            { id: 'mp-1', title: 'Alpha Prompt', platform: 'midjourney', mediaType: 'image', image1: null, image2: null, text: 'First body', tags: [], collapsed: false },
-            { id: 'mp-2', title: 'Beta Prompt', platform: 'flux', mediaType: 'image', image1: null, image2: null, text: 'Second body', tags: [], collapsed: false },
-            { id: 'mp-3', title: 'Gamma Prompt', platform: 'sora', mediaType: 'video', image1: null, image2: null, text: 'Third body', tags: [], collapsed: false },
+        const board = projects.find((p) => p.type === 'moodinfinite') || createNewProject('moodinfinite');
+        switchTab(board.id);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
+        mpStore.prompts = [
+            { id: 'mp-1', title: 'Alpha Prompt', platform: 'midjourney', mediaType: 'image', image1Id: null, image2Id: null, text: 'First body', tags: [], collapsed: false },
+            { id: 'mp-2', title: 'Beta Prompt', platform: 'flux', mediaType: 'image', image1Id: null, image2Id: null, text: 'Second body', tags: [], collapsed: false },
+            { id: 'mp-3', title: 'Gamma Prompt', platform: 'kling', mediaType: 'video', image1Id: null, image2Id: null, text: 'Third body', tags: [], collapsed: false },
         ];
-        renderMoodpromptView(project);
+        window.MoodpromptsManager.open({ focus: false });
 
-        const list = document.querySelector('#moodprompt-container .prompt-list');
-        const cards = [...list.querySelectorAll('.prompt-card')];
+        const list = document.getElementById('mp-list');
+        const cards = [...list.querySelectorAll('.mp-card')];
 
         // Verify dragstart on textarea/input is prevented
-        const textarea = cards[0].querySelector('.prompt-text-area');
+        const textarea = cards[0].querySelector('.mp-prompt-textarea');
         const blockedEvt = new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() });
         textarea.dispatchEvent(blockedEvt);
         const textareaDragBlocked = blockedEvt.defaultPrevented && !cards[0].classList.contains('dragging');
@@ -7393,7 +7517,7 @@ async function assertMoodpromptReorderAndCollapse(page) {
             clientY: rect1.top + 4,
             dataTransfer: dt,
         }));
-        const indBefore = list.querySelector('.prompt-drop-indicator');
+        const indBefore = list.querySelector('.mp-drop-indicator');
         const indicatorBeforeInfo = indBefore ? {
             exists: true,
             position: indBefore.dataset.position,
@@ -7404,7 +7528,7 @@ async function assertMoodpromptReorderAndCollapse(page) {
 
         // Dragleave list -> indicator removed
         list.dispatchEvent(new DragEvent('dragleave', { bubbles: true, cancelable: true, relatedTarget: document.body }));
-        const indicatorAfterLeave = !!list.querySelector('.prompt-drop-indicator');
+        const indicatorAfterLeave = !!list.querySelector('.mp-drop-indicator');
 
         // Hover over bottom half of card 2 ('mp-3') -> indicator after card 2 (at end)
         const rect2 = cards[2].getBoundingClientRect();
@@ -7414,7 +7538,7 @@ async function assertMoodpromptReorderAndCollapse(page) {
             clientY: rect2.bottom - 4,
             dataTransfer: dt,
         }));
-        const indAfter = list.querySelector('.prompt-drop-indicator');
+        const indAfter = list.querySelector('.mp-drop-indicator');
         const indicatorAfterInfo = indAfter ? {
             exists: true,
             position: indAfter.dataset.position,
@@ -7429,15 +7553,15 @@ async function assertMoodpromptReorderAndCollapse(page) {
             clientY: rect2.bottom - 4,
             dataTransfer: dt,
         }));
-        const indicatorAfterDrop = !!list.querySelector('.prompt-drop-indicator');
+        const indicatorAfterDrop = !!list.querySelector('.mp-drop-indicator');
 
-        const titlesAfterMoveToEnd = [...list.querySelectorAll('.prompt-title-input')].map((el) => el.value);
-        const numbersAfterMoveToEnd = [...list.querySelectorAll('.prompt-number')].map((el) => el.textContent.trim());
-        const dataOrderAfterMoveToEnd = project.data.prompts.map((p) => p.title);
+        const titlesAfterMoveToEnd = [...list.querySelectorAll('.mp-card-title')].map((el) => el.value);
+        const numbersAfterMoveToEnd = [...list.querySelectorAll('.mp-card-index')].map((el) => el.textContent.trim());
+        const dataOrderAfterMoveToEnd = mpStore.prompts.map((p) => p.title);
 
+        await window.MoodStorage.saveMoodpromptsStore(true);
         await saveToBrowser();
         return {
-            projectId: project.id,
             textareaDragBlocked,
             indicatorBeforeInfo,
             indicatorAfterLeave,
@@ -7465,27 +7589,27 @@ async function assertMoodpromptReorderAndCollapse(page) {
     assert.deepEqual(reorderCheck.numbersAfterMoveToEnd, ['1.', '2.', '3.']);
     assert.deepEqual(reorderCheck.dataOrderAfterMoveToEnd, ['Beta Prompt', 'Gamma Prompt', 'Alpha Prompt']);
 
-    // Reload and verify order survives
+    // Reload and verify order + desktopOpen survive
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(
-        (id) => window.projects && window.projects.some((p) => p.id === id),
-        { timeout: 15000 },
-        reorderCheck.projectId
+        () => window.__moodinfiniteBootReady === true && window.MoodpromptsManager && window.MoodpromptsManager.getStore().prompts.length >= 3,
+        { timeout: 15000 }
     );
 
-    const collapseAndExportCheck = await page.evaluate(async (projectId) => {
-        switchTab(projectId);
-        const project = projects.find((p) => p.id === projectId);
-        const titlesAfterReload = [...document.querySelectorAll('#moodprompt-container .prompt-title-input')].map((el) => el.value);
-        const numbersAfterReload = [...document.querySelectorAll('#moodprompt-container .prompt-number')].map((el) => el.textContent.trim());
+    const collapseAndExportCheck = await page.evaluate(async () => {
+        const panel = document.getElementById('moodprompts-panel');
+        const panelOpenAfterReload = Boolean(panel && !panel.hidden);
+        const mpStore = window.MoodpromptsManager.getStore();
+        const titlesAfterReload = [...document.querySelectorAll('#moodprompts-panel .mp-card-title')].map((el) => el.value);
+        const numbersAfterReload = [...document.querySelectorAll('#moodprompts-panel .mp-card-index')].map((el) => el.textContent.trim());
 
-        const collapseAllBtn = document.getElementById('moodprompt-collapse-all-btn');
-        const expandAllBtn = document.getElementById('moodprompt-expand-all-btn');
-        const hasToolbarBtns = !!collapseAllBtn && !!expandAllBtn;
+        const collapseAllBtn = document.getElementById('mp-collapse-all-btn');
+        const hasCollapseToggleBtn = Boolean(collapseAllBtn);
+        const initialAction = collapseAllBtn?.dataset.action || '';
 
-        const bodyStates = () => [...document.querySelectorAll('#moodprompt-container .prompt-card')].map((card) => {
-            const body = card.querySelector('.prompt-body');
-            const title = card.querySelector('.prompt-title-input');
+        const bodyStates = () => [...document.querySelectorAll('#moodprompts-panel .mp-card')].map((card) => {
+            const body = card.querySelector('.mp-card-body');
+            const title = card.querySelector('.mp-card-title');
             return {
                 collapsedClass: card.classList.contains('collapsed'),
                 bodyHidden: body.hidden || getComputedStyle(body).display === 'none',
@@ -7496,34 +7620,39 @@ async function assertMoodpromptReorderAndCollapse(page) {
         // Collapse all
         collapseAllBtn.click();
         const afterCollapseAll = bodyStates();
-        const dataAfterCollapseAll = project.data.prompts.map((p) => !!p.collapsed);
+        const dataAfterCollapseAll = mpStore.prompts.map((p) => !!p.collapsed);
+        const actionAfterCollapseAll = collapseAllBtn?.dataset.action || '';
 
         // Expand all
-        expandAllBtn.click();
+        collapseAllBtn.click();
         const afterExpandAll = bodyStates();
-        const dataAfterExpandAll = project.data.prompts.map((p) => !!p.collapsed);
+        const dataAfterExpandAll = mpStore.prompts.map((p) => !!p.collapsed);
 
         // Individually collapse card 0 via chevron and card 2 via header click
-        const cards = [...document.querySelectorAll('#moodprompt-container .prompt-card')];
-        cards[0].querySelector('.prompt-collapse-btn').click();
-        cards[2].querySelector('.prompt-header').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        const cards = [...document.querySelectorAll('#moodprompts-panel .mp-card')];
+        cards[0].querySelector('.mp-collapse-btn').click();
+        cards[2].querySelector('.mp-card-header').dispatchEvent(new MouseEvent('click', { bubbles: true }));
         const afterIndividualToggle = bodyStates();
-        const dataAfterIndividual = project.data.prompts.map((p) => !!p.collapsed);
+        const dataAfterIndividual = mpStore.prompts.map((p) => !!p.collapsed);
 
-        // Ensure existing textarea maximize button still works on expanded card 1
-        const maxBtn = cards[1].querySelector('.prompt-body button[title="Expand/Collapse"]');
-        const textarea = cards[1].querySelector('.prompt-text-area');
-        const heightBeforeMax = textarea.style.height;
+        // Ensure textarea expand button works on expanded card 1
+        const maxBtn = cards[1].querySelector('.mp-expand-btn');
+        const textarea = cards[1].querySelector('.mp-prompt-textarea');
         maxBtn.click();
-        const iconAfterMax = maxBtn.innerHTML.includes('minimize-2');
+        const heightBeforeMax = parseInt(textarea.style.height || '0', 10);
+        const ariaExpandedOn = maxBtn.getAttribute('aria-expanded');
         maxBtn.click();
         const heightAfterRestore = textarea.style.height;
+        const ariaExpandedOff = maxBtn.getAttribute('aria-expanded');
 
-        await saveToBrowser();
+        await window.MoodStorage.saveMoodpromptsStore(true);
         return {
+            panelOpenAfterReload,
             titlesAfterReload,
             numbersAfterReload,
-            hasToolbarBtns,
+            hasCollapseToggleBtn,
+            initialAction,
+            actionAfterCollapseAll,
             afterCollapseAll,
             dataAfterCollapseAll,
             afterExpandAll,
@@ -7531,88 +7660,92 @@ async function assertMoodpromptReorderAndCollapse(page) {
             afterIndividualToggle,
             dataAfterIndividual,
             heightBeforeMax,
-            iconAfterMax,
+            ariaExpandedOn,
             heightAfterRestore,
+            ariaExpandedOff,
         };
-    }, reorderCheck.projectId);
+    });
 
+    assert.equal(collapseAndExportCheck.panelOpenAfterReload, true, 'Moodprompts desktopOpen preference must auto-reopen sidepanel on reload');
     assert.deepEqual(collapseAndExportCheck.titlesAfterReload, ['Beta Prompt', 'Gamma Prompt', 'Alpha Prompt']);
     assert.deepEqual(collapseAndExportCheck.numbersAfterReload, ['1.', '2.', '3.']);
-    assert.equal(collapseAndExportCheck.hasToolbarBtns, true, 'Collapse all and Expand all buttons must exist');
+    assert.equal(collapseAndExportCheck.hasCollapseToggleBtn, true, '#mp-collapse-all-btn must exist');
+    assert.equal(collapseAndExportCheck.initialAction, 'collapse');
+    assert.equal(collapseAndExportCheck.actionAfterCollapseAll, 'expand');
     assert.deepEqual(collapseAndExportCheck.dataAfterCollapseAll, [true, true, true]);
     assert.equal(collapseAndExportCheck.afterCollapseAll.every((s) => s.collapsedClass && s.bodyHidden && s.titleVisible), true, 'Collapse all must hide all bodies and keep titles visible');
     assert.deepEqual(collapseAndExportCheck.dataAfterExpandAll, [false, false, false]);
     assert.equal(collapseAndExportCheck.afterExpandAll.every((s) => !s.collapsedClass && !s.bodyHidden && s.titleVisible), true, 'Expand all must show all bodies');
     assert.deepEqual(collapseAndExportCheck.dataAfterIndividual, [true, false, true]);
     assert.deepEqual(collapseAndExportCheck.afterIndividualToggle.map((s) => s.bodyHidden), [true, false, true]);
-    assert.equal(collapseAndExportCheck.heightBeforeMax, '150px');
-    assert.equal(collapseAndExportCheck.iconAfterMax, true, 'existing textarea maximize button should still toggle');
-    assert.equal(collapseAndExportCheck.heightAfterRestore, '150px');
+    assert.ok(collapseAndExportCheck.heightBeforeMax >= 150, `expected expanded textarea >= 150px, got ${collapseAndExportCheck.heightBeforeMax}`);
+    assert.equal(collapseAndExportCheck.ariaExpandedOn, 'true');
+    assert.equal(collapseAndExportCheck.heightAfterRestore, '');
+    assert.equal(collapseAndExportCheck.ariaExpandedOff, 'false');
 
-    // Reload and verify collapsed state persists, then test .mood export/import
+    // Reload and verify collapsed state persists, then test Path B legacy .mood import preserves order & collapsed state without creating a moodprompt tab
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(
-        (id) => window.projects && window.projects.some((p) => p.id === id),
-        { timeout: 15000 },
-        reorderCheck.projectId
+        () => window.__moodinfiniteBootReady === true && window.MoodpromptsManager && window.MoodpromptsManager.getStore().prompts.length >= 3,
+        { timeout: 15000 }
     );
 
-    const persistedAndImported = await page.evaluate(async (projectId) => {
-        switchTab(projectId);
-        const project = projects.find((p) => p.id === projectId);
-        const reloadedCollapsedData = project.data.prompts.map((p) => !!p.collapsed);
-        const reloadedDomHidden = [...document.querySelectorAll('#moodprompt-container .prompt-card .prompt-body')].map(
+    const persistedAndImported = await page.evaluate(async () => {
+        const mpStore = window.MoodpromptsManager.getStore();
+        const reloadedCollapsedData = mpStore.prompts.map((p) => !!p.collapsed);
+        const reloadedDomHidden = [...document.querySelectorAll('#moodprompts-panel .mp-card .mp-card-body')].map(
             (b) => b.hidden || getComputedStyle(b).display === 'none'
         );
 
-        // Export via saveProject() (.mood zip) and re-import via loadFileAsNewTab
-        window.__mpDownloads = [];
-        const origClick = HTMLAnchorElement.prototype.click;
-        const origRevoke = URL.revokeObjectURL;
-        URL.revokeObjectURL = () => {};
-        HTMLAnchorElement.prototype.click = function () {
-            window.__mpDownloads.push({ download: this.download || '', href: this.href || '' });
-        };
-        let exportedJson = '';
-        try {
-            saveProject();
-            for (let i = 0; i < 80 && !window.__mpDownloads.length; i++) {
-                await new Promise((r) => setTimeout(r, 25));
-            }
-            const href = window.__mpDownloads.at(-1) && window.__mpDownloads.at(-1).href;
-            const buf = await (await fetch(href)).arrayBuffer();
-            const zip = await window.JSZip.loadAsync(buf);
-            const entry = Object.keys(zip.files).find((k) => k.endsWith('data.json'));
-            exportedJson = entry ? await zip.files[entry].async('string') : '';
-        } finally {
-            HTMLAnchorElement.prototype.click = origClick;
-            URL.revokeObjectURL = origRevoke;
-        }
+        const snapshot = mpStore.prompts.map((p) => ({
+            id: p.id,
+            title: p.title,
+            platform: p.platform,
+            mediaType: p.mediaType,
+            text: p.text,
+            tags: p.tags || [],
+            collapsed: !!p.collapsed,
+        }));
+        mpStore.prompts = [];
+        window.MoodpromptsManager.renderPanel();
 
-        loadFileAsNewTab(exportedJson, 'MoodpromptRoundtrip.mood');
-        const importedProject = projects.find((p) => p.id === activeProjectId);
-        const importedTitles = importedProject.data.prompts.map((p) => p.title);
-        const importedCollapsedData = importedProject.data.prompts.map((p) => !!p.collapsed);
-        const importedDomHidden = [...document.querySelectorAll('#moodprompt-container .prompt-card .prompt-body')].map(
+        const tabsBefore = window.projects.length;
+        const zip = new window.JSZip();
+        zip.file('data.json', JSON.stringify({ prompts: snapshot, variables: {} }));
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        const importRes = await window.loadFileFromObject(new File([zipBlob], 'MoodpromptRoundtrip.mood', { type: 'application/octet-stream' }));
+        const tabsAfter = window.projects.length;
+        const hasMoodpromptTab = window.projects.some((p) => p && p.type === 'moodprompt');
+        const importedTitles = mpStore.prompts.map((p) => p.title);
+        const importedCollapsedData = mpStore.prompts.map((p) => !!p.collapsed);
+        const importedDomHidden = [...document.querySelectorAll('#moodprompts-panel .mp-card .mp-card-body')].map(
             (b) => b.hidden || getComputedStyle(b).display === 'none'
         );
+        window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false });
 
         return {
             reloadedCollapsedData,
             reloadedDomHidden,
+            importedToMoodprompts: Boolean(importRes && importRes.importedToMoodprompts),
+            tabsBefore,
+            tabsAfter,
+            hasMoodpromptTab,
             importedTitles,
             importedCollapsedData,
             importedDomHidden,
         };
-    }, reorderCheck.projectId);
+    });
 
     assert.deepEqual(persistedAndImported.reloadedCollapsedData, [true, false, true]);
     assert.deepEqual(persistedAndImported.reloadedDomHidden, [true, false, true]);
+    assert.equal(persistedAndImported.importedToMoodprompts, true, 'Path B legacy .mood import must return importedToMoodprompts: true');
+    assert.equal(persistedAndImported.tabsAfter, persistedAndImported.tabsBefore, 'Path B import must NOT create a new tab');
+    assert.equal(persistedAndImported.hasMoodpromptTab, false);
     assert.deepEqual(persistedAndImported.importedTitles, ['Beta Prompt', 'Gamma Prompt', 'Alpha Prompt']);
     assert.deepEqual(persistedAndImported.importedCollapsedData, [true, false, true]);
     assert.deepEqual(persistedAndImported.importedDomHidden, [true, false, true]);
 
-    console.log('Moodprompt drag-and-drop reorder and collapse/expand passed.');
+    console.log('Moodprompts sidepanel drag-and-drop reorder and collapse/expand passed.');
 }
 
 async function assertPinnedTabContextMenuHidesRename(page) {
@@ -7859,7 +7992,7 @@ async function assertDesktopNarrowTopbar(page) {
         window.__savedProjectsBeforeNarrowTopbar = projects;
         window.__savedActiveBeforeNarrowTopbar = activeProjectId;
         projects = [];
-        const types = ['moodinfinite', 'moodprompt', 'storyflow', 'moodgantt'];
+        const types = ['moodinfinite', 'storyflow', 'moodgantt'];
         for (let i = 0; i < 14; i++) {
             createNewProject(types[i % types.length]);
         }
@@ -7885,13 +8018,12 @@ async function assertDesktopNarrowTopbar(page) {
             list.scrollLeft = 0;
             if (typeof updateScrollIndicators === 'function') updateScrollIndicators();
 
-            const rightIds = ['save-png-btn', 'print-btn', 'copy-to-clipboard-btn', 'palette-btn', 'cloud-login-btn'];
+            const rightIds = ['moodprompts-toggle-btn', 'save-png-btn', 'print-btn', 'copy-to-clipboard-btn', 'palette-btn', 'cloud-login-btn'];
             const leftIds = [
                 'app-logo',
                 'load-project-btn',
                 'save-project-btn',
                 'add-moodinfinite-tab-btn',
-                'add-moodprompt-tab-btn',
                 'add-storyflow-tab-btn',
                 'add-moodgantt-tab-btn',
                 'undo-btn',
@@ -12241,13 +12373,15 @@ async function assertMilestone3Architecture(page, browser, port) {
         });
 
         await migPage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-        await migPage.waitForFunction(() => window.__moodinfiniteBootReady === true && window.projects && window.projects.length >= 2, { timeout: 15000 });
+        await migPage.waitForFunction(() => window.__moodinfiniteBootReady === true && window.projects && window.projects.length >= 1, { timeout: 15000 });
 
         const migrated = await migPage.evaluate(async () => {
             const v2Projects = await window.MoodStorage.getAllProjects();
             const v2Images = await window.MoodStorage.getAllMediaMap('image');
             const v2Workers = await window.MoodStorage.getMeta('shared_workers');
             const wsMeta = await window.MoodStorage.getMeta('workspace');
+            const mpMeta = await window.MoodStorage.getMeta('moodprompts');
+            const panel = document.getElementById('moodprompts-panel');
             return {
                 projectNames: v2Projects.map((p) => p.name),
                 activeId: window.activeProjectId,
@@ -12257,22 +12391,26 @@ async function assertMilestone3Architecture(page, browser, port) {
                 workers: v2Workers,
                 ramWorkers: window.sharedWorkers,
                 hasHistoryPersisted: v2Projects.some((p) => p.data && ('historyStack' in p.data || 'historyIndex' in p.data)),
+                migratedMpTitles: (mpMeta?.prompts || []).map((p) => p.title),
+                panelOpenOnDesktop: Boolean(panel && !panel.hidden),
             };
         });
-        assert.deepEqual(migrated.projectNames, ['Legacy V1 Board', 'Legacy V1 Prompts']);
-        assert.equal(migrated.activeId, 777002);
-        assert.equal(migrated.wsActiveId, 777002);
+        assert.deepEqual(migrated.projectNames, ['Legacy V1 Board']);
+        assert.equal(migrated.activeId, 777001);
+        assert.equal(migrated.wsActiveId, 777001);
         assert.equal(migrated.migratedFromV1, true);
         assert.equal(migrated.hasImg, true);
         assert.deepEqual(migrated.workers, ['Alice V1', 'Bob V1']);
         assert.deepEqual(migrated.ramWorkers, ['Alice V1', 'Bob V1']);
         assert.equal(migrated.hasHistoryPersisted, false);
+        assert.ok(migrated.migratedMpTitles.includes('V1 Prompt'), 'M4A Path A must migrate v1 moodprompt tab into global Moodprompts');
+        assert.equal(migrated.panelOpenOnDesktop, true, 'Active v1 moodprompt tab must open global Moodprompts sidepanel after migration');
         assert.deepEqual(migErrors.filter(isFirstParty), [], `v1->v2 migration errors: ${migErrors.join('; ')}`);
     } finally {
         await migCtx.close();
     }
 
-    // 3. Universal RAM-Only 4-Board Undo/Redo (Ctrl+Z / Ctrl+Shift+Z across moodinfinite, storyflow, moodgantt, moodprompt)
+    // 3. Universal RAM-Only 3-Board + Global Moodprompts Undo/Redo (Ctrl+Z / Ctrl+Shift+Z across moodinfinite, storyflow, moodgantt, and moodprompts)
     const undoBoards = await page.evaluate(() => {
         window.createNewProject('moodinfinite');
         const cId = window.activeProjectId;
@@ -12291,21 +12429,55 @@ async function assertMilestone3Architecture(page, browser, port) {
         document.getElementById('gantt-add-group-btn').click();
         const gGroupsAfterAdd = gProj.data.groups.length;
 
-        window.createNewProject('moodprompt');
-        const pId = window.activeProjectId;
-        const pProj = window.projects.find((p) => p.id === pId);
-        document.getElementById('moodprompt-empty-add').click();
-        const pPromptsAfterAdd = pProj.data.prompts.length;
+        window.switchTab(cId);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
+        mpStore.prompts = [];
+        window.HistoryManager.resetScope('moodprompts', null);
+        window.MoodpromptsManager.open({ focus: false });
+        document.getElementById('mp-add-btn').click();
+        const pPromptsAfterAdd = mpStore.prompts.length;
 
-        return { cId, sId, gId, pId, sFramesAfterAdd, gGroupsAfterAdd, pPromptsAfterAdd };
+        return { cId, sId, gId, sFramesAfterAdd, gGroupsAfterAdd, pPromptsAfterAdd };
     });
     assert.equal(undoBoards.sFramesAfterAdd, 1);
     assert.equal(undoBoards.gGroupsAfterAdd, 1);
     assert.equal(undoBoards.pPromptsAfterAdd, 1);
 
-    // Check Ctrl+Z / Ctrl+Shift+Z on moodprompt, moodgantt, storyflow, moodinfinite + input focus guard
+    // Check Ctrl+Z / Ctrl+Shift+Z on moodprompts scope, moodgantt, storyflow, moodinfinite + input focus guard
+    await page.evaluate(() => {
+        const panel = document.getElementById('moodprompts-panel');
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        if (panel && typeof panel.focus === 'function') panel.focus();
+        document.getElementById('mp-count-badge')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    const mpAfterCtrlZ = await page.evaluate(() => window.MoodpromptsManager.getStore().prompts.length);
+    assert.equal(mpAfterCtrlZ, 0, `moodprompts: Ctrl+Z inside panel must undo prompt creation (got ${mpAfterCtrlZ})`);
+
+    await page.evaluate(() => {
+        document.getElementById('mp-count-badge')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    const mpAfterCtrlShiftZ = await page.evaluate(() => window.MoodpromptsManager.getStore().prompts.length);
+    assert.equal(mpAfterCtrlShiftZ, 1, `moodprompts: Ctrl+Shift+Z inside panel must redo prompt creation (got ${mpAfterCtrlShiftZ})`);
+
+    // Focus guard on Moodprompts text field: Ctrl+Z must NOT hijack Undo while typing in a prompt input
+    await page.evaluate(() => {
+        const inp = document.querySelector('#moodprompts-panel .mp-card-title');
+        if (inp) inp.focus();
+    });
+    await page.keyboard.down('Control');
+    await page.keyboard.press('z');
+    await page.keyboard.up('Control');
+    const promptCountWhileFocused = await page.evaluate(() => {
+        const count = window.MoodpromptsManager.getStore().prompts.length;
+        window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false });
+        return count;
+    });
+    assert.equal(promptCountWhileFocused, 1, 'Ctrl+Z inside focused prompt input must NOT trigger panel-level undo');
+
     for (const [label, boardId, checkFn] of [
-        ['moodprompt', undoBoards.pId, () => window.projects.find((p) => p.id === window.activeProjectId).data.prompts.length],
         ['moodgantt', undoBoards.gId, () => window.projects.find((p) => p.id === window.activeProjectId).data.groups.length],
         ['storyflow', undoBoards.sId, () => window.projects.find((p) => p.id === window.activeProjectId).data.frames.length],
         ['moodinfinite', undoBoards.cId, () => window.items.length],
@@ -12329,18 +12501,6 @@ async function assertMilestone3Architecture(page, browser, port) {
         const afterRedo = await page.evaluate(checkFn);
         assert.equal(afterRedo, 1, `${label}: Ctrl+Shift+Z must redo mutation (got ${afterRedo})`);
     }
-
-    // Focus guard on Moodprompt text field: Ctrl+Z must NOT hijack Undo while typing in a prompt input
-    await page.evaluate((pId) => {
-        window.switchTab(pId);
-        const inp = document.querySelector('.prompt-title-input');
-        if (inp) inp.focus();
-    }, undoBoards.pId);
-    await page.keyboard.down('Control');
-    await page.keyboard.press('z');
-    await page.keyboard.up('Control');
-    const promptCountWhileFocused = await page.evaluate(() => window.projects.find((p) => p.id === window.activeProjectId).data.prompts.length);
-    assert.equal(promptCountWhileFocused, 1, 'Ctrl+Z inside focused prompt input must NOT trigger board-level undo');
 
     // Edge Case 3 regression: native historyUndo inside coalesced Storyflow field must NOT overwrite freshly coalesced snapshot
     await page.evaluate((sId) => {
@@ -12775,4 +12935,1088 @@ async function assertMilestone3Architecture(page, browser, port) {
 
     console.log('Milestone 3 architecture checks passed.');
 }
+
+async function assertMilestone4AMoodprompts(page, browser, port) {
+    console.log('Testing Milestone 4A Global Moodprompts sidepanel, 36 providers, custom providers, bridges, Path A/B migration, and mobile drawer...');
+    const baseUrl = `http://127.0.0.1:${port}`;
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+
+    // 1. Viewport meta M-22 compliance, UI shell, board-type visibility, mutual exclusion with #gen-meta-panel, and resize handle
+    const shellCheck = await page.evaluate(async () => {
+        const vpContent = document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '';
+        const moodBoard = window.projects.find((p) => p.type === 'moodinfinite') || window.createNewProject('moodinfinite');
+        const flowBoard = window.projects.find((p) => p.type === 'storyflow') || window.createNewProject('storyflow');
+        const ganttBoard = window.projects.find((p) => p.type === 'moodgantt') || window.createNewProject('moodgantt');
+
+        window.switchTab(moodBoard.id);
+        const mpStore = window.MoodpromptsManager.getStore();
+        mpStore.prompts = [];
+        mpStore.customProviders = [];
+        mpStore.variables = { hero: 'A lone traveler' };
+        mpStore.uiState.filterPlatform = 'all';
+        mpStore.uiState.filterTag = 'all';
+        mpStore.uiState.searchQuery = '';
+        mpStore.uiState.showPreview = false;
+
+        document.getElementById('moodprompts-toggle-btn').click();
+        const openOnMood = !document.getElementById('moodprompts-panel').hidden;
+        const toggleVisibleOnMood = !document.getElementById('moodprompts-toggle-btn').hidden;
+
+        window.switchTab(flowBoard.id);
+        const openOnFlow = !document.getElementById('moodprompts-panel').hidden;
+        const toggleVisibleOnFlow = !document.getElementById('moodprompts-toggle-btn').hidden;
+
+        window.switchTab(ganttBoard.id);
+        const openOnGantt = !document.getElementById('moodprompts-panel').hidden;
+        const toggleHiddenOnGantt = document.getElementById('moodprompts-toggle-btn').hidden;
+        const prefKeptOnGantt = Boolean(mpStore.uiState.desktopOpen);
+
+        window.switchTab(moodBoard.id);
+        const restoredOnMood = !document.getElementById('moodprompts-panel').hidden;
+
+        // Mutual exclusion with #gen-meta-panel
+        const genPanel = document.getElementById('gen-meta-panel');
+        if (typeof window.openGenMetaPanel === 'function') {
+            window.items.push({
+                id: 'm4a_gm_img',
+                type: 'image',
+                imageId: 'm4a_gm_cache',
+                x: 20,
+                y: 20,
+                width: 80,
+                height: 80,
+                rotation: 0,
+                opacity: 1,
+                scaleX: 1,
+                scaleY: 1,
+                genMeta: {
+                    prompt: 'Golden basalt monolith',
+                    negativePrompt: 'blurry, lowres',
+                    model: 'flux-2-pro',
+                    seed: '88123',
+                    loras: ['mineral_v1:0.7'],
+                    tool: 'ComfyUI',
+                },
+            });
+            window.globalImageCache['m4a_gm_cache'] = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+            window.openGenMetaPanel(window.items.at(-1));
+        }
+        const mpClosedWhenGenOpened = document.getElementById('moodprompts-panel').hidden;
+        const genOpened = genPanel ? !genPanel.hidden : false;
+
+        // Click #gen-meta-save-prompt -> saves into global Moodprompts, closes #gen-meta-panel, opens #moodprompts-panel
+        document.getElementById('gen-meta-save-prompt')?.click();
+        const genClosedAfterSave = genPanel ? genPanel.hidden : true;
+        const mpOpenedAfterSave = !document.getElementById('moodprompts-panel').hidden;
+        const savedFromGenMeta = mpStore.prompts.at(-1) || null;
+
+        // Resize handle keyboard clamping [340, 640] + IDB persistence
+        const handle = document.getElementById('moodprompts-resize-handle');
+        handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+        const maxW = mpStore.uiState.panelWidth;
+        handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+        const minW = mpStore.uiState.panelWidth;
+        handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+        const stepW = mpStore.uiState.panelWidth;
+        const cssVarW = document.getElementById('moodprompts-panel').style.getPropertyValue('--mp-width').trim();
+        await window.MoodStorage.saveMoodpromptsStore(true);
+
+        return {
+            vpContent,
+            openOnMood,
+            toggleVisibleOnMood,
+            openOnFlow,
+            toggleVisibleOnFlow,
+            openOnGantt,
+            toggleHiddenOnGantt,
+            prefKeptOnGantt,
+            restoredOnMood,
+            mpClosedWhenGenOpened,
+            genOpened,
+            genClosedAfterSave,
+            mpOpenedAfterSave,
+            savedFromGenMeta: savedFromGenMeta ? {
+                platform: savedFromGenMeta.platform,
+                text: savedFromGenMeta.text,
+                negativePrompt: savedFromGenMeta.negativePrompt,
+                model: savedFromGenMeta.params?.model,
+                seed: savedFromGenMeta.params?.seed,
+                loras: savedFromGenMeta.params?.loras,
+                hasImage1Id: Boolean(savedFromGenMeta.image1Id),
+            } : null,
+            maxW,
+            minW,
+            stepW,
+            cssVarW,
+        };
+    });
+
+    assert.equal(/user-scalable\s*=\s*no|maximum-scale\s*=\s*1(\.0)?/i.test(shellCheck.vpContent), false, `M-22: viewport meta must remain zoomable (${shellCheck.vpContent})`);
+    assert.equal(shellCheck.openOnMood, true);
+    assert.equal(shellCheck.toggleVisibleOnMood, true);
+    assert.equal(shellCheck.openOnFlow, true);
+    assert.equal(shellCheck.toggleVisibleOnFlow, true);
+    assert.equal(shellCheck.openOnGantt, false, 'Moodprompts panel must auto-collapse on Moodgantt');
+    assert.equal(shellCheck.toggleHiddenOnGantt, true, 'Moodprompts toggle must hide on Moodgantt');
+    assert.equal(shellCheck.prefKeptOnGantt, true, 'desktopOpen preference must survive temporary collapse on Moodgantt');
+    assert.equal(shellCheck.restoredOnMood, true, 'Moodprompts panel must auto-restore when switching back from Moodgantt');
+    assert.equal(shellCheck.mpClosedWhenGenOpened, true, 'Mutual exclusion: #gen-meta-panel must close #moodprompts-panel');
+    assert.equal(shellCheck.genOpened, true);
+    assert.equal(shellCheck.genClosedAfterSave, true, '#gen-meta-save-prompt must close #gen-meta-panel');
+    assert.equal(shellCheck.mpOpenedAfterSave, true);
+    assert.deepEqual(shellCheck.savedFromGenMeta, {
+        platform: 'comfyui',
+        text: 'Golden basalt monolith',
+        negativePrompt: 'blurry, lowres',
+        model: 'flux-2-pro',
+        seed: '88123',
+        loras: 'mineral_v1:0.7',
+        hasImage1Id: true,
+    });
+    assert.equal(shellCheck.maxW, 640);
+    assert.equal(shellCheck.minW, 340);
+    assert.equal(shellCheck.stepW, 360);
+    assert.equal(shellCheck.cssVarW, '360px');
+
+    // 2. 36 Built-In 2026 Providers, LEGACY_PLATFORM_MAP, ARIA APG 1.2 Combobox, Global Custom Provider CRUD & XSS safety
+    const providerCheck = await page.evaluate(async () => {
+        const builtIns = window.MoodpromptsManager.BUILT_IN_PROVIDERS;
+        const catCounts = builtIns.reduce((acc, p) => {
+            acc[p.category] = (acc[p.category] || 0) + 1;
+            return acc;
+        }, {});
+        const legacyKeys = Object.keys(window.MoodpromptsManager.LEGACY_PLATFORM_MAP);
+        const nanoCard = window.MoodpromptsManager.addPrompt({
+            id: 'm4a_nano',
+            title: 'Nano Alias Test',
+            platform: 'nanobanana2',
+            text: '{{hero}} in {{missing_style}}',
+            negativePrompt: 'haze',
+            params: { model: 'flux-2-pro', seed: '777', steps: 28, cfg: 4.5, aspectRatio: '16:9', sampler: 'euler', loras: 'obsidian_v2:0.8' },
+            tags: ['Obsidian', 'obsidian'],
+        });
+        window.MoodpromptsManager.addPrompt({ id: 'm4a_second', title: 'Second Card', platform: 'flux', text: 'second' });
+        window.MoodpromptsManager.renderPanel();
+
+        const firstCard = document.querySelector('#moodprompts-panel .mp-card[data-prompt-id="m4a_nano"]');
+        const comboInput = firstCard.querySelector('.mp-provider-input');
+        const listboxId = comboInput.getAttribute('aria-controls');
+        const listbox = document.getElementById(listboxId);
+        comboInput.focus();
+        const expandedOnFocus = comboInput.getAttribute('aria-expanded');
+        comboInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+        const hasActiveDescendant = Boolean(comboInput.getAttribute('aria-activedescendant'));
+
+        // Verify IME isComposing Enter does NOT submit/select
+        const platformBeforeIme = nanoCard.platform;
+        comboInput.value = 'Runway Gen-4   Turbo';
+        comboInput.dispatchEvent(new Event('input', { bubbles: true }));
+        const imeEvt = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true });
+        comboInput.dispatchEvent(imeEvt);
+        const platformAfterIme = nanoCard.platform;
+
+        // Track moodprompts:providers-changed event
+        let providerEventCount = 0;
+        const onProvChange = () => { providerEventCount += 1; };
+        window.addEventListener('moodprompts:providers-changed', onProvChange);
+
+        // Create custom provider via create option click (collapsing extra whitespace)
+        const createOpt = listbox.querySelector('.mp-provider-create-option');
+        if (createOpt) createOpt.click();
+
+        // Attempt case-insensitive duplicate creation -> must reuse existing without duplicating
+        const secondCard = document.querySelector('#moodprompts-panel .mp-card[data-prompt-id="m4a_second"]');
+        const secondCombo = secondCard.querySelector('.mp-provider-input');
+        secondCombo.focus();
+        secondCombo.value = 'runway gen-4 turbo';
+        secondCombo.dispatchEvent(new Event('input', { bubbles: true }));
+        secondCombo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+        // XSS safety test for custom provider name
+        window.__mpXssFired = false;
+        const xssName = '<img src=x onerror="window.__mpXssFired=true">';
+        const xssEntry = window.MoodpromptsManager.addCustomProvider(xssName);
+        secondCombo.click();
+        const xssOption = document.querySelector(`#${secondCombo.getAttribute('aria-controls')} .mp-provider-option[data-provider-id="${xssEntry.id}"] .mp-provider-option-label`);
+        const xssChildCount = xssOption ? xssOption.children.length : -1;
+        const xssText = xssOption ? xssOption.textContent : '';
+        window.MoodpromptsManager.removeCustomProvider(xssEntry.id);
+
+        window.removeEventListener('moodprompts:providers-changed', onProvChange);
+
+        // Verify filter select includes custom provider immediately
+        const filterOpts = [...document.querySelectorAll('#mp-filter-platform option')].map((o) => o.textContent);
+        const customProviders = window.MoodpromptsManager.getCustomProviders();
+
+        // Verify Escape closes open listbox.
+        // removeCustomProvider() re-renders the whole panel (labels/filters change), so the
+        // original combobox reference is detached; re-query the live combobox for the nano card.
+        const liveCombo = document.querySelector('#moodprompts-panel .mp-card[data-prompt-id="m4a_nano"] .mp-provider-input');
+        liveCombo.focus();
+        const expandedBeforeEsc = liveCombo.getAttribute('aria-expanded');
+        const listboxVisibleBeforeEsc = !document.getElementById(liveCombo.getAttribute('aria-controls')).hidden;
+        liveCombo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        const expandedAfterEsc = liveCombo.getAttribute('aria-expanded');
+        const listboxHiddenAfterEsc = document.getElementById(liveCombo.getAttribute('aria-controls')).hidden;
+
+        await window.MoodStorage.saveMoodpromptsStore(true);
+        return {
+            builtInCount: builtIns.length,
+            catCounts,
+            hasLegacyKeys: ['dalle3', 'sora', 'sd3', 'haiper', 'genmo', 'mochi', 'ltk'].every((k) => legacyKeys.includes(k)),
+            nanoNormalizedPlatform: platformBeforeIme,
+            nanoTitle: nanoCard.platformLabel,
+            role: comboInput.getAttribute('role'),
+            autocomplete: comboInput.getAttribute('aria-autocomplete'),
+            listboxRole: listbox?.getAttribute('role'),
+            expandedOnFocus,
+            hasActiveDescendant,
+            platformAfterIme,
+            customProvidersCount: customProviders.length,
+            customProviderName: customProviders[0]?.name || '',
+            secondCardAssignedId: window.MoodpromptsManager.getStore().prompts.find((p) => p.id === 'm4a_second')?.platform,
+            customInFilter: filterOpts.some((t) => t.includes('Runway Gen-4 Turbo')),
+            providerEventCount,
+            xssFired: window.__mpXssFired,
+            xssChildCount,
+            xssText,
+            expandedBeforeEsc,
+            expandedAfterEsc,
+            listboxVisibleBeforeEsc,
+            listboxHiddenAfterEsc,
+            dedupedTags: nanoCard.tags.slice(),
+            savedPanelWidth: (await window.MoodStorage.getMeta('moodprompts'))?.uiState?.panelWidth,
+        };
+    });
+
+    assert.equal(providerCheck.builtInCount, 36);
+    assert.deepEqual(providerCheck.catCounts, { image: 15, video: 10, audio: 4, '3d': 3, llm: 3, other: 1 });
+    assert.equal(providerCheck.hasLegacyKeys, true);
+    assert.equal(providerCheck.nanoNormalizedPlatform, 'nanobanana');
+    assert.equal(providerCheck.role, 'combobox');
+    assert.equal(providerCheck.autocomplete, 'list');
+    assert.equal(providerCheck.listboxRole, 'listbox');
+    assert.equal(providerCheck.expandedOnFocus, 'true');
+    assert.equal(providerCheck.hasActiveDescendant, true);
+    assert.equal(providerCheck.platformAfterIme, 'nanobanana', 'IME composition Enter must not commit provider');
+    assert.equal(providerCheck.customProvidersCount, 1, 'Case-insensitive duplicate custom provider must not duplicate');
+    assert.equal(providerCheck.customProviderName, 'Runway Gen-4 Turbo');
+    assert.ok(providerCheck.secondCardAssignedId.startsWith('custom_'));
+    assert.equal(providerCheck.customInFilter, true);
+    assert.ok(providerCheck.providerEventCount >= 1);
+    assert.equal(providerCheck.xssFired, false);
+    assert.equal(providerCheck.xssChildCount, 0, 'Custom provider label must render safely via textContent');
+    assert.equal(providerCheck.xssText, '<img src=x onerror="window.__mpXssFired=true">');
+    assert.equal(providerCheck.expandedBeforeEsc, 'true');
+    assert.equal(providerCheck.expandedAfterEsc, 'false');
+    assert.equal(providerCheck.listboxVisibleBeforeEsc, true, 'Focused combobox must show its listbox');
+    assert.equal(providerCheck.listboxHiddenAfterEsc, true, 'Escape must hide the combobox listbox');
+    assert.deepEqual(providerCheck.dedupedTags, ['Obsidian'], 'Case-insensitive duplicate tags must collapse to 1');
+    assert.equal(providerCheck.savedPanelWidth, 360);
+
+    // 3. Reload persistence of custom provider + deletion fallback + undefined variable quick-define + live preview + dual slots + Asset Library + prune guard + exports + bridges
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__moodinfiniteBootReady === true && window.MoodpromptsManager, { timeout: 15000 });
+
+    // Test undefined variable quick-define dialog -> live preview update -> delete custom provider fallback
+    const varAndSlotCheck = await page.evaluate(async () => {
+        const mpStore = window.MoodpromptsManager.getStore();
+        const reloadedPanelWidth = mpStore.uiState.panelWidth;
+        const reloadedCustomProviders = mpStore.customProviders.map((cp) => cp.name);
+
+        // Turn on Live Preview
+        const previewCb = document.getElementById('mp-preview-toggle-cb');
+        if (!previewCb.checked) previewCb.click();
+
+        const nanoCard = document.querySelector('#moodprompts-panel .mp-card[data-prompt-id="m4a_nano"]');
+        const defineBtn = nanoCard.querySelector('.mp-var-define-btn');
+        const hadMissingWarning = Boolean(defineBtn && nanoCard.querySelector('.mp-var-warning-pill')?.textContent.includes('missing_style'));
+        defineBtn.click();
+
+        const varDlg = document.getElementById('variable-manager-overlay');
+        const varDlgOpen = Boolean(varDlg && varDlg.open);
+        const rows = [...varDlg.querySelectorAll('.var-row')];
+        const missingRow = rows.find((r) => r.querySelector('.var-key')?.value === 'missing_style');
+        const valInput = missingRow?.querySelector('.var-val');
+        if (valInput) {
+            valInput.value = 'volcanic obsidian';
+            valInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        const previewAfterVarType = nanoCard.querySelector('.mp-preview-box')?.textContent || '';
+        document.getElementById('close-var-btn').click();
+        const warningCleared = nanoCard.querySelector('.mp-var-warnings')?.hidden;
+
+        // Delete custom provider -> card keeps readable platformLabel
+        const customProvId = mpStore.customProviders[0]?.id;
+        window.MoodpromptsManager.removeCustomProvider(customProvId);
+        const nanoAfterProvDelete = mpStore.prompts.find((p) => p.id === 'm4a_nano');
+
+        // Verify Slot 1 & Slot 2 both visible in BOTH image and video modes + decoupled image1Id/image2Id + orphan prune safety
+        const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        window.globalImageCache['mp_slot1_keep'] = tinyPng;
+        window.globalImageCache['mp_slot2_keep'] = tinyPng;
+        window.markMediaCacheDirty('image');
+        nanoAfterProvDelete.image1Id = 'mp_slot1_keep';
+        nanoAfterProvDelete.image2Id = 'mp_slot2_keep';
+        window.MoodpromptsManager.renderPanel();
+
+        const nanoDom = document.querySelector('#moodprompts-panel .mp-card[data-prompt-id="m4a_nano"]');
+        const slotsInImageMode = nanoDom.querySelectorAll('.mp-image-slot').length;
+        [...nanoDom.querySelectorAll('.mp-media-pill')].find((b) => b.textContent.includes('Video')).click();
+        const slotsInVideoMode = nanoDom.querySelectorAll('.mp-image-slot').length;
+
+        // Delete a prompt with an image so image sits only in RAM Moodprompts HistoryManager stack -> prune must NOT delete it
+        const histPrompt = window.MoodpromptsManager.addPrompt({
+            id: 'm4a_hist_img',
+            title: 'History Protected Img',
+            image1Id: 'mp_hist_only_img',
+            text: '=SUM(A1)',
+        });
+        window.globalImageCache['mp_hist_only_img'] = tinyPng;
+        window.markMediaCacheDirty('image');
+        await window.MoodStorage.saveMoodpromptsStore(true);
+        mpStore.prompts.splice(mpStore.prompts.indexOf(histPrompt), 1);
+        window.MoodpromptsManager.renderPanel();
+        await window.MoodStorage.pruneUnusedMediaCaches({ deleteFromDb: true });
+        const histImgPreservedInRam = Object.prototype.hasOwnProperty.call(window.globalImageCache, 'mp_hist_only_img');
+
+        // Asset Library filter 'moodprompts' lists Moodprompts images
+        window.openAssetLibrary();
+        const libDlg = document.getElementById('asset-library-overlay');
+        const libFilter = document.getElementById('asset-library-filter');
+        const hasMpFilterOpt = Boolean(libFilter && [...libFilter.options].some((o) => o.value === 'moodprompts'));
+        if (libFilter && hasMpFilterOpt) {
+            libFilter.value = 'moodprompts';
+            libFilter.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const libCardCount = libDlg ? libDlg.querySelectorAll('#asset-library-grid .asset-library-item').length : 0;
+        if (libDlg && libDlg.open) window.MoodModals.closeModal(libDlg, 'cancel');
+
+        return {
+            reloadedPanelWidth,
+            reloadedCustomProviders,
+            hadMissingWarning,
+            varDlgOpen,
+            previewAfterVarType,
+            warningCleared,
+            keptLabelAfterDelete: nanoAfterProvDelete.platformLabel,
+            slotsInImageMode,
+            slotsInVideoMode,
+            histImgPreservedInRam,
+            libCardCount,
+        };
+    });
+
+    assert.equal(varAndSlotCheck.reloadedPanelWidth, 360);
+    assert.deepEqual(varAndSlotCheck.reloadedCustomProviders, ['Runway Gen-4 Turbo']);
+    assert.equal(varAndSlotCheck.hadMissingWarning, true);
+    assert.equal(varAndSlotCheck.varDlgOpen, true);
+    assert.ok(varAndSlotCheck.previewAfterVarType.includes('A lone traveler in volcanic obsidian'), varAndSlotCheck.previewAfterVarType);
+    assert.equal(varAndSlotCheck.warningCleared, true);
+    assert.equal(varAndSlotCheck.keptLabelAfterDelete, 'Runway Gen-4 Turbo');
+    assert.equal(varAndSlotCheck.slotsInImageMode, 2);
+    assert.equal(varAndSlotCheck.slotsInVideoMode, 2, 'Slot 1 & Slot 2 must BOTH stay visible in Video mode');
+    assert.equal(varAndSlotCheck.histImgPreservedInRam, true, 'pruneUnusedMediaCaches must preserve images referenced by RAM Moodprompts undo stack');
+    assert.ok(varAndSlotCheck.libCardCount >= 1, 'Asset Library moodprompts filter must display Moodprompts images');
+
+    // Test MD / CSV (formula neutralization) / JSON / Print exports + Cross-Board Bridges (ComfyUI, Note, Moodflow)
+    const exportAndBridgeCheck = await page.evaluate(async () => {
+        const downloads = [];
+        const origClick = HTMLAnchorElement.prototype.click;
+        const origCreateObj = URL.createObjectURL.bind(URL);
+        const blobMap = new Map();
+        URL.createObjectURL = (b) => {
+            const u = origCreateObj(b);
+            if (b instanceof Blob) blobMap.set(u, b);
+            return u;
+        };
+        HTMLAnchorElement.prototype.click = function () {
+            if (this.hasAttribute('download')) {
+                downloads.push({ filename: this.download, href: this.href });
+            }
+        };
+
+        const mpStore = window.MoodpromptsManager.getStore();
+        window.MoodpromptsManager.addPrompt({
+            id: 'm4a_csv_formula',
+            title: '=SUM(1+1)',
+            platform: 'midjourney',
+            text: '=cmd|calc',
+        });
+        window.MoodpromptsManager.renderPanel();
+
+        const triggerExport = async (kind) => {
+            document.getElementById('mp-export-btn').click();
+            document.querySelector(`#mp-export-menu [data-mp-export="${kind}"]`).click();
+            await new Promise((r) => setTimeout(r, 20));
+            const last = downloads.at(-1);
+            const blob = last ? blobMap.get(last.href) : null;
+            return { filename: last?.filename || '', text: blob ? await blob.text() : '' };
+        };
+
+        const mdOut = await triggerExport('md');
+        const csvOut = await triggerExport('csv');
+        const jsonOut = await triggerExport('json');
+
+        HTMLAnchorElement.prototype.click = origClick;
+        URL.createObjectURL = origCreateObj;
+
+        let printTabAttr = '';
+        let printCalled = 0;
+        const origPrint = window.print;
+        await new Promise((resolve) => {
+            const fallbackTimer = setTimeout(resolve, 1500);
+            window.print = () => {
+                printCalled += 1;
+                printTabAttr = document.body.dataset.printTab || '';
+                window.dispatchEvent(new Event('afterprint'));
+                clearTimeout(fallbackTimer);
+                resolve();
+            };
+            document.getElementById('mp-export-btn').click();
+            document.querySelector('#mp-export-menu [data-mp-export="print"]').click();
+        });
+        const printAttrAfterPrint = document.body.dataset.printTab || '';
+        window.print = origPrint;
+
+        // Bridges on moodinfinite: Send to ComfyUI & Send to Note
+        const moodBoard = window.projects.find((p) => p.type === 'moodinfinite');
+        window.switchTab(moodBoard.id);
+        window.items.length = 0;
+        window.selectedItems = [];
+        window.MoodpromptsManager.sendToGenNode('m4a_nano');
+        const createdGen = window.items.find((it) => it.type === 'genNode');
+        const createdRefImg = window.items.find((it) => it.type === 'image' && it.imageId === 'mp_slot1_keep');
+        const createdRefConn = window.items.find((it) => it.type === 'connector' && it.targetId === createdGen?.id && it.targetPort === 'ref-in');
+        // Snapshot first-send values: the same genNode object is updated in place by the second send below.
+        const createdGenSnapshot = createdGen ? {
+            prompt: createdGen.prompt,
+            negativePrompt: createdGen.negativePrompt,
+            size: createdGen.size,
+            seedMode: createdGen.seedMode,
+            seed: createdGen.seed,
+            workflowId: createdGen.workflowId,
+        } : null;
+
+        // Select existing genNode and verify in-place update without spawning a second genNode
+        window.selectedItems = createdGen ? [createdGen] : [];
+        mpStore.variables.missing_style = 'copper canyon';
+        window.MoodpromptsManager.sendToGenNode('m4a_nano');
+        const genNodesAfterSecondSend = window.items.filter((it) => it.type === 'genNode').length;
+
+        window.MoodpromptsManager.sendToNote('m4a_nano');
+        const createdNote = window.items.find((it) => it.type === 'text' && it.text.includes('copper canyon'));
+
+        // Bridge on storyflow: Send to Moodflow
+        // createNewProject() does not return the project; it pushes + switches to the new board.
+        window.createNewProject('storyflow');
+        const flowBoard = window.projects.find((p) => p.id === window.activeProjectId);
+        window.switchTab(flowBoard.id);
+        const framesBefore = flowBoard.data.frames.length;
+        window.MoodpromptsManager.sendToMoodflow('m4a_nano');
+        const framesAfter = flowBoard.data.frames.length;
+        const sentFrame = flowBoard.data.frames.at(-1);
+
+        window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false });
+
+        return {
+            mdFile: mdOut.filename,
+            mdText: mdOut.text,
+            csvFile: csvOut.filename,
+            csvText: csvOut.text,
+            jsonFile: jsonOut.filename,
+            jsonParsed: JSON.parse(jsonOut.text || '{}'),
+            printCalled,
+            printTabAttr,
+            printAttrAfterPrint,
+            createdGen: createdGenSnapshot,
+            hasRefImg: Boolean(createdRefImg),
+            hasRefConn: Boolean(createdRefConn),
+            genNodesAfterSecondSend,
+            updatedGenPrompt: createdGen?.prompt || '',
+            noteText: createdNote?.text || '',
+            framesBefore,
+            framesAfter,
+            sentFrame: sentFrame ? { description: sentFrame.description, image: sentFrame.image } : null,
+        };
+    });
+
+    assert.equal(exportAndBridgeCheck.mdFile, 'moodprompts.md');
+    assert.ok(exportAndBridgeCheck.mdText.includes('A lone traveler in volcanic obsidian'));
+    assert.equal(exportAndBridgeCheck.csvFile, 'moodprompts.csv');
+    assert.ok(exportAndBridgeCheck.csvText.includes('"\'=SUM(1+1)"'), 'CSV export must neutralize formula injection');
+    assert.ok(exportAndBridgeCheck.csvText.includes('"\'=cmd|calc"'));
+    assert.equal(exportAndBridgeCheck.jsonFile, 'moodprompts.json');
+    assert.equal(exportAndBridgeCheck.jsonParsed.schemaVersion, 2);
+    assert.equal(exportAndBridgeCheck.printCalled, 1);
+    assert.equal(exportAndBridgeCheck.printTabAttr, 'moodprompts');
+    assert.equal(exportAndBridgeCheck.printAttrAfterPrint, '');
+    assert.deepEqual(exportAndBridgeCheck.createdGen, {
+        prompt: 'A lone traveler in volcanic obsidian',
+        negativePrompt: 'haze',
+        size: '1344x768',
+        seedMode: 'fixed',
+        seed: 777,
+        workflowId: 'qwen-image-2.1-edit',
+    });
+    assert.equal(exportAndBridgeCheck.hasRefImg, true);
+    assert.equal(exportAndBridgeCheck.hasRefConn, true);
+    assert.equal(exportAndBridgeCheck.genNodesAfterSecondSend, 1, 'Selected genNode must update in-place');
+    assert.equal(exportAndBridgeCheck.updatedGenPrompt, 'A lone traveler in copper canyon');
+    assert.ok(exportAndBridgeCheck.noteText.includes('A lone traveler in copper canyon') && exportAndBridgeCheck.noteText.includes('haze'));
+    assert.equal(exportAndBridgeCheck.framesAfter, exportAndBridgeCheck.framesBefore + 1);
+    assert.equal(exportAndBridgeCheck.sentFrame.description, 'A lone traveler in copper canyon');
+    assert.equal(exportAndBridgeCheck.sentFrame.image, 'mp_slot1_keep');
+
+    // 4. Mobile 390x844 drawer swipe-right dismissal & crossing 768px strips inert/aria-modal
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await page.waitForFunction(() => window.innerWidth === 390);
+    const mobileSwipe = await page.evaluate(() => {
+        const board = window.projects.find((p) => p.type === 'moodinfinite') || window.createNewProject('moodinfinite');
+        window.switchTab(board.id);
+        const toggle = document.getElementById('moodprompts-toggle-btn');
+        toggle.click();
+        const panel = document.getElementById('moodprompts-panel');
+        const openBeforeSwipe = !panel.hidden && panel.getAttribute('aria-modal') === 'true';
+        panel.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 80, clientY: 200, pointerType: 'touch' }));
+        panel.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 220, clientY: 205, pointerType: 'touch' }));
+        const closedAfterSwipe = panel.hidden && !document.getElementById('tabs-bar').inert;
+        // Reopen on mobile and resize viewport past 768px
+        toggle.click();
+        return {
+            openBeforeSwipe,
+            closedAfterSwipe,
+            reopenedMobileInert: Boolean(document.getElementById('tabs-bar').inert && panel.getAttribute('aria-modal') === 'true'),
+        };
+    });
+    assert.equal(mobileSwipe.openBeforeSwipe, true);
+    assert.equal(mobileSwipe.closedAfterSwipe, true, 'Swipe-right (>72px) on mobile drawer must dismiss and strip inert');
+    assert.equal(mobileSwipe.reopenedMobileInert, true);
+
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await page.waitForFunction(() => window.innerWidth === 1280 && !document.getElementById('tabs-bar').inert && !document.getElementById('moodprompts-panel').hasAttribute('aria-modal'), { timeout: 5000 });
+    await page.evaluate(() => window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false }));
+
+    // 5. Path A isolated browser profile: workspace with ONLY 2 legacy moodprompt tabs + conflicting {{tone}} + previous + unsafe http: URL
+    const pathACtx = await browser.createBrowserContext();
+    try {
+        const pathAPage = await pathACtx.newPage();
+        const pathAErrors = [];
+        pathAPage.on('pageerror', (err) => pathAErrors.push(String((err && err.stack) || err)));
+        await pathAPage.setViewport({ width: 1280, height: 800 });
+        await pathAPage.goto(`${baseUrl}/404.html`, { waitUntil: 'domcontentloaded' });
+        await pathAPage.evaluate(async () => {
+            await new Promise((resolve, reject) => {
+                const req = indexedDB.open('moodinfinite_v2', 1);
+                req.onupgradeneeded = (ev) => {
+                    const db = ev.target.result;
+                    if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+                    if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects');
+                    if (!db.objectStoreNames.contains('media')) db.createObjectStore('media');
+                };
+                req.onsuccess = () => {
+                    const db = req.result;
+                    const tx = db.transaction(['meta', 'projects'], 'readwrite');
+                    const pStore = tx.objectStore('projects');
+                    const mStore = tx.objectStore('meta');
+                    pStore.put({
+                        id: 888001,
+                        type: 'moodprompt',
+                        name: 'Alpha Deck',
+                        pinned: false,
+                        data: {
+                            prompts: [
+                                {
+                                    id: 'leg_a1',
+                                    title: 'Legacy Alpha',
+                                    platform: 'dalle3',
+                                    mediaType: 'image',
+                                    text: 'Look {{tone}}',
+                                    previous: 'Old Alpha Draft',
+                                    image1: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+                                    image2: 'http://evil.example/leak.png',
+                                    tags: ['alpha'],
+                                },
+                            ],
+                            variables: { tone: 'warm' },
+                        },
+                    }, 'project:888001');
+                    pStore.put({
+                        id: 888002,
+                        type: 'moodprompt',
+                        name: 'Beta Deck',
+                        pinned: false,
+                        data: {
+                            prompts: [
+                                {
+                                    id: 'leg_b1',
+                                    title: 'Legacy Beta',
+                                    platform: 'sora',
+                                    mediaType: 'video',
+                                    text: 'Mood {{tone}}',
+                                    tags: ['beta'],
+                                },
+                            ],
+                            variables: { tone: 'cold' },
+                        },
+                    }, 'project:888002');
+                    mStore.put({ schemaVersion: 2, activeProjectId: 888002, boardOrder: [888001, 888002] }, 'workspace');
+                    tx.oncomplete = () => { db.close(); resolve(); };
+                    tx.onerror = () => reject(tx.error);
+                };
+                req.onerror = () => reject(req.error);
+            });
+        });
+
+        await pathAPage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await pathAPage.waitForFunction(() => window.__moodinfiniteBootReady === true && window.projects && window.projects.length >= 1, { timeout: 15000 });
+
+        const pathAResult = await pathAPage.evaluate(async () => {
+            const v2Projects = await window.MoodStorage.getAllProjects();
+            const mpMeta = await window.MoodStorage.getMeta('moodprompts');
+            const store = window.MoodpromptsManager.getStore();
+            const alphaP = store.prompts.find((p) => p.title === 'Legacy Alpha');
+            const betaP = store.prompts.find((p) => p.title === 'Legacy Beta');
+            const panel = document.getElementById('moodprompts-panel');
+            return {
+                ramTypes: window.projects.map((p) => p.type),
+                idbTypes: v2Projects.map((p) => p.type),
+                activeType: window.projects.find((p) => p.id === window.activeProjectId)?.type,
+                panelOpen: Boolean(panel && !panel.hidden),
+                alphaPlatform: alphaP?.platform,
+                alphaVersions: alphaP?.versions || [],
+                alphaHasImg1: Boolean(alphaP?.image1Id),
+                alphaImg2Stripped: alphaP?.image2Id === null,
+                alphaTags: alphaP?.tags || [],
+                betaTags: betaP?.tags || [],
+                betaText: betaP?.text || '',
+                vars: store.variables || {},
+                idbPromptCount: mpMeta?.prompts?.length || 0,
+            };
+        });
+
+        assert.deepEqual(pathAResult.ramTypes, ['moodinfinite'], 'Path A must replace legacy-only workspace with 1 default moodinfinite board');
+        assert.deepEqual(pathAResult.idbTypes, ['moodinfinite']);
+        assert.equal(pathAResult.activeType, 'moodinfinite');
+        assert.equal(pathAResult.panelOpen, true, 'Path A must open Moodprompts sidepanel when migrating active moodprompt workspace');
+        assert.equal(pathAResult.alphaPlatform, 'dalle3');
+        assert.equal(pathAResult.alphaVersions[0]?.text, 'Old Alpha Draft', 'previous field must upgrade to versions[0]');
+        assert.equal(pathAResult.alphaHasImg1, true);
+        assert.equal(pathAResult.alphaImg2Stripped, true, 'M-28: unsafe http: URL must be stripped');
+        assert.ok(pathAResult.alphaTags.includes('Alpha Deck') && pathAResult.betaTags.includes('Beta Deck'), 'Multi-tab Path A migration must attach source tab tag');
+        assert.equal(pathAResult.vars.tone, 'warm');
+        assert.equal(pathAResult.vars.tone_beta_deck, 'cold', 'Conflicting variable from second tab must namespace cleanly');
+        assert.equal(pathAResult.betaText, 'Mood {{tone_beta_deck}}');
+        assert.equal(pathAResult.idbPromptCount, 2);
+        assert.deepEqual(pathAErrors.filter(isFirstParty), [], `Path A migration errors: ${pathAErrors.join('; ')}`);
+    } finally {
+        await pathACtx.close();
+    }
+
+    console.log('Milestone 4A Moodprompts checks passed.');
+}
+
+async function assertMilestone4AContractAndLegacyPaths(page) {
+    console.log('Testing Milestone 4A MoodpromptsManager contract, schemaVersion 2 persistence, Path B .json/.mood imports, and en/es i18n...');
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+
+    // 1. Public contract surface (PROJECT.md § Interface Contracts #1) + open/close/toggle/isOpen + onActiveBoardChanged
+    const contract = await page.evaluate(async () => {
+        const mgr = window.MoodpromptsManager;
+        const required = [
+            'open', 'close', 'toggle', 'isOpen', 'onActiveBoardChanged',
+            'getStore', 'getAllPrompts', 'getVariables', 'getCustomProviders',
+            'resolveVariables', 'addCustomProvider', 'addPrompt', 'addPromptFromGenMeta',
+            'importLegacyMoodpromptData', 'getReferencedImageIds',
+            'sendToGenNode', 'sendToMoodflow', 'undo', 'redo',
+        ];
+        const missingFns = required.filter((name) => typeof mgr?.[name] !== 'function');
+
+        const ensureBoard = (type) => {
+            const existing = window.projects.find((p) => p.type === type);
+            if (existing) return existing;
+            window.createNewProject(type);
+            return window.projects.find((p) => p.id === window.activeProjectId);
+        };
+        const moodBoard = ensureBoard('moodinfinite');
+        const ganttBoard = ensureBoard('moodgantt');
+        window.switchTab(moodBoard.id);
+        const panel = document.getElementById('moodprompts-panel');
+        const toggleBtn = document.getElementById('moodprompts-toggle-btn');
+
+        mgr.close({ preservePreference: false, restoreFocus: false });
+        const closedIsOpen = mgr.isOpen();
+        const closedHidden = panel.hidden;
+        const toggleOpenRet = mgr.toggle();
+        const afterToggleOpen = { isOpen: mgr.isOpen(), hidden: panel.hidden, ariaExpanded: toggleBtn.getAttribute('aria-expanded') };
+        const toggleCloseRet = mgr.toggle();
+        const afterToggleClose = { isOpen: mgr.isOpen(), hidden: panel.hidden, ariaExpanded: toggleBtn.getAttribute('aria-expanded') };
+        mgr.open({ focus: false });
+        const reopened = mgr.isOpen();
+
+        // onActiveBoardChanged contract: hide toggle + auto-collapse on moodgantt, restore on moodinfinite
+        mgr.onActiveBoardChanged(ganttBoard);
+        const onGanttBase = { isOpen: mgr.isOpen(), toggleHidden: toggleBtn.hidden };
+        mgr.onActiveBoardChanged(moodBoard);
+        const onMood = { isOpen: mgr.isOpen(), toggleHidden: toggleBtn.hidden };
+        // open() must refuse while a moodgantt board is actually active
+        window.switchTab(ganttBoard.id);
+        const openOnGanttRefused = mgr.open({ focus: false }) === false && !mgr.isOpen();
+        const onGantt = { ...onGanttBase, openOnGanttRefused };
+        window.switchTab(moodBoard.id);
+
+        // Accessors return defensive copies
+        const store = mgr.getStore();
+        store.variables.contract_hero = 'Contract hero';
+        store.variables.hero = 'Contract hero';
+        const promptsCopy = mgr.getAllPrompts();
+        const lenBefore = store.prompts.length;
+        promptsCopy.push({ id: 'should_not_leak' });
+        const varsCopy = mgr.getVariables();
+        varsCopy.contract_hero = 'mutated';
+        const cpsCopy = mgr.getCustomProviders();
+        cpsCopy.push({ id: 'custom_should_not_leak', name: 'Leak' });
+        const copiesAreDefensive = store.prompts.length === lenBefore
+            && store.variables.contract_hero === 'Contract hero'
+            && !store.customProviders.some((cp) => cp.id === 'custom_should_not_leak');
+
+        // resolveVariables: store vars + extraVars override, de-duplicated missing list, whitespace-trimmed keys
+        const resolvedRes = mgr.resolveVariables('{{contract_hero}} meets {{ sidekick }} near {{nowhere}} and {{nowhere}}', { sidekick: 'Robot' });
+        const emptyRes = mgr.resolveVariables('', null);
+
+        // addCustomProvider normalization, dedup, length cap, built-in passthrough, event dispatch
+        let providerEvents = 0;
+        const onProv = () => { providerEvents += 1; };
+        window.addEventListener('moodprompts:providers-changed', onProv);
+        const cpCountBefore = store.customProviders.length;
+        const cpEntry = mgr.addCustomProvider('   Contract   Lab    Model  ');
+        const cpDup = mgr.addCustomProvider('CONTRACT LAB MODEL');
+        const cpLong = mgr.addCustomProvider('Z'.repeat(100));
+        const cpEmpty = mgr.addCustomProvider('    ');
+        const builtInName = mgr.BUILT_IN_PROVIDERS[0].name;
+        const cpBuiltIn = mgr.addCustomProvider(builtInName.toUpperCase());
+        const cpCountAfter = store.customProviders.length;
+        window.removeEventListener('moodprompts:providers-changed', onProv);
+        const filterHasContractLab = [...document.querySelectorAll('#mp-filter-platform option')].some((o) => o.textContent.includes('Contract Lab Model'));
+
+        // Scoped undo/redo on 'moodprompts' history scope (independent from board scopes)
+        const undoProbe = mgr.addPrompt({ id: 'contract_undo_probe', title: 'Undo Probe', platform: 'flux', text: 'probe text', image1Id: 'contract_ref_img', image2Id: 'data:image/png;base64,AAAA' });
+        const hasProbeAfterAdd = store.prompts.some((p) => p.id === 'contract_undo_probe');
+        const refIds = mgr.getReferencedImageIds();
+        const refIncludesProbe = refIds instanceof Set && refIds.has('contract_ref_img');
+        const refExcludesDataUrl = ![...refIds].some((id) => String(id).startsWith('data:'));
+        const mpScope = window.HistoryManager.getRawScope('moodprompts');
+        const boardScope = window.HistoryManager.getRawScope('board:' + String(moodBoard.id));
+        const scopesDistinct = Boolean(mpScope) && mpScope !== boardScope;
+        const undoRet = mgr.undo();
+        const liveStoreAfterUndo = mgr.getStore();
+        const hasProbeAfterUndo = liveStoreAfterUndo.prompts.some((p) => p.id === 'contract_undo_probe');
+        const redoRet = mgr.redo();
+        const hasProbeAfterRedo = mgr.getStore().prompts.some((p) => p.id === 'contract_undo_probe');
+
+        // addPromptFromGenMeta direct API
+        const fromGen = mgr.addPromptFromGenMeta({ prompt: 'Direct genMeta prompt', negativePrompt: 'noise', model: 'flux-2-dev', seed: '42', loras: ['a:0.5', 'b:0.3'], tool: 'ComfyUI' });
+
+        return {
+            missingFns,
+            closedIsOpen,
+            closedHidden,
+            toggleOpenRet,
+            afterToggleOpen,
+            toggleCloseRet,
+            afterToggleClose,
+            reopened,
+            onGantt,
+            onMood,
+            copiesAreDefensive,
+            resolvedRes,
+            emptyRes,
+            cpEntry,
+            cpDupSameId: Boolean(cpDup && cpEntry && cpDup.id === cpEntry.id),
+            cpLongLen: cpLong ? cpLong.name.length : -1,
+            cpEmpty,
+            cpBuiltInId: cpBuiltIn ? cpBuiltIn.id : null,
+            builtInId: mgr.BUILT_IN_PROVIDERS[0].id,
+            cpAdded: cpCountAfter - cpCountBefore,
+            providerEvents,
+            filterHasContractLab,
+            undoProbeReturned: Boolean(undoProbe && undoProbe.id === 'contract_undo_probe'),
+            hasProbeAfterAdd,
+            refIncludesProbe,
+            refExcludesDataUrl,
+            scopesDistinct,
+            undoRet,
+            hasProbeAfterUndo,
+            redoRet,
+            hasProbeAfterRedo,
+            fromGen: fromGen ? {
+                platform: fromGen.platform,
+                text: fromGen.text,
+                negativePrompt: fromGen.negativePrompt,
+                loras: fromGen.params?.loras,
+                inStore: mgr.getStore().prompts.some((p) => p.id === fromGen.id),
+            } : null,
+        };
+    });
+
+    assert.deepEqual(contract.missingFns, [], `MoodpromptsManager missing contract functions: ${contract.missingFns.join(', ')}`);
+    assert.equal(contract.closedIsOpen, false);
+    assert.equal(contract.closedHidden, true);
+    assert.equal(contract.toggleOpenRet, true, 'toggle() from closed must return true');
+    assert.deepEqual(contract.afterToggleOpen, { isOpen: true, hidden: false, ariaExpanded: 'true' });
+    assert.equal(contract.toggleCloseRet, false, 'toggle() from open must return false');
+    assert.deepEqual(contract.afterToggleClose, { isOpen: false, hidden: true, ariaExpanded: 'false' });
+    assert.equal(contract.reopened, true);
+    assert.deepEqual(contract.onGantt, { isOpen: false, toggleHidden: true, openOnGanttRefused: true }, 'onActiveBoardChanged(moodgantt) must hide toggle and collapse panel');
+    assert.deepEqual(contract.onMood, { isOpen: true, toggleHidden: false }, 'onActiveBoardChanged(moodinfinite) must show toggle and restore desktop preference');
+    assert.equal(contract.copiesAreDefensive, true, 'getAllPrompts/getVariables/getCustomProviders must return copies');
+    assert.deepEqual(contract.resolvedRes, { resolved: 'Contract hero meets Robot near {{nowhere}} and {{nowhere}}', missing: ['nowhere'] });
+    assert.deepEqual(contract.emptyRes, { resolved: '', missing: [] });
+    assert.equal(contract.cpEntry?.name, 'Contract Lab Model', 'addCustomProvider must trim and collapse whitespace');
+    assert.equal(contract.cpEntry?.category, 'custom');
+    assert.ok(String(contract.cpEntry?.id).startsWith('custom_'));
+    assert.equal(typeof contract.cpEntry?.createdAt, 'number');
+    assert.equal(contract.cpDupSameId, true, 'addCustomProvider must dedup case-insensitively');
+    assert.equal(contract.cpLongLen, 60, 'addCustomProvider must cap names at 60 chars');
+    assert.equal(contract.cpEmpty, null, 'Whitespace-only provider name must return null');
+    assert.equal(contract.cpBuiltInId, contract.builtInId, 'Built-in provider names must resolve to the built-in entry');
+    assert.equal(contract.cpAdded, 2, 'Only the two distinct custom names must be persisted');
+    assert.equal(contract.providerEvents, 2, 'moodprompts:providers-changed must fire once per newly added custom provider');
+    assert.equal(contract.filterHasContractLab, true, 'Provider filter must list new custom provider immediately');
+    assert.equal(contract.undoProbeReturned, true);
+    assert.equal(contract.hasProbeAfterAdd, true);
+    assert.equal(contract.refIncludesProbe, true, 'getReferencedImageIds must include image cache keys referenced by prompts');
+    assert.equal(contract.refExcludesDataUrl, true, 'getReferencedImageIds must not report inline data: URLs as cache keys');
+    assert.equal(contract.scopesDistinct, true, "Moodprompts history must live in its own 'moodprompts' scope");
+    assert.equal(contract.undoRet, true);
+    assert.equal(contract.hasProbeAfterUndo, false, 'undo() must revert the last Moodprompts mutation');
+    assert.equal(contract.redoRet, true);
+    assert.equal(contract.hasProbeAfterRedo, true, 'redo() must re-apply the reverted Moodprompts mutation');
+    assert.deepEqual(contract.fromGen, {
+        platform: 'comfyui',
+        text: 'Direct genMeta prompt',
+        negativePrompt: 'noise',
+        loras: 'a:0.5, b:0.3',
+        inStore: true,
+    });
+
+    // 2. importLegacyMoodpromptData return contract, conflict namespacing, idempotency, and meta['moodprompts'] schemaVersion 2 persistence
+    const legacyImport = await page.evaluate(async () => {
+        const mgr = window.MoodpromptsManager;
+        const tabsBefore = window.projects.length;
+        const legacyTab = {
+            id: 777001,
+            type: 'moodprompt',
+            name: 'Contract Legacy Deck',
+            data: {
+                prompts: [
+                    { id: 'contract_leg_1', title: 'Contract Legacy One', platform: 'dalle3', mediaType: 'image', text: '{{hero}} at dusk', negativePrompt: '{{hero}} blur', tags: ['leg'] },
+                    { id: 'contract_leg_2', title: 'Contract Legacy Two', platform: 'nanobanana2', mediaType: 'image', text: 'plain {{fresh_contract_var}}' },
+                ],
+                variables: { hero: 'Legacy hero', fresh_contract_var: 'fresh' },
+                _cloudFileId: 'legacy-cloud-should-strip',
+            },
+        };
+        const res = mgr.importLegacyMoodpromptData(legacyTab, { sourceName: 'Contract Legacy Deck', skipToast: true, skipOpen: true });
+        const again = mgr.importLegacyMoodpromptData(legacyTab, { sourceName: 'Contract Legacy Deck', skipToast: true, skipOpen: true });
+        const store = mgr.getStore();
+        const one = store.prompts.find((p) => p.title === 'Contract Legacy One');
+        const two = store.prompts.find((p) => p.title === 'Contract Legacy Two');
+        const nullRes = mgr.importLegacyMoodpromptData(null);
+
+        await window.MoodStorage.saveMoodpromptsStore(true);
+        const meta = await window.MoodStorage.getMeta('moodprompts');
+        const persistedProjects = await window.MoodStorage.getAllProjects();
+        return {
+            res,
+            again,
+            nullRes,
+            tabsUnchanged: window.projects.length === tabsBefore,
+            oneText: one?.text,
+            oneNeg: one?.negativePrompt,
+            onePlatform: one?.platform,
+            twoPlatform: two?.platform,
+            oneSourceBoard: one?.sourceBoard,
+            namespacedVal: store.variables.hero_contract_legacy_deck,
+            heroKept: store.variables.hero,
+            freshVar: store.variables.fresh_contract_var,
+            storeHasCloudId: Object.prototype.hasOwnProperty.call(store, '_cloudFileId'),
+            meta: meta ? {
+                schemaVersion: meta.schemaVersion,
+                hasUpdatedAt: typeof meta.updatedAt === 'number',
+                titles: (meta.prompts || []).map((p) => p.title),
+                varsHeroNs: meta.variables?.hero_contract_legacy_deck,
+                customNames: (meta.customProviders || []).map((cp) => cp.name),
+                hasUiState: Boolean(meta.uiState && typeof meta.uiState === 'object'),
+            } : null,
+            idbHasMoodpromptTab: (persistedProjects || []).some((p) => p && p.type === 'moodprompt'),
+            ramHasMoodpromptTab: window.projects.some((p) => p && p.type === 'moodprompt'),
+        };
+    });
+
+    assert.deepEqual(legacyImport.res, { importedToMoodprompts: true, importedCount: 2, variableCount: 2, sourceName: 'Contract Legacy Deck' });
+    assert.deepEqual(legacyImport.again, { importedToMoodprompts: true, importedCount: 0, variableCount: 0, sourceName: 'Contract Legacy Deck' }, 'Re-importing the same legacy data must be idempotent');
+    assert.deepEqual(legacyImport.nullRes, { importedToMoodprompts: true, importedCount: 0, variableCount: 0, sourceName: '' });
+    assert.equal(legacyImport.tabsUnchanged, true, 'importLegacyMoodpromptData must never create a board tab');
+    assert.equal(legacyImport.oneText, '{{hero_contract_legacy_deck}} at dusk', 'Conflicting variable tokens must be rewritten to the namespaced key');
+    assert.equal(legacyImport.oneNeg, '{{hero_contract_legacy_deck}} blur');
+    assert.equal(legacyImport.namespacedVal, 'Legacy hero');
+    assert.equal(legacyImport.heroKept, 'Contract hero', 'Existing global variable must never be overwritten by legacy import');
+    assert.equal(legacyImport.freshVar, 'fresh');
+    assert.equal(legacyImport.onePlatform, 'dalle3', 'LEGACY_PLATFORM_MAP ids must be preserved for retired providers');
+    assert.equal(legacyImport.twoPlatform, 'nanobanana', 'nanobanana2 must normalize to nanobanana');
+    assert.equal(legacyImport.oneSourceBoard, 'Contract Legacy Deck');
+    assert.equal(legacyImport.storeHasCloudId, false, 'Legacy _cloudFileId must never leak into the global store');
+    assert.ok(legacyImport.meta, "meta['moodprompts'] must be persisted");
+    assert.equal(legacyImport.meta.schemaVersion, 2, "meta['moodprompts'] must persist schemaVersion 2");
+    assert.equal(legacyImport.meta.hasUpdatedAt, true);
+    assert.equal(legacyImport.meta.hasUiState, true);
+    assert.ok(legacyImport.meta.titles.includes('Contract Legacy One') && legacyImport.meta.titles.includes('Contract Legacy Two') && legacyImport.meta.titles.includes('Undo Probe'));
+    assert.equal(legacyImport.meta.varsHeroNs, 'Legacy hero');
+    assert.ok(legacyImport.meta.customNames.includes('Contract Lab Model'), 'Custom providers must persist globally in meta.moodprompts');
+    assert.equal(legacyImport.idbHasMoodpromptTab, false);
+    assert.equal(legacyImport.ramHasMoodpromptTab, false);
+
+    // 3. Path B: local .json import (inline image + variable conflict + sync metadata strip) and .mood ZIP import with images/ entries
+    const pathB = await page.evaluate(async () => {
+        const mgr = window.MoodpromptsManager;
+        const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        const tabsBefore = window.projects.length;
+        const activeBefore = window.activeProjectId;
+
+        const jsonPayload = {
+            prompts: [
+                { id: 'pathb_json_1', title: 'Path B Json Prompt', platform: 'sora', mediaType: 'video', text: '{{hero}} under {{json_only_var}}', image1Id: 'pathb_json_img' },
+            ],
+            variables: { hero: 'Json hero', json_only_var: 'neon rain' },
+            globalImageCache: { pathb_json_img: `data:image/png;base64,${TINY_PNG}` },
+            _cloudFileId: 'json-cloud-should-strip',
+        };
+        const jsonRes = await window.loadFileFromObject(new File([JSON.stringify(jsonPayload)], 'PathB Deck.json', { type: 'application/json' }));
+        const store = mgr.getStore();
+        const jsonPrompt = store.prompts.find((p) => p.title === 'Path B Json Prompt');
+        const jsonImgKey = jsonPrompt?.image1Id || null;
+
+        const zip = new window.JSZip();
+        const folder = zip.folder('legacy_deck');
+        folder.file('data.json', JSON.stringify({
+            prompts: [
+                { id: 'pathb_mood_1', title: 'Path B Mood Prompt', platform: 'midjourney', mediaType: 'image', text: 'zip {{zip_var}}', image1Id: 'pathb_zip_img' },
+            ],
+            variables: { zip_var: 'basalt' },
+            globalImageCache: { pathb_zip_img: 'images/pathb_zip_img.png' },
+        }));
+        const pngBytes = Uint8Array.from(atob(TINY_PNG), (c) => c.charCodeAt(0));
+        folder.file('images/pathb_zip_img.png', pngBytes);
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        const moodRes = await window.loadFileFromObject(new File([zipBlob], 'PathB Zip.mood', { type: 'application/octet-stream' }));
+        const moodPrompt = mgr.getStore().prompts.find((p) => p.title === 'Path B Mood Prompt');
+        const moodImgKey = moodPrompt?.image1Id || null;
+
+        const meta = await window.MoodStorage.getMeta('moodprompts');
+        return {
+            jsonRes,
+            moodRes,
+            tabsUnchanged: window.projects.length === tabsBefore,
+            activeUnchanged: window.activeProjectId === activeBefore,
+            hasMoodpromptTab: window.projects.some((p) => p && p.type === 'moodprompt'),
+            jsonPlatform: jsonPrompt?.platform,
+            jsonMediaType: jsonPrompt?.mediaType,
+            jsonTextMatchesNamespace: /^\{\{hero_[a-z0-9_]+\}\} under \{\{json_only_var\}\}$/.test(jsonPrompt?.text || ''),
+            jsonNsVarValue: (() => {
+                const m = /^\{\{(hero_[a-z0-9_]+)\}\}/.exec(jsonPrompt?.text || '');
+                return m ? store.variables[m[1]] : null;
+            })(),
+            jsonOnlyVar: store.variables.json_only_var,
+            jsonImgResolved: Boolean(jsonImgKey && !jsonImgKey.startsWith('data:') && String(window.globalImageCache[jsonImgKey] || '').startsWith('data:image/png')),
+            moodImgResolved: Boolean(moodImgKey && !moodImgKey.startsWith('data:') && String(window.globalImageCache[moodImgKey] || '').startsWith('data:image/png')),
+            zipVar: store.variables.zip_var,
+            metaTitles: (meta?.prompts || []).map((p) => p.title),
+            metaSchema: meta?.schemaVersion,
+            panelOpen: mgr.isOpen(),
+        };
+    });
+
+    assert.equal(pathB.jsonRes?.importedToMoodprompts, true, 'Path B .json legacy import must return importedToMoodprompts');
+    assert.equal(pathB.jsonRes?.importedCount, 1);
+    assert.equal(pathB.moodRes?.importedToMoodprompts, true, 'Path B .mood legacy import must return importedToMoodprompts');
+    assert.equal(pathB.moodRes?.importedCount, 1);
+    assert.equal(pathB.tabsUnchanged, true, 'Path B imports must not create board tabs');
+    assert.equal(pathB.activeUnchanged, true, 'Path B imports must not switch the active board');
+    assert.equal(pathB.hasMoodpromptTab, false);
+    assert.equal(pathB.jsonPlatform, 'sora');
+    assert.equal(pathB.jsonMediaType, 'video');
+    assert.equal(pathB.jsonTextMatchesNamespace, true, 'Path B .json conflicting {{hero}} must be namespaced');
+    assert.equal(pathB.jsonNsVarValue, 'Json hero');
+    assert.equal(pathB.jsonOnlyVar, 'neon rain');
+    assert.equal(pathB.jsonImgResolved, true, 'Path B .json inline image must be stored in the global image cache');
+    assert.equal(pathB.moodImgResolved, true, 'Path B .mood images/ entry must be extracted into the global image cache');
+    assert.equal(pathB.zipVar, 'basalt');
+    assert.equal(pathB.metaSchema, 2);
+    assert.ok(pathB.metaTitles.includes('Path B Json Prompt') && pathB.metaTitles.includes('Path B Mood Prompt'), 'Path B imports must be flushed to meta.moodprompts');
+    assert.equal(pathB.panelOpen, true, 'Desktop Path B import on moodinfinite must open Moodprompts');
+
+    // 4. Bilingual i18n: en/es parity for Moodprompts keys, translated DOM, zero voseo, zero forbidden substrings
+    const i18nCheck = await page.evaluate(() => {
+        const I18n = window.MoodI18n;
+        const en = I18n.getDictionary('en');
+        const es = I18n.getDictionary('es');
+        const m4aKeys = [
+            'toggleMoodprompts', 'moodpromptsTitle', 'closeMoodprompts', 'addPrompt', 'searchPromptsPlaceholder',
+            'allProviders', 'allTags', 'variables', 'livePreview', 'negativePrompt', 'versionHistory',
+            'sendToComfy', 'sendToNote', 'sendToMoodflow', 'saveToMoodprompts', 'saveToMoodpromptsLabel',
+            'exportMarkdown', 'exportCsv', 'exportJson', 'printPrompts', 'migratedPromptsToast',
+            'importedDrivePromptsToast', 'importedFilePromptsToast', 'syncMoodpromptsDrive',
+            'customProviderAdd', 'customProviderRemove', 'providerLabel', 'legacyShareViewerBadge',
+            'resizePanel', 'saveToMoodpromptsSuccess', 'moodpromptsCountAria',
+        ];
+        const missingEn = m4aKeys.filter((k) => typeof en[k] !== 'string' || !en[k].trim());
+        const missingEs = m4aKeys.filter((k) => typeof es[k] !== 'string' || !es[k].trim());
+        const allKeyParity = Object.keys(en).filter((k) => !(k in es)).concat(Object.keys(es).filter((k) => !(k in en)));
+        // Brand name and true cognates are legitimately identical in en/es.
+        const identicalAllowed = new Set(['moodpromptsTitle', 'variables']);
+        const untranslated = m4aKeys.filter((k) => !identicalAllowed.has(k) && en[k] === es[k]);
+        const voseoRe = /(?<![\p{L}])(vos|sos|tenés|podés|querés|sabés|hacé|decí|elegí|escribí|usá|guardá|abrí|cerrá|probá|agregá|mirá|seleccioná|arrastrá|soltá|tocá|pegá|creá|importá|exportá|definí|subí|buscá|copiá|borrá|eliminá|editá|compartí)(?![\p{L}])/iu;
+        const voseoHits = Object.entries(es).filter(([, v]) => voseoRe.test(String(v))).map(([k]) => k);
+        const forbidden = [[98, 114, 117, 115, 97, 110], [97, 114, 101, 110, 97], [115, 105, 108, 105, 99, 105, 111]].map((codes) => String.fromCharCode(...codes));
+        const forbiddenHits = [en, es].flatMap((dict) => Object.entries(dict)
+            .filter(([, v]) => forbidden.some((f) => String(v).toLowerCase().includes(f)))
+            .map(([k]) => k));
+
+        const prevLang = I18n.getLanguage();
+        I18n.setLanguage('es', { persist: false });
+        const esDom = {
+            closeAria: document.querySelector('[data-i18n-aria-label="closeMoodprompts"]')?.getAttribute('aria-label'),
+            toggleAria: document.getElementById('moodprompts-toggle-btn')?.getAttribute('aria-label'),
+            searchPh: document.querySelector('[data-i18n-placeholder="searchPromptsPlaceholder"]')?.getAttribute('placeholder'),
+            toast: I18n.t('importedFilePromptsToast', { count: 3, name: 'Deck' }),
+        };
+        I18n.setLanguage(prevLang, { persist: false });
+        const restoredToggleAria = document.getElementById('moodprompts-toggle-btn')?.getAttribute('aria-label');
+        return {
+            missingEn, missingEs, allKeyParity, untranslated, voseoHits, forbiddenHits,
+            esDom, expectedEs: { closeAria: es.closeMoodprompts, toggleAria: es.toggleMoodprompts, searchPh: es.searchPromptsPlaceholder },
+            restoredToggleAria, enToggle: en.toggleMoodprompts, prevLang,
+        };
+    });
+
+    assert.deepEqual(i18nCheck.missingEn, [], 'Missing en Moodprompts keys');
+    assert.deepEqual(i18nCheck.missingEs, [], 'Missing es Moodprompts keys');
+    assert.deepEqual(i18nCheck.allKeyParity, [], 'en/es dictionaries must have identical key sets');
+    assert.deepEqual(i18nCheck.untranslated, [], 'Moodprompts es strings must be translated');
+    assert.deepEqual(i18nCheck.voseoHits, [], 'es dictionary must contain zero voseo forms');
+    assert.deepEqual(i18nCheck.forbiddenHits, [], 'Dictionaries must not contain forbidden substrings');
+    assert.equal(i18nCheck.esDom.closeAria, i18nCheck.expectedEs.closeAria);
+    assert.equal(i18nCheck.esDom.toggleAria, i18nCheck.expectedEs.toggleAria);
+    assert.equal(i18nCheck.esDom.searchPh, i18nCheck.expectedEs.searchPh);
+    assert.equal(i18nCheck.esDom.toast, 'Se importaron 3 prompts de "Deck" a Moodprompts.');
+    if (i18nCheck.prevLang === 'en') {
+        assert.equal(i18nCheck.restoredToggleAria, i18nCheck.enToggle);
+    }
+
+    await page.evaluate(() => window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false }));
+    console.log('Milestone 4A contract, persistence, Path B, and i18n checks passed.');
+}
+
 

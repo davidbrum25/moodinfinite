@@ -435,6 +435,14 @@ function _runNonModalEscapeCascade(e) {
         callHook('closeGenMetaPanel');
         closed = true;
     }
+    if (!closed && callHook('closeMoodpromptsOnEscape', e)) {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+        }
+        return true;
+    }
     const genShareOverlay = document.getElementById('gen-share-overlay');
     if (!closed && genShareOverlay && !isDialogElement(genShareOverlay) && genShareOverlay.style.display !== 'none') {
         callHook('closeGenShareDialog');

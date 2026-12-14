@@ -33,14 +33,77 @@ export const CANVAS_TEMPLATES = [
     { id: 'color-palette', label: 'Color palette', icon: 'lucide:swatch-book' },
 ];
 
+export function createDefaultMoodpromptsStore() {
+    return {
+        schemaVersion: 2,
+        updatedAt: 0,
+        prompts: [],
+        variables: {},
+        customProviders: [],
+        uiState: {
+            desktopOpen: false,
+            panelWidth: 400,
+            filterPlatform: 'all',
+            filterTag: 'all',
+            searchQuery: '',
+            showPreview: false,
+        },
+    };
+}
+
+export function normalizeMoodpromptsStore(raw) {
+    const def = createDefaultMoodpromptsStore();
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return def;
+    }
+    const rawUi = (raw.uiState && typeof raw.uiState === 'object' && !Array.isArray(raw.uiState))
+        ? raw.uiState
+        : {};
+    const parsedWidth = Number(rawUi.panelWidth);
+    const panelWidth = (Number.isFinite(parsedWidth) && parsedWidth >= 240 && parsedWidth <= 1000)
+        ? Math.round(parsedWidth)
+        : def.uiState.panelWidth;
+    const rawUpdatedAt = Number(raw.updatedAt);
+    const out = {
+        schemaVersion: 2,
+        updatedAt: (Number.isFinite(rawUpdatedAt) && rawUpdatedAt > 0) ? rawUpdatedAt : 0,
+        prompts: Array.isArray(raw.prompts)
+            ? raw.prompts.filter((p) => p && typeof p === 'object')
+            : [],
+        variables: (raw.variables && typeof raw.variables === 'object' && !Array.isArray(raw.variables))
+            ? { ...raw.variables }
+            : {},
+        customProviders: Array.isArray(raw.customProviders)
+            ? raw.customProviders.filter((cp) => cp && typeof cp === 'object')
+            : [],
+        uiState: {
+            desktopOpen: Boolean(rawUi.desktopOpen),
+            panelWidth,
+            filterPlatform: (typeof rawUi.filterPlatform === 'string' && rawUi.filterPlatform) ? rawUi.filterPlatform : 'all',
+            filterTag: (typeof rawUi.filterTag === 'string' && rawUi.filterTag) ? rawUi.filterTag : 'all',
+            searchQuery: typeof rawUi.searchQuery === 'string' ? rawUi.searchQuery : '',
+            showPreview: Boolean(rawUi.showPreview),
+        },
+    };
+    if (typeof raw._cloudFileId === 'string' && raw._cloudFileId) out._cloudFileId = raw._cloudFileId;
+    if (typeof raw._cloudModifiedTime === 'string' && raw._cloudModifiedTime) out._cloudModifiedTime = raw._cloudModifiedTime;
+    if (raw._cloudVersion != null) out._cloudVersion = raw._cloudVersion;
+    if (typeof raw._cloudFileName === 'string' && raw._cloudFileName) out._cloudFileName = raw._cloudFileName;
+    if (typeof raw._cloudSaved === 'boolean') out._cloudSaved = raw._cloudSaved;
+    if (typeof raw._cloudSynced === 'boolean') out._cloudSynced = raw._cloudSynced;
+    return out;
+}
+
 export const state = {
     projects: [],
     activeProjectId: null,
     storyflowAnimaticTimer: 0,
     storyflowFullscreenTimer: 0,
+    storyflowSelectedFrameId: null,
     projectPendingClose: null,
     moodpromptFilterPlatform: 'all',
     moodpromptSearchQuery: '',
+    moodpromptsReturnFocus: null,
 
     cameraOffset: { x: 0, y: 0 },
     cameraZoom: 1,
@@ -126,7 +189,7 @@ export const state = {
 
     sharedWorkers: [],
     projectGroups: [],
-    moodpromptsStore: { prompts: [], variables: {}, customProviders: [] },
+    moodpromptsStore: createDefaultMoodpromptsStore(),
     lastTap: 0,
     ganttContextTarget: null,
     _activeConfirmCallback: null,
@@ -139,12 +202,15 @@ export const dom = {
     tabsBar: null,
     tabsList: null,
     addMoodinfiniteTabBtn: null,
-    addMoodpromptTabBtn: null,
     addStoryflowTabBtn: null,
     moodinfiniteContainer: null,
-    moodpromptContainer: null,
     storyflowContainer: null,
     promptImageInput: null,
+    moodpromptsToggleBtn: null,
+    moodpromptsToggleCount: null,
+    moodpromptsPanel: null,
+    moodpromptsBackdrop: null,
+    shareLegacyMoodpromptViewer: null,
     mobileTabsBtn: null,
     mobileTabsPopup: null,
     assetLibraryOverlay: null,
@@ -304,12 +370,16 @@ export function initDomRefs() {
     dom.tabsBar = byId('tabs-bar');
     dom.tabsList = byId('tabs-list');
     dom.addMoodinfiniteTabBtn = byId('add-moodinfinite-tab-btn');
-    dom.addMoodpromptTabBtn = byId('add-moodprompt-tab-btn');
     dom.addStoryflowTabBtn = byId('add-storyflow-tab-btn');
     dom.moodinfiniteContainer = byId('moodinfinite-container');
-    dom.moodpromptContainer = byId('moodprompt-container');
     dom.storyflowContainer = byId('storyflow-container');
     dom.promptImageInput = byId('prompt-image-input');
+    dom.moodpromptsToggleBtn = byId('moodprompts-toggle-btn');
+    dom.moodpromptsToggleCount = byId('moodprompts-toggle-count')
+        || (dom.moodpromptsToggleBtn ? dom.moodpromptsToggleBtn.querySelector('.moodprompts-toggle-count') : null);
+    dom.moodpromptsPanel = byId('moodprompts-panel');
+    dom.moodpromptsBackdrop = byId('moodprompts-backdrop');
+    dom.shareLegacyMoodpromptViewer = byId('share-legacy-moodprompt-viewer');
     dom.mobileTabsBtn = byId('mobile-tabs-btn');
     dom.mobileTabsPopup = byId('mobile-tabs-popup');
     dom.assetLibraryOverlay = byId('asset-library-overlay');
@@ -580,10 +650,35 @@ export function escapeRegExp(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function resolveVariables(text, project) {
-    if (!text || !project || !project.data || !project.data.variables) return text;
+export function resolveVariables(text, projectOrVars) {
+    if (!text || typeof text !== 'string') return text;
+    let vars = null;
+    const isProjectObj = Boolean(
+        projectOrVars
+        && typeof projectOrVars === 'object'
+        && (
+            (projectOrVars.data && typeof projectOrVars.data === 'object' && !Array.isArray(projectOrVars.data))
+            || (typeof projectOrVars.type === 'string' && projectOrVars.id !== undefined)
+        )
+    );
+    if (isProjectObj) {
+        vars = (projectOrVars.data && projectOrVars.data.variables && typeof projectOrVars.data.variables === 'object')
+            ? projectOrVars.data.variables
+            : null;
+    } else if (projectOrVars && typeof projectOrVars === 'object' && !Array.isArray(projectOrVars)) {
+        if (projectOrVars.variables && typeof projectOrVars.variables === 'object' && !Array.isArray(projectOrVars.variables) && Array.isArray(projectOrVars.prompts)) {
+            vars = projectOrVars.variables;
+        } else {
+            vars = projectOrVars;
+        }
+    } else if (projectOrVars == null) {
+        vars = (state.moodpromptsStore && state.moodpromptsStore.variables && typeof state.moodpromptsStore.variables === 'object')
+            ? state.moodpromptsStore.variables
+            : null;
+    }
+    if (!vars) return text;
     let resolved = text;
-    Object.entries(project.data.variables).forEach(([key, val]) => {
+    Object.entries(vars).forEach(([key, val]) => {
         if (!key) return;
         const regex = new RegExp(`\\{\\{${escapeRegExp(key)}\\}\\}`, 'g');
         const replacement = val == null ? '' : String(val);
