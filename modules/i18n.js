@@ -117,8 +117,13 @@ const DICTIONARIES = Object.freeze({
         genMetaFieldAria: 'Search field',
         genMetaFieldAll: 'All',
         genMetaFieldPrompt: 'Prompt',
+        genMetaFieldNegative: 'Negative prompt',
         genMetaFieldModel: 'Model',
+        genMetaFieldSeed: 'Seed',
         genMetaFieldLora: 'LoRA',
+        genMetaFieldTool: 'Tool',
+        genMetaFieldDate: 'Date',
+        genMetaFieldNotes: 'Notes',
         genMetaClear: 'Clear',
         genMetaClearAria: 'Clear search',
         genMetaCloseAria: 'Close generation metadata',
@@ -416,8 +421,13 @@ const DICTIONARIES = Object.freeze({
         genMetaFieldAria: 'Campo de búsqueda',
         genMetaFieldAll: 'Todo',
         genMetaFieldPrompt: 'Prompt',
+        genMetaFieldNegative: 'Prompt negativo',
         genMetaFieldModel: 'Modelo',
+        genMetaFieldSeed: 'Semilla',
         genMetaFieldLora: 'LoRA',
+        genMetaFieldTool: 'Herramienta',
+        genMetaFieldDate: 'Fecha',
+        genMetaFieldNotes: 'Notas',
         genMetaClear: 'Limpiar',
         genMetaClearAria: 'Limpiar búsqueda',
         genMetaCloseAria: 'Cerrar datos de generación',
@@ -720,10 +730,17 @@ export function initI18n() {
                 ? e.target
                 : e.target?.parentElement;
             const btn = target ? target.closest('[data-lang-btn]') : null;
-            if (!btn) return;
-            const targetLang = btn.dataset.langBtn;
-            if (SUPPORTED_LANGS.includes(targetLang)) {
-                setLanguage(targetLang, { persist: true });
+            if (btn) {
+                const targetLang = btn.dataset.langBtn;
+                if (SUPPORTED_LANGS.includes(targetLang)) {
+                    setLanguage(targetLang, { persist: true });
+                }
+                return;
+            }
+            const switcher = target ? target.closest('#lang-switcher, #help-lang-switcher, .lang-switcher') : null;
+            if (switcher) {
+                const next = currentLang === 'en' ? 'es' : 'en';
+                setLanguage(next, { persist: true });
             }
         }, true);
     }

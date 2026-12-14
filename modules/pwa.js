@@ -35,6 +35,18 @@ function registerServiceWorker() {
             .register('./sw.js', { scope: './' })
             .then((reg) => {
                 swRegistration = reg;
+                if (reg.waiting && navigator.serviceWorker.controller) {
+                    showUpdateBanner(reg.waiting);
+                }
+                reg.addEventListener('updatefound', () => {
+                    const installing = reg.installing;
+                    if (!installing) return;
+                    installing.addEventListener('statechange', () => {
+                        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                            showUpdateBanner(reg.waiting || installing);
+                        }
+                    });
+                });
             })
             .catch(() => {});
     };
@@ -163,10 +175,77 @@ function setupLaunchQueue() {
     });
 }
 
+let _updateReloadBound = false;
+
+export function showUpdateBanner(waitingWorker) {
+    if (typeof document === 'undefined' || !document.body) return null;
+    let banner = document.getElementById('pwa-update-banner');
+    if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'pwa-update-banner';
+        banner.className = 'pwa-update-banner';
+        banner.dataset.pwaUpdateBanner = '1';
+        banner.setAttribute('role', 'status');
+        banner.setAttribute('aria-live', 'polite');
+
+        const textSpan = document.createElement('span');
+        textSpan.className = 'pwa-update-text';
+        textSpan.textContent = 'A new version of Moodinfinite is ready.';
+
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.id = 'pwa-update-apply-btn';
+        applyBtn.className = 'pwa-update-apply-btn';
+        applyBtn.dataset.action = 'apply-update';
+        applyBtn.textContent = 'Update';
+
+        const dismissBtn = document.createElement('button');
+        dismissBtn.type = 'button';
+        dismissBtn.id = 'pwa-update-dismiss-btn';
+        dismissBtn.className = 'pwa-update-dismiss-btn';
+        dismissBtn.dataset.action = 'dismiss-update';
+        dismissBtn.setAttribute('aria-label', 'Dismiss update');
+        dismissBtn.innerHTML = '&times;';
+
+        banner.append(textSpan, applyBtn, dismissBtn);
+        document.body.appendChild(banner);
+    }
+
+    const applyBtn = banner.querySelector('#pwa-update-apply-btn');
+    const dismissBtn = banner.querySelector('#pwa-update-dismiss-btn');
+    if (applyBtn) {
+        applyBtn.onclick = () => {
+            if (waitingWorker && typeof waitingWorker.postMessage === 'function') {
+                waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+            }
+            banner.remove();
+            if (
+                typeof navigator !== 'undefined' &&
+                'serviceWorker' in navigator &&
+                navigator.serviceWorker.controller &&
+                waitingWorker instanceof Object &&
+                swRegistration &&
+                waitingWorker === swRegistration.waiting &&
+                !_updateReloadBound
+            ) {
+                _updateReloadBound = true;
+                navigator.serviceWorker.addEventListener('controllerchange', () => {
+                    window.location.reload();
+                }, { once: true });
+            }
+        };
+    }
+    if (dismissBtn) {
+        dismissBtn.onclick = () => banner.remove();
+    }
+    return banner;
+}
+
 window.__moodinfinitePWA = {
     isStandalone,
     hasDeferredPrompt: () => !!deferredInstallPrompt,
     getRegistration: () => swRegistration,
+    showUpdateBanner,
 };
 
 registerServiceWorker();

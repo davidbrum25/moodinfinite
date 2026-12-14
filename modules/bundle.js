@@ -1329,6 +1329,29 @@ export async function importProjectBundle(zip, fileName = 'Project.moodbundle', 
     state.projectGroups.push(newGroup);
     state.sharedWorkers = getSharedWorkers();
 
+    if (state.projects.length === 1) {
+        const only = state.projects[0];
+        const activeItemsCount = (only && String(state.activeProjectId) === String(only.id) && Array.isArray(state.items))
+            ? state.items.length
+            : 0;
+        const storedItemsCount = Array.isArray(only?.data?.items) ? only.data.items.length : 0;
+        const isUntouchedEmptyDefault = Boolean(
+            only
+            && only.type === 'moodinfinite'
+            && !only.groupId
+            && !only.pinned
+            && !only.data?._cloudFileId
+            && activeItemsCount === 0
+            && storedItemsCount === 0
+        );
+        if (isUntouchedEmptyDefault) {
+            state.projects.splice(0, 1);
+            if (typeof HistoryManager.removeScope === 'function') {
+                HistoryManager.removeScope('board:' + String(only.id));
+            }
+        }
+    }
+
     parsedBoards.forEach((b) => {
         migrateLegacyProject(b);
         if (b.type === 'moodinfinite' && Array.isArray(b.data?.items)) {
@@ -1833,11 +1856,12 @@ async function _readLegacyLocalforageIfPresent() {
             // proceed with safe read
         }
     }
-    const [vidRes, imgRes, workersRes, projRes] = await Promise.allSettled([
+    const [vidRes, imgRes, workersRes, projRes, mpRes] = await Promise.allSettled([
         window.localforage.getItem('moodinfinite_video_cache'),
         window.localforage.getItem('moodinfinite_cache'),
         window.localforage.getItem('moodinfinite_workers'),
         window.localforage.getItem('moodinfinite_projects'),
+        window.localforage.getItem('moodinfinite_moodprompts'),
     ]);
     return {
         videoCache: (vidRes.status === 'fulfilled' && vidRes.value && typeof vidRes.value === 'object') ? vidRes.value : {},
@@ -1846,7 +1870,43 @@ async function _readLegacyLocalforageIfPresent() {
             ? workersRes.value.filter((n) => typeof n === 'string' && n.trim())
             : [],
         projects: (projRes.status === 'fulfilled' && Array.isArray(projRes.value)) ? projRes.value : [],
+        moodprompts: (mpRes.status === 'fulfilled' && mpRes.value && typeof mpRes.value === 'object') ? mpRes.value : null,
     };
+}
+
+function _mergeRestoredMoodprompts(v2Raw, legacyRaw) {
+    const v2Mp = normalizeMoodpromptsStore(v2Raw);
+    const legMp = legacyRaw ? normalizeMoodpromptsStore(legacyRaw) : null;
+    if (!legMp) return v2Mp;
+
+    const seenPromptIds = new Set(v2Mp.prompts.map((p) => (p && p.id != null ? String(p.id) : '')).filter(Boolean));
+    for (const p of legMp.prompts) {
+        if (!p || typeof p !== 'object') continue;
+        const pid = p.id != null ? String(p.id) : '';
+        if (pid && seenPromptIds.has(pid)) continue;
+        if (pid) seenPromptIds.add(pid);
+        v2Mp.prompts.push(p);
+    }
+
+    for (const [k, v] of Object.entries(legMp.variables || {})) {
+        if (k && k !== '__proto__' && k !== 'constructor' && k !== 'prototype' && !Object.prototype.hasOwnProperty.call(v2Mp.variables, k)) {
+            v2Mp.variables[k] = v;
+        }
+    }
+
+    const seenProvIds = new Set(v2Mp.customProviders.map((cp) => (cp && cp.id ? String(cp.id) : '')).filter(Boolean));
+    const seenProvNames = new Set(v2Mp.customProviders.map((cp) => (cp && cp.name ? String(cp.name).trim().toLowerCase() : '')).filter(Boolean));
+    for (const cp of legMp.customProviders) {
+        if (!cp || typeof cp !== 'object') continue;
+        const cpId = cp.id ? String(cp.id) : '';
+        const cpName = cp.name ? String(cp.name).trim().toLowerCase() : '';
+        if ((cpId && seenProvIds.has(cpId)) || (cpName && seenProvNames.has(cpName))) continue;
+        if (cpId) seenProvIds.add(cpId);
+        if (cpName) seenProvNames.add(cpName);
+        v2Mp.customProviders.push(cp);
+    }
+
+    return v2Mp;
 }
 
 async function _cloneSharedBundleToLocalWorkspace() {
@@ -1920,7 +1980,7 @@ async function _cloneSharedBundleToLocalWorkspace() {
     setSavedCacheSignatures('', '');
     state.sharedWorkers = Array.from(mergedWorkers);
     state.projectGroups = mergedGroups;
-    state.moodpromptsStore = normalizeMoodpromptsStore(v2Ws?.moodprompts);
+    state.moodpromptsStore = _mergeRestoredMoodprompts(v2Ws?.moodprompts, legacyBundle?.moodprompts);
 
     mergedProjects.forEach((p) => {
         migrateLegacyProject(p);
@@ -2155,7 +2215,7 @@ export async function cloneSharedBoardToLocalWorkspace() {
     setSavedCacheSignatures('', '');
     state.sharedWorkers = Array.from(mergedWorkers);
     // CRITICAL: Restore visitor's global Moodprompts store BEFORE saveToBrowser() so cloning never wipes it
-    state.moodpromptsStore = normalizeMoodpromptsStore(v2Ws?.moodprompts);
+    state.moodpromptsStore = _mergeRestoredMoodprompts(v2Ws?.moodprompts, legacyBundle?.moodprompts);
 
     mergedProjects.forEach((p) => {
         migrateLegacyProject(p);

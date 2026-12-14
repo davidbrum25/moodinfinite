@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.6.0-r3-m4b';
+const CACHE_VERSION = 'v1.6.0-r3-m6';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
@@ -44,6 +44,7 @@ const PRECACHE_PATHS = [
     './modules/canvas-render.js',
     './modules/canvas-export.js',
     './modules/canvas-interact.js',
+    './modules/layers-frames.js',
     './modules/moodflow.js',
     './modules/moodgantt.js',
     './modules/gen-meta.js',

@@ -1122,7 +1122,7 @@ export function openProjectGroupMenu(groupId, anchorOrEvent) {
     });
 
     const settingsBtn = addItemBtn(t('projectSettings'), 'settings', 'lucide:sliders-horizontal');
-    settingsBtn.dataset.action = 'project-settings';
+    settingsBtn.dataset.action = 'settings';
     settingsBtn.onclick = () => {
         _closeProjectGroupMenus();
         openProjectSettingsDialog(group.id);
@@ -1165,6 +1165,7 @@ export function openProjectGroupMenu(groupId, anchorOrEvent) {
     menu.appendChild(syncDriveBtn);
 
     const shareBtn = addItemBtn(t('shareProjectLink'), 'share-bundle', 'lucide:share-2');
+    shareBtn.dataset.action = 'share-bundle';
     shareBtn.onclick = () => {
         _closeProjectGroupMenus();
         if (typeof window !== 'undefined' && window.MoodShare && typeof window.MoodShare.openBundleShareDialog === 'function') {
@@ -1513,6 +1514,9 @@ function _realSwitchTab(projectId, options) {
     if (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.syncAllNodes === 'function') {
         window.MoodtoneNodeManager.syncAllNodes();
     }
+    if (newActiveProject.type !== 'moodinfinite' && hasHook('closeLayersPanel')) {
+        callHook('closeLayersPanel');
+    }
     if (typeof window !== 'undefined') {
         window.MoodMetrics?.track?.('board_view', { boardType: newActiveProject.type, projectId: newActiveProject.id });
     }
@@ -1552,7 +1556,14 @@ function _realSwitchTab(projectId, options) {
     document.querySelectorAll('.tab-item').forEach((tabEl) => {
         const isActive = tabEl.dataset.id === String(newActiveProject.id);
         tabEl.classList.toggle('active', isActive);
-        tabEl.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        const tabBtn = tabEl.querySelector('button[role="tab"]');
+        if (tabBtn) {
+            tabBtn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            tabBtn.tabIndex = isActive ? 0 : -1;
+        } else if (tabEl.getAttribute('role') === 'tab') {
+            tabEl.setAttribute('aria-selected', isActive ? 'true' : 'false');
+            tabEl.tabIndex = isActive ? 0 : -1;
+        }
     });
     scrollActiveTabIntoView();
     markMetaDirty('workspace');
@@ -1723,13 +1734,23 @@ function _createDesktopTabElement(project) {
     tab.className = 'tab-item';
     tab.classList.toggle('active', isActive);
     tab.classList.toggle('pinned', !!project.pinned);
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
-    tab.tabIndex = isActive ? 0 : -1;
+    tab.setAttribute('role', 'presentation');
     tab.dataset.id = String(project.id);
+    tab.dataset.type = project.type;
     tab.dataset.groupId = project.groupId ? String(project.groupId) : '';
     tab.draggable = true;
     tab.title = project.name;
+
+    const tabBtn = document.createElement('button');
+    tabBtn.type = 'button';
+    tabBtn.className = 'tab-select-btn';
+    tabBtn.setAttribute('role', 'tab');
+    tabBtn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    tabBtn.tabIndex = isActive ? 0 : -1;
+    tabBtn.dataset.id = String(project.id);
+    tabBtn.dataset.type = project.type;
+    tabBtn.dataset.groupId = project.groupId ? String(project.groupId) : '';
+    tabBtn.setAttribute('aria-label', project.name);
 
     const icon = document.createElement('span');
     icon.className = 'tab-icon';
@@ -1745,6 +1766,9 @@ function _createDesktopTabElement(project) {
     nameSpan.textContent = project.name;
     nameSpan.title = project.name;
 
+    tabBtn.appendChild(icon);
+    tabBtn.appendChild(nameSpan);
+
     const nameInput = !project.pinned ? document.createElement('input') : null;
     if (nameInput) {
         nameInput.type = 'text';
@@ -1753,21 +1777,23 @@ function _createDesktopTabElement(project) {
         nameInput.setAttribute('aria-label', t('rename'));
     }
 
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
+    const closeBtn = document.createElement('span');
     closeBtn.className = 'tab-close-btn';
-    closeBtn.setAttribute('aria-label', t('closeTab'));
+    closeBtn.setAttribute('aria-hidden', 'true');
     closeBtn.innerHTML = '&times;';
-    closeBtn.onclick = (e) => closeTab(project.id, e);
+    closeBtn.onclick = (e) => {
+        e.stopPropagation();
+        closeTab(project.id, e);
+    };
 
-    tab.appendChild(icon);
-    tab.appendChild(nameSpan);
+    tab.appendChild(tabBtn);
     if (nameInput) tab.appendChild(nameInput);
     tab.appendChild(closeBtn);
 
     const startEditing = () => {
         if (project.pinned || !nameInput) return; // M-48 / T2-53: pinned tabs cannot inline-rename on double-click
         nameSpan.style.display = 'none';
+        tabBtn.style.flex = '0 0 auto';
         nameInput.style.display = 'block';
         nameInput.focus();
         nameInput.select();
@@ -1785,6 +1811,8 @@ function _createDesktopTabElement(project) {
         }
         nameSpan.title = project.name;
         tab.title = project.name;
+        tabBtn.setAttribute('aria-label', nameSpan.textContent || project.name);
+        tabBtn.style.flex = '';
         nameInput.style.display = 'none';
         nameSpan.style.display = '';
     };
@@ -1792,6 +1820,7 @@ function _createDesktopTabElement(project) {
     // Zero-lag click switching (removed 200ms setTimeout!)
     tab.addEventListener('click', (e) => {
         if (nameInput && e.target === nameInput) return;
+        if (e.target && e.target.closest?.('.tab-close-btn')) return;
         switchTab(project.id);
     });
 
@@ -1802,11 +1831,34 @@ function _createDesktopTabElement(project) {
         }
     });
 
-    tab.addEventListener('keydown', (e) => {
-        if (nameInput && e.target === nameInput) return;
+    tabBtn.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
+            const tabsList = document.getElementById('tabs-list');
+            if (!tabsList) return;
+            const tabBtns = Array.from(tabsList.querySelectorAll('button[role="tab"]'))
+                .filter((el) => el.getClientRects().length > 0);
+            const idx = tabBtns.indexOf(tabBtn);
+            if (idx === -1 || !tabBtns.length) return;
+            e.preventDefault();
+            let nextIdx = idx;
+            if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabBtns.length;
+            else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabBtns.length) % tabBtns.length;
+            else if (e.key === 'Home') nextIdx = 0;
+            else if (e.key === 'End') nextIdx = tabBtns.length - 1;
+            const nextBtn = tabBtns[nextIdx];
+            if (nextBtn) {
+                tabBtns.forEach((b) => { b.tabIndex = b === nextBtn ? 0 : -1; });
+                nextBtn.focus();
+                nextBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
+            return;
+        }
         if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             switchTab(project.id);
+        } else if ((e.key === 'Delete' || e.key === 'Backspace') && !project.pinned) {
+            e.preventDefault();
+            closeTab(project.id, e);
         }
     });
 
@@ -2131,7 +2183,7 @@ function _createMobileTabRow(project) {
 
     const renameBtn = document.createElement('button');
     renameBtn.type = 'button';
-    renameBtn.className = 'mobile-tab-action-btn';
+    renameBtn.className = 'mobile-tab-action-btn mobile-tab-rename-btn';
     renameBtn.dataset.action = 'rename';
     renameBtn.title = t('rename');
     renameBtn.setAttribute('aria-label', t('rename'));
@@ -2151,12 +2203,30 @@ function _createMobileTabRow(project) {
         const editInp = document.createElement('input');
         editInp.type = 'text';
         editInp.className = 'mobile-tab-name-edit';
+        editInp.style.userSelect = 'text';
         editInp.value = project.name;
         editInp.setAttribute('aria-label', t('rename'));
         switchBtn.style.display = 'none';
         item.insertBefore(editInp, actions);
         editInp.focus();
         editInp.select();
+        let selectAllOnFirstTap = true;
+        editInp.addEventListener('mousedown', (ev) => {
+            ev.stopPropagation();
+            if (selectAllOnFirstTap || ev.detail >= 3) {
+                ev.preventDefault();
+                selectAllOnFirstTap = false;
+                editInp.focus();
+                editInp.select();
+            }
+        });
+        editInp.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (ev.detail >= 2 || selectAllOnFirstTap) {
+                selectAllOnFirstTap = false;
+                editInp.select();
+            }
+        });
         const commit = () => {
             const nextName = editInp.value.trim();
             if (nextName && nextName !== project.name) {
@@ -2167,6 +2237,7 @@ function _createMobileTabRow(project) {
         };
         editInp.addEventListener('blur', commit);
         editInp.addEventListener('keydown', (ev) => {
+            selectAllOnFirstTap = false;
             if (ev.key === 'Enter') {
                 ev.preventDefault();
                 editInp.blur();
@@ -2179,7 +2250,7 @@ function _createMobileTabRow(project) {
 
     const pinBtn = document.createElement('button');
     pinBtn.type = 'button';
-    pinBtn.className = 'mobile-tab-action-btn';
+    pinBtn.className = 'mobile-tab-action-btn mobile-tab-pin-btn';
     pinBtn.dataset.action = 'pin';
     const pinTitle = project.pinned ? t('unpin') : t('pinToStart');
     pinBtn.title = pinTitle;
@@ -3250,12 +3321,18 @@ export function setupProjectListeners() {
         if (closeBtn) closeBtn.addEventListener('click', () => closeModal(settingsDialog, 'cancel'));
         if (cancelBtn) cancelBtn.addEventListener('click', () => closeModal(settingsDialog, 'cancel'));
 
-        const addDraftWorker = () => {
-            const clean = String(workerInp?.value || '').trim();
-            if (!clean) return;
-            if (!_draftSettingsWorkers.some((w) => w.toLowerCase() === clean.toLowerCase())) {
-                _draftSettingsWorkers.push(clean);
+        const _appendDraftWorkers = (raw) => {
+            const parts = String(raw || '').split(',').map((s) => s.trim()).filter(Boolean);
+            for (const clean of parts) {
+                if (!_draftSettingsWorkers.some((w) => w.toLowerCase() === clean.toLowerCase())) {
+                    _draftSettingsWorkers.push(clean);
+                }
             }
+        };
+        const addDraftWorker = () => {
+            const raw = String(workerInp?.value || '');
+            if (!raw.trim()) return;
+            _appendDraftWorkers(raw);
             if (workerInp) workerInp.value = '';
             _renderProjectSettingsWorkersAndVars();
         };
@@ -3290,10 +3367,7 @@ export function setupProjectListeners() {
                     if (cleanName) group.name = cleanName;
                     group.sharedNotes = notesEl ? String(notesEl.value || '') : '';
                     // Flush any typed-not-clicked draft inputs
-                    const pendingW = String(workerInp?.value || '').trim();
-                    if (pendingW && !_draftSettingsWorkers.some((w) => w.toLowerCase() === pendingW.toLowerCase())) {
-                        _draftSettingsWorkers.push(pendingW);
-                    }
+                    _appendDraftWorkers(workerInp?.value);
                     const pendingK = String(varKeyInp?.value || '').trim();
                     if (pendingK && pendingK !== '__proto__' && pendingK !== 'constructor' && pendingK !== 'prototype') {
                         _draftSettingsVariables[pendingK] = varValInp ? String(varValInp.value || '') : '';
@@ -3492,6 +3566,38 @@ export function setupProjectListeners() {
         }
     }
 
+    const forwardScrollIndicatorContextMenu = (indicatorEl) => (e) => {
+        if (!indicatorEl) return;
+        e.preventDefault();
+        e.stopPropagation();
+        let under = null;
+        const prevPointerEvents = indicatorEl.style.pointerEvents;
+        try {
+            indicatorEl.style.pointerEvents = 'none';
+            under = document.elementFromPoint(e.clientX, e.clientY);
+        } finally {
+            indicatorEl.style.pointerEvents = prevPointerEvents;
+        }
+        const groupPill = under && under.closest ? under.closest('.tab-group-pill, .tab-group-header') : null;
+        if (groupPill) {
+            const groupId = groupPill.closest('.tab-group')?.dataset.groupId;
+            if (groupId) {
+                openProjectGroupMenu(groupId, e);
+                return;
+            }
+        }
+        const tabItem = under && under.closest ? under.closest('.tab-item') : null;
+        if (tabItem) {
+            tabItem.dispatchEvent(new MouseEvent('contextmenu', {
+                bubbles: true,
+                cancelable: true,
+                clientX: e.clientX,
+                clientY: e.clientY,
+                button: 2,
+            }));
+        }
+    };
+
     if (dom.leftScrollIndicator) {
         const scrollLeftByStep = () => {
             if (!dom.tabsList) return;
@@ -3505,6 +3611,7 @@ export function setupProjectListeners() {
                 scrollLeftByStep();
             }
         });
+        dom.leftScrollIndicator.addEventListener('contextmenu', forwardScrollIndicatorContextMenu(dom.leftScrollIndicator));
         dom.leftScrollIndicator.addEventListener('dragover', handleTabDragOver);
         dom.leftScrollIndicator.addEventListener('drop', commitTabDrop);
         dom.leftScrollIndicator.addEventListener('dragleave', (e) => {
@@ -3526,6 +3633,7 @@ export function setupProjectListeners() {
                 scrollRightByStep();
             }
         });
+        dom.rightScrollIndicator.addEventListener('contextmenu', forwardScrollIndicatorContextMenu(dom.rightScrollIndicator));
         dom.rightScrollIndicator.addEventListener('dragover', handleTabDragOver);
         dom.rightScrollIndicator.addEventListener('drop', commitTabDrop);
         dom.rightScrollIndicator.addEventListener('dragleave', (e) => {

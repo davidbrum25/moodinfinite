@@ -14,9 +14,11 @@ const APPROVAL_LABELS = {
 
 let _initialized = false;
 let _viewerBooted = false;
+let _viewerAttemptedShareId = null;
 let _sharesCache = [];
 let _sharesFetchedAt = 0;
 let _sharesInFlight = null;
+const _unauthorizedTokens = new Set();
 let _currentViewerShare = null;
 let _activeDialogShare = null;
 let _activeDialogDriveFileId = null;
@@ -214,6 +216,9 @@ async function fetchOwnerShares(token, { force = false } = {}) {
         _sharesCache = [];
         return [];
     }
+    if (!force && _unauthorizedTokens.has(token)) {
+        return _sharesCache;
+    }
     if (!force && _sharesInFlight) return _sharesInFlight;
     if (!force && Date.now() - _sharesFetchedAt < 4000 && Array.isArray(_sharesCache)) {
         return _sharesCache;
@@ -222,12 +227,15 @@ async function fetchOwnerShares(token, { force = false } = {}) {
         try {
             const { res, payload } = await apiFetch('/api/share', { token });
             if (res.ok && payload && Array.isArray(payload.shares)) {
+                _unauthorizedTokens.delete(token);
                 _sharesCache = payload.shares.filter(isShareActive);
                 _sharesFetchedAt = Date.now();
                 return _sharesCache;
             }
             if (res.status === 401) {
                 _sharesCache = [];
+                if (_unauthorizedTokens.size > 16) _unauthorizedTokens.clear();
+                _unauthorizedTokens.add(token);
             }
             return _sharesCache;
         } catch (_) {
@@ -308,8 +316,11 @@ function updateTopBarBadgeForProject(project) {
         btn.title = `Compartido (${modeLabel}${statusLabel})`;
         btn.setAttribute('aria-label', `Compartir tablero (activo: ${modeLabel}${statusLabel})`);
     } else {
-        btn.title = 'Compartir tablero';
-        btn.setAttribute('aria-label', 'Compartir tablero');
+        const shareLabel = (typeof window !== 'undefined' && window.MoodI18n && typeof window.MoodI18n.t === 'function')
+            ? window.MoodI18n.t('shareBoard')
+            : 'Share Board';
+        btn.title = shareLabel;
+        btn.setAttribute('aria-label', shareLabel);
     }
 }
 
@@ -322,7 +333,7 @@ async function refreshBadgeSilently() {
         updateTopBarBadgeForProject(activeProj);
         return;
     }
-    await fetchOwnerShares(token, { force: true });
+    await fetchOwnerShares(token, { force: !_unauthorizedTokens.has(token) });
     updateTopBarBadgeForProject(getActiveProject());
 }
 
@@ -1282,6 +1293,7 @@ function showPasscodeGate(shareId, boardTitle) {
     input.id = 'share-pin-input';
     input.type = 'password';
     input.className = 'share-text-input';
+    input.style.userSelect = 'text';
     input.placeholder = 'Ingresá el PIN compartido';
     input.required = true;
     input.minLength = 4;
@@ -1306,6 +1318,24 @@ function showPasscodeGate(shareId, boardTitle) {
     submitBtn.className = 'share-btn share-btn--primary';
     submitBtn.textContent = 'Desbloquear tablero';
 
+    let selectAllOnNextClick = false;
+    input.addEventListener('mousedown', (ev) => {
+        if (selectAllOnNextClick || ev.detail >= 3) {
+            ev.preventDefault();
+            selectAllOnNextClick = false;
+            input.focus();
+            input.select();
+        }
+    });
+    input.addEventListener('click', (ev) => {
+        if (ev.detail >= 2 || selectAllOnNextClick) {
+            selectAllOnNextClick = false;
+            input.select();
+        }
+    });
+    input.addEventListener('keydown', () => {
+        selectAllOnNextClick = false;
+    });
     input.addEventListener('input', () => {
         if (input.value.trim().length > 0) {
             setFieldValidationError(input, errorEl, 'share-pin-error', '');
@@ -1349,6 +1379,7 @@ function showPasscodeGate(shareId, boardTitle) {
                 const msg = payload?.error || 'PIN incorrecto.';
                 setFieldValidationError(input, errorEl, 'share-pin-error', msg);
                 liveStatus.textContent = msg;
+                selectAllOnNextClick = true;
                 input.select();
                 input.focus();
                 submitBtn.disabled = false;
@@ -1356,7 +1387,7 @@ function showPasscodeGate(shareId, boardTitle) {
             }
             setStoredUnlockToken(shareId, payload.unlockToken);
             _viewerBooted = false;
-            await bootViewer(shareId);
+            await bootViewer(shareId, { retry: true });
         } catch (err) {
             const msg = err.message || 'Error de conexión al verificar el PIN.';
             setFieldValidationError(input, errorEl, 'share-pin-error', msg);
@@ -1491,7 +1522,7 @@ function showRetryableViewerError(shareId, message) {
     retryBtn.textContent = 'Reintentar';
     retryBtn.addEventListener('click', () => {
         _viewerBooted = false;
-        void bootViewer(shareId);
+        void bootViewer(shareId, { retry: true });
     });
 
     const homeLink = document.createElement('a');
@@ -1503,8 +1534,10 @@ function showRetryableViewerError(shareId, message) {
     renderViewerGateCard('Error al cargar el tablero', message, actions);
 }
 
-async function bootViewer(shareId) {
-    if (!shareId || _viewerBooted) return;
+async function bootViewer(shareId, opts = {}) {
+    if (!shareId) return;
+    if (!opts.retry && (_viewerBooted || _viewerAttemptedShareId === shareId)) return;
+    _viewerAttemptedShareId = shareId;
     _viewerBooted = true;
 
     try {
@@ -1842,7 +1875,7 @@ async function notifyDriveFileSaved(driveFileId) {
 
 async function openBundleShareDialog(groupId) {
     const dialog = document.getElementById('share-board-dialog');
-    const body = document.getElementById('share-board-dialog-body');
+    const body = document.getElementById('share-board-body');
     if (!dialog || !body) return;
     const group = window.getProjectGroup?.(groupId)
         || (Array.isArray(window.projectGroups) ? window.projectGroups.find((g) => g && String(g.id) === String(groupId)) : null);

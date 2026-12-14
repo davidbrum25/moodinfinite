@@ -17,6 +17,8 @@
         { value: 'split-complementary', label: 'Split-Comp' },
         { value: 'triadic', label: 'Triadic' },
         { value: 'tetradic', label: 'Tetradic' },
+        { value: 'monochromatic', label: 'Monochromatic' },
+        { value: 'tints', label: 'Tints & Shades' },
     ];
     const VALID_MODES = new Set(MODES.map(m => m.value));
 
@@ -25,6 +27,8 @@
             this.container = null;
             this.focused = null; // { nodeId, swatchIndex }
             this._pickerOpenIds = new Set();
+            this._contrastOpenIds = new Set();
+            this._tokensMenuOpenIds = new Set();
             this._resizing = null;
         }
 
@@ -523,12 +527,15 @@
 
         buildRenderSignature(node, display = null) {
             const d = display || this._resolveDisplayData(node);
+            const sid = String(node?.id ?? '');
             return JSON.stringify({
                 colors: d.colors,
                 locked: d.lockedColors,
                 mode: d.mode,
                 baseColor: d.baseColor,
-                pickerOpen: this._pickerOpenIds.has(String(node?.id ?? '')),
+                pickerOpen: this._pickerOpenIds.has(sid),
+                contrastOpen: this._contrastOpenIds.has(sid),
+                tokensOpen: this._tokensMenuOpenIds.has(sid),
                 pinned: !!node?.isPinned,
                 readOnly: this.isReadOnly(),
             });
@@ -750,16 +757,20 @@
                 { action: 'toggle-locks', icon: 'lucide:lock', title: 'Lock / Unlock all', editOnly: true, fn: (live) => this.toggleAllLocks(live) },
                 { action: 'from-image', icon: 'lucide:image-plus', title: 'From canvas image', editOnly: true, fn: (live) => this.toggleImagePicker(live, pickerEl) },
                 { action: 'to-canvas', icon: 'lucide:layout-grid', title: 'Send swatches to canvas', editOnly: true, fn: (live) => this.sendToCanvas(live) },
+                { action: 'contrast', className: 'moodtone-contrast-btn', icon: 'lucide:check-check', title: 'WCAG Contrast Matrix', editOnly: false, fn: (live) => this.toggleContrastPopover(live, contrastEl) },
+                { action: 'apply-theme', className: 'moodtone-apply-theme-btn', icon: 'lucide:palette', title: 'Apply to Board Theme', editOnly: true, fn: (live) => this.applyBoardTheme(live) },
                 { action: 'copy-css', icon: 'lucide:code', title: 'Copy CSS variables', editOnly: false, fn: (live, btn) => this.copyCss(live, btn) },
                 { action: 'copy-hex', icon: 'lucide:copy', title: 'Copy hex codes', editOnly: false, fn: (live, btn) => this.copyHex(live, btn) },
+                { action: 'tokens-menu', className: 'moodtone-export-btn', icon: 'lucide:file-code-2', title: 'Export Design Tokens', editOnly: false, fn: (live) => this.toggleTokensMenu(live, tokensMenuEl) },
                 { action: 'download-png', icon: 'lucide:download', title: 'Download PNG', editOnly: false, fn: (live) => this.downloadPng(live) },
             ];
 
             actions.forEach(def => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.className = 'moodtone-btn';
+                btn.className = def.className ? `moodtone-btn ${def.className}` : 'moodtone-btn';
                 btn.dataset.mtAction = def.action;
+                btn.dataset.action = def.action;
                 btn.title = def.title;
                 btn.setAttribute('aria-label', def.title);
                 if (readOnly && def.editOnly) {
@@ -789,6 +800,25 @@
                 this.populateImagePicker(node, pickerEl);
             }
             el.appendChild(pickerEl);
+
+            // Collapsible WCAG Contrast Matrix popover
+            const contrastEl = document.createElement('div');
+            contrastEl.className = 'moodtone-contrast-popover moodtone-contrast-matrix wcag-contrast-matrix';
+            contrastEl.dataset.contrastMatrix = '1';
+            contrastEl.hidden = !this._contrastOpenIds.has(stringId);
+            if (!contrastEl.hidden) {
+                this.populateContrastPopover(node, contrastEl);
+            }
+            el.appendChild(contrastEl);
+
+            // Collapsible Design Tokens export menu
+            const tokensMenuEl = document.createElement('div');
+            tokensMenuEl.className = 'moodtone-tokens-menu';
+            tokensMenuEl.hidden = !this._tokensMenuOpenIds.has(stringId);
+            if (!tokensMenuEl.hidden) {
+                this.populateTokensMenu(node, tokensMenuEl, el);
+            }
+            el.appendChild(tokensMenuEl);
 
             // Swatches container
             const swatchesEl = document.createElement('div');
@@ -829,6 +859,236 @@
             footer.appendChild(resizeHandle);
 
             el.appendChild(footer);
+        }
+
+        _computeWcagRatio(hexA, hexB) {
+            if (typeof window !== 'undefined' && typeof window.wcagContrast === 'function') {
+                return window.wcagContrast(hexA, hexB);
+            }
+            const lum = (hex) => {
+                const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(hex || ''));
+                if (!m) return 0;
+                const ch = [1, 2, 3].map((idx) => {
+                    const v = parseInt(m[idx], 16) / 255;
+                    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                });
+                return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+            };
+            const l1 = lum(hexA);
+            const l2 = lum(hexB);
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        }
+
+        toggleContrastPopover(node, contrastEl) {
+            const stringId = String(node.id);
+            const root = (contrastEl && contrastEl.closest('.moodtone-node-dom')) || document.getElementById(`moodtone-dom-${stringId}`);
+            if (this._contrastOpenIds.has(stringId)) {
+                this._contrastOpenIds.delete(stringId);
+                if (contrastEl) contrastEl.hidden = true;
+                if (root) root.dataset.renderSig = this.buildRenderSignature(node);
+                return;
+            }
+            this._contrastOpenIds.add(stringId);
+            if (contrastEl) {
+                contrastEl.hidden = false;
+                this.populateContrastPopover(node, contrastEl);
+            }
+            if (root) root.dataset.renderSig = this.buildRenderSignature(node);
+        }
+
+        populateContrastPopover(node, contrastEl) {
+            contrastEl.innerHTML = '';
+            const d = this._resolveDisplayData(node);
+            const title = document.createElement('div');
+            title.textContent = 'WCAG Contrast vs Dark (#121110) / Light (#F4F1EA)';
+            contrastEl.appendChild(title);
+            const grid = document.createElement('div');
+            grid.className = 'moodtone-contrast-grid';
+            const colors = d.colors.slice(0, 6);
+            colors.forEach((cHex) => {
+                ['#121110', '#F4F1EA'].forEach((bgHex) => {
+                    const ratio = this._computeWcagRatio(cHex, bgHex);
+                    const tier = ratio >= 7 ? 'AAA' : (ratio >= 4.5 ? 'AA' : 'Fail');
+                    const cell = document.createElement('div');
+                    cell.className = 'moodtone-contrast-cell';
+                    const pairLabel = document.createElement('span');
+                    pairLabel.textContent = `${String(cHex).toUpperCase()} / ${bgHex === '#121110' ? 'Dark' : 'Light'} (${ratio.toFixed(1)})`;
+                    const badge = document.createElement('span');
+                    badge.className = `wcag-badge wcag-badge-${tier.toLowerCase()}`;
+                    badge.textContent = tier;
+                    cell.append(pairLabel, badge);
+                    grid.appendChild(cell);
+                });
+            });
+            contrastEl.appendChild(grid);
+        }
+
+        applyBoardTheme(node) {
+            if (!node || this.isReadOnly()) return;
+            const d = this._resolveDisplayData(node);
+            const mixFn = (typeof window !== 'undefined' && typeof window.mixHex === 'function')
+                ? window.mixHex
+                : ((a) => a);
+            const curBg = String((typeof window !== 'undefined' && window.canvasBackgroundColor) || '#121110').toLowerCase();
+            const curAccent = String((typeof window !== 'undefined' && window.accentColor) || '#D4A359').toLowerCase();
+
+            const rawFirst = d.colors[0] || d.baseColor || '#1E7A5C';
+            let bg = mixFn(rawFirst, '#121110', 0.82);
+            if (!bg || bg.toLowerCase() === curBg) {
+                bg = mixFn(d.baseColor || '#2E5A4C', '#0E0D0C', 0.78);
+            }
+            if (!bg || bg.toLowerCase() === curBg) {
+                bg = curBg === '#161a18' ? '#1a1618' : '#161a18';
+            }
+
+            let accent = d.baseColor;
+            if (!accent || accent.toLowerCase() === curAccent) {
+                const alt = d.colors.find((c) => typeof c === 'string' && c.toLowerCase() !== curAccent);
+                accent = alt || d.baseColor || '#D4A359';
+            }
+            const grid = d.colors[1] || accent;
+
+            if (typeof window !== 'undefined' && typeof window.applyBoardThemeColors === 'function') {
+                window.applyBoardThemeColors({ bg, accent, grid });
+            }
+            if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+                window.showToast('Palette applied to board theme.');
+            }
+        }
+
+        toggleTokensMenu(node, menuEl) {
+            const stringId = String(node.id);
+            const root = (menuEl && menuEl.closest('.moodtone-node-dom')) || document.getElementById(`moodtone-dom-${stringId}`);
+            if (this._tokensMenuOpenIds.has(stringId)) {
+                this._tokensMenuOpenIds.delete(stringId);
+                if (menuEl) menuEl.hidden = true;
+                if (root) root.dataset.renderSig = this.buildRenderSignature(node);
+                return;
+            }
+            this._tokensMenuOpenIds.add(stringId);
+            if (menuEl) {
+                menuEl.hidden = false;
+                this.populateTokensMenu(node, menuEl, root);
+            }
+            if (root) root.dataset.renderSig = this.buildRenderSignature(node);
+        }
+
+        populateTokensMenu(node, menuEl, rootEl) {
+            menuEl.innerHTML = '';
+            const stringId = String(node.id);
+            const closeMenu = () => {
+                this._tokensMenuOpenIds.delete(stringId);
+                menuEl.hidden = true;
+                const live = this.getLiveNode(stringId) || node;
+                if (rootEl) rootEl.dataset.renderSig = this.buildRenderSignature(live);
+            };
+            const defs = [
+                { key: 'tailwind', action: 'export-tailwind', label: 'Tailwind CSS', fn: (live) => this.exportTailwindTokens(live) },
+                { key: 'w3c-json', action: 'export-w3c-json', label: 'W3C Design Tokens JSON', fn: (live) => this.exportW3cJsonTokens(live) },
+                { key: 'ase', action: 'export-ase', label: 'Adobe ASE (.ase)', fn: (live) => this.exportAseTokens(live) },
+            ];
+            defs.forEach((def) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'moodtone-token-export-btn';
+                b.dataset.tokenExport = def.key;
+                b.dataset.action = def.action;
+                b.textContent = def.label;
+                b.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    const live = this.getLiveNode(stringId) || node;
+                    def.fn(live);
+                    closeMenu();
+                });
+                menuEl.appendChild(b);
+            });
+        }
+
+        _triggerTokenDownload(filename, blobOrText, mimeType) {
+            const blob = (blobOrText instanceof Blob)
+                ? blobOrText
+                : new Blob([String(blobOrText)], { type: mimeType || 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.download = filename;
+            a.href = url;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        exportTailwindTokens(node) {
+            const d = this._resolveDisplayData(node);
+            const lines = ['@theme {'];
+            d.colors.forEach((c, idx) => {
+                lines.push(`  --color-palette-${idx + 1}: ${String(c).toLowerCase()};`);
+            });
+            lines.push('}\n');
+            this._triggerTokenDownload('moodtone-palette.css', lines.join('\n'), 'text/css;charset=utf-8');
+        }
+
+        exportW3cJsonTokens(node) {
+            const d = this._resolveDisplayData(node);
+            const paletteObj = {};
+            d.colors.forEach((c, idx) => {
+                paletteObj[String(idx + 1)] = {
+                    $type: 'color',
+                    $value: String(c).toUpperCase(),
+                };
+            });
+            const payload = JSON.stringify({ palette: paletteObj }, null, 2);
+            this._triggerTokenDownload('moodtone-tokens.json', payload, 'application/json;charset=utf-8');
+        }
+
+        exportAseTokens(node) {
+            const d = this._resolveDisplayData(node);
+            const chunks = [];
+            let totalBytes = 12; // Header: 4 ("ASEF") + 4 (version) + 4 (block count)
+
+            d.colors.forEach((cHex, idx) => {
+                const name = `Swatch ${idx + 1}`;
+                const nameLenWithNull = name.length + 1;
+                // Block payload: 2 (name char len) + 2*nameLenWithNull + 4 ("RGB ") + 12 (3*float32) + 2 (color type)
+                const bodyLen = 2 + nameLenWithNull * 2 + 4 + 12 + 2;
+                const blockBuf = new ArrayBuffer(6 + bodyLen);
+                const view = new DataView(blockBuf);
+                let off = 0;
+                view.setUint16(off, 0x0001, false); off += 2; // Color entry block type
+                view.setUint32(off, bodyLen, false); off += 4;
+                view.setUint16(off, nameLenWithNull, false); off += 2;
+                for (let ci = 0; ci < name.length; ci++) {
+                    view.setUint16(off, name.charCodeAt(ci), false);
+                    off += 2;
+                }
+                view.setUint16(off, 0, false); off += 2; // null terminator
+                // "RGB " space-padded
+                view.setUint8(off++, 0x52); // 'R'
+                view.setUint8(off++, 0x47); // 'G'
+                view.setUint8(off++, 0x42); // 'B'
+                view.setUint8(off++, 0x20); // ' '
+                const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(cHex || ''));
+                const r = m ? parseInt(m[1], 16) / 255 : 0;
+                const g = m ? parseInt(m[2], 16) / 255 : 0;
+                const b = m ? parseInt(m[3], 16) / 255 : 0;
+                view.setFloat32(off, r, false); off += 4;
+                view.setFloat32(off, g, false); off += 4;
+                view.setFloat32(off, b, false); off += 4;
+                view.setUint16(off, 0, false); // Global color type
+                chunks.push(new Uint8Array(blockBuf));
+                totalBytes += blockBuf.byteLength;
+            });
+
+            const out = new Uint8Array(totalBytes);
+            const hdr = new DataView(out.buffer);
+            out[0] = 0x41; out[1] = 0x53; out[2] = 0x45; out[3] = 0x46; // "ASEF"
+            hdr.setUint16(4, 1, false); // Major v1
+            hdr.setUint16(6, 0, false); // Minor v0
+            hdr.setUint32(8, d.colors.length, false);
+            let cursor = 12;
+            chunks.forEach((chunk) => {
+                out.set(chunk, cursor);
+                cursor += chunk.byteLength;
+            });
+            this._triggerTokenDownload('moodtone-palette.ase', new Blob([out], { type: 'application/octet-stream' }), 'application/octet-stream');
         }
 
         toggleImagePicker(node, pickerEl) {

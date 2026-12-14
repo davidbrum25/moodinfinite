@@ -104,6 +104,7 @@ import {
     distributeVertically,
     updateLeftBarState,
     updateUIColors,
+    ensureCanvasFontLoaded,
     groupSelectedItems,
     groupOrderedItems,
     ungroupSelectedItems,
@@ -128,6 +129,7 @@ import {
     copyToClipboard,
     saveAsPng,
     setupCanvasExportListeners,
+    exportBoardAsSvg,
 } from './canvas-export.js';
 
 let _interactListenersBound = false;
@@ -1634,6 +1636,7 @@ export function handleKeyDown(e) {
             return;
         }
         clearHoverStates();
+        if (_activeCropState) { cancelImageCrop(); return; }
         if (dom.helpModalOverlay && isModalOpen(dom.helpModalOverlay)) { closeModal(dom.helpModalOverlay, 'cancel'); return; }
         const sfLightbox = document.getElementById('storyflow-lightbox');
         if (sfLightbox && sfLightbox.classList.contains('open')) { return; }
@@ -1699,6 +1702,16 @@ export function handleKeyDown(e) {
         }
     }
 
+    if (e.code === 'Space' && !mod && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        if (!state.isSpacePressed) {
+            state.isSpacePressed = true;
+            _setSpacePanningClass(true);
+            updateCursor(e);
+        }
+        return;
+    }
+
     if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey) {
         if (state.selectedItems.length === 1 && (state.selectedItems[0].type === 'box' || state.selectedItems[0].type === 'circle') && !state.selectedItems[0].isPinned) {
             e.preventDefault();
@@ -1723,14 +1736,24 @@ export function handleKeyDown(e) {
         return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === '#') { e.preventDefault(); setCurrentTool('counter'); return; }
     if (e.shiftKey && key === 's') { e.preventDefault(); saveAsPng(); return; }
     if (e.shiftKey && key === 'a') { e.preventDefault(); setCurrentTool('arrow'); return; }
-    if (key === 'a' && !e.shiftKey) { e.preventDefault(); setCurrentTool(null); return; }
-    if (key === 'g' && !e.shiftKey) {
+    if (e.shiftKey && key === 'g') {
         e.preventDefault();
         if (typeof window !== 'undefined' && window.ComfyGenNodeManager) {
             window.ComfyGenNodeManager.createGenNodeAtCenter();
         }
+        return;
+    }
+    if (key === 'a' && !e.shiftKey) { e.preventDefault(); setCurrentTool(null); return; }
+    if (key === 'g' && !e.shiftKey) {
+        e.preventDefault();
+        state.showGrid = !state.showGrid;
+        if (dom.showGridToggle) dom.showGridToggle.checked = state.showGrid;
+        saveSettings();
+        syncActiveMoodboard();
+        requestUpdate();
         return;
     }
     if (key === 't') { e.preventDefault(); setCurrentTool('text'); return; }
@@ -1761,6 +1784,15 @@ export function handleKeyDown(e) {
 }
 
 export function handleKeyUp(e) {
+    if (e.code === 'Space') {
+        state.isSpacePressed = false;
+        _setSpacePanningClass(false);
+        if (state.isDragging) {
+            endCanvasPan();
+            requestUpdate();
+        }
+        updateCursor(e);
+    }
     if (e.key === 'Control' || e.key === 'Meta') {
         updateCursor(e);
     }
@@ -1905,11 +1937,18 @@ export function applyCanvasPan(e) {
     requestUpdate();
 }
 
+function _setSpacePanningClass(active) {
+    if (typeof document === 'undefined') return;
+    const container = document.getElementById('moodinfinite-container');
+    if (container) container.classList.toggle('space-panning', Boolean(active));
+}
+
 export function endCanvasPan() {
     if (!state.isDragging) return;
     state.isDragging = false;
     const canvas = _canvasEl();
     if (canvas) canvas.classList.remove('grabbing');
+    syncActiveMoodboard();
     requestUpdate();
 }
 
@@ -1943,7 +1982,7 @@ export function onMouseDown(e) {
         return;
     }
 
-    if (e.button === 1) {
+    if (e.button === 1 || (e.button === 0 && state.isSpacePressed)) {
         beginCanvasPan(e);
         return;
     }
@@ -2081,7 +2120,22 @@ export function onMouseDown(e) {
         if (state.currentTool) {
             if (state.currentTool === 'link') {
                 state.isDrawing = false;
-                showLinkInputModal(o.x, o.y);
+                const lx = o.x;
+                const ly = o.y;
+                if (e && e.preventDefault) e.preventDefault();
+                if (typeof window !== 'undefined') {
+                    let opened = false;
+                    const openLinkModal = () => {
+                        if (opened) return;
+                        opened = true;
+                        setTimeout(() => showLinkInputModal(lx, ly), 0);
+                    };
+                    window.addEventListener('pointerup', openLinkModal, { once: true, capture: true });
+                    window.addEventListener('mouseup', openLinkModal, { once: true, capture: true });
+                    setTimeout(openLinkModal, 80);
+                } else {
+                    showLinkInputModal(lx, ly);
+                }
                 return;
             }
 
@@ -2104,6 +2158,25 @@ export function onMouseDown(e) {
                 newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'measure', startX: o.x, startY: o.y, endX: o.x, endY: o.y, unit: 'px', color: state.accentColor, isPinned: false, x: o.x, y: o.y, width: 0, height: 0, rotation: 0, opacity: 1 };
             } else if (state.currentTool === 'grid') {
                 newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'grid', color: state.accentColor, x: o.x, y: o.y, width: 0, height: 0, rotation: 0, isPinned: false, opacity: 1, rows: 3, cols: 3, scaleX: 1, scaleY: 1 };
+                Object.defineProperty(newItem, '_drawStart', { value: { x: o.x, y: o.y }, enumerable: false, configurable: true });
+            } else if (state.currentTool === 'frame') {
+                const frameCount = state.items.filter((i) => i && i.type === 'frame').length;
+                newItem = {
+                    id: 'frame_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+                    type: 'frame',
+                    title: `Frame ${frameCount + 1}`,
+                    x: o.x,
+                    y: o.y,
+                    width: 0,
+                    height: 0,
+                    order: frameCount,
+                    color: state.accentColor,
+                    rotation: 0,
+                    isPinned: false,
+                    opacity: 1,
+                    scaleX: 1,
+                    scaleY: 1,
+                };
                 Object.defineProperty(newItem, '_drawStart', { value: { x: o.x, y: o.y }, enumerable: false, configurable: true });
             } else if (state.currentTool === 'textList') {
                 newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'textList', items: [{ text: 'Item 1', completed: false }], text: 'Item 1', x: o.x, y: o.y, width: 0, height: 0, fontSize: 18, rotation: 0, isPinned: false, opacity: 1, fontFamily: 'Nunito', textAlign: 'left', fontWeight: 'bold', fontStyle: 'normal', color: state.accentColor, scaleX: 1, scaleY: 1 };
@@ -2220,6 +2293,28 @@ export function onMouseDown(e) {
                         } else if (si.type === 'group') {
                             si.originalItems = Array.isArray(si.items) ? JSON.parse(JSON.stringify(si.items)) : [];
                             reattachImages(si, { items: si.originalItems });
+                        } else if (si.type === 'frame' && !si.isPinned) {
+                            const enclosed = (typeof window !== 'undefined' && window.LayersFramesManager && typeof window.LayersFramesManager.getFrameEnclosedItems === 'function')
+                                ? window.LayersFramesManager.getFrameEnclosedItems(si)
+                                : [];
+                            const selSet = new Set(state.selectedItems);
+                            const dragChildren = enclosed.filter((ch) => ch && !ch.isPinned && !selSet.has(ch));
+                            dragChildren.forEach((ch) => {
+                                ch.originalX = ch.x;
+                                ch.originalY = ch.y;
+                                if (ch.type === 'arrow' || ch.type === 'measure') {
+                                    ch.originalStartX = ch.startX;
+                                    ch.originalStartY = ch.startY;
+                                    ch.originalEndX = ch.endX;
+                                    ch.originalEndY = ch.endY;
+                                } else if (ch.type === 'stroke') {
+                                    ch.originalPoints = Array.isArray(ch.points) ? JSON.parse(JSON.stringify(ch.points)) : [];
+                                } else if (ch.type === 'group') {
+                                    ch.originalItems = Array.isArray(ch.items) ? JSON.parse(JSON.stringify(ch.items)) : [];
+                                    reattachImages(ch, { items: ch.originalItems });
+                                }
+                            });
+                            Object.defineProperty(si, '_dragFrameChildren', { value: dragChildren, enumerable: false, configurable: true });
                         }
                     });
                 } else {
@@ -2269,8 +2364,8 @@ export function onMouseUp(e) {
         }
         return;
     }
-    if (e && e.button === 1) {
-        if (e.preventDefault) e.preventDefault();
+    if ((e && e.button === 1) || (state.isDragging && !state.isMovingItems && !state.isDrawing && !state.isSelectingBox && !state.isTransforming && !state.isTransformingArrow)) {
+        if (e && e.preventDefault) e.preventDefault();
         endCanvasPan();
         requestUpdate();
         return;
@@ -2350,7 +2445,7 @@ export function onMouseUp(e) {
             if (state.isDrawing) {
                 const it = state.selectedItems[0];
                 drawnItem = it;
-                const tooSmallShape = it && (it.type === 'box' || it.type === 'circle' || it.type === 'grid') && (Math.abs(it.width) < 10 || Math.abs(it.height) < 10);
+                const tooSmallShape = it && (it.type === 'box' || it.type === 'circle' || it.type === 'grid' || it.type === 'frame') && (Math.abs(it.width) < 10 || Math.abs(it.height) < 10);
                 const tooShortLine = it && (it.type === 'arrow' || it.type === 'measure') && Math.hypot(it.endX - it.startX, it.endY - it.startY) < 5 / zoom;
                 if (tooSmallShape || tooShortLine) {
                     state.items = state.items.filter((t) => t.id !== it.id);
@@ -2358,7 +2453,7 @@ export function onMouseUp(e) {
                     discardedDrawing = true;
                 } else if (!isPointerCancel && it && (it.type === 'text' || it.type === 'comment')) {
                     editText(it);
-                } else if (it && it.type === 'grid') {
+                } else if (it && (it.type === 'grid' || it.type === 'frame')) {
                     setCurrentTool(null);
                     updateSelectionToolbar();
                 }
@@ -2389,15 +2484,15 @@ export function onMouseUp(e) {
             }
             if (state.isMovingItems || state.isTransforming || state.isTransformingArrow) {
                 updateSelectionToolbar();
-            } else if (!discardedDrawing && drawnItem && drawnItem.type === 'grid') {
-                updateToolbarPosition();
+            } else if (!discardedDrawing && drawnItem && ['box', 'circle', 'arrow', 'measure', 'stroke', 'grid', 'frame'].includes(drawnItem.type)) {
+                updateSelectionToolbar();
             }
         }
         if (state.isSelectingBox) {
             state.isSelectingBox = false;
             if (!isPointerCancel) {
                 const box = getNormalizedSelectionBox();
-                state.selectedItems = state.items.filter((t) => rectsIntersect(getItemBoundingBox(t), box));
+                state.selectedItems = state.items.filter((t) => t && !t.isHidden && rectsIntersect(getItemBoundingBox(t), box));
                 updateSelectionToolbar();
                 updateLeftBarState();
             }
@@ -2774,6 +2869,22 @@ export function onMouseMove(e) {
                 item.endY = item.originalEndY + currentDeltaY;
             } else if (item.type === 'stroke' && Array.isArray(item.originalPoints)) {
                 item.points = item.originalPoints.map((p) => (p && typeof p === 'object' ? { x: (Number(p.x) || 0) + currentDeltaX, y: (Number(p.y) || 0) + currentDeltaY } : { x: 0, y: 0 }));
+            } else if (item.type === 'frame' && Array.isArray(item._dragFrameChildren)) {
+                item._dragFrameChildren.forEach((ch) => {
+                    if (!ch || ch.isPinned) return;
+                    ch.x = ch.originalX + currentDeltaX;
+                    ch.y = ch.originalY + currentDeltaY;
+                    if (ch.type === 'arrow' || ch.type === 'measure') {
+                        ch.startX = ch.originalStartX + currentDeltaX;
+                        ch.startY = ch.originalStartY + currentDeltaY;
+                        ch.endX = ch.originalEndX + currentDeltaX;
+                        ch.endY = ch.originalEndY + currentDeltaY;
+                    } else if (ch.type === 'stroke' && Array.isArray(ch.originalPoints)) {
+                        ch.points = ch.originalPoints.map((p) => (p && typeof p === 'object' ? { x: (Number(p.x) || 0) + currentDeltaX, y: (Number(p.y) || 0) + currentDeltaY } : { x: 0, y: 0 }));
+                    }
+                    ch._isDirty = true;
+                    delete ch._cachedBox;
+                });
             }
         });
     } else if (state.isDrawing && state.selectedItems.length === 1) {
@@ -2796,7 +2907,7 @@ export function onMouseMove(e) {
             item.y = bbox.y;
             item.width = bbox.width;
             item.height = bbox.height;
-        } else if (item.type === 'box' || item.type === 'circle' || item.type === 'grid') {
+        } else if (item.type === 'box' || item.type === 'circle' || item.type === 'grid' || item.type === 'frame') {
             const startX = item._drawStart ? item._drawStart.x : item.x;
             const startY = item._drawStart ? item._drawStart.y : item.y;
             const currentX = worldPos.x;
@@ -2889,6 +3000,14 @@ export function onMouseMove(e) {
 export function updateCursor(e) {
     const canvas = _canvasEl();
     if (!canvas) return;
+    if (state.isDragging) {
+        canvas.style.cursor = 'grabbing';
+        return;
+    }
+    if (state.isSpacePressed) {
+        canvas.style.cursor = 'grab';
+        return;
+    }
     if (state.hoveredConnector && (e.ctrlKey || e.metaKey)) {
         canvas.style.cursor = `url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><line x1="20" y1="4" x2="8.12" y2="15.88"></line><line x1="14.47" y1="14.48" x2="20" y2="20"></line><line x1="8.12" y1="8.12" x2="12" y2="12"></line></svg>') 10 10, crosshair`;
     } else if (state.hoveredPort && (e.ctrlKey || e.metaKey) && state.hoveredPort.item.type === 'reroute') {
@@ -3850,6 +3969,9 @@ export function setCurrentTool(e) {
     } else if (state.currentTool === 'draw') {
         const drawBtn = document.getElementById('draw-btn');
         if (drawBtn) drawBtn.classList.add('active');
+    } else if (state.currentTool === 'frame') {
+        const frameBtn = dom.addFrameBtn || document.getElementById('add-frame-btn');
+        if (frameBtn) frameBtn.classList.add('active');
     } else if (state.currentTool === 'eyedropper') {
         const eyedropBtn = document.getElementById('eyedropper-btn');
         if (eyedropBtn) {
@@ -3893,6 +4015,9 @@ export function resetItemTransform() {
         if (item.type === 'image') {
             item.width = item.originalWidth || item.width;
             item.height = item.originalHeight || item.height;
+            delete item.crop;
+            item._isDirty = true;
+            delete item._cachedBox;
         }
         if (item.type === 'text') {
             normalizeTextNoteDimensions(item, { preserveLargerHeight: true });
@@ -3951,6 +4076,7 @@ export function updateMeasureUnit(e) {
 export function setTextFontFamily(e) {
     if (state.selectedItems.length === 1 && (state.selectedItems[0].type === 'text' || state.selectedItems[0].type === 'comment' || state.selectedItems[0].type === 'textList')) {
         state.selectedItems[0].fontFamily = e.target.value;
+        ensureCanvasFontLoaded(e.target.value);
         if (state.selectedItems[0].type === 'comment') updateCommentDimensions(state.selectedItems[0]);
         else if (state.selectedItems[0].type === 'textList') updateTextListDimensions(state.selectedItems[0]);
         else if (state.selectedItems[0].type === 'text') normalizeTextNoteDimensions(state.selectedItems[0], { preserveLargerHeight: true });
@@ -4278,6 +4404,7 @@ export function updateSelectionToolbar() {
         }
 
         _syncGanttLinkToolbarButton();
+        _syncProSelectionToolbarButtons();
         updateToolbarPosition();
     } else {
         dom.selectionToolbar.style.display = 'none';
@@ -4297,8 +4424,211 @@ export function updateSelectionToolbar() {
         if (dom.linkToolsContainer) dom.linkToolsContainer.style.display = 'none';
         if (dom.imageCaptionContainer) dom.imageCaptionContainer.style.display = 'none';
         _syncGanttLinkToolbarButton();
+        _syncProSelectionToolbarButtons();
         state.activeGizmo = null;
     }
+}
+
+let _activeCropState = null;
+
+function _syncProSelectionToolbarButtons() {
+    const single = state.selectedItems.length === 1 ? state.selectedItems[0] : null;
+    const isSingleImage = !!(single && single.type === 'image');
+    const isSingleFrame = !!(single && single.type === 'frame');
+    const cropBtn = dom.cropImageBtn || (typeof document !== 'undefined' ? document.getElementById('crop-image-btn') : null);
+    const expFramePng = dom.exportFramePngBtn || (typeof document !== 'undefined' ? document.getElementById('export-frame-png-btn') : null);
+    const expFrameSvg = dom.exportFrameSvgBtn || (typeof document !== 'undefined' ? document.getElementById('export-frame-svg-btn') : null);
+    if (cropBtn) cropBtn.style.display = isSingleImage ? 'flex' : 'none';
+    if (expFramePng) expFramePng.style.display = isSingleFrame ? 'flex' : 'none';
+    if (expFrameSvg) expFrameSvg.style.display = isSingleFrame ? 'flex' : 'none';
+}
+
+export function cancelImageCrop() {
+    if (_activeCropState) {
+        if (_activeCropState.keyHandler && typeof document !== 'undefined') {
+            document.removeEventListener('keydown', _activeCropState.keyHandler, true);
+        }
+        if (_activeCropState.cleanupPointer) _activeCropState.cleanupPointer();
+    }
+    _activeCropState = null;
+    const overlay = dom.cropOverlay || (typeof document !== 'undefined' ? document.getElementById('crop-overlay') : null);
+    if (overlay) {
+        overlay.hidden = true;
+        overlay.replaceChildren();
+    }
+}
+
+export function applyImageCrop() {
+    const st = _activeCropState;
+    if (!st || !st.item) return;
+    const round4 = (v) => Math.round(v * 10000) / 10000;
+    const cx = round4(Math.max(0, Math.min(0.95, Number(st.draft.x) || 0)));
+    const cy = round4(Math.max(0, Math.min(0.95, Number(st.draft.y) || 0)));
+    const cw = round4(Math.max(0.05, Math.min(1 - cx, Number(st.draft.w) || 1)));
+    const ch = round4(Math.max(0.05, Math.min(1 - cy, Number(st.draft.h) || 1)));
+    if (cx === 0 && cy === 0 && cw === 1 && ch === 1) {
+        delete st.item.crop;
+    } else {
+        st.item.crop = { x: cx, y: cy, w: cw, h: ch };
+    }
+    st.item._isDirty = true;
+    delete st.item._cachedBox;
+    cancelImageCrop();
+    saveStateForUndo();
+    syncActiveMoodboard();
+    requestUpdate();
+    showToast('Image crop applied.');
+}
+
+export function openImageCropMode(item) {
+    if (!item || item.type !== 'image' || item.isPinned || isShareReadOnly()) return;
+    if (typeof document === 'undefined') return;
+    const overlay = dom.cropOverlay || document.getElementById('crop-overlay');
+    const canvas = _canvasEl();
+    if (!overlay || !canvas) return;
+    cancelImageCrop();
+
+    const p1 = worldToScreen({ x: item.x, y: item.y });
+    const p2 = worldToScreen({ x: item.x + (item.width || 100), y: item.y + (item.height || 100) });
+    const ovRect = overlay.getBoundingClientRect ? overlay.getBoundingClientRect() : { left: 0, top: 0 };
+    const cvRect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
+    const offX = cvRect.left - ovRect.left;
+    const offY = cvRect.top - ovRect.top;
+
+    const rawW = Math.abs(p2.x - p1.x);
+    const rawH = Math.abs(p2.y - p1.y);
+    const boxW = Math.max(96, rawW);
+    const boxH = Math.max(96, rawH);
+    const boxLeft = offX + Math.min(p1.x, p2.x);
+    const boxTop = offY + Math.min(p1.y, p2.y);
+
+    const orig = (item.crop && Number.isFinite(item.crop.w) && Number.isFinite(item.crop.h))
+        ? {
+            x: Math.max(0, Math.min(0.95, Number(item.crop.x) || 0)),
+            y: Math.max(0, Math.min(0.95, Number(item.crop.y) || 0)),
+            w: Math.max(0.05, Math.min(1, Number(item.crop.w))),
+            h: Math.max(0.05, Math.min(1, Number(item.crop.h))),
+        }
+        : { x: 0, y: 0, w: 1, h: 1 };
+
+    const draft = { ...orig };
+
+    const boxEl = document.createElement('div');
+    boxEl.className = 'crop-box';
+    boxEl.style.left = `${Math.round(boxLeft)}px`;
+    boxEl.style.top = `${Math.round(boxTop)}px`;
+    boxEl.style.width = `${Math.round(boxW)}px`;
+    boxEl.style.height = `${Math.round(boxH)}px`;
+
+    const rectEl = document.createElement('div');
+    rectEl.className = 'crop-rect';
+    const syncRect = () => {
+        rectEl.style.left = `${(draft.x * 100).toFixed(2)}%`;
+        rectEl.style.top = `${(draft.y * 100).toFixed(2)}%`;
+        rectEl.style.width = `${(draft.w * 100).toFixed(2)}%`;
+        rectEl.style.height = `${(draft.h * 100).toFixed(2)}%`;
+    };
+    syncRect();
+
+    let cleanupPointer = null;
+    ['nw', 'ne', 'sw', 'se'].forEach((dir) => {
+        const handle = document.createElement('button');
+        handle.type = 'button';
+        handle.className = 'crop-handle';
+        handle.dataset.cropHandle = dir;
+        handle.setAttribute('aria-label', `Crop corner ${dir}`);
+        handle.addEventListener('pointerdown', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const startX = ev.clientX;
+            const startY = ev.clientY;
+            const startDraft = { ...draft };
+            const onMove = (mv) => {
+                const dxFrac = (mv.clientX - startX) / boxW;
+                const dyFrac = (mv.clientY - startY) / boxH;
+                if (dir === 'nw') {
+                    const nx = Math.max(0, Math.min(startDraft.x + startDraft.w - 0.05, startDraft.x + dxFrac));
+                    const ny = Math.max(0, Math.min(startDraft.y + startDraft.h - 0.05, startDraft.y + dyFrac));
+                    draft.w = (startDraft.x + startDraft.w) - nx;
+                    draft.h = (startDraft.y + startDraft.h) - ny;
+                    draft.x = nx;
+                    draft.y = ny;
+                } else if (dir === 'ne') {
+                    const ny = Math.max(0, Math.min(startDraft.y + startDraft.h - 0.05, startDraft.y + dyFrac));
+                    draft.w = Math.max(0.05, Math.min(1 - startDraft.x, startDraft.w + dxFrac));
+                    draft.h = (startDraft.y + startDraft.h) - ny;
+                    draft.y = ny;
+                } else if (dir === 'sw') {
+                    const nx = Math.max(0, Math.min(startDraft.x + startDraft.w - 0.05, startDraft.x + dxFrac));
+                    draft.w = (startDraft.x + startDraft.w) - nx;
+                    draft.h = Math.max(0.05, Math.min(1 - startDraft.y, startDraft.h + dyFrac));
+                    draft.x = nx;
+                } else if (dir === 'se') {
+                    draft.w = Math.max(0.05, Math.min(1 - startDraft.x, startDraft.w + dxFrac));
+                    draft.h = Math.max(0.05, Math.min(1 - startDraft.y, startDraft.h + dyFrac));
+                }
+                syncRect();
+            };
+            const onUp = () => {
+                if (typeof window !== 'undefined') {
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                    window.removeEventListener('pointercancel', onUp);
+                }
+                cleanupPointer = null;
+            };
+            cleanupPointer = onUp;
+            if (typeof window !== 'undefined') {
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+                window.addEventListener('pointercancel', onUp);
+            }
+        });
+        rectEl.appendChild(handle);
+    });
+
+    const actions = document.createElement('div');
+    actions.className = 'crop-actions';
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.id = 'crop-apply-btn';
+    applyBtn.className = 'crop-action-btn crop-action-btn--primary';
+    applyBtn.dataset.action = 'apply-crop';
+    applyBtn.textContent = 'Apply Crop';
+    applyBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        applyImageCrop();
+    });
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.id = 'crop-cancel-btn';
+    cancelBtn.className = 'crop-action-btn';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        cancelImageCrop();
+    });
+    actions.append(applyBtn, cancelBtn);
+
+    boxEl.append(rectEl, actions);
+    overlay.replaceChildren(boxEl);
+    overlay.hidden = false;
+
+    const keyHandler = (e) => {
+        if (!_activeCropState) return;
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            applyImageCrop();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelImageCrop();
+        }
+    };
+    document.addEventListener('keydown', keyHandler, true);
+    _activeCropState = { item, draft, keyHandler, cleanupPointer: () => cleanupPointer && cleanupPointer() };
 }
 
 export function openSafeUrl(rawUrl) {
@@ -4321,6 +4651,7 @@ export function updateToolbarPosition() {
         dom.selectionToolbar.style.display = 'flex';
     }
     _syncGanttLinkToolbarButton();
+    _syncProSelectionToolbarButtons();
     const e = getCollectiveBoundingBox(state.selectedItems);
     const t = worldToScreen({ x: e.x + e.width / 2, y: e.y + e.height });
 
@@ -4344,6 +4675,18 @@ export function updateToolbarPosition() {
     let posY = t.y;
     if (state.selectedItems.length === 1 && state.selectedItems[0] && state.selectedItems[0].type === 'textList' && !state.selectedItems[0].isPinned && !state.activeQuickAddList) {
         posY += 36;
+    }
+    if (state.selectedItems.length === 1 && state.selectedItems[0] && state.selectedItems[0].type === 'genNode') {
+        const genDom = document.getElementById(`gen-dom-${state.selectedItems[0].id}`);
+        if (genDom) {
+            const cardRect = genDom.getBoundingClientRect();
+            const parentRect = dom.selectionToolbar.offsetParent
+                ? dom.selectionToolbar.offsetParent.getBoundingClientRect()
+                : { top: 0 };
+            if (cardRect.height > 0) {
+                posY = Math.max(posY, (cardRect.bottom - parentRect.top) + 4);
+            }
+        }
     }
     if (posY + 10 < margin) {
         posY = margin - 10;
@@ -5376,18 +5719,20 @@ export function setupCanvasInteractListeners() {
         window.addEventListener('paste', handlePaste);
         window.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }, true);
         window.addEventListener('mouseup', (e) => {
-            if (e.button === 1) {
-                e.preventDefault();
+            if (e.button === 1 || (e.button === 0 && state.isDragging && !state.isMovingItems && !state.isDrawing && !state.isSelectingBox && !state.isTransforming && !state.isTransformingArrow)) {
+                if (e.button === 1) e.preventDefault();
                 endCanvasPan();
             }
             setPointerHeldFromEvent(e);
         }, true);
         window.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); }, true);
         window.addEventListener('mousemove', (e) => {
-            if (state.isDragging && (e.buttons & 4)) applyCanvasPan(e);
+            if (state.isDragging && ((e.buttons & 4) || (state.isSpacePressed && (e.buttons & 1)))) applyCanvasPan(e);
         }, true);
         window.addEventListener('blur', () => {
             state.pointerHeld = false;
+            state.isSpacePressed = false;
+            _setSpacePanningClass(false);
             endCanvasPan();
         });
     }
@@ -5886,6 +6231,16 @@ export function setupCanvasInteractListeners() {
     }
 
     if (dom.downloadImageBtn) dom.downloadImageBtn.addEventListener('click', downloadSourceImage);
+
+    const cropBtn = dom.cropImageBtn || document.getElementById('crop-image-btn');
+    if (cropBtn) {
+        cropBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image') {
+                openImageCropMode(state.selectedItems[0]);
+            }
+        });
+    }
 
     if (dom.iconPickerPanel && dom.commentIconBtn) {
         if (!dom.iconPickerPanel.children.length) {

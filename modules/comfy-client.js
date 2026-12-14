@@ -427,13 +427,30 @@ export class ComfyClient {
 
             const startedAt = Date.now();
             let pollingTimer = null;
+            let initialPollTimer = null;
             let timeoutTimer = null;
             let consecutiveErrors = 0;
             let finished = false;
             const listenerId = 'watch_' + promptId + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
 
+            const extractHistoryErrorMessage = (entry) => {
+                const msgs = entry?.status?.messages;
+                if (Array.isArray(msgs)) {
+                    for (const m of msgs) {
+                        if (Array.isArray(m) && m[0] === 'execution_error' && m[1]?.exception_message) {
+                            return String(m[1].exception_message);
+                        }
+                    }
+                }
+                return JSON.stringify(msgs || '');
+            };
+
             const cleanup = () => {
                 this.removeWsListener(listenerId);
+                if (initialPollTimer) {
+                    clearTimeout(initialPollTimer);
+                    initialPollTimer = null;
+                }
                 if (pollingTimer) {
                     clearInterval(pollingTimer);
                     pollingTimer = null;
@@ -494,10 +511,10 @@ export class ComfyClient {
                     consecutiveErrors = 0;
                     if (hist && hist[promptId]) {
                         const entry = hist[promptId];
-                        if (entry.status && entry.status.completed) {
+                        if (entry.status && entry.status.status_str === 'error') {
+                            fail(new Error(`ComfyUI error en ejecución: ${extractHistoryErrorMessage(entry)}`), true);
+                        } else if (entry.status && entry.status.completed) {
                             succeed(entry);
-                        } else if (entry.status && entry.status.status_str === 'error') {
-                            fail(new Error(`ComfyUI error en ejecución: ${JSON.stringify(entry.status.messages || '')}`), true);
                         }
                     }
                 } catch (e) {
@@ -530,7 +547,12 @@ export class ComfyClient {
                                 this.getHistory(promptId).then((h) => {
                                     if (finished) return;
                                     if (h && h[promptId]) {
-                                        succeed(h[promptId]);
+                                        const entry = h[promptId];
+                                        if (entry.status && entry.status.status_str === 'error') {
+                                            fail(new Error(`ComfyUI error en ejecución: ${extractHistoryErrorMessage(entry)}`), true);
+                                        } else {
+                                            succeed(entry);
+                                        }
                                     }
                                     // If history is not yet flushed, keep polling fallback active
                                 }).catch(() => {});
@@ -553,6 +575,7 @@ export class ComfyClient {
             }
 
             // Safeguard poll in case WS disconnects or misses event
+            initialPollTimer = setTimeout(checkHistory, 250);
             pollingTimer = setInterval(checkHistory, pollIntervalMs);
         });
     }

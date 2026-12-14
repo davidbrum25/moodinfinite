@@ -215,7 +215,8 @@ export function draw() {
                 else if (e.type === 'textList') drawTextListItem(ctx, e);
                 else if (e.type === 'counter') drawCounterItem(ctx, e);
                 else if (e.type === 'reroute') drawRerouteItem(ctx, e);
-                else if (e.type === 'connector') drawConnectorItem(e, ctx);
+                else if (e.type === 'connector') drawConnectorItem(e, ctx, viewport);
+                else if (e.type === 'frame') drawFrameItem(ctx, e);
                 else if (e.type === 'genNode') {
                     if (exporting || !isLiveCanvasCtx(ctx) || zoom < 0.25) {
                         if (typeof window !== 'undefined' && window.ComfyGenNodeManager) {
@@ -238,12 +239,17 @@ export function draw() {
             }
         };
 
+        for (let i = 0; i < state.items.length; i++) {
+            const e = state.items[i];
+            if (e && !e.isHidden && e.type === 'frame') drawItem(e);
+        }
+
         const laterConnectors = [];
         const laterLinks = [];
         const laterComments = [];
         for (let i = 0; i < state.items.length; i++) {
             const e = state.items[i];
-            if (!e) continue;
+            if (!e || e.isHidden || e.type === 'frame') continue;
             if (e.type === 'connector') laterConnectors.push(e);
             else if (e.type === 'link') laterLinks.push(e);
             else if (e.type === 'comment') laterComments.push(e);
@@ -298,6 +304,9 @@ export function draw() {
         ctx.restore();
     }
     syncCanvasChrome();
+    if (typeof window !== 'undefined' && window.LayersFramesManager && typeof window.LayersFramesManager.syncLayersPanelIfOpen === 'function') {
+        window.LayersFramesManager.syncLayersPanelIfOpen();
+    }
 }
 
 export function drawSelection(e) {
@@ -873,6 +882,22 @@ function _realDrawBoxItem(e, t) {
             e.lineTo(x0, y0 + r);
             e.arcTo(x0, y0, x0 + r, y0, r);
             e.closePath();
+        } else if (shape === 'rounded') {
+            const aw = Math.abs(w);
+            const ah = Math.abs(h);
+            const r = Math.min(16, aw / 4, ah / 4);
+            const x0 = -aw / 2;
+            const y0 = -ah / 2;
+            e.moveTo(x0 + r, y0);
+            e.lineTo(x0 + aw - r, y0);
+            e.arcTo(x0 + aw, y0, x0 + aw, y0 + r, r);
+            e.lineTo(x0 + aw, y0 + ah - r);
+            e.arcTo(x0 + aw, y0 + ah, x0 + aw - r, y0 + ah, r);
+            e.lineTo(x0 + r, y0 + ah);
+            e.arcTo(x0, y0 + ah, x0, y0 + ah - r, r);
+            e.lineTo(x0, y0 + r);
+            e.arcTo(x0, y0, x0 + r, y0, r);
+            e.closePath();
         } else {
             e.rect(-hw, -hh, w, h);
         }
@@ -1019,7 +1044,22 @@ export function drawImageItem(ctx, item) {
         ctx.scale(item.scaleX || 1, item.scaleY || 1);
         ctx.globalAlpha = (item.opacity ?? 1) * genMetaDimFactor(item);
         try {
-            ctx.drawImage(item.img, -item.width / 2, -item.height / 2, item.width, item.height);
+            const nw = item.img.naturalWidth || item.img.width || 0;
+            const nh = item.img.naturalHeight || item.img.height || 0;
+            const crop = item.crop;
+            if (crop && nw > 0 && nh > 0 && Number.isFinite(crop.w) && Number.isFinite(crop.h) && crop.w > 0 && crop.h > 0) {
+                const cx = Math.max(0, Math.min(1, Number(crop.x) || 0));
+                const cy = Math.max(0, Math.min(1, Number(crop.y) || 0));
+                const cw = Math.max(0.01, Math.min(1 - cx, Number(crop.w)));
+                const ch = Math.max(0.01, Math.min(1 - cy, Number(crop.h)));
+                ctx.drawImage(
+                    item.img,
+                    cx * nw, cy * nh, cw * nw, ch * nh,
+                    -item.width / 2, -item.height / 2, item.width, item.height
+                );
+            } else {
+                ctx.drawImage(item.img, -item.width / 2, -item.height / 2, item.width, item.height);
+            }
         } catch (_) {
             // Fallback
         }
@@ -1715,28 +1755,53 @@ export function drawStrokeItem(e, t) {
     }
 }
 
-export function drawConnectorItem(e, renderCtx) {
+export function drawConnectorItem(e, renderCtx, viewport = null) {
     if (!e) return;
     const sourceMatch = findItemAndGroupRecursively(e.sourceId, state.items);
     if (!sourceMatch) return;
-    const sourcePortPos = getGlobalPortPos(sourceMatch.item, e.sourcePort, sourceMatch.group);
-    if (!sourcePortPos) return;
+    const startBox = connectorItemBounds(sourceMatch.item, sourceMatch.group);
+    const tgtMatch = e.targetId ? findItemAndGroupRecursively(e.targetId, state.items) : null;
+    const rawTgtBox = tgtMatch ? connectorItemBounds(tgtMatch.item, tgtMatch.group) : null;
 
     const _numCoord = (v, fb) => (v !== null && v !== undefined && typeof v !== 'boolean' && v !== '' && Number.isFinite(Number(v))) ? Number(v) : fb;
+    const srcCx = startBox.x + (startBox.width || 0) / 2;
+    const srcCy = startBox.y + (startBox.height || 0) / 2;
+    const tgtCx = rawTgtBox ? (rawTgtBox.x + (rawTgtBox.width || 0) / 2) : _numCoord(e.endX, srcCx + 100);
+    const tgtCy = rawTgtBox ? (rawTgtBox.y + (rawTgtBox.height || 0) / 2) : _numCoord(e.endY, srcCy);
+    const dx = tgtCx - srcCx;
+    const dy = tgtCy - srcCy;
+    const inferredSrcSide = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'bottom' : 'top');
+    const inferredTgtSide = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'left' : 'right') : (dy >= 0 ? 'top' : 'bottom');
+
+    let sourceSide = e.sourcePort || inferredSrcSide || 'right';
+    const sourcePorts = getItemPorts(sourceMatch.item) || [];
+    let sourcePortPos = getGlobalPortPos(sourceMatch.item, sourceSide, sourceMatch.group);
+    if (!sourcePortPos && sourcePorts.length > 0) {
+        sourceSide = sourcePorts[0].side || sourceSide;
+        sourcePortPos = getGlobalPortPos(sourceMatch.item, sourceSide, sourceMatch.group) || sourcePorts[0];
+    }
+    if (!sourcePortPos) {
+        sourcePortPos = { x: srcCx, y: srcCy, side: sourceSide || 'right' };
+    }
+
     let endX = _numCoord(e.endX, sourcePortPos.x), endY = _numCoord(e.endY, sourcePortPos.y);
     let targetPortPos = null;
-    let targetSide = null;
-    let tgtMatch = null;
+    let targetSide = e.targetPort || (tgtMatch ? inferredTgtSide : null);
 
-    if (e.targetId) {
-        tgtMatch = findItemAndGroupRecursively(e.targetId, state.items);
-        if (tgtMatch) {
-            targetPortPos = getGlobalPortPos(tgtMatch.item, e.targetPort, tgtMatch.group);
-            if (targetPortPos) {
-                endX = targetPortPos.x;
-                endY = targetPortPos.y;
-                targetSide = e.targetPort;
-            }
+    if (tgtMatch) {
+        const targetPorts = getItemPorts(tgtMatch.item) || [];
+        targetPortPos = getGlobalPortPos(tgtMatch.item, targetSide, tgtMatch.group);
+        if (!targetPortPos && targetPorts.length > 0) {
+            targetSide = targetPorts[0].side || targetSide;
+            targetPortPos = getGlobalPortPos(tgtMatch.item, targetSide, tgtMatch.group) || targetPorts[0];
+        }
+        if (!targetPortPos && rawTgtBox) {
+            targetPortPos = { x: tgtCx, y: tgtCy, side: targetSide || 'left' };
+        }
+        if (targetPortPos) {
+            endX = targetPortPos.x;
+            endY = targetPortPos.y;
+            targetSide = targetPortPos.side || targetSide;
         }
     }
 
@@ -1745,28 +1810,73 @@ export function drawConnectorItem(e, renderCtx) {
     e.computedEndX = endX;
     e.computedEndY = endY;
 
-    const startDir = connectorPortDirection(e.sourcePort, sourceMatch.item, sourceMatch.group);
-    const startBox = connectorItemBounds(sourceMatch.item, sourceMatch.group);
+    const startDir = connectorPortDirection(sourceSide, sourceMatch.item, sourceMatch.group);
     let endDir;
     let endBox;
     if (targetPortPos && tgtMatch) {
         endDir = connectorPortDirection(targetSide, tgtMatch.item, tgtMatch.group);
-        endBox = connectorItemBounds(tgtMatch.item, tgtMatch.group);
+        endBox = rawTgtBox || connectorItemBounds(tgtMatch.item, tgtMatch.group);
     } else {
         endDir = inferConnectorApproach({ x: sourcePortPos.x, y: sourcePortPos.y }, { x: endX, y: endY });
         endBox = { x: endX, y: endY, width: 0, height: 0 };
     }
-    e.route = buildConnectorRoute(
-        { x: sourcePortPos.x, y: sourcePortPos.y }, startDir,
-        { x: endX, y: endY }, endDir,
-        startBox, endBox
-    );
 
+    const cacheKey = `${sourcePortPos.x},${sourcePortPos.y}|${endX},${endY}|${startDir}|${endDir}|${startBox.x},${startBox.y},${startBox.width},${startBox.height}|${endBox.x},${endBox.y},${endBox.width},${endBox.height}`;
+    let routeCache = e._routeCache;
+    if (!routeCache || routeCache.key !== cacheKey) {
+        const computedRoute = buildConnectorRoute(
+            { x: sourcePortPos.x, y: sourcePortPos.y }, startDir,
+            { x: endX, y: endY }, endDir,
+            startBox, endBox
+        );
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        (computedRoute || []).forEach((pt) => {
+            if (!pt) return;
+            if (pt.x < minX) minX = pt.x;
+            if (pt.y < minY) minY = pt.y;
+            if (pt.x > maxX) maxX = pt.x;
+            if (pt.y > maxY) maxY = pt.y;
+        });
+        if (!Number.isFinite(minX)) {
+            minX = Math.min(sourcePortPos.x, endX);
+            minY = Math.min(sourcePortPos.y, endY);
+            maxX = Math.max(sourcePortPos.x, endX);
+            maxY = Math.max(sourcePortPos.y, endY);
+        }
+        routeCache = {
+            key: cacheKey,
+            route: computedRoute,
+            bbox: {
+                x: minX - 24,
+                y: minY - 24,
+                width: Math.max(48, (maxX - minX) + 48),
+                height: Math.max(48, (maxY - minY) + 48),
+            },
+        };
+        try {
+            Object.defineProperty(e, '_routeCache', {
+                value: routeCache,
+                writable: true,
+                configurable: true,
+                enumerable: false,
+            });
+        } catch (_) {
+            e._routeCache = routeCache;
+        }
+    }
+
+    e.route = routeCache.route;
     const cleanRoute = e.route;
     if (!cleanRoute || cleanRoute.length < 2) return;
 
     const _ctx = renderCtx || _liveCtx();
     if (!_ctx) return;
+    if (viewport && isLiveCanvasCtx(_ctx) && routeCache.bbox) {
+        const b = routeCache.bbox;
+        if (b.x + b.width < viewport.minX || b.x > viewport.maxX || b.y + b.height < viewport.minY || b.y > viewport.maxY) {
+            return;
+        }
+    }
     const isLiveCanvas = isLiveCanvasCtx(_ctx);
     const zoomScale = isLiveCanvas ? (state.cameraZoom || 1) : 1;
     const strokeColor = (typeof e.color === 'string' && e.color) ? e.color : state.accentColor;
@@ -2165,6 +2275,56 @@ export function drawLinkItem(ctx, item) {
         ctx.lineTo(ax2, ay2);
         ctx.lineTo(ax2, ay2 + 6 / zoom);
         ctx.stroke();
+    } finally {
+        ctx.restore();
+    }
+}
+
+export function drawFrameItem(ctx, item) {
+    if (!ctx || !item) return;
+    const zoom = getEffectiveZoom(ctx);
+    const w = Number(item.width) || 400;
+    const h = Number(item.height) || 300;
+    const x = Number(item.x) || 0;
+    const y = Number(item.y) || 0;
+    const color = (typeof item.color === 'string' && item.color) ? item.color : (state.accentColor || '#D4A359');
+    const title = (item.title != null && String(item.title).trim()) ? String(item.title).trim() : 'Frame';
+
+    ctx.save();
+    try {
+        ctx.globalAlpha = item.opacity ?? 1;
+        const centerX = x + w / 2;
+        const centerY = y + h / 2;
+        ctx.translate(centerX, centerY);
+        ctx.rotate(item.rotation || 0);
+        ctx.scale(item.scaleX || 1, item.scaleY || 1);
+
+        const rx = -w / 2;
+        const ry = -h / 2;
+
+        ctx.fillStyle = hexToRgba(color, 0.04);
+        ctx.fillRect(rx, ry, w, h);
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2 / zoom;
+        ctx.setLineDash([8 / zoom, 4 / zoom]);
+        ctx.strokeRect(rx, ry, w, h);
+        ctx.setLineDash([]);
+
+        const fontPx = 12 / zoom;
+        ctx.font = `700 ${fontPx}px 'Plus Jakarta Sans', sans-serif`;
+        const padX = 8 / zoom;
+        const labelH = 22 / zoom;
+        const textW = ctx.measureText(title).width;
+        const pillW = Math.min(Math.abs(w), textW + padX * 2);
+
+        ctx.fillStyle = color;
+        ctx.fillRect(rx, ry, pillW, labelH);
+
+        ctx.fillStyle = contrastInk(color);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(title, rx + padX, ry + labelH / 2);
     } finally {
         ctx.restore();
     }

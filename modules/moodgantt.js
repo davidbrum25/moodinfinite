@@ -250,6 +250,13 @@ export function renderGanttView(project) {
     const cols = ganttGetColumns(project.data.viewStartDate, project.data.viewEndDate, zoom);
     const totalW = cols.length * colWidth;
     const today = ganttToday();
+    const critInfo = computeGanttCriticalPath(project);
+
+    const critBtn = document.getElementById('gantt-critical-path-btn');
+    if (critBtn) {
+        critBtn.classList.toggle('active', critInfo.enabled);
+        critBtn.setAttribute('aria-pressed', critInfo.enabled ? 'true' : 'false');
+    }
 
     // Update zoom button and slider states
     document.querySelectorAll('.gantt-zoom-btn').forEach((b) => {
@@ -267,8 +274,9 @@ export function renderGanttView(project) {
     cols.forEach((colDate) => {
         const isToday = (zoom === 'day' && colDate.getTime() === today.getTime())
             || (zoom === 'week' && Math.abs(colDate.getTime() - ganttFloorWeek(today).getTime()) < GANTT_MS_DAY);
+        const isWeekendCol = zoom === 'day' && (colDate.getDay() === 0 || colDate.getDay() === 6);
         const col = document.createElement('div');
-        col.className = 'gantt-col-header' + (isToday ? ' is-today' : '');
+        col.className = 'gantt-col-header' + (isToday ? ' is-today' : '') + (isWeekendCol ? ' is-weekend gantt-col-weekend' : '');
         col.style.width = colWidth + 'px';
         const lbl = labelCfg(colDate);
         col.innerHTML = `<span class="gcol-top">${lbl.top}</span><span class="gcol-bottom">${lbl.bottom}</span>`;
@@ -282,6 +290,26 @@ export function renderGanttView(project) {
     sidebarBody.innerHTML = '';
     rowsArea.innerHTML = '';
     rowsArea.style.width = totalW + 'px';
+
+    // Weekend background columns in day and week zoom
+    if (zoom === 'day' || zoom === 'week') {
+        cols.forEach((colDate, colIdx) => {
+            if (zoom === 'day') {
+                if (colDate.getDay() !== 0 && colDate.getDay() !== 6) return;
+                const wk = document.createElement('div');
+                wk.className = 'gantt-col-bg weekend gantt-col-weekend';
+                wk.style.left = (colIdx * colWidth) + 'px';
+                wk.style.width = colWidth + 'px';
+                rowsArea.appendChild(wk);
+            } else {
+                const wk = document.createElement('div');
+                wk.className = 'gantt-col-bg weekend gantt-col-weekend';
+                wk.style.left = (colIdx * colWidth + (5 / 7) * colWidth) + 'px';
+                wk.style.width = ((2 / 7) * colWidth) + 'px';
+                rowsArea.appendChild(wk);
+            }
+        });
+    }
 
     // Today line
     const todayOffset = ganttColOffset(today, cols, colWidth, zoom);
@@ -629,23 +657,41 @@ export function renderGanttView(project) {
                 // Timeline task track + bar
                 const tTrack = document.createElement('div');
                 tTrack.className = 'gantt-task-track';
+                if (task.isMilestone && task.startDate) {
+                    task.endDate = task.startDate;
+                }
                 const geom = ganttBarPixels(task, cols, colWidth, zoom);
                 if (!geom) {
                     rowsArea.appendChild(tTrack);
                     return;
                 }
                 const { left, width } = geom;
+                const isMilestone = Boolean(task.isMilestone);
+                const isCritical = critInfo.enabled && critInfo.criticalTaskIds.has(String(task.id));
                 const barColor = ganttStatusColor(task, groupColor);
                 const textColor = getContrastColor((typeof barColor === 'string' && barColor.startsWith('#')) ? barColor : '#D4A359');
                 const bar = document.createElement('div');
-                bar.className = 'gantt-bar';
-                bar.style.left = left + 'px';
-                bar.style.width = width + 'px';
-                bar.style.background = barColor;
-                bar.style.color = textColor;
+                bar.className = 'gantt-bar' + (isMilestone ? ' gantt-milestone' : '') + (isCritical ? ' is-critical' : '');
+                const msLeft = Math.max(0, left + (Math.min(colWidth, width) / 2) - 12);
+                const barRenderLeft = isMilestone ? msLeft : left;
+                if (isMilestone) {
+                    bar.style.left = msLeft + 'px';
+                    bar.style.width = '24px';
+                    bar.style.color = textColor;
+                } else {
+                    bar.style.left = left + 'px';
+                    bar.style.width = width + 'px';
+                    bar.style.background = barColor;
+                    bar.style.color = textColor;
+                }
                 bar.dataset.groupId = group.id;
                 bar.dataset.taskId = task.id;
-                if (task.progress > 0) {
+                if (isMilestone) {
+                    const diamond = document.createElement('div');
+                    diamond.className = 'gantt-milestone-diamond';
+                    diamond.style.background = barColor;
+                    bar.appendChild(diamond);
+                } else if (task.progress > 0) {
                     const prog = document.createElement('div');
                     prog.className = 'gantt-bar-progress';
                     prog.style.width = task.progress + '%';
@@ -656,7 +702,7 @@ export function renderGanttView(project) {
                 barLbl.textContent = task.name || 'Untitled';
                 bar.appendChild(barLbl);
 
-                if (task.assignee) {
+                if (task.assignee && !isMilestone) {
                     const assigneeSpan = document.createElement('span');
                     assigneeSpan.className = 'gantt-bar-assignee';
                     assigneeSpan.textContent = task.assignee;
@@ -680,8 +726,8 @@ export function renderGanttView(project) {
                 leftHandle.className = 'gantt-bar-handle-left';
                 const rightHandle = document.createElement('div');
                 rightHandle.className = 'gantt-bar-handle-right';
-                leftHandle.hidden = ro;
-                rightHandle.hidden = ro;
+                leftHandle.hidden = ro || isMilestone;
+                rightHandle.hidden = ro || isMilestone;
                 bar.append(leftHandle, rightHandle);
 
                 if (ro) {
@@ -765,12 +811,12 @@ export function renderGanttView(project) {
                     bar.onpointerdown = (e) => {
                         if (e.target.closest('.gantt-bar-handle-left, .gantt-bar-handle-right')) return;
                         trackPointer(e, (delta) => {
-                            bar.style.left = Math.max(0, left + delta) + 'px';
+                            bar.style.left = Math.max(0, barRenderLeft + delta) + 'px';
                         }, (deltaLeft) => {
                             if (Math.abs(deltaLeft) < 5) {
                                 suppressNextBarClick = true;
                                 ganttOpenDetail(project, group.id, task.id);
-                                bar.style.left = left + 'px';
+                                bar.style.left = barRenderLeft + 'px';
                                 return;
                             }
                             suppressNextBarClick = true;
@@ -779,7 +825,9 @@ export function renderGanttView(project) {
                             if (daysShift !== 0) {
                                 _ensureGanttHistoryBaseline(project);
                                 task.startDate = ganttFormatDate(ganttAddDays(ganttParseDate(task.startDate), daysShift));
-                                task.endDate = ganttFormatDate(ganttAddDays(ganttParseDate(task.endDate), daysShift));
+                                task.endDate = task.isMilestone
+                                    ? task.startDate
+                                    : ganttFormatDate(ganttAddDays(ganttParseDate(task.endDate), daysShift));
                                 ganttPushDependents(project, task.id, daysShift);
                                 _recordGanttHistoryMutation(project);
                                 scheduleAutoSave();
@@ -836,7 +884,7 @@ export function renderGanttView(project) {
     if (blockedPct) blockedPct.textContent = totalTasks ? Math.round(blockedTasks / totalTasks * 100) + '% Blocked' : '0% Blocked';
     if (nextDl) nextDl.textContent = nextDeadline ? 'Next: ' + nextDeadline.toLocaleDateString('en', { month: 'short', day: 'numeric' }) : 'No upcoming deadlines';
 
-    ganttDrawDependencies(project, rowsArea);
+    ganttDrawDependencies(project, rowsArea, critInfo);
 
     // Scroll sync: sidebar mirrors timeline vertical scroll
     const timeline = document.getElementById('gantt-timeline');
@@ -848,6 +896,138 @@ export function renderGanttView(project) {
     }
 }
 
+export function getTaskDependencies(task) {
+    if (!task || !task.dependsOn) return [];
+    if (Array.isArray(task.dependsOn)) {
+        return Array.from(new Set(task.dependsOn.map((id) => String(id ?? '').trim()).filter(Boolean)));
+    }
+    const single = String(task.dependsOn).trim();
+    return single ? [single] : [];
+}
+
+export function computeGanttCriticalPath(project) {
+    const enabled = Boolean(project && project.data && project.data.showCriticalPath);
+    const taskMap = new Map();
+    (project?.data?.groups || []).forEach((group) => {
+        (group?.tasks || []).forEach((task) => {
+            if (task && task.id != null) {
+                taskMap.set(String(task.id), task);
+            }
+        });
+    });
+
+    if (taskMap.size === 0) {
+        return { enabled, criticalTaskIds: new Set(), criticalEdges: new Set() };
+    }
+
+    let minStartDay = Infinity;
+    const rawDayMap = new Map();
+    for (const [id, task] of taskMap.entries()) {
+        const sDay = Math.round(ganttParseDate(task.startDate).getTime() / GANTT_MS_DAY);
+        const eDay = task.isMilestone
+            ? sDay
+            : Math.max(sDay, Math.round(ganttParseDate(task.endDate).getTime() / GANTT_MS_DAY));
+        if (sDay < minStartDay) minStartDay = sDay;
+        rawDayMap.set(id, { sDay, eDay, task });
+    }
+    if (!Number.isFinite(minStartDay)) minStartDay = 0;
+
+    const preds = new Map();
+    const succs = new Map();
+    const inDeg = new Map();
+    const dur = new Map();
+    const startOff = new Map();
+
+    for (const id of taskMap.keys()) {
+        preds.set(id, []);
+        succs.set(id, []);
+        inDeg.set(id, 0);
+    }
+
+    for (const [id, info] of rawDayMap.entries()) {
+        startOff.set(id, Math.max(0, info.sDay - minStartDay));
+        dur.set(id, info.task.isMilestone ? 0 : Math.max(1, info.eDay - info.sDay + 1));
+        const validPreds = getTaskDependencies(info.task).filter((pid) => taskMap.has(pid) && pid !== id);
+        preds.set(id, validPreds);
+        validPreds.forEach((pid) => {
+            succs.get(pid).push(id);
+            inDeg.set(id, inDeg.get(id) + 1);
+        });
+    }
+
+    const topo = [];
+    const queue = [];
+    for (const [id, deg] of inDeg.entries()) {
+        if (deg === 0) queue.push(id);
+    }
+    while (queue.length > 0) {
+        const u = queue.shift();
+        topo.push(u);
+        for (const v of succs.get(u)) {
+            const nextDeg = inDeg.get(v) - 1;
+            inDeg.set(v, nextDeg);
+            if (nextDeg === 0) queue.push(v);
+        }
+    }
+    if (topo.length < taskMap.size) {
+        for (const id of taskMap.keys()) {
+            if (!topo.includes(id)) topo.push(id);
+        }
+    }
+
+    const ES = new Map();
+    const EF = new Map();
+    for (const id of topo) {
+        let earliest = startOff.get(id) || 0;
+        for (const pid of preds.get(id)) {
+            const pef = EF.get(pid);
+            if (pef !== undefined && pef > earliest) earliest = pef;
+        }
+        ES.set(id, earliest);
+        EF.set(id, earliest + (dur.get(id) || 0));
+    }
+
+    let projectEnd = 0;
+    for (const val of EF.values()) {
+        if (val > projectEnd) projectEnd = val;
+    }
+
+    const LS = new Map();
+    const LF = new Map();
+    for (let i = topo.length - 1; i >= 0; i--) {
+        const id = topo[i];
+        const sList = succs.get(id);
+        let latestFinish = projectEnd;
+        if (sList && sList.length > 0) {
+            latestFinish = Math.min(...sList.map((sid) => {
+                const sls = LS.get(sid);
+                return sls !== undefined ? sls : projectEnd;
+            }));
+        }
+        LF.set(id, latestFinish);
+        LS.set(id, latestFinish - (dur.get(id) || 0));
+    }
+
+    const criticalTaskIds = new Set();
+    for (const id of taskMap.keys()) {
+        const slack = (LS.get(id) ?? 0) - (ES.get(id) ?? 0);
+        if (slack <= 0) criticalTaskIds.add(id);
+    }
+
+    const criticalEdges = new Set();
+    for (const [id, pList] of preds.entries()) {
+        if (!criticalTaskIds.has(id)) continue;
+        for (const pid of pList) {
+            if (!criticalTaskIds.has(pid)) continue;
+            if ((EF.get(pid) ?? 0) >= (ES.get(id) ?? 0)) {
+                criticalEdges.add(`${pid}->${id}`);
+            }
+        }
+    }
+
+    return { enabled, criticalTaskIds, criticalEdges };
+}
+
 export function getGanttDescendants(project, rootTaskId) {
     const descendants = new Set();
     const rootKey = String(rootTaskId);
@@ -855,10 +1035,11 @@ export function getGanttDescendants(project, rootTaskId) {
     const childrenByParent = new Map();
     (project?.data?.groups || []).forEach((group) => {
         (group.tasks || []).forEach((task) => {
-            if (!task || !task.dependsOn) return;
-            const parentKey = String(task.dependsOn);
-            if (!childrenByParent.has(parentKey)) childrenByParent.set(parentKey, []);
-            childrenByParent.get(parentKey).push(String(task.id));
+            if (!task) return;
+            getTaskDependencies(task).forEach((parentKey) => {
+                if (!childrenByParent.has(parentKey)) childrenByParent.set(parentKey, []);
+                childrenByParent.get(parentKey).push(String(task.id));
+            });
         });
     });
     const queue = [rootKey];
@@ -880,7 +1061,10 @@ export function ganttCleanOrphanDependencies(project, deletedTaskIds) {
     if (removed.size === 0) return;
     (project?.data?.groups || []).forEach((group) => {
         (group.tasks || []).forEach((task) => {
-            if (task && task.dependsOn && removed.has(String(task.dependsOn))) {
+            if (!task || !task.dependsOn) return;
+            if (Array.isArray(task.dependsOn)) {
+                task.dependsOn = task.dependsOn.filter((id) => !removed.has(String(id)));
+            } else if (removed.has(String(task.dependsOn))) {
                 task.dependsOn = '';
             }
         });
@@ -895,9 +1079,13 @@ export function ganttPushDependents(project, predecessorId, days, seen) {
     guard.add(key);
     (project.data.groups || []).forEach((group) => {
         (group.tasks || []).forEach((task) => {
-            if (String(task.dependsOn) !== key) return;
+            if (!getTaskDependencies(task).includes(key)) return;
             task.startDate = ganttFormatDate(ganttAddDays(ganttParseDate(task.startDate), days));
-            task.endDate = ganttFormatDate(ganttAddDays(ganttParseDate(task.endDate), days));
+            if (task.isMilestone) {
+                task.endDate = task.startDate;
+            } else {
+                task.endDate = ganttFormatDate(ganttAddDays(ganttParseDate(task.endDate), days));
+            }
             ganttPushDependents(project, task.id, days, guard);
         });
     });
@@ -911,7 +1099,7 @@ export function ganttCascadeDependentsFromEnd(project, predecessorId, newEndDate
     const newEnd = newEndDate instanceof Date ? newEndDate : ganttParseDate(newEndDate);
     (project.data.groups || []).forEach((group) => {
         (group.tasks || []).forEach((dep) => {
-            if (String(dep.dependsOn) !== key) return;
+            if (!getTaskDependencies(dep).includes(key)) return;
             const depStart = ganttParseDate(dep.startDate);
             const overlapShift = newEnd >= depStart
                 ? Math.round((ganttAddDays(newEnd, 1).getTime() - depStart.getTime()) / GANTT_MS_DAY)
@@ -919,7 +1107,11 @@ export function ganttCascadeDependentsFromEnd(project, predecessorId, newEndDate
             const shift = Math.max(endDelta > 0 ? endDelta : 0, overlapShift);
             if (shift > 0) {
                 dep.startDate = ganttFormatDate(ganttAddDays(depStart, shift));
-                dep.endDate = ganttFormatDate(ganttAddDays(ganttParseDate(dep.endDate), shift));
+                if (dep.isMilestone) {
+                    dep.endDate = dep.startDate;
+                } else {
+                    dep.endDate = ganttFormatDate(ganttAddDays(ganttParseDate(dep.endDate), shift));
+                }
                 ganttPushDependents(project, dep.id, shift, guard);
             }
         });
@@ -929,11 +1121,15 @@ export function ganttCascadeDependentsFromEnd(project, predecessorId, newEndDate
 export function ganttFillDepends(project, task) {
     const sel = document.getElementById('gantt-detail-depends');
     if (!sel) return;
-    const current = task.dependsOn ? String(task.dependsOn) : '';
+    const ro = isShareReadOnly();
+    const deps = getTaskDependencies(task);
+    const current = deps.length === 1 ? deps[0] : '';
     const forbidden = getGanttDescendants(project, task.id);
+    const nameMap = new Map();
     sel.innerHTML = '<option value="">None</option>';
     (project.data.groups || []).forEach((group) => {
         (group.tasks || []).forEach((other) => {
+            nameMap.set(String(other.id), other.name || 'Untitled');
             if (forbidden.has(String(other.id))) return;
             const opt = document.createElement('option');
             opt.value = String(other.id);
@@ -942,40 +1138,106 @@ export function ganttFillDepends(project, task) {
         });
     });
     sel.value = [...sel.options].some((opt) => opt.value === current) ? current : '';
+
+    const chipsEl = document.getElementById('gantt-detail-depends-chips');
+    if (chipsEl) {
+        chipsEl.innerHTML = '';
+        deps.forEach((depId) => {
+            const chip = document.createElement('span');
+            chip.className = 'gantt-dep-chip';
+            chip.dataset.depId = depId;
+            const label = document.createElement('span');
+            label.textContent = nameMap.get(depId) || depId;
+            chip.appendChild(label);
+            if (!ro) {
+                const rmBtn = document.createElement('button');
+                rmBtn.type = 'button';
+                rmBtn.setAttribute('aria-label', `Remove dependency ${nameMap.get(depId) || depId}`);
+                rmBtn.textContent = '×';
+                rmBtn.onclick = () => {
+                    _ensureGanttHistoryBaseline(project);
+                    const nextDeps = getTaskDependencies(task).filter((d) => d !== depId);
+                    task.dependsOn = Array.isArray(task.dependsOn)
+                        ? nextDeps
+                        : (nextDeps[0] || '');
+                    _recordGanttHistoryMutation(project);
+                    ganttFillDepends(project, task);
+                    renderGanttView(project);
+                    scheduleAutoSave();
+                };
+                chip.appendChild(rmBtn);
+            }
+            chipsEl.appendChild(chip);
+        });
+    }
 }
 
-export function ganttDrawDependencies(project, rowsArea) {
+export function ganttDrawDependencies(project, rowsArea, criticalInfo = null) {
     const previous = rowsArea.querySelector('.gantt-dep-layer');
     if (previous) previous.remove();
     const linked = [];
     (project.data.groups || []).forEach((group) => {
-        (group.tasks || []).forEach((task) => { if (task.dependsOn) linked.push(task); });
+        (group.tasks || []).forEach((task) => {
+            if (getTaskDependencies(task).length > 0) linked.push(task);
+        });
     });
     if (!linked.length) return;
     const area = rowsArea.getBoundingClientRect();
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'gantt-dep-layer');
+    svg.setAttribute('class', 'gantt-dep-layer gantt-dep-svg');
     svg.style.width = rowsArea.scrollWidth + 'px';
     svg.style.height = Math.max(rowsArea.scrollHeight, 1) + 'px';
+
+    const ns = 'http://www.w3.org/2000/svg';
+    const defs = document.createElementNS(ns, 'defs');
+    const makeMarker = (id, color) => {
+        const m = document.createElementNS(ns, 'marker');
+        m.setAttribute('id', id);
+        m.setAttribute('markerWidth', '7');
+        m.setAttribute('markerHeight', '7');
+        m.setAttribute('refX', '6');
+        m.setAttribute('refY', '3.5');
+        m.setAttribute('orient', 'auto');
+        const poly = document.createElementNS(ns, 'polygon');
+        poly.setAttribute('points', '0 0, 7 3.5, 0 7');
+        poly.setAttribute('fill', color);
+        m.appendChild(poly);
+        return m;
+    };
+    defs.appendChild(makeMarker('gantt-dep-arrow', '#2589BD'));
+    defs.appendChild(makeMarker('gantt-dep-arrow-critical', '#ef4444'));
+    svg.appendChild(defs);
+
+    const escId = (v) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+        ? CSS.escape(String(v))
+        : String(v).replace(/["\\]/g, '\\$&');
+
+    let edgeCount = 0;
     linked.forEach((task) => {
-        const from = rowsArea.querySelector(`.gantt-bar[data-task-id="${task.dependsOn}"]`);
-        const to = rowsArea.querySelector(`.gantt-bar[data-task-id="${task.id}"]`);
-        if (!from || !to) return;
-        const start = from.getBoundingClientRect();
+        const to = rowsArea.querySelector(`.gantt-bar[data-task-id="${escId(task.id)}"]`);
+        if (!to) return;
         const end = to.getBoundingClientRect();
-        const x1 = start.right - area.left + rowsArea.scrollLeft;
-        const y1 = start.top + start.height / 2 - area.top + rowsArea.scrollTop;
-        const x2 = end.left - area.left + rowsArea.scrollLeft;
-        const y2 = end.top + end.height / 2 - area.top + rowsArea.scrollTop;
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('class', 'gantt-dep-line');
-        path.setAttribute('data-from', String(task.dependsOn));
-        path.setAttribute('data-to', String(task.id));
-        const mid = (x1 + x2) / 2;
-        path.setAttribute('d', `M ${x1} ${y1} L ${mid} ${y1} L ${mid} ${y2} L ${x2} ${y2}`);
-        svg.appendChild(path);
+        getTaskDependencies(task).forEach((depId) => {
+            const from = rowsArea.querySelector(`.gantt-bar[data-task-id="${escId(depId)}"]`);
+            if (!from) return;
+            const start = from.getBoundingClientRect();
+            const x1 = start.right - area.left + rowsArea.scrollLeft;
+            const y1 = start.top + start.height / 2 - area.top + rowsArea.scrollTop;
+            const x2 = end.left - area.left + rowsArea.scrollLeft;
+            const y2 = end.top + end.height / 2 - area.top + rowsArea.scrollTop;
+            const isCrit = Boolean(criticalInfo && criticalInfo.enabled && criticalInfo.criticalEdges && criticalInfo.criticalEdges.has(`${depId}->${task.id}`));
+            const path = document.createElementNS(ns, 'path');
+            path.setAttribute('class', 'gantt-dep-line' + (isCrit ? ' is-critical' : ''));
+            path.setAttribute('data-from', String(depId));
+            path.setAttribute('data-to', String(task.id));
+            path.setAttribute('marker-end', isCrit ? 'url(#gantt-dep-arrow-critical)' : 'url(#gantt-dep-arrow)');
+            const mid = (x1 + x2) / 2;
+            path.setAttribute('d', `M ${x1} ${y1} L ${mid} ${y1} L ${mid} ${y2} L ${x2} ${y2}`);
+            svg.appendChild(path);
+            edgeCount += 1;
+        });
     });
-    if (svg.childNodes.length) rowsArea.appendChild(svg);
+    if (edgeCount > 0) rowsArea.appendChild(svg);
 }
 
 export function ganttAddGroup(project) {
@@ -1053,6 +1315,7 @@ export function ganttOpenDetail(project, groupId, taskId) {
     const nameEl = document.getElementById('gantt-detail-name');
     const startEl = document.getElementById('gantt-detail-start');
     const endEl = document.getElementById('gantt-detail-end');
+    const milestoneEl = document.getElementById('gantt-detail-milestone');
     const progEl = document.getElementById('gantt-detail-progress');
     const progValEl = document.getElementById('gantt-detail-progress-val');
     const statusEl = document.getElementById('gantt-detail-status');
@@ -1060,9 +1323,21 @@ export function ganttOpenDetail(project, groupId, taskId) {
     const dependsEl = document.getElementById('gantt-detail-depends');
     const notesEl = document.getElementById('gantt-detail-notes');
 
+    if (task.isMilestone && task.startDate) {
+        task.endDate = task.startDate;
+    }
+
     if (nameEl) { nameEl.value = task.name || ''; nameEl.readOnly = ro; }
     if (startEl) { startEl.value = task.startDate || ''; startEl.readOnly = ro; }
-    if (endEl) { endEl.value = task.endDate || ''; endEl.readOnly = ro; }
+    if (endEl) {
+        endEl.value = task.isMilestone ? (task.startDate || '') : (task.endDate || '');
+        endEl.readOnly = ro;
+        endEl.disabled = Boolean(task.isMilestone);
+    }
+    if (milestoneEl) {
+        milestoneEl.checked = Boolean(task.isMilestone);
+        milestoneEl.disabled = ro;
+    }
     if (progEl) { progEl.value = task.progress || 0; progEl.disabled = ro; }
     if (progValEl) progValEl.textContent = (task.progress || 0) + '%';
     if (statusEl) { statusEl.value = task.status || ''; statusEl.disabled = ro; }
@@ -1177,29 +1452,56 @@ export function ganttSyncDetailToTask(ev) {
 
     const previousStart = ganttParseDate(task.startDate);
     const prevEnd = ganttParseDate(task.endDate);
+    const wasMilestone = Boolean(task.isMilestone);
     const nameEl = document.getElementById('gantt-detail-name');
     if (nameEl) task.name = nameEl.value;
     const startInput = document.getElementById('gantt-detail-start');
     const endInput = document.getElementById('gantt-detail-end');
+    const milestoneEl = document.getElementById('gantt-detail-milestone');
+    if (milestoneEl) {
+        task.isMilestone = Boolean(milestoneEl.checked);
+    }
     task.startDate = (startInput && startInput.value) || task.startDate;
-    task.endDate = (endInput && endInput.value) || task.endDate;
+    if (task.isMilestone) {
+        task.endDate = task.startDate;
+        if (endInput) {
+            endInput.value = task.endDate || '';
+            endInput.disabled = true;
+        }
+    } else {
+        if (endInput) endInput.disabled = false;
+        task.endDate = (endInput && endInput.value) || task.endDate;
+        if (wasMilestone && task.endDate < task.startDate) {
+            task.endDate = task.startDate;
+        }
+    }
     if (ganttParseDate(task.endDate) < ganttParseDate(task.startDate)) {
         task.endDate = task.startDate;
         if (endInput) endInput.value = task.endDate;
     }
+
     const dependsEl = document.getElementById('gantt-detail-depends');
-    const candidateDep = dependsEl ? String(dependsEl.value || '') : '';
-    if (candidateDep) {
-        const forbidden = getGanttDescendants(project, task.id);
-        if (forbidden.has(candidateDep)) {
-            showToast('Circular dependency is not allowed.', 'error');
-            if (dependsEl) dependsEl.value = task.dependsOn ? String(task.dependsOn) : '';
+    if (ev && ev.target === dependsEl && dependsEl) {
+        const candidateDep = String(dependsEl.value || '');
+        if (!candidateDep) {
+            task.dependsOn = Array.isArray(task.dependsOn) ? [] : '';
         } else {
-            task.dependsOn = candidateDep;
+            const forbidden = getGanttDescendants(project, task.id);
+            if (forbidden.has(candidateDep)) {
+                showToast('Circular dependency is not allowed.', 'error');
+            } else if (Array.isArray(task.dependsOn)) {
+                if (!task.dependsOn.map(String).includes(candidateDep)) {
+                    task.dependsOn.push(candidateDep);
+                }
+            } else if (task.dependsOn && String(task.dependsOn) !== candidateDep) {
+                task.dependsOn = [String(task.dependsOn), candidateDep];
+            } else {
+                task.dependsOn = candidateDep;
+            }
         }
-    } else {
-        task.dependsOn = '';
+        ganttFillDepends(project, task);
     }
+
     const newStart = ganttParseDate(task.startDate);
     const newEnd = ganttParseDate(task.endDate);
     const daysShift = Math.round((newStart.getTime() - previousStart.getTime()) / GANTT_MS_DAY);
@@ -1469,8 +1771,29 @@ export function setupGanttListeners() {
         detailNameEl.addEventListener('input', ganttSyncDetailToTask);
         detailNameEl.addEventListener('change', ganttSyncDetailToTask);
     }
-    ['gantt-detail-start', 'gantt-detail-end', 'gantt-detail-depends', 'gantt-detail-status', 'gantt-detail-assignee'].forEach((id) => {
+    ['gantt-detail-start', 'gantt-detail-end', 'gantt-detail-milestone', 'gantt-detail-depends', 'gantt-detail-status', 'gantt-detail-assignee'].forEach((id) => {
         document.getElementById(id)?.addEventListener('change', ganttSyncDetailToTask);
+    });
+    document.getElementById('gantt-critical-path-btn')?.addEventListener('click', () => {
+        const proj = state.projects.find((p) => p.id === state.activeProjectId);
+        if (!proj || proj.type !== 'moodgantt') return;
+        if (!proj.data) proj.data = {};
+        proj.data.showCriticalPath = !proj.data.showCriticalPath;
+        markBoardDirty(proj.id);
+        renderGanttView(proj);
+        scheduleAutoSave();
+    });
+    document.getElementById('gantt-export-pdf-btn')?.addEventListener('click', () => {
+        const proj = state.projects.find((p) => p.id === state.activeProjectId);
+        if (proj && proj.type === 'moodgantt') exportGanttAsPdf(proj);
+    });
+    document.getElementById('gantt-export-csv-btn')?.addEventListener('click', () => {
+        const proj = state.projects.find((p) => p.id === state.activeProjectId);
+        if (proj && proj.type === 'moodgantt') exportGanttAsCsv(proj);
+    });
+    document.getElementById('gantt-export-ical-btn')?.addEventListener('click', () => {
+        const proj = state.projects.find((p) => p.id === state.activeProjectId);
+        if (proj && proj.type === 'moodgantt') exportGanttAsIcal(proj);
     });
     document.getElementById('gantt-detail-notes')?.addEventListener('input', (e) => {
         if (isShareReadOnly()) return;
@@ -1735,3 +2058,459 @@ export function setupGanttListeners() {
         });
     }
 }
+
+function _ganttSafeFilename(project, ext) {
+    const base = String((project && project.name) || 'moodgantt').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'moodgantt';
+    return `${base}.${ext}`;
+}
+
+function _triggerGanttDownload(hrefOrBlob, filename) {
+    if (typeof document === 'undefined') return;
+    let url = '';
+    let revoke = false;
+    if (typeof hrefOrBlob === 'string') {
+        url = hrefOrBlob;
+    } else {
+        url = URL.createObjectURL(hrefOrBlob);
+        revoke = true;
+    }
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    if (revoke) {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+}
+
+function _ganttCsvCell(val) {
+    const str = String(val ?? '');
+    if (/[",\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+}
+
+function _ganttIcalEscape(val) {
+    return String(val ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/;/g, '\\;')
+        .replace(/,/g, '\\,')
+        .replace(/\r?\n/g, '\\n');
+}
+
+function _ganttIcalDate(dateStr, addDaysCount = 0) {
+    const d = ganttAddDays(ganttParseDate(dateStr), addDaysCount);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}${m}${day}`;
+}
+
+export function renderGanttToCanvas(project) {
+    if (!project || project.type !== 'moodgantt' || typeof document === 'undefined') return null;
+    const data = project.data || {};
+    const groups = Array.isArray(data.groups) ? data.groups : [];
+    const zoom = data.zoomLevel || 'week';
+    const zoomScale = data.zoomScale || 1;
+    const baseColW = GANTT_ZOOM[zoom].colWidth * zoomScale;
+    const cols = ganttGetColumns(data.viewStartDate, data.viewEndDate, zoom);
+
+    const sidebarW = 260;
+    const titleH = 54;
+    const headerH = 44;
+    const groupRowH = 38;
+    const taskRowH = 34;
+
+    let timelineW = Math.max(cols.length * baseColW, 940);
+    const colW = cols.length > 0 ? Math.max(baseColW, timelineW / cols.length) : baseColW;
+    timelineW = cols.length * colW;
+
+    const totalW = Math.min(4096, Math.max(1200, Math.round(sidebarW + timelineW)));
+    const effectiveTimelineW = totalW - sidebarW;
+    const effectiveColW = cols.length > 0 ? effectiveTimelineW / cols.length : colW;
+
+    const rows = [];
+    groups.forEach((group) => {
+        rows.push({ kind: 'group', group });
+        if (!group.collapsed) {
+            (group.tasks || []).forEach((task) => rows.push({ kind: 'task', group, task }));
+        }
+    });
+
+    const totalH = Math.max(320, titleH + headerH + Math.max(1, rows.length) * taskRowH + 24);
+    const canvas = document.createElement('canvas');
+    canvas.width = totalW;
+    canvas.height = totalH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    const bgColor = (data.canvasBackgroundColor || state.canvasBackgroundColor || '#121110');
+    const surfaceColor = '#1c1a17';
+    const borderColor = 'rgba(255, 255, 255, 0.12)';
+    const textColor = getContrastColor(bgColor) === '#262626' ? '#121110' : '#F4F1EA';
+    const mutedColor = 'rgba(244, 241, 234, 0.68)';
+
+    // Background
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(0, 0, totalW, totalH);
+
+    // Title bar
+    ctx.fillStyle = surfaceColor;
+    ctx.fillRect(0, 0, totalW, titleH);
+    ctx.fillStyle = '#F4F1EA';
+    ctx.font = 'bold 18px "Plus Jakarta Sans", sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(project.name || 'Moodgantt Schedule', 20, titleH / 2);
+
+    ctx.fillStyle = mutedColor;
+    ctx.font = '12px "Plus Jakarta Sans", sans-serif';
+    const totalTaskCount = groups.reduce((acc, g) => acc + ((g.tasks || []).length), 0);
+    ctx.fillText(`${groups.length} Groups · ${totalTaskCount} Tasks · ${zoom.toUpperCase()}`, totalW - 240, titleH / 2);
+
+    // Header bar
+    const headerY = titleH;
+    ctx.fillStyle = '#23201b';
+    ctx.fillRect(0, headerY, totalW, headerH);
+    ctx.strokeStyle = borderColor;
+    ctx.beginPath();
+    ctx.moveTo(0, headerY + headerH);
+    ctx.lineTo(totalW, headerY + headerH);
+    ctx.stroke();
+
+    ctx.fillStyle = mutedColor;
+    ctx.font = 'bold 11px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('GROUP / TASK', 16, headerY + headerH / 2);
+
+    const labelCfg = GANTT_ZOOM[zoom].label;
+    cols.forEach((colDate, idx) => {
+        const cx = sidebarW + idx * effectiveColW;
+        const isWeekendDay = zoom === 'day' && (colDate.getDay() === 0 || colDate.getDay() === 6);
+        if (isWeekendDay) {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+            ctx.fillRect(cx, headerY, effectiveColW, totalH - headerY);
+        } else if (zoom === 'week') {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+            ctx.fillRect(cx + (5 / 7) * effectiveColW, headerY + headerH, (2 / 7) * effectiveColW, totalH - headerY - headerH);
+        }
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+        ctx.beginPath();
+        ctx.moveTo(cx, headerY);
+        ctx.lineTo(cx, totalH);
+        ctx.stroke();
+
+        const lbl = labelCfg(colDate);
+        ctx.fillStyle = mutedColor;
+        ctx.font = '10px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(lbl.top), cx + effectiveColW / 2, headerY + 14);
+        ctx.fillStyle = '#F4F1EA';
+        ctx.font = 'bold 11px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(String(lbl.bottom), cx + effectiveColW / 2, headerY + 30);
+        ctx.textAlign = 'left';
+    });
+
+    // Sidebar separator
+    ctx.fillStyle = surfaceColor;
+    ctx.fillRect(0, headerY + headerH, sidebarW, totalH - headerY - headerH);
+    ctx.strokeStyle = borderColor;
+    ctx.beginPath();
+    ctx.moveTo(sidebarW, headerY);
+    ctx.lineTo(sidebarW, totalH);
+    ctx.stroke();
+
+    // Today line
+    const today = ganttToday();
+    const todayOff = ganttColOffset(today, cols, effectiveColW, zoom);
+    if (todayOff >= 0 && todayOff <= effectiveTimelineW) {
+        ctx.strokeStyle = state.accentColor || '#D4A359';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sidebarW + todayOff, headerY + headerH);
+        ctx.lineTo(sidebarW + todayOff, totalH);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+    }
+
+    const critInfo = computeGanttCriticalPath(project);
+    const barPositions = new Map();
+    let curY = headerY + headerH;
+
+    rows.forEach((row) => {
+        const rh = row.kind === 'group' ? groupRowH : taskRowH;
+        const gColor = (!row.group.color || row.group.color.startsWith('var(')) ? (state.accentColor || '#D4A359') : row.group.color;
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+        ctx.beginPath();
+        ctx.moveTo(0, curY + rh);
+        ctx.lineTo(totalW, curY + rh);
+        ctx.stroke();
+
+        if (row.kind === 'group') {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+            ctx.fillRect(sidebarW, curY, effectiveTimelineW, rh);
+            ctx.fillStyle = gColor;
+            ctx.beginPath();
+            ctx.arc(18, curY + rh / 2, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#F4F1EA';
+            ctx.font = 'bold 12px "Plus Jakarta Sans", sans-serif';
+            ctx.fillText(String(row.group.name || 'Group').slice(0, 28), 32, curY + rh / 2);
+
+            const tasks = row.group.tasks || [];
+            if (tasks.length > 0) {
+                const starts = tasks.map((t) => ganttParseDate(t.startDate).getTime());
+                const ends = tasks.map((t) => ganttParseDate(t.endDate).getTime());
+                const gl = Math.max(0, ganttColOffset(new Date(Math.min(...starts)), cols, effectiveColW, zoom));
+                const gr = Math.min(effectiveTimelineW, ganttColOffset(ganttAddDays(new Date(Math.max(...ends)), 1), cols, effectiveColW, zoom));
+                if (gr > gl) {
+                    ctx.save();
+                    ctx.globalAlpha = 0.45;
+                    ctx.fillStyle = gColor;
+                    ctx.fillRect(sidebarW + gl, curY + 14, gr - gl, 10);
+                    ctx.restore();
+                }
+            }
+        } else {
+            const task = row.task;
+            const bColor = ganttStatusColor(task, gColor);
+            ctx.fillStyle = bColor;
+            ctx.beginPath();
+            ctx.arc(28, curY + rh / 2, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = textColor === '#121110' ? '#F4F1EA' : textColor;
+            ctx.font = '12px "Plus Jakarta Sans", sans-serif';
+            ctx.fillText(String(task.name || 'Untitled').slice(0, 28), 40, curY + rh / 2);
+
+            const geom = ganttBarPixels(task, cols, effectiveColW, zoom);
+            if (geom) {
+                const isCrit = critInfo.enabled && critInfo.criticalTaskIds.has(String(task.id));
+                const barCenterY = curY + rh / 2;
+                if (task.isMilestone) {
+                    const cx = sidebarW + geom.left + Math.min(effectiveColW, geom.width) / 2;
+                    const r = 8;
+                    ctx.save();
+                    ctx.translate(cx, barCenterY);
+                    ctx.rotate(Math.PI / 4);
+                    ctx.fillStyle = bColor;
+                    ctx.fillRect(-r, -r, r * 2, r * 2);
+                    ctx.strokeStyle = isCrit ? '#ef4444' : 'rgba(255,255,255,0.75)';
+                    ctx.lineWidth = isCrit ? 2.5 : 1.5;
+                    ctx.strokeRect(-r, -r, r * 2, r * 2);
+                    ctx.restore();
+
+                    ctx.fillStyle = '#F4F1EA';
+                    ctx.font = 'bold 11px "Plus Jakarta Sans", sans-serif';
+                    ctx.fillText(String(task.name || ''), cx + 16, barCenterY);
+                    barPositions.set(String(task.id), { left: cx - 10, right: cx + 10, y: barCenterY });
+                } else {
+                    const bx = sidebarW + geom.left;
+                    const by = curY + 5;
+                    const bw = geom.width;
+                    const bh = rh - 10;
+                    ctx.fillStyle = bColor;
+                    ctx.fillRect(bx, by, bw, bh);
+                    if (task.progress > 0) {
+                        ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+                        ctx.fillRect(bx, by, bw * Math.min(1, Math.max(0, task.progress / 100)), bh);
+                    }
+                    if (isCrit) {
+                        ctx.strokeStyle = '#ef4444';
+                        ctx.lineWidth = 2.5;
+                        ctx.strokeRect(bx, by, bw, bh);
+                        ctx.lineWidth = 1;
+                    }
+                    ctx.fillStyle = getContrastColor((typeof bColor === 'string' && bColor.startsWith('#')) ? bColor : '#D4A359');
+                    ctx.font = 'bold 11px "Plus Jakarta Sans", sans-serif';
+                    const lblTxt = String(task.name || 'Untitled');
+                    ctx.fillText(lblTxt.slice(0, Math.max(3, Math.floor(bw / 7))), bx + 8, barCenterY);
+                    barPositions.set(String(task.id), { left: bx, right: bx + bw, y: barCenterY });
+                }
+            }
+        }
+        curY += rh;
+    });
+
+    // Dependency lines
+    groups.forEach((group) => {
+        (group.tasks || []).forEach((task) => {
+            const toPos = barPositions.get(String(task.id));
+            if (!toPos) return;
+            getTaskDependencies(task).forEach((depId) => {
+                const fromPos = barPositions.get(String(depId));
+                if (!fromPos) return;
+                const isCritEdge = critInfo.enabled && critInfo.criticalEdges.has(`${depId}->${task.id}`);
+                const midX = (fromPos.right + toPos.left) / 2;
+                ctx.strokeStyle = isCritEdge ? '#ef4444' : '#2589BD';
+                ctx.lineWidth = isCritEdge ? 2.5 : 1.75;
+                ctx.beginPath();
+                ctx.moveTo(fromPos.right, fromPos.y);
+                ctx.lineTo(midX, fromPos.y);
+                ctx.lineTo(midX, toPos.y);
+                ctx.lineTo(toPos.left, toPos.y);
+                ctx.stroke();
+            });
+        });
+    });
+
+    return canvas;
+}
+
+export function exportGanttAsPng(project) {
+    if (!project || project.type !== 'moodgantt') return;
+    const hasTasks = (project.data?.groups || []).some((g) => Array.isArray(g.tasks) && g.tasks.length > 0);
+    if (!project.data?.groups?.length && !hasTasks) {
+        showToast('Board is empty, nothing to export.', 'error');
+        return;
+    }
+    const canvas = renderGanttToCanvas(project);
+    if (!canvas) {
+        showToast('Failed to render Moodgantt PNG.', 'error');
+        return;
+    }
+    _triggerGanttDownload(canvas.toDataURL('image/png'), _ganttSafeFilename(project, 'png'));
+    if (typeof window !== 'undefined') window.MoodMetrics?.track?.('export_png', { boardType: 'moodgantt' });
+    showToast('Moodgantt exported as PNG.');
+}
+
+export function exportGanttAsPdf(project) {
+    if (!project || project.type !== 'moodgantt') return;
+    const jsPdfCtor = typeof window !== 'undefined' && window.jspdf ? window.jspdf.jsPDF : null;
+    if (!jsPdfCtor) {
+        showToast('PDF exporter library unavailable.', 'error');
+        return;
+    }
+    const canvas = renderGanttToCanvas(project);
+    if (!canvas) {
+        showToast('Failed to render Moodgantt PDF.', 'error');
+        return;
+    }
+    const doc = new jsPdfCtor({ orientation: 'l', unit: 'mm', format: 'a4', compress: true });
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const margin = 10;
+    const printW = pageW - margin * 2;
+    const printH = pageH - margin * 2 - 8;
+
+    const pxPerMm = 4;
+    const sliceMaxW = Math.max(400, Math.round(printW * pxPerMm));
+    const sliceMaxH = Math.max(300, Math.round(printH * pxPerMm));
+
+    const totalCols = Math.max(1, Math.ceil(canvas.width / sliceMaxW));
+    const totalRows = Math.max(1, Math.ceil(canvas.height / sliceMaxH));
+    const totalPages = totalCols * totalRows;
+    let pageIdx = 0;
+
+    for (let r = 0; r < totalRows; r++) {
+        for (let c = 0; c < totalCols; c++) {
+            if (pageIdx > 0) doc.addPage();
+            const sx = c * sliceMaxW;
+            const sy = r * sliceMaxH;
+            const sw = Math.min(sliceMaxW, canvas.width - sx);
+            const sh = Math.min(sliceMaxH, canvas.height - sy);
+
+            const tile = document.createElement('canvas');
+            tile.width = sw;
+            tile.height = sh;
+            const tCtx = tile.getContext('2d');
+            if (tCtx) {
+                tCtx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+            }
+            const ratio = Math.min(printW / sw, printH / sh);
+            doc.addImage(tile.toDataURL('image/png'), 'PNG', margin, margin, sw * ratio, sh * ratio);
+            doc.setFontSize(8);
+            doc.setTextColor(130, 130, 130);
+            doc.text(`${project.name || 'Moodgantt'} — Page ${pageIdx + 1} of ${totalPages}`, margin, pageH - 4);
+            pageIdx += 1;
+        }
+    }
+
+    doc.save(_ganttSafeFilename(project, 'pdf'));
+    if (typeof window !== 'undefined') window.MoodMetrics?.track?.('export_pdf', { boardType: 'moodgantt' });
+    showToast('Moodgantt exported as PDF.');
+}
+
+export function exportGanttAsCsv(project) {
+    if (!project || project.type !== 'moodgantt') return;
+    const groups = (project.data && Array.isArray(project.data.groups)) ? project.data.groups : [];
+    const header = ['Group', 'Task', 'Start Date', 'End Date', 'Duration (Days)', 'Progress (%)', 'Status', 'Assignee', 'Milestone', 'Depends On', 'Notes'];
+    const lines = [header.map(_ganttCsvCell).join(',')];
+
+    groups.forEach((group) => {
+        (group.tasks || []).forEach((task) => {
+            const startD = ganttParseDate(task.startDate);
+            const endD = ganttParseDate(task.endDate || task.startDate);
+            const durDays = task.isMilestone ? 0 : Math.max(1, Math.round((endD.getTime() - startD.getTime()) / GANTT_MS_DAY) + 1);
+            const deps = getTaskDependencies(task).join('; ');
+            const row = [
+                group.name || '',
+                task.name || 'Untitled',
+                task.startDate || '',
+                task.isMilestone ? (task.startDate || '') : (task.endDate || ''),
+                durDays,
+                Number(task.progress) || 0,
+                task.status || '',
+                task.assignee || '',
+                task.isMilestone ? 'Yes' : 'No',
+                deps,
+                task.notes || '',
+            ];
+            lines.push(row.map(_ganttCsvCell).join(','));
+        });
+    });
+
+    const csv = lines.join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    _triggerGanttDownload(blob, _ganttSafeFilename(project, 'csv'));
+    if (typeof window !== 'undefined') window.MoodMetrics?.track?.('export_csv', { boardType: 'moodgantt' });
+    showToast('Moodgantt exported as CSV.');
+}
+
+export function exportGanttAsIcal(project) {
+    if (!project || project.type !== 'moodgantt') return;
+    const groups = (project.data && Array.isArray(project.data.groups)) ? project.data.groups : [];
+    const dtstamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const lines = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//Moodinfinite//Moodgantt//EN',
+        'CALSCALE:GREGORIAN',
+        `X-WR-CALNAME:${_ganttIcalEscape(project.name || 'Moodgantt')}`,
+    ];
+
+    groups.forEach((group) => {
+        (group.tasks || []).forEach((task) => {
+            if (!task || !task.startDate) return;
+            const endRef = task.isMilestone ? task.startDate : (task.endDate || task.startDate);
+            const dtStart = _ganttIcalDate(task.startDate, 0);
+            const dtEnd = _ganttIcalDate(endRef, 1);
+            const uid = `${String(project.id || 'gantt')}-${String(task.id || Date.now())}@moodinfinite`;
+            const descParts = [
+                group.name ? `Group: ${group.name}` : '',
+                task.status ? `Status: ${task.status}` : '',
+                task.assignee ? `Assignee: ${task.assignee}` : '',
+                task.notes ? String(task.notes) : '',
+            ].filter(Boolean).join('\n');
+
+            lines.push('BEGIN:VEVENT');
+            lines.push(`UID:${_ganttIcalEscape(uid)}`);
+            lines.push(`DTSTAMP:${dtstamp}`);
+            lines.push(`DTSTART;VALUE=DATE:${dtStart}`);
+            lines.push(`DTEND;VALUE=DATE:${dtEnd}`);
+            lines.push(`SUMMARY:${_ganttIcalEscape(task.name || 'Untitled Task')}`);
+            if (descParts) lines.push(`DESCRIPTION:${_ganttIcalEscape(descParts)}`);
+            if (group.name) lines.push(`CATEGORIES:${_ganttIcalEscape(group.name)}`);
+            lines.push('END:VEVENT');
+        });
+    });
+
+    lines.push('END:VCALENDAR');
+    const ics = lines.join('\r\n');
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    _triggerGanttDownload(blob, _ganttSafeFilename(project, 'ics'));
+    if (typeof window !== 'undefined') window.MoodMetrics?.track?.('export_ical', { boardType: 'moodgantt' });
+    showToast('Moodgantt exported as iCal (.ics).');
+}
+

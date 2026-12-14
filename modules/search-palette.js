@@ -25,6 +25,7 @@ import {
     MoodpromptsManager,
     getProviderMeta,
     toggleMoodprompts,
+    closeMoodprompts,
     focusPromptById,
 } from './moodprompts.js';
 
@@ -98,7 +99,9 @@ function _syncShortcutBadges() {
     const badgeText = isMac ? '⌘K / F3' : 'F3 / Ctrl+K';
     if (kbdEl) kbdEl.textContent = badgeText;
     if (triggerBtn) {
-        const label = `${t('searchEverything') || 'Global Search'} (${badgeText})`;
+        const rawBase = t('searchEverything') || 'Global Search';
+        const cleanBase = rawBase.replace(/\s*\([^()]*\)\s*/g, ' ').trim();
+        const label = `${cleanBase} — ${badgeText}`;
         triggerBtn.title = label;
         triggerBtn.setAttribute('aria-label', label);
     }
@@ -428,6 +431,9 @@ function _collectBoardAndProjectResults() {
     (state.projects || []).forEach((b) => {
         if (!b) return;
         const grp = b.groupId ? getProjectGroup(b.groupId) : null;
+        const typeAliases = b.type === 'moodinfinite'
+            ? 'moodboard canvas'
+            : (b.type === 'storyflow' ? 'moodflow storyboard' : 'moodgantt gantt schedule');
         results.push({
             id: `board:${b.id}`,
             scope: 'boards',
@@ -435,7 +441,7 @@ function _collectBoardAndProjectResults() {
             icon: b.type === 'moodgantt' ? 'lucide:gantt-chart' : (b.type === 'storyflow' ? 'lucide:clapperboard' : 'lucide:layout-grid'),
             title: b.name || 'Board',
             subtitle: `${b.type}${grp ? ' · ' + grp.name : ''}`,
-            searchText: [b.name, b.type, grp?.name, 'tab board'].filter(Boolean).join(' '),
+            searchText: [b.name, b.type, typeAliases, grp?.name, 'tab board'].filter(Boolean).join(' '),
             basePriority: 25,
             run: () => {
                 if (b.groupId) toggleProjectGroupCollapsed(b.groupId, false);
@@ -724,6 +730,9 @@ function _executeResult(idx = _activeIndex) {
     if (!item || typeof item.run !== 'function') return false;
     _recordRecent(item.id, item.title);
     closeCommandPalette({ restoreFocus: false });
+    if (typeof window !== 'undefined' && window.innerWidth <= 768 && item.scope !== 'prompts' && item.id !== 'cmd:toggle-moodprompts') {
+        closeMoodprompts({ preservePreference: true, restoreFocus: false });
+    }
     try {
         item.run();
     } catch (err) {

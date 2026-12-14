@@ -9,7 +9,9 @@ import {
     hexToHsl,
     hexToRgb,
     hslToHex,
+    mixHex,
     paletteFromImage,
+    wcagContrast,
 } from './color-utils.js';
 import { MoodI18n } from './i18n.js';
 import {
@@ -155,6 +157,7 @@ import {
     updateMobileBottomToolbarHeight,
     updateUIColors,
     worldToScreen,
+    applyBoardThemeColors,
 } from './canvas-core.js';
 import {
     __getDrawBoxItem,
@@ -188,6 +191,11 @@ import {
     toggleStoryflowScript,
 } from './moodflow.js';
 import {
+    computeGanttCriticalPath,
+    exportGanttAsCsv,
+    exportGanttAsIcal,
+    exportGanttAsPdf,
+    exportGanttAsPng,
     ganttAddGroup,
     ganttAddTask,
     ganttCleanOrphanDependencies,
@@ -195,6 +203,7 @@ import {
     ganttJumpToToday,
     ganttOpenDetail,
     getGanttDescendants,
+    getTaskDependencies,
     jumpToGanttTask,
     renderGanttView,
     renderSharedWorkersList,
@@ -206,10 +215,14 @@ import {
 } from './search-palette.js';
 import {
     copyToClipboard,
+    exportBoardAsSvg,
     exportSelectionAsPng,
     prepareAndPrint,
     saveAsPng,
 } from './canvas-export.js';
+import {
+    LayersFramesManager,
+} from './layers-frames.js';
 import {
     __getHoveredItem,
     _closeAllToolGroupFlyouts,
@@ -507,6 +520,9 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         updateMobileBottomToolbarHeight,
         updateUIColors,
         worldToScreen,
+        applyBoardThemeColors,
+        wcagContrast,
+        mixHex,
 
         // canvas-render.js (2)
         draw,
@@ -538,6 +554,11 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         toggleStoryflowScript,
 
         // moodgantt.js
+        computeGanttCriticalPath,
+        exportGanttAsCsv,
+        exportGanttAsIcal,
+        exportGanttAsPdf,
+        exportGanttAsPng,
         ganttAddGroup,
         ganttAddTask,
         ganttCleanOrphanDependencies,
@@ -545,6 +566,7 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         ganttJumpToToday,
         ganttOpenDetail,
         getGanttDescendants,
+        getTaskDependencies,
         jumpToGanttTask,
         renderGanttView,
         renderSharedWorkersList,
@@ -554,11 +576,15 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         openCommandPalette,
         toggleCommandPalette,
 
-        // canvas-export.js (4)
+        // canvas-export.js (5)
         copyToClipboard,
+        exportBoardAsSvg,
         exportSelectionAsPng,
         prepareAndPrint,
         saveAsPng,
+
+        // layers-frames.js
+        LayersFramesManager,
 
         // canvas-interact.js (31)
         __getHoveredItem,

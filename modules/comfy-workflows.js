@@ -134,7 +134,10 @@ export function mapWorkflowNodes(apiWorkflow, sidecar = null) {
 
         if (!mapping.negNodeId) {
             const titleLower = ((node._meta && node._meta.title) || '').toLowerCase();
-            if (titleLower.includes('negative') && (cls === 'CLIPTextEncode' || cls.includes('TextEncode'))) {
+            if ('negative_prompt' in inputs) {
+                mapping.negNodeId = id;
+                mapping.negKey = 'negative_prompt';
+            } else if (titleLower.includes('negative') && (cls === 'CLIPTextEncode' || cls.includes('TextEncode'))) {
                 mapping.negNodeId = id;
                 mapping.negKey = 'text' in inputs ? 'text' : 'negative_prompt';
             }

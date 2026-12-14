@@ -15,6 +15,8 @@ import {
     FLAT_UI_CHROME,
     hexToRgba,
     generatePalette,
+    mixHex,
+    wcagContrast,
 } from './color-utils.js';
 import {
     state,
@@ -1760,10 +1762,23 @@ export function updateUIColors() {
     const e = document.documentElement.style;
     const t = getContrastColor(state.canvasBackgroundColor);
     const theme = MOODFLOW_EXPORT_THEME.dark;
+    const lightPage = t === '#262626';
+    const pageBg = parseHexColor(state.canvasBackgroundColor) ? state.canvasBackgroundColor : '#121110';
+    let uiSurface = theme.surface;
+    if (pageBg.toLowerCase() !== '#121110') {
+        let tinted = mixHex(theme.surface, pageBg, lightPage ? 0.08 : 0.35);
+        if (tinted.toLowerCase() === theme.surface.toLowerCase()) {
+            tinted = mixHex(theme.surface, lightPage ? '#ffffff' : '#000000', 0.06);
+        }
+        if (wcagContrast(theme.muted, tinted) < 4.7) {
+            tinted = mixHex(theme.surface, pageBg, 0.06);
+        }
+        uiSurface = tinted;
+    }
     e.setProperty('--bg-page', state.canvasBackgroundColor);
     e.setProperty('--text-color-active-tab', t);
     e.setProperty('--contrast-color-light', hexToRgba(t, 0.6));
-    e.setProperty('--bg-ui', theme.surface);
+    e.setProperty('--bg-ui', uiSurface);
     e.setProperty('--bg-ui-hover', FLAT_UI_CHROME.hover);
     e.setProperty('--text-color', theme.text);
     e.setProperty('--text-color-light', theme.muted);
@@ -1774,10 +1789,8 @@ export function updateUIColors() {
     const controlPair = readableFillPair(state.accentColor);
     e.setProperty('--accent-control-bg', controlPair.bg);
     e.setProperty('--accent-control-ink', controlPair.fg);
-    e.setProperty('--accent-on-chrome', readableInkOn(state.accentColor, chromeBarColor()));
-    const lightPage = t === '#262626';
+    e.setProperty('--accent-on-chrome', readableInkOn(state.accentColor, uiSurface));
     document.documentElement.dataset.pageTone = lightPage ? 'light' : 'dark';
-    const pageBg = parseHexColor(state.canvasBackgroundColor) ? state.canvasBackgroundColor : '#121110';
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta && themeMeta.getAttribute('content') !== pageBg) {
         themeMeta.setAttribute('content', pageBg);
@@ -1786,7 +1799,7 @@ export function updateUIColors() {
     const pageMuted = lightPage ? '#5C5548' : '#B8AFA0';
     e.setProperty('--text-on-page', readableInkOn(pageInk, pageBg));
     e.setProperty('--text-on-page-muted', readableInkOn(pageMuted, pageBg));
-    const ganttChrome = ganttChromeSurface();
+    const ganttChrome = uiSurface;
     const ganttToday = ganttTodaySurface(ganttChrome);
     const ganttMuted = '#B8AFA0';
     e.setProperty('--gantt-empty-ink', pageContrastInk(ganttChrome));
@@ -1803,6 +1816,42 @@ export function updateUIColors() {
     syncColorInput(dom.gridColorPicker, state.gridColor);
     renderTabs();
     requestUpdate();
+}
+
+export function applyBoardThemeColors({ bg, accent, grid } = {}) {
+    if (bg) {
+        state.canvasBackgroundColor = bg;
+        state.defaultCanvasBg = bg;
+    }
+    if (accent) {
+        state.accentColor = accent;
+        state.defaultAccent = accent;
+    }
+    if (grid) {
+        state.gridColor = grid;
+        state.defaultGridColor = grid;
+    }
+    const activeProj = Array.isArray(state.projects)
+        ? state.projects.find((p) => p.id === state.activeProjectId)
+        : null;
+    if (activeProj) {
+        activeProj.data = activeProj.data || {};
+        if (bg) activeProj.data.canvasBackgroundColor = bg;
+        if (accent) activeProj.data.accentColor = accent;
+        if (grid) activeProj.data.gridColor = grid;
+        if (activeProj.groupId && Array.isArray(state.projects)) {
+            state.projects.forEach((p) => {
+                if (!p || p.id === activeProj.id || p.groupId !== activeProj.groupId) return;
+                p.data = p.data || {};
+                if (bg) p.data.canvasBackgroundColor = bg;
+                if (accent) p.data.accentColor = accent;
+                if (grid) p.data.gridColor = grid;
+            });
+        }
+    }
+    updateUIColors();
+    if (hasHook('saveSettings')) callHook('saveSettings');
+    if (hasHook('syncActiveMoodboard')) callHook('syncActiveMoodboard');
 }
 
 export function syncActiveMoodboard() {
@@ -2000,27 +2049,29 @@ export function ungroupSelectedItems() {
 
 // ── Coordinates, Hit Testing, Bounding Boxes & Camera Fit ───────────────────
 
-export function screenToWorld(e) {
-    if (!e) return { x: 0, y: 0 };
+export function screenToWorld(e, yArg) {
+    const pt = (typeof e === 'number' && typeof yArg === 'number') ? { x: e, y: yArg } : e;
+    if (!pt) return { x: 0, y: 0 };
     const canvas = _canvasEl();
     const w = canvas ? canvas.width : 0;
     const h = canvas ? canvas.height : 0;
     const zoom = state.cameraZoom || 1;
     return {
-        x: (e.x - w / 2) / zoom - state.cameraOffset.x + w / 2,
-        y: (e.y - h / 2) / zoom - state.cameraOffset.y + h / 2,
+        x: (pt.x - w / 2) / zoom - state.cameraOffset.x + w / 2,
+        y: (pt.y - h / 2) / zoom - state.cameraOffset.y + h / 2,
     };
 }
 
-export function worldToScreen(e) {
-    if (!e) return { x: 0, y: 0 };
+export function worldToScreen(e, yArg) {
+    const pt = (typeof e === 'number' && typeof yArg === 'number') ? { x: e, y: yArg } : e;
+    if (!pt) return { x: 0, y: 0 };
     const canvas = _canvasEl();
     const w = canvas ? canvas.width : 0;
     const h = canvas ? canvas.height : 0;
     const zoom = state.cameraZoom || 1;
     return {
-        x: (e.x + state.cameraOffset.x - w / 2) * zoom + w / 2,
-        y: (e.y + state.cameraOffset.y - h / 2) * zoom + h / 2,
+        x: (pt.x + state.cameraOffset.x - w / 2) * zoom + w / 2,
+        y: (pt.y + state.cameraOffset.y - h / 2) * zoom + h / 2,
     };
 }
 
@@ -2103,8 +2154,10 @@ export function getItemAtPosition(pos) {
     if (!pos) return null;
     const zoom = state.cameraZoom || 1;
     const checkItem = (item) => {
+        if (!item || item.isHidden) return null;
+        const headerExtra = item.type === 'frame' ? (26 / zoom) : 0;
         const bbox = getItemBoundingBox(item);
-        if (pos.x >= bbox.x && pos.x <= bbox.x + bbox.width && pos.y >= bbox.y && pos.y <= bbox.y + bbox.height) {
+        if (pos.x >= bbox.x && pos.x <= bbox.x + bbox.width && pos.y >= bbox.y - headerExtra && pos.y <= bbox.y + bbox.height) {
             if (item.type === 'group') {
                 const gw = item.width || 0, gh = item.height || 0;
                 const centerX = item.x + gw / 2, centerY = item.y + gh / 2;
@@ -2167,20 +2220,32 @@ export function getItemAtPosition(pos) {
                 const itemX = Number.isFinite(Number(item.x)) ? Number(item.x) : 0;
                 const itemY = Number.isFinite(Number(item.y)) ? Number(item.y) : 0;
                 const centerX = itemX + w / 2, centerY = itemY + h / 2, dx = pos.x - centerX, dy = pos.y - centerY, sin = -(item.rotation || 0), rx = dx * Math.cos(sin) - dy * Math.sin(sin), ry = dx * Math.sin(sin) + dy * Math.cos(sin);
-                if (rx > -w / 2 && rx < w / 2 && ry > -h / 2 && ry < h / 2) return item;
+                if (rx > -w / 2 && rx < w / 2 && ry > -h / 2 - headerExtra && ry < h / 2) return item;
             }
         }
         return null;
     };
     for (let t = state.items.length - 1; t >= 0; t--) {
-        if (state.items[t].type === 'comment') {
-            const res = checkItem(state.items[t]);
+        const it = state.items[t];
+        if (!it || it.isHidden) continue;
+        if (it.type === 'comment') {
+            const res = checkItem(it);
             if (res) return res;
         }
     }
     for (let t = state.items.length - 1; t >= 0; t--) {
-        if (state.items[t].type !== 'comment') {
-            const res = checkItem(state.items[t]);
+        const it = state.items[t];
+        if (!it || it.isHidden) continue;
+        if (it.type !== 'comment' && it.type !== 'frame') {
+            const res = checkItem(it);
+            if (res) return res;
+        }
+    }
+    for (let t = state.items.length - 1; t >= 0; t--) {
+        const it = state.items[t];
+        if (!it || it.isHidden) continue;
+        if (it.type === 'frame') {
+            const res = checkItem(it);
             if (res) return res;
         }
     }
@@ -2655,3 +2720,42 @@ export function setupCanvasCoreListeners() {
         });
     }
 }
+
+const LAZY_CANVAS_FONT_SPECS = {
+    'Playfair Display': 'Playfair+Display:ital,wght@0,400..900;1,400..900',
+    'Source Code Pro': 'Source+Code+Pro:ital,wght@0,400;1,400',
+    Roboto: 'Roboto:ital,wght@0,400;0,700;1,400;1,700',
+    Lato: 'Lato:ital,wght@0,400;0,700;1,400',
+    Montserrat: 'Montserrat:wght@400;700',
+    Oswald: 'Oswald:wght@400;700',
+    Nunito: 'Nunito:wght@400;700',
+    Merriweather: 'Merriweather:ital,wght@0,400;0,700;1,400',
+};
+const _requestedLazyFonts = new Set();
+
+export function ensureCanvasFontLoaded(fontFamily) {
+    if (typeof document === 'undefined' || !fontFamily) return;
+    const rawName = String(fontFamily).replace(/['"]/g, '').split(',')[0].trim();
+    const spec = LAZY_CANVAS_FONT_SPECS[rawName];
+    if (!spec || _requestedLazyFonts.has(rawName)) return;
+    const existing = document.querySelector(`link[data-lazy-font="${CSS?.escape ? CSS.escape(rawName) : rawName}"]`)
+        || Array.from(document.querySelectorAll('link[rel="stylesheet"][href*="fonts.googleapis.com"]'))
+            .find((l) => l.href.toLowerCase().includes(encodeURIComponent(rawName).toLowerCase().replace(/%20/g, '+')));
+    if (existing) {
+        _requestedLazyFonts.add(rawName);
+        return;
+    }
+    _requestedLazyFonts.add(rawName);
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.dataset.lazyFont = rawName;
+    link.href = `https://fonts.googleapis.com/css2?family=${spec}&display=swap`;
+    link.addEventListener('load', () => {
+        if (document.fonts && typeof document.fonts.load === 'function') {
+            document.fonts.load(`16px "${rawName}"`).then(() => requestUpdate()).catch(() => {});
+        }
+        requestUpdate();
+    }, { once: true });
+    document.head.appendChild(link);
+}
+

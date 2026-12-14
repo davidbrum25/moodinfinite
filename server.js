@@ -20,7 +20,7 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { handleShareRequest } from './lib/share-api.js';
 import { handleAuthRequest } from './lib/auth-api.js';
-import { handleMetricsRequest } from './lib/metrics-api.js';
+import { handleMetricsRequest, resetDefaultMetricsRateLimiter } from './lib/metrics-api.js';
 import { createLocalD1 } from './lib/local-d1.js';
 import { buildLucideIconsBundle } from './scripts/build.mjs';
 
@@ -571,6 +571,7 @@ const server = http.createServer(async (req, res) => {
                 testMockRegistry.revokedTokens.length = 0;
                 testMockRegistry.failNextRefreshStatus = null;
                 localFileCache.clear();
+                resetDefaultMetricsRateLimiter();
             }
             if (payload.tokens && typeof payload.tokens === 'object') {
                 for (const [tok, info] of Object.entries(payload.tokens)) {

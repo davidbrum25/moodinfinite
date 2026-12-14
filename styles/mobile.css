@@ -833,10 +833,13 @@
     }
 
     #moodprompts-panel .mp-preview-toggle input[type="checkbox"] {
-        width: 20px;
-        height: 20px;
-        min-width: 20px;
-        min-height: 20px;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 12px;
+        box-sizing: border-box;
+        font-size: 16px;
     }
 
     #moodprompts-panel .mp-slot-btn {

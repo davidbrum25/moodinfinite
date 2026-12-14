@@ -429,6 +429,28 @@ export function generatePalette(baseHex, mode, lockedColors) {
             hslToHex((hsl.h + 270) % 360, hsl.s, hsl.l),
             hslToHex((hsl.h + 45) % 360, hsl.s, Math.min(95, hsl.l + 10))
         ];
+    } else if (mode === 'monochromatic') {
+        const l = hsl.l;
+        const step = (offset, sDelta = 0) => hslToHex(
+            hsl.h,
+            Math.max(8, Math.min(100, hsl.s + sDelta)),
+            Math.max(8, Math.min(94, l + offset))
+        );
+        colors = [
+            step(-28, 6),
+            step(-14, 3),
+            baseHex,
+            step(14, -4),
+            step(28, -8),
+        ];
+    } else if (mode === 'tints') {
+        colors = [
+            mixHex(baseHex, '#121110', 0.45),
+            mixHex(baseHex, '#121110', 0.2),
+            baseHex,
+            mixHex(baseHex, '#ffffff', 0.35),
+            mixHex(baseHex, '#ffffff', 0.68),
+        ];
     }
 
     // Ensure all adjacent generated swatches have distinct hex values

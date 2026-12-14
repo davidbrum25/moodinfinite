@@ -258,6 +258,7 @@ export const state = {
     needsUpdate: true,
     rafId: 0,
     pointerHeld: false,
+    isSpacePressed: false,
     presentedDrawTimer: 0,
 
     sharedWorkers: [],
@@ -444,6 +445,15 @@ export const dom = {
     connectorLabelInput: null,
     connectorArrowBtn: null,
     boxShapeContainer: null,
+    addFrameBtn: null,
+    layersToggleBtn: null,
+    layersPanel: null,
+    presentationModeBtn: null,
+    exportSvgBtn: null,
+    exportFramePngBtn: null,
+    exportFrameSvgBtn: null,
+    cropImageBtn: null,
+    cropOverlay: null,
 };
 
 export function initDomRefs() {
@@ -624,6 +634,15 @@ export function initDomRefs() {
     dom.connectorLabelInput = byId('connector-label-input');
     dom.connectorArrowBtn = byId('connector-arrow-btn');
     dom.boxShapeContainer = byId('box-shape-container');
+    dom.addFrameBtn = byId('add-frame-btn');
+    dom.layersToggleBtn = byId('layers-toggle-btn');
+    dom.layersPanel = byId('layers-panel');
+    dom.presentationModeBtn = byId('presentation-mode-btn');
+    dom.exportSvgBtn = byId('export-svg-btn');
+    dom.exportFramePngBtn = byId('export-frame-png-btn');
+    dom.exportFrameSvgBtn = byId('export-frame-svg-btn');
+    dom.cropImageBtn = byId('crop-image-btn');
+    dom.cropOverlay = byId('crop-overlay');
 
     return dom;
 }

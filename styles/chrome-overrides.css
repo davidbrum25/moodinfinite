@@ -23,13 +23,15 @@
 html {
     scrollbar-color: #7A6E60 #24201B;
 }
-body {
+:root {
     --bg-ui: #24201B;
     --bg-ui-hover: #3A342C;
     --text-color: #F4F1EA;
     --text-color-light: #B8AFA0;
     --text-color-strong: #F4F1EA;
     --border-color: #7A6E60;
+}
+body {
     font-family: var(--font-body);
 }
 :focus-visible {
@@ -105,6 +107,7 @@ h3,
 .tab-add-btn,
 .tab-item,
 .menu-item,
+.menu-control-row,
 .modal-button,
 .selection-tool-btn,
 .selection-tool-select,
@@ -160,7 +163,7 @@ h3,
 #mobile-tabs-popup,
 #gantt-stats-bar,
 #gantt-bottom-bar {
-    background: #24201B;
+    background: var(--bg-ui, #24201B);
     box-shadow: none;
 }
 .stats-item iconify-icon,

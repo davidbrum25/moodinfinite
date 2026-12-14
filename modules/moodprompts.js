@@ -1451,7 +1451,6 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
         closeBtn.type = 'button';
         closeBtn.className = 'modal-button confirm';
         closeBtn.dataset.action = 'close';
-        closeBtn.setAttribute('aria-label', 'Close');
         closeBtn.textContent = t('noteEditorDone');
         closeBtn.addEventListener('click', () => {
             commitVarsFromDom();
@@ -1472,7 +1471,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
 
     renderContent();
     openModal(overlay, {
-        removeOnClose: true,
+        removeOnClose: false,
         initialFocus: focusKeyOnRender ? null : closeBtnEl,
         onClose: () => {
             commitVarsFromDom();
@@ -1619,7 +1618,7 @@ function _createProviderCombobox(prompt, { readOnly = false, onChanged } = {}) {
     const lbId = `mp-provider-lb-${safeCardId}`;
 
     const wrap = document.createElement('div');
-    wrap.className = 'mp-provider-combobox';
+    wrap.className = 'mp-provider-combobox provider-combobox';
 
     const input = document.createElement('input');
     input.type = 'text';
@@ -1965,10 +1964,10 @@ function _createProviderCombobox(prompt, { readOnly = false, onChanged } = {}) {
 
 function _createPanelImageSlot(prompt, slotNumber, { readOnly = false } = {}) {
     const slot = document.createElement('div');
-    slot.className = 'mp-image-slot';
+    slot.className = 'mp-image-slot image-upload-slot';
     slot.dataset.slot = String(slotNumber);
 
-    const safeImgSrc = resolvePromptImageSrc(prompt, slotNumber);
+    let renderSlotContents = () => {};
     const applyNewImage = (dataUrl) => {
         if (!dataUrl || readOnly) return;
         _ensureMoodpromptsHistoryBaseline();
@@ -1976,120 +1975,128 @@ function _createPanelImageSlot(prompt, slotNumber, { readOnly = false } = {}) {
         prompt.updatedAt = Date.now();
         _recordMoodpromptsHistoryMutation();
         void saveMoodpromptsStore(false);
-        renderMoodpromptsPanel();
+        renderSlotContents();
     };
 
-    if (safeImgSrc) {
-        const img = document.createElement('img');
-        img.alt = prompt.title ? `${prompt.title} image ${slotNumber}` : `Reference image ${slotNumber}`;
-        img.dataset.src = safeImgSrc;
-        img.className = 'lazy-load';
-        imageLazyObserver.observe(img);
-        slot.appendChild(img);
+    renderSlotContents = () => {
+        slot.replaceChildren();
+        const safeImgSrc = resolvePromptImageSrc(prompt, slotNumber);
 
-        const actions = document.createElement('div');
-        actions.className = 'mp-slot-actions';
+        if (safeImgSrc) {
+            const img = document.createElement('img');
+            img.alt = prompt.title ? `${prompt.title} image ${slotNumber}` : `Reference image ${slotNumber}`;
+            img.dataset.src = safeImgSrc;
+            img.className = 'lazy-load';
+            imageLazyObserver.observe(img);
+            slot.appendChild(img);
 
-        const zoomBtn = document.createElement('button');
-        zoomBtn.type = 'button';
-        zoomBtn.className = 'mp-slot-btn';
-        zoomBtn.title = t('enlargeImage');
-        zoomBtn.setAttribute('aria-label', t('enlargeImage'));
-        zoomBtn.appendChild(_makeIcon('lucide:maximize-2', 13));
-        zoomBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            openLightbox(safeImgSrc);
-        });
-        actions.appendChild(zoomBtn);
-
-        if (!readOnly) {
-            const replaceBtn = document.createElement('button');
-            replaceBtn.type = 'button';
-            replaceBtn.className = 'mp-slot-btn';
-            replaceBtn.dataset.action = 'upload';
-            replaceBtn.title = t('replaceImage');
-            replaceBtn.setAttribute('aria-label', t('replaceImage'));
-            replaceBtn.appendChild(_makeIcon('lucide:upload', 13));
-            replaceBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                choosePromptImage(applyNewImage);
-            });
-
-            const libBtn = document.createElement('button');
-            libBtn.type = 'button';
-            libBtn.className = 'mp-slot-btn mp-slot-library-btn';
-            libBtn.dataset.action = 'library';
-            libBtn.title = t('pickFromLibrary');
-            libBtn.setAttribute('aria-label', t('pickFromLibrary'));
-            libBtn.appendChild(_makeIcon('lucide:folder-open', 13));
-            libBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                _triggerAssetLibraryPicker(applyNewImage);
-            });
-
-            const removeBtn = document.createElement('button');
-            removeBtn.type = 'button';
-            removeBtn.className = 'mp-slot-btn mp-slot-btn--danger';
-            removeBtn.title = t('removeImage');
-            removeBtn.setAttribute('aria-label', t('removeImage'));
-            removeBtn.appendChild(_makeIcon('lucide:trash-2', 13));
-            removeBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                _ensureMoodpromptsHistoryBaseline();
-                _setPromptSlotImage(prompt, slotNumber, null);
-                prompt.updatedAt = Date.now();
-                _recordMoodpromptsHistoryMutation();
-                void saveMoodpromptsStore(false);
-                renderMoodpromptsPanel();
-            });
-
-            actions.append(replaceBtn, libBtn, removeBtn);
-        }
-
-        slot.appendChild(actions);
-    } else {
-        const placeholder = document.createElement('div');
-        placeholder.className = 'mp-slot-placeholder';
-        placeholder.textContent = `+ Ref ${slotNumber}`;
-        slot.appendChild(placeholder);
-
-        if (!readOnly) {
             const actions = document.createElement('div');
             actions.className = 'mp-slot-actions';
 
-            const uploadBtn = document.createElement('button');
-            uploadBtn.type = 'button';
-            uploadBtn.className = 'mp-slot-btn';
-            uploadBtn.dataset.action = 'upload';
-            uploadBtn.title = t('uploadImage');
-            uploadBtn.setAttribute('aria-label', t('uploadImage'));
-            uploadBtn.appendChild(_makeIcon('lucide:upload', 13));
-            uploadBtn.addEventListener('click', (e) => {
+            const zoomBtn = document.createElement('button');
+            zoomBtn.type = 'button';
+            zoomBtn.className = 'mp-slot-btn';
+            zoomBtn.title = t('enlargeImage');
+            zoomBtn.setAttribute('aria-label', t('enlargeImage'));
+            zoomBtn.appendChild(_makeIcon('lucide:maximize-2', 13));
+            zoomBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                choosePromptImage(applyNewImage);
+                openLightbox(safeImgSrc);
             });
+            actions.appendChild(zoomBtn);
 
-            const libBtn = document.createElement('button');
-            libBtn.type = 'button';
-            libBtn.className = 'mp-slot-btn mp-slot-library-btn';
-            libBtn.dataset.action = 'library';
-            libBtn.title = t('pickFromLibrary');
-            libBtn.setAttribute('aria-label', t('pickFromLibrary'));
-            libBtn.appendChild(_makeIcon('lucide:folder-open', 13));
-            libBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                _triggerAssetLibraryPicker(applyNewImage);
-            });
+            if (!readOnly) {
+                const replaceBtn = document.createElement('button');
+                replaceBtn.type = 'button';
+                replaceBtn.className = 'mp-slot-btn';
+                replaceBtn.dataset.action = 'upload';
+                replaceBtn.title = t('replaceImage');
+                replaceBtn.setAttribute('aria-label', t('replaceImage'));
+                replaceBtn.appendChild(_makeIcon('lucide:upload', 13));
+                replaceBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    choosePromptImage(applyNewImage);
+                });
 
-            actions.append(uploadBtn, libBtn);
+                const libBtn = document.createElement('button');
+                libBtn.type = 'button';
+                libBtn.className = 'mp-slot-btn mp-slot-library-btn';
+                libBtn.dataset.action = 'library';
+                libBtn.title = t('pickFromLibrary');
+                libBtn.setAttribute('aria-label', t('pickFromLibrary'));
+                libBtn.appendChild(_makeIcon('lucide:folder-open', 13));
+                libBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    _triggerAssetLibraryPicker(applyNewImage);
+                });
+
+                const removeBtn = document.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.className = 'mp-slot-btn mp-slot-btn--danger';
+                removeBtn.title = t('removeImage');
+                removeBtn.setAttribute('aria-label', t('removeImage'));
+                removeBtn.appendChild(_makeIcon('lucide:trash-2', 13));
+                removeBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    _ensureMoodpromptsHistoryBaseline();
+                    _setPromptSlotImage(prompt, slotNumber, null);
+                    prompt.updatedAt = Date.now();
+                    _recordMoodpromptsHistoryMutation();
+                    void saveMoodpromptsStore(false);
+                    renderSlotContents();
+                });
+
+                actions.append(replaceBtn, libBtn, removeBtn);
+            }
+
             slot.appendChild(actions);
+        } else {
+            const placeholder = document.createElement('div');
+            placeholder.className = 'mp-slot-placeholder';
+            placeholder.textContent = `+ Ref ${slotNumber}`;
+            slot.appendChild(placeholder);
+
+            if (!readOnly) {
+                const actions = document.createElement('div');
+                actions.className = 'mp-slot-actions';
+
+                const uploadBtn = document.createElement('button');
+                uploadBtn.type = 'button';
+                uploadBtn.className = 'mp-slot-btn';
+                uploadBtn.dataset.action = 'upload';
+                uploadBtn.title = t('uploadImage');
+                uploadBtn.setAttribute('aria-label', t('uploadImage'));
+                uploadBtn.appendChild(_makeIcon('lucide:upload', 13));
+                uploadBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    choosePromptImage(applyNewImage);
+                });
+
+                const libBtn = document.createElement('button');
+                libBtn.type = 'button';
+                libBtn.className = 'mp-slot-btn mp-slot-library-btn';
+                libBtn.dataset.action = 'library';
+                libBtn.title = t('pickFromLibrary');
+                libBtn.setAttribute('aria-label', t('pickFromLibrary'));
+                libBtn.appendChild(_makeIcon('lucide:folder-open', 13));
+                libBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    _triggerAssetLibraryPicker(applyNewImage);
+                });
+
+                actions.append(uploadBtn, libBtn);
+                slot.appendChild(actions);
+            }
         }
-    }
+    };
+
+    renderSlotContents();
 
     slot.addEventListener('click', (e) => {
         if (e.target.closest('.mp-slot-btn')) return;
         if (readOnly) {
-            if (safeImgSrc) openLightbox(safeImgSrc);
+            const curSrc = resolvePromptImageSrc(prompt, slotNumber);
+            if (curSrc) openLightbox(curSrc);
             return;
         }
         choosePromptImage(applyNewImage);
@@ -2334,7 +2341,8 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
-    copyBtn.className = 'mp-action-btn mp-copy-btn';
+    copyBtn.className = 'mp-action-btn mp-copy-btn copy-prompt-btn';
+    copyBtn.dataset.action = 'copy';
     copyBtn.title = t('copyPrompt');
     copyBtn.setAttribute('aria-label', t('copyPrompt'));
     copyBtn.appendChild(_makeIcon('lucide:copy', 13));
@@ -2398,7 +2406,8 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
 
     const deleteBtn = document.createElement('button');
     deleteBtn.type = 'button';
-    deleteBtn.className = 'mp-action-btn mp-action-btn--danger mp-delete-btn';
+    deleteBtn.className = 'mp-action-btn mp-action-btn--danger mp-delete-btn delete-prompt-btn';
+    deleteBtn.dataset.action = 'delete';
     deleteBtn.title = t('deletePrompt');
     deleteBtn.setAttribute('aria-label', t('deletePrompt'));
     deleteBtn.hidden = ro;
@@ -2624,7 +2633,7 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
     // Negative prompt collapsible
     const negDetails = document.createElement('details');
     negDetails.className = 'mp-details mp-negative-details';
-    if (prompt.negativePrompt) negDetails.open = true;
+    negDetails.open = true;
     const negSummary = document.createElement('summary');
     negSummary.textContent = t('negativePrompt');
     negTextarea = document.createElement('textarea');
@@ -2900,10 +2909,25 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
     // Context-aware Bridge Action Bar
     const bridgeBar = document.createElement('div');
     bridgeBar.className = 'mp-bridge-bar';
+    const _makeFlowBtn = () => {
+        const flowBtn = document.createElement('button');
+        flowBtn.type = 'button';
+        flowBtn.className = 'mp-bridge-btn mp-bridge-flow-btn mp-send-flow-btn';
+        flowBtn.dataset.mpAction = 'send-moodflow';
+        flowBtn.dataset.action = 'send-moodflow';
+        flowBtn.append(_makeIcon('lucide:clapperboard', 13), document.createTextNode(` ${t('sendToMoodflow')}`));
+        flowBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            sendToMoodflow(prompt.id);
+        });
+        return flowBtn;
+    };
     if (!ro && boardType === 'moodinfinite') {
         const comfyBtn = document.createElement('button');
         comfyBtn.type = 'button';
-        comfyBtn.className = 'mp-bridge-btn mp-bridge-comfy-btn';
+        comfyBtn.className = 'mp-bridge-btn mp-bridge-comfy-btn mp-send-gennode-btn';
+        comfyBtn.dataset.mpAction = 'send-gennode';
+        comfyBtn.dataset.action = 'send-to-gennode';
         comfyBtn.append(_makeIcon('lucide:sparkles', 13), document.createTextNode(` ${t('sendToComfy')}`));
         comfyBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -2919,17 +2943,9 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
             sendToNote(prompt.id);
         });
 
-        bridgeBar.append(comfyBtn, noteBtn);
+        bridgeBar.append(comfyBtn, noteBtn, _makeFlowBtn());
     } else if (!ro && boardType === 'storyflow') {
-        const flowBtn = document.createElement('button');
-        flowBtn.type = 'button';
-        flowBtn.className = 'mp-bridge-btn mp-bridge-flow-btn';
-        flowBtn.append(_makeIcon('lucide:clapperboard', 13), document.createTextNode(` ${t('sendToMoodflow')}`));
-        flowBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            sendToMoodflow(prompt.id);
-        });
-        bridgeBar.append(flowBtn);
+        bridgeBar.append(_makeFlowBtn());
     } else {
         bridgeBar.hidden = true;
     }
@@ -4212,12 +4228,17 @@ export function renderLegacyMoodpromptShareViewer(containerOrProject, maybeProje
         const header = document.createElement('div');
         header.className = 'prompt-header';
 
+        const titleText = `${idx + 1}. ${p.title || 'Untitled Prompt'}`;
         const titleInput = document.createElement('input');
         titleInput.type = 'text';
         titleInput.readOnly = true;
         titleInput.className = 'prompt-title-input';
-        titleInput.value = `${idx + 1}. ${p.title || 'Untitled Prompt'}`;
+        titleInput.value = titleText;
         titleInput.setAttribute('aria-label', p.title || `Prompt ${idx + 1}`);
+
+        const titleSr = document.createElement('span');
+        titleSr.className = 'gen-meta-visually-hidden';
+        titleSr.textContent = titleText;
 
         const controls = document.createElement('div');
         controls.className = 'prompt-controls';
@@ -4236,7 +4257,7 @@ export function renderLegacyMoodpromptShareViewer(containerOrProject, maybeProje
         });
 
         controls.append(provBadge, copyBtn);
-        header.append(titleInput, controls);
+        header.append(titleInput, titleSr, controls);
 
         const contentRow = document.createElement('div');
         contentRow.className = 'prompt-content-row';
@@ -4263,7 +4284,9 @@ export function renderLegacyMoodpromptShareViewer(containerOrProject, maybeProje
         const textArea = document.createElement('textarea');
         textArea.readOnly = true;
         textArea.className = 'prompt-text-area';
-        textArea.value = resolveTemplateString(p.text || '', project);
+        const resolvedText = resolveTemplateString(p.text || '', project);
+        textArea.textContent = resolvedText;
+        textArea.value = resolvedText;
         textArea.setAttribute('aria-label', 'Prompt text');
         contentRow.appendChild(textArea);
 

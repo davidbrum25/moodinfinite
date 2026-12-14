@@ -88,6 +88,12 @@ import {
     setupCanvasExportListeners,
 } from './canvas-export.js';
 import {
+    LayersFramesManager,
+    setupLayersFramesListeners,
+    syncLayersPanelIfOpen,
+    closeLayersPanel,
+} from './layers-frames.js';
+import {
     cancelNoteEditing,
     clearGridCellHover,
     clearHoverStates,
@@ -125,6 +131,10 @@ import {
     syncStoryflowToMoodgantt,
 } from './moodflow.js';
 import {
+    exportGanttAsCsv,
+    exportGanttAsIcal,
+    exportGanttAsPdf,
+    exportGanttAsPng,
     ganttAddGroup,
     ganttAddTask,
     ganttCloseDetail,
@@ -327,6 +337,10 @@ function registerAppHooks() {
         ganttAddTask,
         ganttJumpToToday,
         ganttShiftView,
+        exportGanttAsPng,
+        exportGanttAsPdf,
+        exportGanttAsCsv,
+        exportGanttAsIcal,
         closePalettePopup,
         closeNewBoardPanel,
         hideCloseBoardModal,
@@ -352,6 +366,8 @@ function registerAppHooks() {
         importProjectBundle,
         openCommandPalette,
         toggleCommandPalette,
+        syncLayersPanelIfOpen,
+        closeLayersPanel,
     });
 }
 
@@ -491,6 +507,7 @@ function initSyncStage() {
     setupGenMetaUi();
     setupMoodpromptsListeners();
     setupSearchPaletteListeners();
+    setupLayersFramesListeners();
 
     buildPaletteMenu();
     buildNewBoardMenu();

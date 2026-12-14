@@ -435,6 +435,7 @@ export const DRAG_SCRATCH_KEYS = new Set([
     'originalEndY',
     'originalPoints',
     'originalItems',
+    '_dragFrameChildren',
 ]);
 
 export function storageReplacer(key, val) {

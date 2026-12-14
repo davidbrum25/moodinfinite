@@ -34,6 +34,7 @@ import {
     fillWorkerSelect,
     getBoardsInGroup,
     createNewProject,
+    switchTab,
 } from './projects.js';
 
 export function mapStoryToGanttStatus(status) {
@@ -430,11 +431,169 @@ export function playStoryflowAnimatic(project) {
     showFrame(0);
 }
 
+let _fullscreenProject = null;
+let _fullscreenIndex = 0;
+let _fullscreenPlaying = false;
+let _fullscreenLoop = false;
+
+function _formatAnimaticTimecode(sec) {
+    const safe = Math.max(0, Math.round(Number(sec) || 0));
+    const mins = Math.floor(safe / 60);
+    const secs = safe % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function _updateFullscreenTransportUI(project, index) {
+    if (typeof document === 'undefined') return;
+    const root = document.getElementById('storyflow-fullscreen');
+    const frames = (project && project.data && Array.isArray(project.data.frames)) ? project.data.frames : [];
+    const total = frames.length;
+    const clampedIdx = total > 0 ? Math.max(0, Math.min(total - 1, Number(index) || 0)) : 0;
+
+    let totalSec = 0;
+    let elapsedSec = 0;
+    frames.forEach((f, i) => {
+        const dur = parseStoryflowDuration(f && f.meta && f.meta.duration, 3);
+        if (i < clampedIdx) elapsedSec += dur;
+        totalSec += dur;
+    });
+
+    if (root) {
+        root.dataset.playing = _fullscreenPlaying ? 'true' : 'false';
+        root.dataset.loop = _fullscreenLoop ? 'true' : 'false';
+        root.dataset.frameIndex = String(clampedIdx);
+    }
+
+    const playBtn = document.getElementById('storyflow-animatic-play');
+    if (playBtn) {
+        playBtn.classList.toggle('is-playing', _fullscreenPlaying);
+        playBtn.classList.toggle('active', _fullscreenPlaying);
+        playBtn.setAttribute('aria-pressed', _fullscreenPlaying ? 'true' : 'false');
+        playBtn.dataset.playing = _fullscreenPlaying ? 'true' : 'false';
+        playBtn.title = _fullscreenPlaying ? 'Pause Animatic (Space)' : 'Play Animatic (Space)';
+        setStoryflowIcon(playBtn, _fullscreenPlaying ? 'pause' : 'play');
+    }
+
+    const loopBtn = document.getElementById('storyflow-animatic-loop');
+    if (loopBtn) {
+        loopBtn.classList.toggle('active', _fullscreenLoop);
+        loopBtn.classList.toggle('is-active', _fullscreenLoop);
+        loopBtn.setAttribute('aria-pressed', _fullscreenLoop ? 'true' : 'false');
+        loopBtn.dataset.loop = _fullscreenLoop ? 'true' : 'false';
+    }
+
+    const scrubEl = document.getElementById('storyflow-animatic-scrub');
+    if (scrubEl) {
+        scrubEl.min = '0';
+        scrubEl.max = String(Math.max(0, total - 1));
+        scrubEl.step = '1';
+        scrubEl.value = String(clampedIdx);
+        scrubEl.disabled = total <= 1;
+    }
+
+    const timecodeEl = document.getElementById('storyflow-animatic-timecode');
+    if (timecodeEl) {
+        timecodeEl.textContent = `${_formatAnimaticTimecode(elapsedSec)} / ${_formatAnimaticTimecode(totalSec)}`;
+    }
+}
+
+function _scheduleFullscreenNext() {
+    if (state.storyflowFullscreenTimer) {
+        clearTimeout(state.storyflowFullscreenTimer);
+        state.storyflowFullscreenTimer = 0;
+    }
+    if (!_fullscreenPlaying || !_fullscreenProject) return;
+    if (typeof document !== 'undefined') {
+        const root = document.getElementById('storyflow-fullscreen');
+        if (!root || root.hidden) return;
+    }
+    const frames = (_fullscreenProject.data && Array.isArray(_fullscreenProject.data.frames)) ? _fullscreenProject.data.frames : [];
+    if (!frames.length) return;
+    const frame = frames[_fullscreenIndex] || frames[0];
+    const seconds = parseStoryflowDuration(frame && frame.meta && frame.meta.duration, 3);
+    state.storyflowFullscreenTimer = setTimeout(() => {
+        state.storyflowFullscreenTimer = 0;
+        if (!_fullscreenPlaying || !_fullscreenProject) return;
+        const currentFrames = (_fullscreenProject.data && Array.isArray(_fullscreenProject.data.frames)) ? _fullscreenProject.data.frames : [];
+        if (!currentFrames.length) return;
+        if (_fullscreenIndex + 1 < currentFrames.length) {
+            showStoryflowFullscreenFrame(_fullscreenProject, _fullscreenIndex + 1);
+            _scheduleFullscreenNext();
+        } else if (_fullscreenLoop) {
+            showStoryflowFullscreenFrame(_fullscreenProject, 0);
+            _scheduleFullscreenNext();
+        } else {
+            _fullscreenPlaying = false;
+            _updateFullscreenTransportUI(_fullscreenProject, _fullscreenIndex);
+        }
+    }, seconds * 1000);
+}
+
+export function stepStoryflowFullscreen(delta) {
+    const project = _fullscreenProject;
+    const frames = (project && project.data && Array.isArray(project.data.frames)) ? project.data.frames : [];
+    if (!frames.length) return;
+    if (state.storyflowFullscreenTimer) {
+        clearTimeout(state.storyflowFullscreenTimer);
+        state.storyflowFullscreenTimer = 0;
+    }
+    let targetIdx = _fullscreenIndex + (Number(delta) || 0);
+    if (_fullscreenLoop) {
+        targetIdx = ((targetIdx % frames.length) + frames.length) % frames.length;
+    } else {
+        targetIdx = Math.max(0, Math.min(frames.length - 1, targetIdx));
+    }
+    showStoryflowFullscreenFrame(project, targetIdx);
+    if (_fullscreenPlaying) {
+        _scheduleFullscreenNext();
+    }
+}
+
+export function scrubStoryflowFullscreen(targetIdx) {
+    const project = _fullscreenProject;
+    const frames = (project && project.data && Array.isArray(project.data.frames)) ? project.data.frames : [];
+    if (!frames.length) return;
+    if (state.storyflowFullscreenTimer) {
+        clearTimeout(state.storyflowFullscreenTimer);
+        state.storyflowFullscreenTimer = 0;
+    }
+    const clamped = Math.max(0, Math.min(frames.length - 1, Math.round(Number(targetIdx) || 0)));
+    showStoryflowFullscreenFrame(project, clamped);
+    if (_fullscreenPlaying) {
+        _scheduleFullscreenNext();
+    }
+}
+
+export function toggleStoryflowFullscreenPlay() {
+    if (!_fullscreenProject) return false;
+    _fullscreenPlaying = !_fullscreenPlaying;
+    if (_fullscreenPlaying) {
+        _scheduleFullscreenNext();
+    } else if (state.storyflowFullscreenTimer) {
+        clearTimeout(state.storyflowFullscreenTimer);
+        state.storyflowFullscreenTimer = 0;
+    }
+    _updateFullscreenTransportUI(_fullscreenProject, _fullscreenIndex);
+    return _fullscreenPlaying;
+}
+
+export function toggleStoryflowFullscreenLoop() {
+    _fullscreenLoop = !_fullscreenLoop;
+    if (_fullscreenProject) {
+        _updateFullscreenTransportUI(_fullscreenProject, _fullscreenIndex);
+    }
+    return _fullscreenLoop;
+}
+
 export function stopStoryflowFullscreen() {
     if (state.storyflowFullscreenTimer) {
         clearTimeout(state.storyflowFullscreenTimer);
         state.storyflowFullscreenTimer = 0;
     }
+    _fullscreenPlaying = false;
+    _fullscreenLoop = false;
+    _fullscreenProject = null;
+    _fullscreenIndex = 0;
     _storyflowFullscreenActiveStrokes = null;
     if (typeof document === 'undefined') return;
     const sketchCanvas = document.getElementById('storyflow-fullscreen-sketch');
@@ -444,7 +603,11 @@ export function stopStoryflowFullscreen() {
         sketchCanvas.hidden = true;
     }
     const root = document.getElementById('storyflow-fullscreen');
-    if (root) root.hidden = true;
+    if (root) {
+        root.hidden = true;
+        delete root.dataset.playing;
+        delete root.dataset.loop;
+    }
     const btn = document.getElementById('storyflow-fullscreen-btn');
     if (btn) btn.classList.remove('is-playing');
     if (document.fullscreenElement && document.exitFullscreen) {
@@ -454,10 +617,14 @@ export function stopStoryflowFullscreen() {
 
 export function showStoryflowFullscreenFrame(project, index) {
     const root = document.getElementById('storyflow-fullscreen');
-    const frame = project && project.data && project.data.frames ? project.data.frames[index] : null;
+    const frames = (project && project.data && Array.isArray(project.data.frames)) ? project.data.frames : [];
+    const safeIndex = frames.length > 0 ? Math.max(0, Math.min(frames.length - 1, Number(index) || 0)) : 0;
+    const frame = frames[safeIndex] || null;
     if (!root || !frame) return;
+    _fullscreenProject = project;
+    _fullscreenIndex = safeIndex;
     root.hidden = false;
-    root.dataset.frameIndex = String(index);
+    root.dataset.frameIndex = String(safeIndex);
     const img = document.getElementById('storyflow-fullscreen-image');
     const empty = document.getElementById('storyflow-fullscreen-empty');
     const title = document.getElementById('storyflow-fullscreen-title');
@@ -478,8 +645,12 @@ export function showStoryflowFullscreenFrame(project, index) {
     }
     _storyflowFullscreenActiveStrokes = frame.sketch || [];
     syncOverlaySketchCanvas(sketchCanvas, img, still, _storyflowFullscreenActiveStrokes);
+    if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(_syncFullscreenSketchOnResize);
+    }
     if (title) title.textContent = frame.title || '';
     if (text) text.textContent = frame.description || '';
+    _updateFullscreenTransportUI(project, safeIndex);
 }
 
 export function playStoryflowFullscreen(project) {
@@ -506,19 +677,10 @@ export function playStoryflowFullscreen(project) {
             root.dataset.fullscreenRefused = '1';
         }
     }
-    const show = (index) => {
-        const playing = document.getElementById('storyflow-fullscreen-btn');
-        if (!playing || !playing.classList.contains('is-playing')) return;
-        showStoryflowFullscreenFrame(project, index);
-        const frame = project.data.frames[index];
-        const seconds = parseStoryflowDuration(frame && frame.meta && frame.meta.duration, 3);
-        if (index + 1 < project.data.frames.length) {
-            state.storyflowFullscreenTimer = setTimeout(() => show(index + 1), seconds * 1000);
-        } else {
-            state.storyflowFullscreenTimer = setTimeout(() => stopStoryflowFullscreen(), seconds * 1000);
-        }
-    };
-    show(0);
+    _fullscreenProject = project;
+    _fullscreenPlaying = true;
+    showStoryflowFullscreenFrame(project, 0);
+    _scheduleFullscreenNext();
 }
 
 export function addStoryflowFrames(project, count) {
@@ -567,7 +729,25 @@ export function addStoryflowFrames(project, count) {
 
 export function sendPromptToMoodflowFrame({ title, text, imageId, imageSrc } = {}) {
     if (isShareReadOnly()) return { ok: false, reason: 'readonly' };
-    const project = state.projects.find((p) => p && (p.id === state.activeProjectId || String(p.id) === String(state.activeProjectId)));
+    let project = state.projects.find((p) => p && (p.id === state.activeProjectId || String(p.id) === String(state.activeProjectId)));
+    if (!project || project.type !== 'storyflow') {
+        const activeGroupId = project?.groupId ? String(project.groupId) : '';
+        project = (activeGroupId
+            ? state.projects.find((p) => p && p.type === 'storyflow' && String(p.groupId || '') === activeGroupId)
+            : null)
+            || state.projects.find((p) => p && p.type === 'storyflow')
+            || null;
+        if (!project) {
+            createNewProject('storyflow');
+            project = state.projects.find((p) => p && (p.id === state.activeProjectId || String(p.id) === String(state.activeProjectId)));
+            if (!project || project.type !== 'storyflow') {
+                project = state.projects.find((p) => p && p.type === 'storyflow') || null;
+            }
+        }
+        if (project && project.type === 'storyflow' && String(project.id) !== String(state.activeProjectId)) {
+            switchTab(project.id);
+        }
+    }
     if (!project || project.type !== 'storyflow') {
         return { ok: false, reason: 'not-storyflow' };
     }
@@ -680,9 +860,22 @@ export function renderStoryflowView(project) {
 
     updateStoryflowStats(project);
 
+    const shotCodes = _computeStoryflowShotCodes(project.data.frames);
+    let prevSceneName = '';
     project.data.frames.forEach((frame, index) => {
-        storyList.appendChild(createStoryCard(project, frame, index));
+        const sceneName = _getFrameScene(frame);
+        if (sceneName && sceneName !== prevSceneName) {
+            const divider = document.createElement('div');
+            divider.className = 'story-scene-divider story-scene-header';
+            divider.dataset.sceneDivider = '1';
+            divider.dataset.scene = sceneName;
+            divider.textContent = sceneName;
+            storyList.appendChild(divider);
+        }
+        prevSceneName = sceneName;
+        storyList.appendChild(createStoryCard(project, frame, index, shotCodes[index] || ''));
     });
+    applyStoryflowFilters(project, storyList);
 
     storyList.addEventListener('dragover', (e) => {
         e.preventDefault();
@@ -992,7 +1185,7 @@ export function closeStoryLightbox() {
 
 export const closeLightbox = closeStoryLightbox;
 
-export function createStoryCard(project, frame, index) {
+export function createStoryCard(project, frame, index, shotCode = '') {
     const ro = isShareReadOnly();
     const frameKey = frame.id != null ? frame.id : index;
     const frameIdStr = String(frameKey);
@@ -1129,9 +1322,44 @@ export function createStoryCard(project, frame, index) {
         };
     }
 
-    header.append(indexSpan, moveLeftBtn, moveRightBtn, dupBtn, dragHandle);
+    const shotCodeSpan = document.createElement('span');
+    shotCodeSpan.className = 'story-shot-code';
+    shotCodeSpan.textContent = shotCode ? ` ${shotCode} ` : '';
+    header.append(indexSpan, shotCodeSpan, moveLeftBtn, moveRightBtn, dupBtn, dragHandle);
+
+    const initialScene = _getFrameScene(frame);
+    card.dataset.scene = initialScene;
+    card.dataset.index = String(index);
 
     const imageSlot = createStoryImageSlot(project, frame);
+
+    const sceneInput = document.createElement('input');
+    sceneInput.className = 'story-scene-input';
+    sceneInput.dataset.field = 'scene';
+    sceneInput.placeholder = ro ? '' : 'Scene / Act (e.g. Act 1)...';
+    sceneInput.value = initialScene;
+    sceneInput.readOnly = ro;
+    sceneInput.addEventListener('pointerdown', (e) => e.stopPropagation());
+    sceneInput.addEventListener('mousedown', (e) => e.stopPropagation());
+    const applySceneEdit = (recordHistory = false) => {
+        if (ro) return;
+        if (recordHistory) _ensureStoryflowHistoryBaseline(project);
+        if (!frame.meta) frame.meta = {};
+        frame.scene = sceneInput.value;
+        frame.meta.scene = sceneInput.value;
+        card.dataset.scene = sceneInput.value.trim();
+        _syncStoryflowScenesAndShots(project);
+        if (recordHistory) _recordStoryflowHistoryMutation(project);
+        scheduleAutoSave();
+    };
+    sceneInput.addEventListener('input', () => applySceneEdit(false));
+    sceneInput.addEventListener('change', () => applySceneEdit(true));
+    sceneInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            sceneInput.blur();
+        }
+    });
 
     const titleInput = document.createElement('input');
     titleInput.className = 'story-title-input';
@@ -1349,6 +1577,8 @@ export function createStoryCard(project, frame, index) {
         frame.meta.artist = artistSelect.value;
         _recordStoryflowHistoryMutation(project);
         scheduleAutoSave();
+        _syncStoryflowFilterControls(project);
+        applyStoryflowFilters(project);
     });
     const artistApplyAll = document.createElement('button');
     artistApplyAll.type = 'button';
@@ -1373,6 +1603,8 @@ export function createStoryCard(project, frame, index) {
         });
         _recordStoryflowHistoryMutation(activeProject);
         scheduleAutoSave();
+        _syncStoryflowFilterControls(activeProject);
+        applyStoryflowFilters(activeProject);
         const count = activeProject.data.frames.length;
         showToast(targetWorker
             ? `Assigned "${targetWorker}" to all ${count} cards.`
@@ -1417,7 +1649,56 @@ export function createStoryCard(project, frame, index) {
     const btnApproved = document.createElement('button');
     btnApproved.textContent = 'Approved';
     btnApproved.className = 'story-toggle-btn ' + (frame.meta.status === 'approved' ? 'approved-active' : '');
+    btnApproved.setAttribute('aria-pressed', frame.meta.status === 'approved' ? 'true' : 'false');
     btnApproved.disabled = ro;
+
+    const btnWip = document.createElement('button');
+    btnWip.textContent = 'Wip';
+    btnWip.className = 'story-toggle-btn ' + (frame.meta.status === 'wip' ? 'wip-active' : '');
+    btnWip.setAttribute('aria-pressed', frame.meta.status === 'wip' ? 'true' : 'false');
+    btnWip.disabled = ro;
+
+    const patchCardStatus = () => {
+        const status = frame.meta ? frame.meta.status : null;
+        const isApproved = status === 'approved';
+        const isWip = status === 'wip';
+
+        btnApproved.className = 'story-toggle-btn ' + (isApproved ? 'approved-active' : '');
+        btnApproved.setAttribute('aria-pressed', isApproved ? 'true' : 'false');
+        btnWip.className = 'story-toggle-btn ' + (isWip ? 'wip-active' : '');
+        btnWip.setAttribute('aria-pressed', isWip ? 'true' : 'false');
+        card.dataset.status = isApproved ? 'approved' : (isWip ? 'wip' : 'none');
+
+        if (printStatus) {
+            printStatus.textContent = `Status: ${isApproved ? 'Approved' : (isWip ? 'WIP' : 'Not Started')}`;
+        }
+
+        const minimapFrames = document.querySelectorAll('#storyflow-minimap-track .minimap-frame');
+        const miniframe = minimapFrames[index];
+        if (miniframe) {
+            miniframe.classList.toggle('status-approved', isApproved);
+            miniframe.classList.toggle('status-wip', isWip);
+            miniframe.classList.toggle('status-not-started', !isApproved && !isWip);
+            const approvedLight = miniframe.querySelector('.light-approved');
+            if (approvedLight) {
+                approvedLight.className = `minimap-status-light light-approved status-approved-light ${isApproved ? 'on is-on' : 'off is-off'}`;
+                const lbl = `Approved: ${isApproved ? 'on' : 'off'}`;
+                approvedLight.setAttribute('aria-label', lbl);
+                approvedLight.title = lbl;
+            }
+            const wipLight = miniframe.querySelector('.light-wip');
+            if (wipLight) {
+                wipLight.className = `minimap-status-light light-wip status-wip-light ${isWip ? 'on is-on' : 'off is-off'}`;
+                const lbl = `WIP: ${isWip ? 'on' : 'off'}`;
+                wipLight.setAttribute('aria-label', lbl);
+                wipLight.title = lbl;
+            }
+        }
+
+        updateStoryflowStats(project);
+        applyStoryflowFilters(project);
+    };
+
     btnApproved.onclick = () => {
         if (ro) return;
         _ensureStoryflowHistoryBaseline(project);
@@ -1425,13 +1706,9 @@ export function createStoryCard(project, frame, index) {
         _recordStoryflowHistoryMutation(project);
         _syncStoryFrameStatusToLinkedGantt(project, frame);
         scheduleAutoSave();
-        renderStoryflowView(project);
+        patchCardStatus();
     };
 
-    const btnWip = document.createElement('button');
-    btnWip.textContent = 'Wip';
-    btnWip.className = 'story-toggle-btn ' + (frame.meta.status === 'wip' ? 'wip-active' : '');
-    btnWip.disabled = ro;
     btnWip.onclick = () => {
         if (ro) return;
         _ensureStoryflowHistoryBaseline(project);
@@ -1439,7 +1716,7 @@ export function createStoryCard(project, frame, index) {
         _recordStoryflowHistoryMutation(project);
         _syncStoryFrameStatusToLinkedGantt(project, frame);
         scheduleAutoSave();
-        renderStoryflowView(project);
+        patchCardStatus();
     };
 
     togglesContainer.append(btnApproved, btnWip);
@@ -1462,7 +1739,8 @@ export function createStoryCard(project, frame, index) {
 
     actions.append(togglesContainer, deleteBtn);
 
-    card.append(header, imageSlot, titleInput, descArea, metaGrid, printStatus, actions);
+    card.dataset.status = frame.meta.status === 'approved' ? 'approved' : (frame.meta.status === 'wip' ? 'wip' : 'none');
+    card.append(header, imageSlot, sceneInput, titleInput, descArea, metaGrid, printStatus, actions);
     return card;
 }
 
@@ -1506,17 +1784,10 @@ export function createStoryImageSlot(project, frame) {
         if (ro) return;
         const promptInput = dom.promptImageInput || document.getElementById('prompt-image-input');
         if (!promptInput) return;
-        const clearPromptInputHandlers = () => {
-            promptInput.onchange = null;
-            promptInput.oncancel = null;
-        };
         promptInput.value = '';
-        promptInput.oncancel = () => {
-            clearPromptInputHandlers();
-            promptInput.value = '';
-        };
+        promptInput.oncancel = null;
         promptInput.onchange = (ev) => {
-            clearPromptInputHandlers();
+            promptInput.onchange = null;
             const file = ev.target && ev.target.files ? ev.target.files[0] : null;
             if (ev.target) ev.target.value = '';
             if (!file) return;
@@ -2341,6 +2612,219 @@ export function updateStoryflowStats(project) {
         wipEl.textContent = `${total > 0 ? Math.round((wipFrames / total) * 100) : 0}% WIP`;
         notStartedEl.textContent = `${total > 0 ? Math.round((notStartedFrames / total) * 100) : 0}% Not Started`;
     }
+    _syncStoryflowFilterControls(project);
+}
+
+const _storyflowFilters = new Map();
+
+function _getStoryflowFilterState(project) {
+    const key = (project && project.id) ? String(project.id) : 'default';
+    let entry = _storyflowFilters.get(key);
+    if (!entry) {
+        entry = { artist: 'all', status: 'all', search: '' };
+        _storyflowFilters.set(key, entry);
+    }
+    return entry;
+}
+
+function _formatShotLetter(idx) {
+    let n = idx;
+    let out = '';
+    do {
+        out = String.fromCharCode(65 + (n % 26)) + out;
+        n = Math.floor(n / 26) - 1;
+    } while (n >= 0);
+    return out;
+}
+
+function _getFrameScene(frame) {
+    if (!frame || typeof frame !== 'object') return '';
+    if (frame.meta && typeof frame.meta.scene === 'string' && frame.meta.scene.trim()) {
+        return frame.meta.scene.trim();
+    }
+    if (typeof frame.scene === 'string' && frame.scene.trim()) {
+        return frame.scene.trim();
+    }
+    return '';
+}
+
+export function _computeStoryflowShotCodes(frames) {
+    const codes = [];
+    let sceneNum = 0;
+    let shotIdx = 0;
+    let prevKey = null;
+    (frames || []).forEach((frame, i) => {
+        const rawScene = _getFrameScene(frame);
+        const key = rawScene || '__default__';
+        if (i === 0 || key !== prevKey) {
+            sceneNum += 1;
+            shotIdx = 0;
+            prevKey = key;
+        } else {
+            shotIdx += 1;
+        }
+        const sceneStr = String(sceneNum * 10).padStart(3, '0');
+        codes.push(`${sceneStr}${_formatShotLetter(shotIdx)}`);
+    });
+    return codes;
+}
+
+function _syncStoryflowScenesAndShots(project) {
+    if (typeof document === 'undefined' || !project || !project.data || !Array.isArray(project.data.frames)) return;
+    const storyList = document.querySelector('#storyflow-scroll-area .storyflow-list');
+    if (!storyList) return;
+    const cards = Array.from(storyList.querySelectorAll('.story-card'));
+    const frames = project.data.frames;
+    const shotCodes = _computeStoryflowShotCodes(frames);
+
+    storyList.querySelectorAll('.story-scene-divider').forEach((el) => el.remove());
+
+    let prevSceneName = '';
+    cards.forEach((card, i) => {
+        const frame = frames[i];
+        const sceneName = _getFrameScene(frame);
+        card.dataset.scene = sceneName;
+        const shotCodeEl = card.querySelector('.story-shot-code');
+        if (shotCodeEl) shotCodeEl.textContent = shotCodes[i] ? ` ${shotCodes[i]} ` : '';
+        if (sceneName && sceneName !== prevSceneName) {
+            const divider = document.createElement('div');
+            divider.className = 'story-scene-divider story-scene-header';
+            divider.dataset.sceneDivider = '1';
+            divider.dataset.scene = sceneName;
+            divider.textContent = sceneName;
+            storyList.insertBefore(divider, card);
+        }
+        prevSceneName = sceneName;
+    });
+
+    applyStoryflowFilters(project, storyList);
+}
+
+function _syncStoryflowFilterControls(project) {
+    if (typeof document === 'undefined') return;
+    const filterState = _getStoryflowFilterState(project);
+    const frames = (project && project.data && Array.isArray(project.data.frames)) ? project.data.frames : [];
+
+    const artistSelect = document.getElementById('storyflow-filter-artist');
+    if (artistSelect) {
+        const artists = [];
+        const seen = new Set();
+        const addArtist = (raw) => {
+            const name = typeof raw === 'string' ? raw.trim() : '';
+            if (!name || seen.has(name)) return;
+            seen.add(name);
+            artists.push(name);
+        };
+        frames.forEach((f) => addArtist(f && f.meta && f.meta.artist));
+        if (Array.isArray(state.workers)) {
+            state.workers.forEach((w) => addArtist(typeof w === 'string' ? w : (w && w.name)));
+        }
+        const desired = (filterState.artist && filterState.artist !== 'all') ? filterState.artist : 'all';
+        if (desired !== 'all' && !seen.has(desired)) {
+            filterState.artist = 'all';
+        }
+        artistSelect.innerHTML = '';
+        const allOpt = document.createElement('option');
+        allOpt.value = 'all';
+        allOpt.textContent = 'All Artists';
+        artistSelect.appendChild(allOpt);
+        artists.forEach((name) => {
+            const opt = document.createElement('option');
+            opt.value = name;
+            opt.textContent = name;
+            artistSelect.appendChild(opt);
+        });
+        artistSelect.value = filterState.artist || 'all';
+    }
+
+    document.querySelectorAll('.storyflow-filter-pill[data-filter-status]').forEach((pill) => {
+        const statusVal = pill.dataset.filterStatus || 'all';
+        const isActive = (filterState.status || 'all') === statusVal;
+        pill.classList.toggle('active', isActive);
+        pill.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+
+    const searchInput = document.getElementById('storyflow-filter-search');
+    if (searchInput && document.activeElement !== searchInput) {
+        searchInput.value = filterState.search || '';
+    }
+}
+
+export function applyStoryflowFilters(project, container = null) {
+    if (typeof document === 'undefined') return;
+    const activeProject = project || (state.projects && state.projects.find((p) => p.id === state.activeProjectId)) || null;
+    const root = container || document.getElementById('storyflow-scroll-area');
+    if (!root || !activeProject || !activeProject.data) return;
+
+    const filterState = _getStoryflowFilterState(activeProject);
+    const wantArtist = (filterState.artist && filterState.artist !== 'all') ? filterState.artist.trim() : '';
+    const wantStatus = (filterState.status && filterState.status !== 'all') ? filterState.status.trim() : '';
+    const wantSearch = (filterState.search || '').trim().toLowerCase();
+    const frames = Array.isArray(activeProject.data.frames) ? activeProject.data.frames : [];
+
+    const cards = root.querySelectorAll('.story-card');
+    cards.forEach((card, i) => {
+        const rawIdx = Number(card.dataset.index);
+        const idx = Number.isInteger(rawIdx) && rawIdx >= 0 ? rawIdx : i;
+        const frame = frames[idx];
+        if (!frame) return;
+
+        const frameArtist = (frame.meta && typeof frame.meta.artist === 'string') ? frame.meta.artist.trim() : '';
+        const matchArtist = !wantArtist || frameArtist === wantArtist;
+
+        const rawStatus = (frame.meta && typeof frame.meta.status === 'string') ? frame.meta.status : '';
+        let matchStatus = true;
+        if (wantStatus === 'approved') matchStatus = rawStatus === 'approved';
+        else if (wantStatus === 'wip') matchStatus = rawStatus === 'wip';
+        else if (wantStatus === 'none') matchStatus = rawStatus !== 'approved' && rawStatus !== 'wip';
+
+        let matchSearch = true;
+        if (wantSearch) {
+            const shotText = card.querySelector('.story-shot-code')?.textContent || '';
+            const promptVal = (frame.prompt && typeof frame.prompt === 'object')
+                ? (frame.prompt.positive || frame.prompt.text || '')
+                : (frame.prompt || '');
+            const haystack = [
+                frame.title || '',
+                frame.description || '',
+                frame.dialogue || '',
+                _getFrameScene(frame),
+                (frame.meta && frame.meta.notes) || '',
+                (frame.meta && frame.meta.camera) || '',
+                frameArtist,
+                shotText,
+                promptVal,
+            ].join(' ').toLowerCase();
+            matchSearch = haystack.includes(wantSearch);
+        }
+
+        const isVisible = matchArtist && matchStatus && matchSearch;
+        card.hidden = !isVisible;
+        card.style.display = isVisible ? '' : 'none';
+        card.dataset.filteredOut = isVisible ? '0' : '1';
+    });
+
+    const listEl = root.classList && root.classList.contains('storyflow-list')
+        ? root
+        : root.querySelector('.storyflow-list');
+    if (listEl) {
+        const children = Array.from(listEl.children);
+        for (let i = 0; i < children.length; i += 1) {
+            const el = children[i];
+            if (!el.classList || !el.classList.contains('story-scene-divider')) continue;
+            let hasVisibleCard = false;
+            for (let j = i + 1; j < children.length; j += 1) {
+                const next = children[j];
+                if (next.classList && next.classList.contains('story-scene-divider')) break;
+                if (next.classList && next.classList.contains('story-card') && !next.hidden) {
+                    hasVisibleCard = true;
+                    break;
+                }
+            }
+            el.hidden = !hasVisibleCard;
+            el.style.display = hasVisibleCard ? '' : 'none';
+        }
+    }
 }
 
 function _throttledUpdateStoryflowMinimap() {
@@ -2378,6 +2862,68 @@ export function setupMoodflowListeners() {
         storyflowFullscreenClose.addEventListener('click', () => stopStoryflowFullscreen());
     }
 
+    const animaticPrevBtn = document.getElementById('storyflow-animatic-prev');
+    if (animaticPrevBtn) {
+        animaticPrevBtn.addEventListener('click', () => stepStoryflowFullscreen(-1));
+    }
+    const animaticNextBtn = document.getElementById('storyflow-animatic-next');
+    if (animaticNextBtn) {
+        animaticNextBtn.addEventListener('click', () => stepStoryflowFullscreen(1));
+    }
+    const animaticPlayBtn = document.getElementById('storyflow-animatic-play');
+    if (animaticPlayBtn) {
+        animaticPlayBtn.addEventListener('click', () => toggleStoryflowFullscreenPlay());
+    }
+    const animaticLoopBtn = document.getElementById('storyflow-animatic-loop');
+    if (animaticLoopBtn) {
+        animaticLoopBtn.addEventListener('click', () => toggleStoryflowFullscreenLoop());
+    }
+    const animaticScrubEl = document.getElementById('storyflow-animatic-scrub');
+    if (animaticScrubEl) {
+        const onScrub = () => scrubStoryflowFullscreen(animaticScrubEl.value);
+        animaticScrubEl.addEventListener('input', onScrub);
+        animaticScrubEl.addEventListener('change', onScrub);
+    }
+
+    const getActiveStoryflowProject = () => (
+        state.projects && state.projects.find((p) => p.id === state.activeProjectId && p.type === 'storyflow')
+    ) || null;
+
+    const storyflowFilterArtist = document.getElementById('storyflow-filter-artist');
+    if (storyflowFilterArtist) {
+        storyflowFilterArtist.addEventListener('change', () => {
+            const project = getActiveStoryflowProject();
+            if (!project) return;
+            const filterState = _getStoryflowFilterState(project);
+            filterState.artist = storyflowFilterArtist.value || 'all';
+            applyStoryflowFilters(project);
+        });
+    }
+
+    document.querySelectorAll('.storyflow-filter-pill[data-filter-status]').forEach((pill) => {
+        pill.addEventListener('click', () => {
+            const project = getActiveStoryflowProject();
+            if (!project) return;
+            const filterState = _getStoryflowFilterState(project);
+            filterState.status = pill.dataset.filterStatus || 'all';
+            _syncStoryflowFilterControls(project);
+            applyStoryflowFilters(project);
+        });
+    });
+
+    const storyflowFilterSearch = document.getElementById('storyflow-filter-search');
+    if (storyflowFilterSearch) {
+        const onFilterSearch = () => {
+            const project = getActiveStoryflowProject();
+            if (!project) return;
+            const filterState = _getStoryflowFilterState(project);
+            filterState.search = storyflowFilterSearch.value || '';
+            applyStoryflowFilters(project);
+        };
+        storyflowFilterSearch.addEventListener('input', onFilterSearch);
+        storyflowFilterSearch.addEventListener('search', onFilterSearch);
+    }
+
     document.addEventListener('fullscreenchange', () => {
         const root = document.getElementById('storyflow-fullscreen');
         if (!root || root.hidden || document.fullscreenElement) return;
@@ -2385,10 +2931,31 @@ export function setupMoodflowListeners() {
     });
 
     document.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape' && e.key !== 'Esc') return;
         const root = document.getElementById('storyflow-fullscreen');
         if (!root || root.hidden) return;
-        stopStoryflowFullscreen();
+        if (e.key === 'Escape' || e.key === 'Esc') {
+            e.preventDefault();
+            e.stopPropagation();
+            stopStoryflowFullscreen();
+            return;
+        }
+        if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            e.stopPropagation();
+            stepStoryflowFullscreen(1);
+            return;
+        }
+        if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            e.stopPropagation();
+            stepStoryflowFullscreen(-1);
+            return;
+        }
+        if (e.key === ' ' || e.code === 'Space') {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleStoryflowFullscreenPlay();
+        }
     }, true);
 
     const storyflowScriptBtn = document.getElementById('storyflow-script-btn');
@@ -2670,7 +3237,8 @@ export function setupMoodflowListeners() {
         sendGanttBtn.addEventListener('click', () => {
             const activeProject = state.projects.find((p) => p.id === state.activeProjectId);
             if (!activeProject || activeProject.type !== 'storyflow') return;
-            syncStoryflowToMoodgantt(activeProject);
+            const syncedGantt = syncStoryflowToMoodgantt(activeProject);
+            if (syncedGantt) switchTab(syncedGantt.id);
         });
     }
 

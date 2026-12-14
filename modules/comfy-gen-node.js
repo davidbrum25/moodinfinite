@@ -401,8 +401,8 @@ export class ComfyGenNodeManager {
         if (typeof window !== 'undefined' && typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
         if (typeof window !== 'undefined' && typeof window.requestUpdate === 'function') window.requestUpdate();
 
-        // Focus prompt textarea after mount
-        if (typeof document !== 'undefined') {
+        // Focus prompt textarea after mount only when explicitly requested
+        if (opts.autoFocus === true && typeof document !== 'undefined') {
             setTimeout(() => {
                 if (typeof document === 'undefined') return;
                 const el = document.getElementById(`gen-dom-${node.id}`);
@@ -780,7 +780,8 @@ export class ComfyGenNodeManager {
                     negativePrompt: node.negativePrompt || '',
                     model: mapping.modelName || 'ComfyUI',
                     seed: String(currentSeed),
-                    tool: `ComfyUI · ${wfData.sidecar?.name || wfData.title || node.workflowId}`,
+                    tool: 'ComfyUI',
+                    workflow: wfData.sidecar?.name || wfData.title || node.workflowId,
                     date: new Date().toISOString()
                 };
 
@@ -1181,6 +1182,7 @@ export class ComfyGenNodeManager {
                     ${!hasPromptConnected ? '<span class="gen-port-plus">+</span>' : ''}
                 </div>
                 <textarea class="gen-node-prompt" rows="2"></textarea>
+                <textarea class="gen-node-negative" rows="1" placeholder="Negative prompt (optional)..." aria-label="Negative prompt"></textarea>
                 ${hasPromptConnected ? `<div class="gen-connected-hint">↳ Connected prompt note</div>` : ''}
             </div>
 
@@ -1248,6 +1250,10 @@ export class ComfyGenNodeManager {
                 ? `Connected: "${String(connected.promptTexts[0] ?? '').slice(0, 32)}..."`
                 : 'Describe what you want to generate... (Ctrl+Enter to generate)';
         }
+        const negTextarea = el.querySelector('.gen-node-negative');
+        if (negTextarea) {
+            negTextarea.value = node.negativePrompt == null ? '' : String(node.negativePrompt);
+        }
 
         if (readOnly) {
             el.querySelectorAll('input, textarea').forEach(ctrl => { ctrl.readOnly = true; });
@@ -1291,6 +1297,34 @@ export class ComfyGenNodeManager {
             if (typeof window.scheduleAutoSave === 'function') window.scheduleAutoSave();
         });
         promptInput?.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                promptInput.blur();
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                const live = this.getLiveNode(stringId);
+                if (live) this.executeNode(live);
+            }
+        });
+
+        const negInput = el.querySelector('.gen-node-negative');
+        negInput?.addEventListener('input', (e) => {
+            const live = this.getLiveNode(stringId);
+            if (!live) return;
+            live.negativePrompt = e.target.value;
+            if (typeof window.scheduleAutoSave === 'function') window.scheduleAutoSave();
+        });
+        negInput?.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                negInput.blur();
+                return;
+            }
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                 e.preventDefault();
                 e.stopPropagation();
@@ -1593,6 +1627,16 @@ export class ComfyGenNodeManager {
         } else {
             if (submitText) submitText.textContent = isRunning ? 'Generating...' : 'Generate';
             if (submitBtn) submitBtn.classList.remove('gen-btn-offline');
+        }
+
+        const syncToolbar = () => {
+            if (typeof window !== 'undefined' && typeof window.updateToolbarPosition === 'function') {
+                window.updateToolbarPosition();
+            }
+        };
+        syncToolbar();
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(syncToolbar);
         }
     }
 
