@@ -23,8 +23,6 @@ const WHITELISTED_ROOT_FILES = [
     'google5b7d05c5585301d3.html',
     'manifest.webmanifest',
     'sw.js',
-    'style.css',
-    'script.js',
     'cloud.js',
     'fav_icon.png',
     'fav_icon_alternative.png',
@@ -68,9 +66,12 @@ const DYNAMIC_FALLBACK_ICONS = [
     'copy',
     'trash-2',
     'external-link',
+    'languages',
 ];
 
 const FORBIDDEN_DIST_PATHS = [
+    'script.js',
+    'style.css',
     'server.js',
     'package.json',
     'package-lock.json',
@@ -127,7 +128,6 @@ export function collectLucideIconNames(rootDir = REPO_ROOT) {
         'privacy.html',
         'terms.html',
         '404.html',
-        'script.js',
         'cloud.js',
     ]
         .map((f) => path.join(rootDir, f))
@@ -234,17 +234,44 @@ function parseSwPrecachePaths(swSource) {
 function verifyDistIntegrity(rootDir, distDir) {
     const errors = [];
 
-    // 1. Every path in sw.js PRECACHE_PATHS exists in dist/
+    // 1. Every path in sw.js PRECACHE_PATHS exists in dist/, and every styles/*.css and offline modules/*.js is precached & built
     const swPath = path.join(distDir, 'sw.js');
     if (!fs.existsSync(swPath)) {
         errors.push('dist/sw.js is missing');
     } else {
         const precachePaths = parseSwPrecachePaths(fs.readFileSync(swPath, 'utf8'));
+        const precacheSet = new Set(precachePaths.map((rel) => rel.replace(/^\.\//, '')));
         for (const rel of precachePaths) {
             const normalized = rel.replace(/^\.\//, '');
             const target = normalized === '' ? path.join(distDir, 'index.html') : path.join(distDir, normalized);
             if (!fs.existsSync(target)) {
                 errors.push(`SW precache path missing in dist/: ${rel}`);
+            }
+        }
+        const cssFiles = collectFilesByExt(path.join(rootDir, 'styles'), '.css');
+        if (cssFiles.length === 0) {
+            errors.push('No styles/*.css files found in repo root');
+        }
+        for (const cssFile of cssFiles) {
+            const rel = 'styles/' + path.relative(path.join(rootDir, 'styles'), cssFile).replace(/\\/g, '/');
+            if (!fs.existsSync(path.join(distDir, rel))) {
+                errors.push(`Stylesheet missing in dist/: ${rel}`);
+            }
+            if (!precacheSet.has(rel)) {
+                errors.push(`Stylesheet missing from sw.js PRECACHE_PATHS: ./${rel}`);
+            }
+        }
+        const moduleFiles = collectFilesByExt(path.join(rootDir, 'modules'), '.js');
+        if (moduleFiles.length === 0) {
+            errors.push('No modules/*.js files found in repo root');
+        }
+        for (const modFile of moduleFiles) {
+            const rel = 'modules/' + path.relative(path.join(rootDir, 'modules'), modFile).replace(/\\/g, '/');
+            if (!fs.existsSync(path.join(distDir, rel))) {
+                errors.push(`Module missing in dist/: ${rel}`);
+            }
+            if (rel !== 'modules/analytics-dashboard.js' && !precacheSet.has(rel)) {
+                errors.push(`Offline module missing from sw.js PRECACHE_PATHS: ./${rel}`);
             }
         }
     }
@@ -316,9 +343,17 @@ export function buildDist(rootDir = REPO_ROOT) {
     }
 
     // 2. Copy whitelisted directories
-    copyDirFiltered(path.join(rootDir, 'modules'), path.join(distDir, 'modules'), '.js');
-    if (fs.existsSync(path.join(rootDir, 'styles'))) {
-        copyDirFiltered(path.join(rootDir, 'styles'), path.join(distDir, 'styles'), '.css');
+    const copiedModules = copyDirFiltered(path.join(rootDir, 'modules'), path.join(distDir, 'modules'), '.js');
+    if (copiedModules === 0) {
+        throw new Error('Required modules/ directory missing or empty');
+    }
+    const stylesDir = path.join(rootDir, 'styles');
+    if (!fs.existsSync(stylesDir)) {
+        throw new Error('Required styles/ directory missing');
+    }
+    const copiedStyles = copyDirFiltered(stylesDir, path.join(distDir, 'styles'), '.css');
+    if (copiedStyles === 0) {
+        throw new Error('Required styles/ directory has no .css files');
     }
     copyDirFiltered(path.join(rootDir, 'workflows'), path.join(distDir, 'workflows'), '.json');
     copyDirFiltered(path.join(rootDir, 'icons'), path.join(distDir, 'icons'), '.png');

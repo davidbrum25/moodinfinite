@@ -18,7 +18,7 @@ let _lastDriveSyncTrackAt = 0;
 const _seenBoardViews = new Set();
 const _adminCache = new Map();
 
-function isTrackingOptedOut() {
+function isUserOptedOut() {
     try {
         if (typeof localStorage !== 'undefined' && localStorage.getItem(METRICS_OPTOUT_KEY) === '1') {
             return true;
@@ -26,6 +26,10 @@ function isTrackingOptedOut() {
     } catch {
         // Ignore restricted storage contexts
     }
+    return false;
+}
+
+function isBrowserPrivacySignalActive() {
     try {
         if (typeof navigator !== 'undefined' && navigator.doNotTrack === '1') return true;
         if (typeof window !== 'undefined' && window.doNotTrack === '1') return true;
@@ -34,6 +38,10 @@ function isTrackingOptedOut() {
         // Ignore restricted navigator contexts
     }
     return false;
+}
+
+function isTrackingOptedOut() {
+    return isUserOptedOut() || isBrowserPrivacySignalActive();
 }
 
 function setOptOut(optOut) {
@@ -55,6 +63,19 @@ function setOptOut(optOut) {
         }
     } else if (_enabled && !isTrackingOptedOut()) {
         wireErrorTracking();
+    }
+    try {
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('moodinfinite:metrics-optout-change', {
+                detail: {
+                    optedOut: isTrackingOptedOut(),
+                    userOptedOut: isUserOptedOut(),
+                    browserSignal: isBrowserPrivacySignalActive(),
+                },
+            }));
+        }
+    } catch {
+        // Ignore event dispatch errors
     }
     return isTrackingOptedOut();
 }
@@ -323,6 +344,8 @@ window.MoodMetrics = {
     track,
     refreshAdminMenu,
     isOptedOut: isTrackingOptedOut,
+    isUserOptedOut,
+    isBrowserPrivacySignalActive,
     setOptOut,
 };
 

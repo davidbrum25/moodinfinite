@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es"
+<html lang="en"
     style="--bg-page: #121110; --bg-ui: #24201B; --bg-ui-hover: #3A342C; --text-color: #F4F1EA; --text-color-light: #B8AFA0; --text-color-strong: #F4F1EA; --text-color-active-tab: #F4F1EA; --border-color: #7A6E60; --switch-bg-checked: #D4A359; --on-accent: #121110; --contrast-color-light: rgba(244, 241, 234, 0.65);">
 
 <head>
@@ -43,7 +43,16 @@
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Outfit:wght@400;600;700;800;900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Source+Code+Pro:ital,wght@0,400;1,400&family=Roboto:ital,wght@0,400;0,700;1,400;1,700&family=Lato:ital,wght@0,400;0,700;1,400&family=Montserrat:wght@400;700&family=Oswald:wght@400;700&family=Nunito:wght@400;700&family=Merriweather:ital,wght@0,400;0,700;1,400&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="styles/base.css">
+    <link rel="stylesheet" href="styles/layout.css">
+    <link rel="stylesheet" href="styles/canvas.css">
+    <link rel="stylesheet" href="styles/moodprompts.css">
+    <link rel="stylesheet" href="styles/moodflow.css">
+    <link rel="stylesheet" href="styles/moodgantt.css">
+    <link rel="stylesheet" href="styles/modals.css">
+    <link rel="stylesheet" href="styles/chrome-overrides.css">
+    <link rel="stylesheet" href="styles/mobile.css">
+    <link rel="stylesheet" href="styles/print.css" media="print">
     <script defer src="vendor/iconify-icon.min.js"></script>
     <script defer src="vendor/lucide-icons.js"></script>
     <!-- Google Identity Services -->
@@ -70,76 +79,76 @@
             <img src="fav_icon_alternative.png"
                 alt="Moodinfinite Logo" style="width: 24px; height: 24px;">
         </div>
-        <button id="install-app-btn" type="button" class="tab-add-btn pwa-install-btn" title="Instalar Moodinfinite" aria-label="Instalar Moodinfinite" hidden>
+        <button id="install-app-btn" type="button" class="tab-add-btn pwa-install-btn" title="Install Moodinfinite" aria-label="Install Moodinfinite" data-i18n-title="installApp" data-i18n-aria-label="installApp" hidden>
             <iconify-icon icon="lucide:smartphone" width="20" height="20" aria-hidden="true"></iconify-icon>
         </button>
         <span id="pwa-install-status" class="gen-meta-visually-hidden" role="status" aria-live="polite"></span>
         <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
 
-        <button id="load-project-btn" title="Open Project (Ctrl+O)" aria-label="Open Project (Ctrl+O)" class="tab-add-btn">
+        <button id="load-project-btn" title="Open Project (Ctrl+O)" aria-label="Open Project (Ctrl+O)" data-i18n-title="openProject" data-i18n-aria-label="openProject" class="tab-add-btn">
             <iconify-icon icon="lucide:folder-open" width="20" height="20"></iconify-icon>
         </button>
-        <button id="save-project-btn" title="Save Project (Ctrl+S)" aria-label="Save Project (Ctrl+S)" class="tab-add-btn">
+        <button id="save-project-btn" title="Save Project (Ctrl+S)" aria-label="Save Project (Ctrl+S)" data-i18n-title="saveProject" data-i18n-aria-label="saveProject" class="tab-add-btn">
             <iconify-icon icon="lucide:save" width="20" height="20"></iconify-icon>
         </button>
         <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
 
-        <button id="add-moodinfinite-tab-btn" class="tab-add-btn" title="New Moodinfinite Board" aria-label="New Moodinfinite Board" aria-haspopup="menu" aria-expanded="false" aria-controls="new-board-panel">
+        <button id="add-moodinfinite-tab-btn" class="tab-add-btn" title="New Moodinfinite Board" aria-label="New Moodinfinite Board" data-i18n-title="newMoodinfinite" data-i18n-aria-label="newMoodinfinite" aria-haspopup="menu" aria-expanded="false" aria-controls="new-board-panel">
             <iconify-icon icon="lucide:image" width="22" height="22"></iconify-icon>
         </button>
-        <button id="add-moodprompt-tab-btn" class="tab-add-btn" title="New Moodprompt Board" aria-label="New Moodprompt Board">
+        <button id="add-moodprompt-tab-btn" class="tab-add-btn" title="New Moodprompt Board" aria-label="New Moodprompt Board" data-i18n-title="newMoodprompt" data-i18n-aria-label="newMoodprompt">
             <iconify-icon icon="lucide:pen-tool" width="20" height="20"></iconify-icon>
         </button>
-        <button id="add-storyflow-tab-btn" class="tab-add-btn" title="New Moodflow Board" aria-label="New Moodflow Board">
+        <button id="add-storyflow-tab-btn" class="tab-add-btn" title="New Moodflow Board" aria-label="New Moodflow Board" data-i18n-title="newStoryflow" data-i18n-aria-label="newStoryflow">
             <iconify-icon icon="lucide:clapperboard" width="20" height="20"></iconify-icon>
         </button>
-        <button id="add-moodgantt-tab-btn" class="tab-add-btn" title="New Moodgantt Board" aria-label="New Moodgantt Board">
+        <button id="add-moodgantt-tab-btn" class="tab-add-btn" title="New Moodgantt Board" aria-label="New Moodgantt Board" data-i18n-title="newMoodgantt" data-i18n-aria-label="newMoodgantt">
             <iconify-icon icon="lucide:gantt-chart" width="20" height="20"></iconify-icon>
         </button>
 
         <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
 
-        <button id="undo-btn" class="tab-add-btn" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">
+        <button id="undo-btn" class="tab-add-btn" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)" data-i18n-title="undo" data-i18n-aria-label="undo">
             <iconify-icon icon="lucide:undo-2" width="20" height="20"></iconify-icon>
         </button>
-        <button id="redo-btn" class="tab-add-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo (Ctrl+Shift+Z)">
+        <button id="redo-btn" class="tab-add-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo (Ctrl+Shift+Z)" data-i18n-title="redo" data-i18n-aria-label="redo">
             <iconify-icon icon="lucide:redo-2" width="20" height="20"></iconify-icon>
         </button>
 
         <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
 
         <div class="tabs-list-container">
-            <div id="scroll-left-indicator" class="scroll-indicator left" role="button" tabindex="0" title="Scroll tabs left" aria-label="Scroll tabs left">
+            <div id="scroll-left-indicator" class="scroll-indicator left" role="button" tabindex="0" title="Scroll tabs left" aria-label="Scroll tabs left" data-i18n-title="scrollTabsLeft" data-i18n-aria-label="scrollTabsLeft">
                 <iconify-icon icon="lucide:chevron-left" width="16" height="16" aria-hidden="true"></iconify-icon>
             </div>
             <div class="tabs-list" id="tabs-list"></div>
-            <div id="scroll-right-indicator" class="scroll-indicator right" role="button" tabindex="0" title="Scroll tabs right" aria-label="Scroll tabs right">
+            <div id="scroll-right-indicator" class="scroll-indicator right" role="button" tabindex="0" title="Scroll tabs right" aria-label="Scroll tabs right" data-i18n-title="scrollTabsRight" data-i18n-aria-label="scrollTabsRight">
                 <iconify-icon icon="lucide:chevron-right" width="16" height="16" aria-hidden="true"></iconify-icon>
             </div>
         </div>
 
-        <button id="mobile-tabs-btn" class="tab-add-btn" title="Open Boards" aria-label="Open Boards">
+        <button id="mobile-tabs-btn" class="tab-add-btn" title="Open Boards" aria-label="Open Boards" data-i18n-title="openBoards" data-i18n-aria-label="openBoards">
             <iconify-icon icon="lucide:menu" width="20" height="20"></iconify-icon>
         </button>
 
-        <button id="mobile-context-btn" class="tab-add-btn" title="Actions" aria-label="Actions">
+        <button id="mobile-context-btn" class="tab-add-btn" title="Actions" aria-label="Actions" data-i18n-title="actions" data-i18n-aria-label="actions">
             <iconify-icon icon="lucide:more-vertical" width="20" height="20"></iconify-icon>
         </button>
 
         <div style="margin-left: auto; display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
-            <button id="save-png-btn" title="Export as PNG (Shift+S)" aria-label="Export as PNG (Shift+S)" class="tab-add-btn">
+            <button id="save-png-btn" title="Export as PNG (Shift+S)" aria-label="Export as PNG (Shift+S)" data-i18n-title="exportPng" data-i18n-aria-label="exportPng" class="tab-add-btn">
                 <iconify-icon icon="lucide:download" width="20" height="20"></iconify-icon>
             </button>
-            <button id="export-sheet-btn" title="Export as Sheet" aria-label="Export as Sheet" class="tab-add-btn" style="display:none;">
+            <button id="export-sheet-btn" title="Export as Sheet" aria-label="Export as Sheet" data-i18n-title="exportSheet" data-i18n-aria-label="exportSheet" class="tab-add-btn" style="display:none;">
                 <iconify-icon icon="lucide:table" width="20" height="20"></iconify-icon>
             </button>
-            <button id="print-btn" title="Print Tab" aria-label="Print Tab" class="tab-add-btn">
+            <button id="print-btn" title="Print Tab" aria-label="Print Tab" data-i18n-title="printTab" data-i18n-aria-label="printTab" class="tab-add-btn">
                 <iconify-icon icon="lucide:printer" width="20" height="20"></iconify-icon>
             </button>
-            <button id="copy-to-clipboard-btn" title="Copy to Clipboard (Shift+C)" aria-label="Copy to Clipboard (Shift+C)" class="tab-add-btn">
+            <button id="copy-to-clipboard-btn" title="Copy to Clipboard (Shift+C)" aria-label="Copy to Clipboard (Shift+C)" data-i18n-title="copyClipboard" data-i18n-aria-label="copyClipboard" class="tab-add-btn">
                 <iconify-icon icon="lucide:copy" width="20" height="20"></iconify-icon>
             </button>
-            <button id="palette-btn" title="Color Palettes" aria-label="Color Palettes" aria-haspopup="true" aria-expanded="false" class="tab-add-btn">
+            <button id="palette-btn" title="Color Palettes" aria-label="Color Palettes" data-i18n-title="colorPalettes" data-i18n-aria-label="colorPalettes" aria-haspopup="true" aria-expanded="false" class="tab-add-btn">
                 <iconify-icon icon="lucide:palette" width="20" height="20"></iconify-icon>
             </button>
 
@@ -147,14 +156,14 @@
             <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
 
             <!-- Share Board button -->
-            <button id="share-board-btn" type="button" class="tab-add-btn share-board-btn" title="Compartir tablero" aria-label="Compartir tablero">
+            <button id="share-board-btn" type="button" class="tab-add-btn share-board-btn" title="Share Board" aria-label="Share Board" data-i18n-title="shareBoard" data-i18n-aria-label="shareBoard">
                 <iconify-icon icon="lucide:share-2" width="16" height="16"></iconify-icon>
                 <span class="share-status-dot" aria-hidden="true"></span>
             </button>
 
             <!-- Cloud Login / Avatar button -->
             <div id="cloud-btn-wrapper" style="position: relative;">
-                <button id="cloud-login-btn" class="tab-add-btn cloud-login-btn" title="Sign in to Google Drive" aria-label="Sign in to Google Drive">
+                <button id="cloud-login-btn" class="tab-add-btn cloud-login-btn" title="Sign in to Google Drive" aria-label="Sign in to Google Drive" data-i18n-title="signInDrive" data-i18n-aria-label="signInDrive">
                     <!-- Avatar image (shown when logged in) -->
                     <img id="cloud-avatar-img" alt="Google Account avatar" referrerpolicy="no-referrer"
                         style="display:none; width:24px; height:24px; border-radius:50%; object-fit:cover;">
@@ -178,7 +187,7 @@
         <div id="moodinfinite-container" class="tab-content">
             <canvas id="moodboard-canvas"></canvas>
             <div id="canvas-empty-guide" hidden>
-                <p class="canvas-empty-title">This board is empty</p>
+                <p class="canvas-empty-title" data-i18n="boardEmptyTitle">This board is empty</p>
                 <p>Press <kbd>T</kbd> for text, <kbd>I</kbd> for an image, or <kbd>B</kbd> for a box. Middle-click drags the canvas.</p>
                 <div id="canvas-template-picker">
                     <button type="button" data-template="moodboard">Moodboard</button>
@@ -191,9 +200,9 @@
                 </div>
             </div>
             <div id="legal-links-pill" class="legal-links-pill" aria-label="Legal links">
-                <a href="privacy.html">Privacy</a>
+                <a href="privacy.html" data-i18n="privacy">Privacy</a>
                 <span class="legal-links-pill-sep" aria-hidden="true">·</span>
-                <a href="terms.html">Terms</a>
+                <a href="terms.html" data-i18n="terms">Terms</a>
             </div>
             <button id="canvas-fit-view-btn" type="button" title="Fit items into view" aria-label="Fit items into view">
                 <iconify-icon icon="lucide:maximize" width="14" height="14"></iconify-icon>
@@ -203,21 +212,21 @@
                 <canvas id="canvas-minimap-map" width="160" height="96"></canvas>
                 <div id="canvas-minimap-viewport"></div>
             </div>
-            <div id="canvas-snap-indicator" hidden>Snap on</div>
+            <div id="canvas-snap-indicator" hidden data-i18n="snapOn">Snap on</div>
             <form id="gen-meta-search" class="gen-meta-search" role="search" hidden>
-                <label class="gen-meta-visually-hidden" for="gen-meta-search-input">Buscar en el tablero</label>
+                <label class="gen-meta-visually-hidden" for="gen-meta-search-input" data-i18n="genMetaSearchAria">Search on board</label>
                 <iconify-icon icon="lucide:search" width="16" height="16" aria-hidden="true"></iconify-icon>
-                <input id="gen-meta-search-input" type="search" placeholder="Buscar prompt, modelo o LoRA" autocomplete="off" enterkeyhint="search">
-                <label class="gen-meta-visually-hidden" for="gen-meta-search-field">Campo</label>
-                <select id="gen-meta-search-field" aria-label="Campo de búsqueda">
-                    <option value="all">Todo</option>
-                    <option value="prompt">Prompt</option>
-                    <option value="model">Modelo</option>
-                    <option value="lora">LoRA</option>
+                <input id="gen-meta-search-input" type="search" placeholder="Search prompt, model or LoRA" data-i18n-placeholder="genMetaSearchPlaceholder" autocomplete="off" enterkeyhint="search">
+                <label class="gen-meta-visually-hidden" for="gen-meta-search-field" data-i18n="genMetaFieldAria">Search field</label>
+                <select id="gen-meta-search-field" aria-label="Search field" data-i18n-aria-label="genMetaFieldAria">
+                    <option value="all" data-i18n="genMetaFieldAll">All</option>
+                    <option value="prompt" data-i18n="genMetaFieldPrompt">Prompt</option>
+                    <option value="model" data-i18n="genMetaFieldModel">Model</option>
+                    <option value="lora" data-i18n="genMetaFieldLora">LoRA</option>
                 </select>
-                <button type="button" id="gen-meta-search-clear" aria-label="Limpiar búsqueda">
+                <button type="button" id="gen-meta-search-clear" aria-label="Clear search" data-i18n-aria-label="genMetaClearAria">
                     <iconify-icon icon="lucide:x" width="16" height="16" aria-hidden="true"></iconify-icon>
-                    <span class="gen-meta-search-clear-label">Limpiar</span>
+                    <span class="gen-meta-search-clear-label" data-i18n="genMetaClear">Clear</span>
                 </button>
             </form>
 
@@ -299,7 +308,7 @@
                 <button id="add-image-btn" title="Add Image (I)" aria-label="Add Image (I)" class="tool-button">
                     <iconify-icon icon="lucide:image" width="20" height="20"></iconify-icon>
                 </button>
-                <button id="ai-generate-btn" title="Generar con IA (G)" aria-label="Generar con IA (G)" class="tool-button">
+                <button id="ai-generate-btn" title="Generate with AI (G)" aria-label="Generate with AI (G)" data-i18n-title="aiEdit" data-i18n-aria-label="aiEdit" class="tool-button">
                     <iconify-icon icon="lucide:sparkles" width="20" height="20"></iconify-icon>
                 </button>
                 <!-- Video Tools Group -->
@@ -609,7 +618,7 @@
                         height="18"></iconify-icon></button><button id="duplicate-selection-btn" class="selection-tool-btn"
                     title="Duplicate (Ctrl+D)" aria-label="Duplicate (Ctrl+D)"><iconify-icon icon="lucide:copy" width="18"
                         height="18"></iconify-icon></button><button id="sel-ai-regenerate-btn" class="selection-tool-btn"
-                    title="Re-generar con IA" aria-label="Re-generar con IA" style="display:none;"><iconify-icon icon="lucide:sparkles" width="18"
+                    title="Regenerate with AI" aria-label="Regenerate with AI" data-i18n-title="aiRegenerate" data-i18n-aria-label="aiRegenerate" style="display:none;"><iconify-icon icon="lucide:sparkles" width="18"
                         height="18"></iconify-icon></button><button id="export-selection-png-btn" class="selection-tool-btn"
                     title="Export selection as PNG" aria-label="Export selection as PNG"><iconify-icon icon="lucide:download" width="18"
                         height="18"></iconify-icon></button><button id="delete-selection-btn" class="selection-tool-btn"
@@ -861,32 +870,32 @@
     </div>
 
     <!-- Gantt Workers Modal -->
-    <div id="gantt-workers-modal-overlay" class="modal-overlay">
-        <div id="gantt-workers-modal" class="app-modal" style="width: 400px; max-width: 90vw;">
+    <dialog id="gantt-workers-modal-overlay" class="modal-overlay" closedby="any" aria-labelledby="gantt-workers-title">
+        <div id="gantt-workers-modal" class="app-modal" style="width: min(400px, 90vw);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                <h2 style="margin: 0;">Manage Workers</h2>
-                <button id="close-gantt-workers-btn"
+                <h2 id="gantt-workers-title" style="margin: 0;" data-i18n="manageWorkersTitle">Manage Workers</h2>
+                <button type="button" id="close-gantt-workers-btn" aria-label="Close Manage Workers" data-i18n-aria-label="close"
                     style="background: none; border: none; color: var(--text-color); cursor: pointer;"><iconify-icon
-                        icon="lucide:x" width="20" height="20"></iconify-icon></button>
+                        icon="lucide:x" width="20" height="20" aria-hidden="true"></iconify-icon></button>
             </div>
             <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem;">
-                <input type="text" id="new-worker-input" placeholder="New worker name..." class="form-input"
+                <input type="text" id="new-worker-input" placeholder="New worker name..." data-i18n-placeholder="newWorkerPlaceholder" class="form-input"
                     style="flex-grow: 1; padding: 0.5rem; border-radius: 0; border: 1px solid var(--border-color); background: #121110; color: var(--text-color);">
-                <button id="add-worker-btn" class="modal-button confirm" style="padding: 0.5rem 1rem;">Add</button>
+                <button type="button" id="add-worker-btn" class="modal-button confirm" style="padding: 0.5rem 1rem;" data-i18n="add">Add</button>
             </div>
             <div id="gantt-workers-list"
                 style="max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.5rem;">
                 <!-- Worker items injected here -->
             </div>
         </div>
-    </div>
+    </dialog>
 
     <input type="file" id="image-input" accept="image/png, image/jpeg, image/gif, image/svg+xml, image/webp"
         style="display: none;" multiple>
     <input type="file" id="video-input" accept="video/mp4, video/webm, video/ogg"
         style="display: none;" multiple>
     <input type="file" id="project-input" accept=".json, .mood" style="display: none;">
-    <input type="file" id="prompt-image-input" accept="image/png, image/jpeg, image/webp" style="display: none;">
+    <input type="file" id="prompt-image-input" accept="image/png, image/jpeg, image/gif, image/svg+xml, image/webp" style="display: none;">
     <input type="file" id="grid-cell-image-input" accept="image/*" multiple style="display: none;">
 
     <!-- User account dropdown menu -->
@@ -903,33 +912,33 @@
 
         <button id="cloud-menu-save" class="cloud-menu-item" title="Ctrl+Alt+S" aria-label="Save to Drive (Ctrl+Alt+S)">
             <iconify-icon icon="lucide:cloud-upload" width="16" height="16"></iconify-icon>
-            Save to Drive
+            <span data-i18n="saveToDrive">Save to Drive</span>
         </button>
         <button id="cloud-menu-open" class="cloud-menu-item" title="Ctrl+Alt+O" aria-label="Open from Drive (Ctrl+Alt+O)">
             <iconify-icon icon="lucide:cloud-download" width="16" height="16"></iconify-icon>
-            Open from Drive
+            <span data-i18n="openFromDrive">Open from Drive</span>
         </button>
         <button id="cloud-menu-shares" class="cloud-menu-item">
             <iconify-icon icon="lucide:link-2" width="16" height="16"></iconify-icon>
-            Links compartidos
+            <span data-i18n="sharedLinks">Shared Links</span>
         </button>
         <a id="cloud-menu-metrics" class="cloud-menu-item" href="analytics.html" target="_blank" rel="noopener noreferrer" hidden>
             <iconify-icon icon="lucide:bar-chart-3" width="16" height="16"></iconify-icon>
-            Métricas internas
+            <span data-i18n="internalMetrics">Internal Metrics</span>
         </a>
         <div class="cloud-menu-divider"></div>
 
         <!-- Autosave Settings -->
         <div class="cloud-menu-autosave-section">
             <div class="cloud-autosave-row">
-                <span class="cloud-autosave-label">Autosave to Drive</span>
+                <span class="cloud-autosave-label" data-i18n="autosaveDrive">Autosave to Drive</span>
                 <label class="switch">
                     <input type="checkbox" id="cloud-autosave-toggle">
                     <span class="slider round"></span>
                 </label>
             </div>
             <div class="cloud-autosave-row">
-                <span class="cloud-autosave-sublabel">Interval (min)</span>
+                <span class="cloud-autosave-sublabel" data-i18n="intervalMin">Interval (min)</span>
                 <select id="cloud-autosave-interval" class="cloud-autosave-select">
                     <option value="1">1 min</option>
                     <option value="2">2 min</option>
@@ -944,145 +953,165 @@
 
         <button id="cloud-menu-settings" class="cloud-menu-item">
             <iconify-icon icon="lucide:settings" width="16" height="16"></iconify-icon>
-            Configurar ComfyUI
+            <span data-i18n="configureComfy">Configure ComfyUI</span>
         </button>
+        <div class="cloud-menu-divider"></div>
+        <div class="cloud-menu-prefs" role="group" aria-label="Preferences" data-i18n-aria-label="preferences">
+            <div class="cloud-autosave-row">
+                <span class="cloud-autosave-label" id="lang-switcher-label" data-i18n="language">Language</span>
+                <div id="lang-switcher" class="lang-switcher" role="group" aria-labelledby="lang-switcher-label">
+                    <button type="button" class="lang-switch-btn" data-lang-btn="en" aria-pressed="true">EN</button>
+                    <button type="button" class="lang-switch-btn" data-lang-btn="es" aria-pressed="false">ES</button>
+                </div>
+            </div>
+            <div class="cloud-autosave-row">
+                <label for="metrics-optout-toggle" class="cloud-autosave-label" data-i18n="analyticsShareLabel">Share anonymous usage analytics</label>
+                <label class="switch">
+                    <input type="checkbox" id="metrics-optout-toggle" checked aria-describedby="metrics-optout-dnt-note">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+            <p id="metrics-optout-dnt-note" class="cloud-menu-privacy-note" data-i18n="analyticsDntNotice" hidden>
+                Disabled by your browser's Do Not Track / Global Privacy Control signal.
+            </p>
+        </div>
         <div class="cloud-menu-divider"></div>
         <!-- Storage meter -->
         <div id="cloud-menu-storage" class="cloud-menu-storage" style="display:none;"></div>
         <button id="cloud-menu-switch" class="cloud-menu-item">
             <iconify-icon icon="lucide:refresh-cw" width="16" height="16"></iconify-icon>
-            Switch Account
+            <span data-i18n="switchAccount">Switch Account</span>
         </button>
         <button id="cloud-menu-signout" class="cloud-menu-item cloud-menu-item--danger">
             <iconify-icon icon="lucide:log-out" width="16" height="16"></iconify-icon>
-            Sign Out
+            <span data-i18n="signOut">Sign Out</span>
         </button>
         <div class="cloud-menu-divider"></div>
         <div class="cloud-menu-legal">
-            <a href="privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a>
+            <a href="privacy.html" target="_blank" rel="noopener noreferrer" data-i18n="privacy">Privacy</a>
             <span class="cloud-menu-legal-sep">·</span>
-            <a href="terms.html" target="_blank" rel="noopener noreferrer">Terms</a>
+            <a href="terms.html" target="_blank" rel="noopener noreferrer" data-i18n="terms">Terms</a>
         </div>
     </div>
 
     <div id="context-menu">
-        <div class="menu-item"><label class="menu-label">Colors</label>
+        <div class="menu-item"><label class="menu-label" data-i18n="colors">Colors</label>
             <div class="flex items-center gap-2"><input type="color" id="bg-color-picker" class="color-picker-input"
                     value="#121110" title="Background Color"><input type="color" id="accent-color-picker"
                     class="color-picker-input" value="#D4A359" title="Accent Color"><input type="color"
                     id="grid-color-picker" class="color-picker-input" value="#F4F1EA" title="Grid Color"></div>
         </div>
-        <div class="menu-item"><label for="drop-shadow-toggle" class="menu-label">Drop Shadow</label><label
+        <div class="menu-item"><label for="drop-shadow-toggle" class="menu-label" data-i18n="dropShadow">Drop Shadow</label><label
                 class="switch"><input type="checkbox" id="drop-shadow-toggle" checked><span
                     class="slider"></span></label></div>
-        <div class="menu-item"><label for="show-notifications-toggle" class="menu-label">Show
+        <div class="menu-item"><label for="show-notifications-toggle" class="menu-label" data-i18n="showNotifications">Show
                 Notifications</label><label class="switch"><input type="checkbox" id="show-notifications-toggle"
                     checked><span class="slider"></span></label></div>
         <div class="border-t my-2" id="opacity-separator" style="border-color:var(--border-color);display:none"></div>
         <div class="menu-item" id="opacity-slider-container" style="display:none"><label for="item-opacity-slider"
-                class="menu-label">Opacity</label>
+                class="menu-label" data-i18n="opacity">Opacity</label>
             <div class="flex items-center gap-2" style="width:60%"><input type="range" id="item-opacity-slider"
                     min="0.05" max="1" step="0.05" value="1" class="slider-input">
                 <div id="item-opacity-value" class="slider-value-box">100%</div>
             </div>
         </div>
         <div class="border-t my-2" style="border-color:var(--border-color)"></div>
-        <div class="menu-item"><label for="show-grid-toggle" class="menu-label">Show Grid</label><label
+        <div class="menu-item"><label for="show-grid-toggle" class="menu-label" data-i18n="showGrid">Show Grid</label><label
                 class="switch"><input type="checkbox" id="show-grid-toggle" checked><span class="slider"></span></label>
         </div>
-        <div class="menu-item"><label for="snap-grid-toggle" class="menu-label">Snap to Grid</label><label
+        <div class="menu-item"><label for="snap-grid-toggle" class="menu-label" data-i18n="snapToGrid">Snap to Grid</label><label
                 class="switch"><input type="checkbox" id="snap-grid-toggle" checked><span class="slider"></span></label>
         </div>
-        <div class="menu-item"><label for="grid-opacity-slider" class="menu-label">Grid Opacity</label>
+        <div class="menu-item"><label for="grid-opacity-slider" class="menu-label" data-i18n="gridOpacity">Grid Opacity</label>
             <div class="flex items-center gap-2" style="width:60%"><input type="range" id="grid-opacity-slider" min="0"
                     max="1" step="0.05" value="0.05" class="slider-input">
                 <div id="grid-opacity-value" class="slider-value-box">5%</div>
             </div>
         </div>
-        <div class="menu-item"><label for="grid-size-slider" class="menu-label">Grid Size</label>
+        <div class="menu-item"><label for="grid-size-slider" class="menu-label" data-i18n="gridSize">Grid Size</label>
             <div class="flex items-center gap-2" style="width:60%"><input type="range" id="grid-size-slider" min="10"
                     max="200" value="50" class="slider-input">
                 <div id="grid-size-value" class="slider-value-box">50px</div>
             </div>
         </div>
         <div class="border-t my-2" id="download-separator" style="border-color:var(--border-color);display:none"></div>
-        <div class="menu-item" id="download-image-btn" style="display:none"><span class="menu-label">Download
+        <div class="menu-item" id="download-image-btn" style="display:none"><span class="menu-label" data-i18n="downloadSource">Download
                 Source</span><iconify-icon icon="lucide:download" width="18" height="18"></iconify-icon></div>
-        <div class="menu-item" id="context-connect-btn" style="display:none"><span class="menu-label">Connect
+        <div class="menu-item" id="context-connect-btn" style="display:none"><span class="menu-label" data-i18n="connectTo">Connect
                 to...</span><iconify-icon icon="lucide:share-2" width="18" height="18"></iconify-icon></div>
-        <div class="menu-item" id="context-export-selection-btn" style="display:none"><span class="menu-label">Export selection as PNG</span><iconify-icon icon="lucide:download" width="18" height="18"></iconify-icon></div>
-        <button type="button" class="menu-item" id="context-ai-edit-btn" style="display:none"><span class="menu-label">Editar con IA...</span><iconify-icon icon="lucide:sparkles" width="18" height="18"></iconify-icon></button>
-        <button type="button" class="menu-item" id="context-ai-remove-bg-btn" style="display:none"><span class="menu-label">Quitar fondo (IA)</span><iconify-icon icon="lucide:scissors" width="18" height="18"></iconify-icon></button>
-        <button type="button" class="menu-item" id="context-ai-regenerate-btn" style="display:none"><span class="menu-label">Re-generar con IA</span><iconify-icon icon="lucide:refresh-cw" width="18" height="18"></iconify-icon></button>
-        <button type="button" class="menu-item" id="gen-meta-open-btn" style="display:none"><span class="menu-label">Datos de generación</span><iconify-icon icon="lucide:file-text" width="18" height="18"></iconify-icon></button>
-        <button type="button" class="menu-item" id="export-share-mood-btn"><span class="menu-label">Exportar para compartir (.mood)</span><iconify-icon icon="lucide:share" width="18" height="18"></iconify-icon></button>
+        <div class="menu-item" id="context-export-selection-btn" style="display:none"><span class="menu-label" data-i18n="exportSelectionPng">Export selection as PNG</span><iconify-icon icon="lucide:download" width="18" height="18"></iconify-icon></div>
+        <button type="button" class="menu-item" id="context-ai-edit-btn" style="display:none"><span class="menu-label" data-i18n="aiEdit">Edit with AI...</span><iconify-icon icon="lucide:sparkles" width="18" height="18"></iconify-icon></button>
+        <button type="button" class="menu-item" id="context-ai-remove-bg-btn" style="display:none"><span class="menu-label" data-i18n="aiRemoveBg">Remove background (AI)</span><iconify-icon icon="lucide:scissors" width="18" height="18"></iconify-icon></button>
+        <button type="button" class="menu-item" id="context-ai-regenerate-btn" style="display:none"><span class="menu-label" data-i18n="aiRegenerate">Regenerate with AI</span><iconify-icon icon="lucide:refresh-cw" width="18" height="18"></iconify-icon></button>
+        <button type="button" class="menu-item" id="gen-meta-open-btn" style="display:none"><span class="menu-label" data-i18n="genMetaOpen">Generation metadata</span><iconify-icon icon="lucide:file-text" width="18" height="18"></iconify-icon></button>
+        <button type="button" class="menu-item" id="export-share-mood-btn"><span class="menu-label" data-i18n="exportShareMood">Export for sharing (.mood)</span><iconify-icon icon="lucide:share" width="18" height="18"></iconify-icon></button>
         <div class="border-t my-2" id="delete-separator" style="border-color:var(--border-color)"></div>
-        <div class="menu-item" id="delete-item-btn"><span class="menu-label text-red-500">Delete
+        <div class="menu-item" id="delete-item-btn"><span class="menu-label text-red-500" data-i18n="deleteSelected">Delete
                 Selected</span><iconify-icon icon="lucide:trash-2" width="18" height="18"
                 class="text-red-500"></iconify-icon></div>
     </div>
 
     <div id="tab-context-menu">
-        <div class="menu-item" id="rename-tab-btn"><span class="menu-label">Rename</span></div>
-        <div class="menu-item" id="duplicate-tab-btn"><span class="menu-label">Duplicate</span></div>
+        <div class="menu-item" id="rename-tab-btn"><span class="menu-label" data-i18n="rename">Rename</span></div>
+        <div class="menu-item" id="duplicate-tab-btn"><span class="menu-label" data-i18n="duplicate">Duplicate</span></div>
         <div class="border-t my-2" style="border-color:var(--border-color)"></div>
-        <div class="menu-item" id="pin-tab-btn"><span class="menu-label">Pin to Start</span></div>
-        <div class="menu-item" id="send-tab-to-start-btn"><span class="menu-label">Send to Start</span></div>
-        <div class="menu-item" id="send-tab-to-last-btn"><span class="menu-label">Send to Last</span></div>
+        <div class="menu-item" id="pin-tab-btn"><span class="menu-label" data-i18n="pinToStart">Pin to Start</span></div>
+        <div class="menu-item" id="send-tab-to-start-btn"><span class="menu-label" data-i18n="sendToStart">Send to Start</span></div>
+        <div class="menu-item" id="send-tab-to-last-btn"><span class="menu-label" data-i18n="sendToLast">Send to Last</span></div>
         <div class="border-t my-2" style="border-color:var(--border-color)"></div>
-        <div class="menu-item" id="close-context-tab-btn"><span class="menu-label text-red-500">Close Tab</span></div>
+        <div class="menu-item" id="close-context-tab-btn"><span class="menu-label text-red-500" data-i18n="closeTab">Close Tab</span></div>
     </div>
 
     <div id="gantt-context-menu" class="context-menu" style="display: none;">
         <div class="menu-item" id="gantt-copy-link-btn">
-            <span class="menu-label">Copy Link to Canvas</span>
+            <span class="menu-label" data-i18n="copyLinkToCanvas">Copy Link to Canvas</span>
             <iconify-icon icon="lucide:link" width="18" height="18"></iconify-icon>
         </div>
     </div>
 
     <div id="storyflow-context-menu" class="context-menu">
         <div class="menu-item" id="sf-add-left-btn">
-            <span class="menu-label">Add Frame Left</span>
+            <span class="menu-label" data-i18n="addFrameLeft">Add Frame Left</span>
             <iconify-icon icon="lucide:arrow-left-to-line" width="18" height="18"></iconify-icon>
         </div>
         <div class="menu-item" id="sf-add-right-btn">
-            <span class="menu-label">Add Frame Right</span>
+            <span class="menu-label" data-i18n="addFrameRight">Add Frame Right</span>
             <iconify-icon icon="lucide:arrow-right-to-line" width="18" height="18"></iconify-icon>
         </div>
         <div class="border-t my-2" style="border-color:var(--border-color)"></div>
         <div class="menu-item" id="sf-duplicate-btn">
-            <span class="menu-label">Duplicate Frame</span>
+            <span class="menu-label" data-i18n="duplicateFrame">Duplicate Frame</span>
             <iconify-icon icon="lucide:copy-plus" width="18" height="18"></iconify-icon>
         </div>
         <div class="menu-item" id="sf-clear-btn">
-            <span class="menu-label">Clear Frame</span>
+            <span class="menu-label" data-i18n="clearFrame">Clear Frame</span>
             <iconify-icon icon="lucide:eraser" width="18" height="18"></iconify-icon>
         </div>
         <div class="border-t my-2" style="border-color:var(--border-color)"></div>
         <div class="menu-item" id="sf-send-start-btn">
-            <span class="menu-label">Send to Start</span>
+            <span class="menu-label" data-i18n="sendToStart">Send to Start</span>
             <iconify-icon icon="lucide:skip-back" width="18" height="18"></iconify-icon>
         </div>
         <div class="menu-item" id="sf-move-left-btn">
-            <span class="menu-label">Move Left</span>
+            <span class="menu-label" data-i18n="moveLeft">Move Left</span>
             <iconify-icon icon="lucide:arrow-left" width="18" height="18"></iconify-icon>
         </div>
         <div class="menu-item" id="sf-move-right-btn">
-            <span class="menu-label">Move Right</span>
+            <span class="menu-label" data-i18n="moveRight">Move Right</span>
             <iconify-icon icon="lucide:arrow-right" width="18" height="18"></iconify-icon>
         </div>
         <div class="menu-item" id="sf-send-last-btn">
-            <span class="menu-label">Send to Last</span>
+            <span class="menu-label" data-i18n="sendToLast">Send to Last</span>
             <iconify-icon icon="lucide:skip-forward" width="18" height="18"></iconify-icon>
         </div>
         <div class="border-t my-2" style="border-color:var(--border-color)"></div>
         <div class="menu-item" id="sf-download-img-btn">
-            <span class="menu-label">Download Image</span>
+            <span class="menu-label" data-i18n="downloadImage">Download Image</span>
             <iconify-icon icon="lucide:image-down" width="18" height="18"></iconify-icon>
         </div>
         <div class="border-t my-2" style="border-color:var(--border-color)"></div>
         <div class="menu-item" id="sf-delete-btn">
-            <span class="menu-label text-red-500">Delete Frame</span>
+            <span class="menu-label text-red-500" data-i18n="deleteFrame">Delete Frame</span>
             <iconify-icon icon="lucide:trash-2" width="18" height="18" class="text-red-500"></iconify-icon>
         </div>
     </div>
@@ -1090,70 +1119,70 @@
     <div id="palette-panel"></div>
     <div id="new-board-panel" role="menu" aria-labelledby="add-moodinfinite-tab-btn"></div>
     <div id="icon-picker-panel"></div>
-    <div id="confirmation-modal-overlay" class="modal-overlay">
+    <dialog id="confirmation-modal-overlay" class="modal-overlay" closedby="any" aria-labelledby="confirmation-modal-title">
         <div id="confirmation-modal" class="app-modal">
-            <h2>Create New Board?</h2>
-            <p>All unsaved changes will be lost. Are you sure you want to continue?</p>
-            <div class="modal-buttons"><button id="cancel-new-btn" class="modal-button cancel">Cancel</button><button
-                    id="confirm-new-btn" class="modal-button confirm">Yes, Clear Board</button></div>
+            <h2 id="confirmation-modal-title" data-i18n="confirmNewTitle">Create New Board?</h2>
+            <p data-i18n="confirmNewDesc">All unsaved changes will be lost. Are you sure you want to continue?</p>
+            <div class="modal-buttons"><button type="button" id="cancel-new-btn" class="modal-button cancel" autofocus data-i18n="cancel">Cancel</button><button
+                    type="button" id="confirm-new-btn" class="modal-button confirm" data-i18n="confirmNewBtn">Yes, Clear Board</button></div>
         </div>
-    </div>
-    <div id="close-board-modal-overlay" class="modal-overlay">
+    </dialog>
+    <dialog id="close-board-modal-overlay" class="modal-overlay" closedby="any" aria-labelledby="close-board-modal-title">
         <div id="close-board-modal" class="app-modal">
-            <h2>Close Board?</h2>
-            <p>Are you sure you want to close this board? Any unsaved data will be lost.</p>
+            <h2 id="close-board-modal-title" data-i18n="confirmCloseTitle">Close Board?</h2>
+            <p data-i18n="confirmCloseDesc">Are you sure you want to close this board? Any unsaved data will be lost.</p>
             <div class="modal-buttons">
-                <button id="cancel-close-btn" class="modal-button cancel">Cancel</button>
-                <button id="confirm-close-btn" class="modal-button confirm">Yes, Close Board</button>
+                <button type="button" id="cancel-close-btn" class="modal-button cancel" autofocus data-i18n="cancel">Cancel</button>
+                <button type="button" id="confirm-close-btn" class="modal-button confirm" data-i18n="confirmCloseBtn">Yes, Close Board</button>
             </div>
         </div>
-    </div>
-    <div id="delete-group-modal-overlay" class="modal-overlay">
+    </dialog>
+    <dialog id="delete-group-modal-overlay" class="modal-overlay" closedby="any" aria-labelledby="delete-modal-title">
         <div id="delete-group-modal" class="app-modal">
-            <h2 id="delete-modal-title">Delete Group?</h2>
-            <p id="delete-modal-desc">Are you sure you want to delete this group and all its tasks?</p>
+            <h2 id="delete-modal-title" data-i18n="deleteGroupTitle">Delete Group?</h2>
+            <p id="delete-modal-desc" data-i18n="deleteGroupDesc">Are you sure you want to delete this group and all its tasks?</p>
             <div class="modal-buttons">
-                <button id="cancel-delete-group-btn" class="modal-button cancel">Cancel</button>
-                <button id="confirm-delete-group-btn" class="modal-button confirm">Yes, Delete</button>
+                <button type="button" id="cancel-delete-group-btn" class="modal-button cancel" autofocus data-i18n="cancel">Cancel</button>
+                <button type="button" id="confirm-delete-group-btn" class="modal-button confirm" data-i18n="deleteConfirmBtn">Yes, Delete</button>
             </div>
         </div>
-    </div>
-    <div id="input-modal-overlay">
+    </dialog>
+    <dialog id="input-modal-overlay" class="modal-overlay" closedby="any" aria-labelledby="input-modal-title">
         <div id="input-modal">
-            <h2 id="input-modal-title">Add Link</h2>
+            <h2 id="input-modal-title" data-i18n="addLink">Add Link</h2>
             <div class="input-modal-group">
-                <label for="link-url-input">URL (Hyperlink)</label>
+                <label for="link-url-input" data-i18n="linkUrlLabel">URL (Hyperlink)</label>
                 <input type="text" id="link-url-input" placeholder="https://example.com" autofocus>
             </div>
             <div class="input-modal-group">
-                <label for="link-title-input">Title (Optional)</label>
+                <label for="link-title-input" data-i18n="linkTitleLabel">Title (Optional)</label>
                 <input type="text" id="link-title-input" placeholder="My Website">
             </div>
             <div class="modal-buttons">
-                <button id="cancel-input-btn" class="modal-button cancel">Cancel</button>
-                <button id="confirm-input-btn" class="modal-button confirm">Confirm</button>
+                <button type="button" id="cancel-input-btn" class="modal-button cancel" data-i18n="cancel">Cancel</button>
+                <button type="button" id="confirm-input-btn" class="modal-button confirm" data-i18n="confirm">Confirm</button>
             </div>
         </div>
-    </div>
+    </dialog>
 
     <!-- Note Editor Modal -->
-    <div id="note-editor-overlay">
+    <dialog id="note-editor-overlay" class="modal-overlay" closedby="closerequest" aria-label="Note Editor" data-i18n-aria-label="noteEditorTitle">
         <div id="note-editor-modal">
             <div id="note-editor-header">
-                <input type="text" id="note-title-input" placeholder="Title (optional)" spellcheck="true"
+                <input type="text" id="note-title-input" placeholder="Title (optional)" data-i18n-placeholder="noteTitlePlaceholder" spellcheck="true"
                     autocomplete="off">
                 <div id="note-editor-toolbar">
-                    <button class="note-fmt-btn" data-fmt="bold" title="Bold (**text**)" aria-label="Bold (**text**)" tabindex="-1"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="bold" title="Bold (**text**)" aria-label="Bold (**text**)" tabindex="-1"><iconify-icon
                             icon="lucide:bold" width="16" height="16"></iconify-icon></button>
-                    <button class="note-fmt-btn" data-fmt="italic" title="Italic (*text*)" aria-label="Italic (*text*)" tabindex="-1"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="italic" title="Italic (*text*)" aria-label="Italic (*text*)" tabindex="-1"><iconify-icon
                             icon="lucide:italic" width="16" height="16"></iconify-icon></button>
-                    <button class="note-fmt-btn" data-fmt="h1" title="Heading 1" aria-label="Heading 1" tabindex="-1"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="h1" title="Heading 1" aria-label="Heading 1" tabindex="-1"><iconify-icon
                             icon="lucide:heading-1" width="16" height="16"></iconify-icon></button>
-                    <button class="note-fmt-btn" data-fmt="h2" title="Heading 2" aria-label="Heading 2" tabindex="-1"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="h2" title="Heading 2" aria-label="Heading 2" tabindex="-1"><iconify-icon
                             icon="lucide:heading-2" width="16" height="16"></iconify-icon></button>
-                    <button class="note-fmt-btn" data-fmt="bullet" title="Bullet List" aria-label="Bullet List" tabindex="-1"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="bullet" title="Bullet List" aria-label="Bullet List" tabindex="-1"><iconify-icon
                             icon="lucide:list" width="16" height="16"></iconify-icon></button>
-                    <button class="note-fmt-btn" data-fmt="code" title="Inline Code" aria-label="Inline Code" tabindex="-1"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="code" title="Inline Code" aria-label="Inline Code" tabindex="-1"><iconify-icon
                             icon="lucide:code" width="16" height="16"></iconify-icon></button>
                 </div>
             </div>
@@ -1167,17 +1196,17 @@
                     <span id="note-md-hint">Markdown: **bold** · *italic* · # H1 · ## H2 · - list</span>
                 </div>
                 <div class="modal-buttons" style="margin:0; padding:0; background:none; border:none;">
-                    <button id="cancel-note-btn" class="modal-button cancel">Cancel</button>
-                    <button id="confirm-note-btn" class="modal-button confirm">Done</button>
+                    <button type="button" id="cancel-note-btn" class="modal-button cancel" data-i18n="cancel">Cancel</button>
+                    <button type="button" id="confirm-note-btn" class="modal-button confirm" data-i18n="noteEditorDone">Done</button>
                 </div>
             </div>
         </div>
-    </div>
-    <div id="help-modal-overlay">
-        <div id="help-modal"><button id="close-help-btn">&times;</button><img
+    </dialog>
+    <dialog id="help-modal-overlay" class="modal-overlay" closedby="any" aria-labelledby="help-modal-title">
+        <div id="help-modal"><button type="button" id="close-help-btn" aria-label="Close help" data-i18n-aria-label="close">&times;</button><img
                 src="_branding/_png/moodinfinite__Logotipo_alpha.png"
                 alt="Moodinfinite Logo" style="width: 27vh;height: 9vh;margin: 0 auto 1rem;">
-            <h2>Moodinfinite Help</h2>
+            <h2 id="help-modal-title" data-i18n="helpTitle">Moodinfinite Help</h2>
             <div class="help-content">
                 <h3>Welcome!</h3>
                 <p>Moodinfinite is a professional digital canvas for your ideas. Add images, text, arrows, connectors,
@@ -1280,25 +1309,45 @@
                         title="View on GitHub" aria-label="View on GitHub"><iconify-icon icon="lucide:github" width="16"
                             height="16"></iconify-icon></a>
                 </div>
+                <div class="help-prefs-section" role="group" aria-labelledby="help-prefs-heading">
+                    <h3 id="help-prefs-heading" data-i18n="preferencesAndPrivacy">Preferences &amp; Privacy</h3>
+                    <div class="cloud-autosave-row">
+                        <span class="cloud-autosave-label" id="help-lang-switcher-label" data-i18n="language">Language</span>
+                        <div id="help-lang-switcher" class="lang-switcher" role="group" aria-labelledby="help-lang-switcher-label">
+                            <button type="button" class="lang-switch-btn" data-lang-btn="en" aria-pressed="true">EN</button>
+                            <button type="button" class="lang-switch-btn" data-lang-btn="es" aria-pressed="false">ES</button>
+                        </div>
+                    </div>
+                    <div class="cloud-autosave-row">
+                        <label for="help-metrics-optout-toggle" class="cloud-autosave-label" data-i18n="analyticsShareLabel">Share anonymous usage analytics</label>
+                        <label class="switch">
+                            <input type="checkbox" id="help-metrics-optout-toggle" checked aria-describedby="help-metrics-optout-dnt-note">
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+                    <p id="help-metrics-optout-dnt-note" class="cloud-menu-privacy-note" data-i18n="analyticsDntNotice" hidden>
+                        Disabled by your browser's Do Not Track / Global Privacy Control signal.
+                    </p>
+                </div>
                 <div class="help-modal-legal" style="margin-top:1.25rem; text-align:center; font-size:0.82rem; color:var(--text-color-light);">
-                    <a href="privacy.html" target="_blank" rel="noopener noreferrer" style="color:var(--switch-bg-checked);text-decoration:none;">Privacy Policy</a>
+                    <a href="privacy.html" target="_blank" rel="noopener noreferrer" style="color:var(--switch-bg-checked);text-decoration:none;" data-i18n="privacyPolicy">Privacy Policy</a>
                     <span style="margin: 0 0.5rem; opacity: 0.5;">·</span>
-                    <a href="terms.html" target="_blank" rel="noopener noreferrer" style="color:var(--switch-bg-checked);text-decoration:none;">Terms of Service</a>
+                    <a href="terms.html" target="_blank" rel="noopener noreferrer" style="color:var(--switch-bg-checked);text-decoration:none;" data-i18n="termsOfService">Terms of Service</a>
                 </div>
             </div>
         </div>
-    </div>
-    <div id="asset-library-overlay" class="modal-overlay">
+    </dialog>
+    <dialog id="asset-library-overlay" class="modal-overlay" closedby="any" aria-labelledby="asset-library-title">
         <div id="asset-library-modal" class="app-modal"
-            style="max-width: 800px; width: 90vw; height: 80vh; display: flex; flex-direction: column; text-align: left;">
+            style="width: min(800px, 90vw); height: 80dvh; display: flex; flex-direction: column; text-align: left;">
             <div
                 style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-shrink: 0; gap: 1rem;">
-                <h2 style="margin: 0; white-space: nowrap;">Asset Library</h2>
+                <h2 id="asset-library-title" style="margin: 0; white-space: nowrap;" data-i18n="assetLibraryTitle">Asset Library</h2>
                 <select id="asset-library-filter" class="form-input"
                     style="flex-grow: 1; max-width: 300px; background: #121110; border: 1px solid var(--border-color); color: var(--text-color); border-radius: 0; padding: 0.5rem;">
-                    <option value="all">All Assets</option>
+                    <option value="all" data-i18n="allAssets">All Assets</option>
                 </select>
-                <button id="close-asset-library-btn" class="modal-button cancel"
+                <button type="button" id="close-asset-library-btn" class="modal-button cancel" aria-label="Close Asset Library" data-i18n-aria-label="close"
                     style="padding: 0.5rem; width: auto; height: auto; flex-shrink: 0;">&times;</button>
             </div>
             <div id="asset-library-grid"
@@ -1309,10 +1358,10 @@
                 style="display: none; flex-direction: column; align-items: center; justify-content: center; padding: 3rem; color: var(--text-color-light);">
                 <iconify-icon icon="lucide:image-off" width="48" height="48"
                     style="margin-bottom: 1rem; opacity: 0.5;"></iconify-icon>
-                <p>No images found in your current session.</p>
+                <p data-i18n="assetLibraryEmpty">No images found in your current session.</p>
             </div>
         </div>
-    </div>
+    </dialog>
     <div id="toast-container"></div>
 
     <!-- ─── CLOUD SYNC: Bottom-left status indicator ──────────────────── -->
@@ -1324,30 +1373,30 @@
     </div>
 
     <!-- ─── CLOUD SYNC: Conflict Resolution Modal ────────────────────────── -->
-    <div id="cloud-conflict-overlay" class="cloud-modal-overlay" style="display:none;">
+    <dialog id="cloud-conflict-overlay" class="modal-overlay cloud-modal-overlay" closedby="any" aria-labelledby="cloud-conflict-title">
         <div class="cloud-modal app-modal">
             <div class="cloud-modal-icon">
                 <iconify-icon icon="lucide:git-merge" width="28" height="28" style="color: #D4A359;"></iconify-icon>
             </div>
-            <h2 class="cloud-modal-title">Sync Conflict</h2>
+            <h2 id="cloud-conflict-title" class="cloud-modal-title" data-i18n="syncConflictTitle">Sync Conflict</h2>
             <p class="cloud-modal-desc">
                 A file named <strong id="cloud-conflict-filename"></strong> already exists in your
                 Moodinfinite Drive folder.<br>
                 Drive version last modified: <strong id="cloud-conflict-drivedate"></strong>
             </p>
             <div class="cloud-modal-actions">
-                <button id="cloud-conflict-keep-drive" class="modal-button cancel" style="flex:1;">
+                <button type="button" id="cloud-conflict-keep-drive" class="modal-button cancel" style="flex:1;">
                     <iconify-icon icon="lucide:cloud" width="14" height="14"></iconify-icon>
-                    Keep Drive Version
+                    <span data-i18n="keepDriveVersion">Keep Drive Version</span>
                 </button>
-                <button id="cloud-conflict-keep-local" class="modal-button confirm" style="flex:1;">
+                <button type="button" id="cloud-conflict-keep-local" class="modal-button confirm" style="flex:1;">
                     <iconify-icon icon="lucide:hard-drive" width="14" height="14"></iconify-icon>
-                    Overwrite with Local
+                    <span data-i18n="overwriteWithLocal">Overwrite with Local</span>
                 </button>
             </div>
-            <button id="cloud-conflict-cancel" class="cloud-modal-cancel-link">Cancel</button>
+            <button type="button" id="cloud-conflict-cancel" class="cloud-modal-cancel-link" autofocus data-i18n="cancel">Cancel</button>
         </div>
-    </div>
+    </dialog>
 
     <!-- ─── TAB SWITCHER ────────────────────────────────────────────────── -->
     <div id="tab-switcher-overlay" style="display: none;">
@@ -1355,27 +1404,27 @@
     </div>
 
     <!-- ─── CLOUD SYNC: Delete File Confirmation ───────────────────────── -->
-    <div id="cloud-delete-confirm-overlay" class="cloud-modal-overlay" style="display:none; z-index:10000;">
+    <dialog id="cloud-delete-confirm-overlay" class="modal-overlay cloud-modal-overlay" closedby="any" aria-labelledby="cloud-delete-confirm-title">
         <div class="cloud-modal app-modal">
-            <h2>Delete File?</h2>
-            <p id="cloud-delete-confirm-desc">Are you sure you want to permanently delete this file from Google Drive?</p>
+            <h2 id="cloud-delete-confirm-title" data-i18n="deleteFileTitle">Delete File?</h2>
+            <p id="cloud-delete-confirm-desc" data-i18n="deleteFileDesc">Are you sure you want to permanently delete this file from Google Drive?</p>
             <div class="modal-buttons">
-                <button id="cloud-delete-cancel-btn" class="modal-button cancel">Cancel</button>
-                <button id="cloud-delete-confirm-btn" class="modal-button confirm">Yes, Delete</button>
+                <button type="button" id="cloud-delete-cancel-btn" class="modal-button cancel" autofocus data-i18n="cancel">Cancel</button>
+                <button type="button" id="cloud-delete-confirm-btn" class="modal-button confirm" data-i18n="deleteConfirmBtn">Yes, Delete</button>
             </div>
         </div>
-    </div>
+    </dialog>
 
     <!-- ─── CLOUD SYNC: Drive File Picker ───────────────────────────────── -->
-    <div id="cloud-picker-overlay" class="cloud-modal-overlay" style="display:none;">
+    <dialog id="cloud-picker-overlay" class="modal-overlay cloud-modal-overlay" closedby="any" aria-labelledby="cloud-picker-title">
         <div class="cloud-modal app-modal cloud-picker-modal">
             <div class="cloud-picker-header">
                 <div style="display:flex; align-items:center; gap:0.5rem;">
                     <iconify-icon icon="lucide:hard-drive" width="20" height="20"
                         style="color:var(--switch-bg-checked);"></iconify-icon>
-                    <h2 class="cloud-modal-title" style="margin:0;">Open from Drive</h2>
+                    <h2 id="cloud-picker-title" class="cloud-modal-title" style="margin:0;" data-i18n="openFromDrive">Open from Drive</h2>
                 </div>
-                <button id="cloud-picker-cancel" class="tab-add-btn" title="Cancel" aria-label="Cancel">
+                <button type="button" id="cloud-picker-cancel" class="tab-add-btn" title="Cancel" aria-label="Cancel" data-i18n-title="cancel" data-i18n-aria-label="cancel">
                     <iconify-icon icon="lucide:x" width="18" height="18"></iconify-icon>
                 </button>
             </div>
@@ -1383,7 +1432,7 @@
             <div class="cloud-picker-toolbar">
                 <div class="cloud-picker-toolbar-left">
                     <iconify-icon icon="lucide:arrow-up-down" width="13" height="13"></iconify-icon>
-                    <span>Sort by</span>
+                    <span data-i18n="sortBy">Sort by</span>
                 </div>
                 <select id="cloud-picker-sort" class="cloud-picker-sort-select">
                     <option value="modified-desc">Recent first</option>
@@ -1404,50 +1453,50 @@
                 <span id="cloud-picker-storage"></span>
             </div>
         </div>
-    </div>
+    </dialog>
 
     <aside id="gen-meta-panel" class="gen-meta-panel" hidden role="dialog" aria-modal="true" aria-labelledby="gen-meta-title">
         <div class="gen-meta-header">
-            <h2 id="gen-meta-title">Datos de generación</h2>
-            <button type="button" id="gen-meta-close" aria-label="Cerrar datos de generación">
+            <h2 id="gen-meta-title" data-i18n="genMetaTitle">Generation metadata</h2>
+            <button type="button" id="gen-meta-close" aria-label="Close generation metadata" data-i18n-aria-label="genMetaCloseAria">
                 <iconify-icon icon="lucide:x" width="18" height="18" aria-hidden="true"></iconify-icon>
             </button>
         </div>
-        <p id="gen-meta-empty" class="gen-meta-empty" hidden>Sin datos de generación</p>
+        <p id="gen-meta-empty" class="gen-meta-empty" data-i18n="genMetaEmpty" hidden>No generation metadata</p>
         <div class="gen-meta-body">
             <div class="gen-meta-field">
                 <div class="gen-meta-field-head">
                     <label for="gen-meta-prompt">Prompt</label>
-                    <button type="button" class="gen-meta-copy" data-copy="prompt">Copiar</button>
+                    <button type="button" class="gen-meta-copy" data-copy="prompt" data-i18n="genMetaCopy">Copy</button>
                 </div>
                 <textarea id="gen-meta-prompt" rows="4" spellcheck="true"></textarea>
             </div>
             <div class="gen-meta-field">
                 <div class="gen-meta-field-head">
-                    <label for="gen-meta-negative">Negativo</label>
-                    <button type="button" class="gen-meta-copy" data-copy="negativePrompt">Copiar</button>
+                    <label for="gen-meta-negative" data-i18n="genMetaNegative">Negative</label>
+                    <button type="button" class="gen-meta-copy" data-copy="negativePrompt" data-i18n="genMetaCopy">Copy</button>
                 </div>
                 <textarea id="gen-meta-negative" rows="3" spellcheck="true"></textarea>
             </div>
             <div class="gen-meta-field">
                 <div class="gen-meta-field-head">
-                    <label for="gen-meta-model">Modelo</label>
-                    <button type="button" class="gen-meta-copy" data-copy="model">Copiar</button>
+                    <label for="gen-meta-model" data-i18n="genMetaModel">Model</label>
+                    <button type="button" class="gen-meta-copy" data-copy="model" data-i18n="genMetaCopy">Copy</button>
                 </div>
                 <input id="gen-meta-model" type="text" autocomplete="off">
             </div>
             <div class="gen-meta-field gen-meta-field-row">
                 <div>
                     <div class="gen-meta-field-head">
-                        <label for="gen-meta-seed">Seed</label>
-                        <button type="button" class="gen-meta-copy" data-copy="seed">Copiar</button>
+                        <label for="gen-meta-seed" data-i18n="genMetaSeed">Seed</label>
+                        <button type="button" class="gen-meta-copy" data-copy="seed" data-i18n="genMetaCopy">Copy</button>
                     </div>
                     <input id="gen-meta-seed" type="text" autocomplete="off">
                 </div>
                 <div>
                     <div class="gen-meta-field-head">
-                        <label for="gen-meta-date">Fecha</label>
-                        <button type="button" class="gen-meta-copy" data-copy="date">Copiar</button>
+                        <label for="gen-meta-date" data-i18n="genMetaDate">Date</label>
+                        <button type="button" class="gen-meta-copy" data-copy="date" data-i18n="genMetaCopy">Copy</button>
                     </div>
                     <input id="gen-meta-date" type="text" autocomplete="off" placeholder="2026-03-01">
                 </div>
@@ -1455,52 +1504,52 @@
             <div class="gen-meta-field">
                 <div class="gen-meta-field-head">
                     <label for="gen-meta-loras">LoRAs</label>
-                    <button type="button" class="gen-meta-copy" data-copy="loras">Copiar</button>
+                    <button type="button" class="gen-meta-copy" data-copy="loras" data-i18n="genMetaCopy">Copy</button>
                 </div>
-                <textarea id="gen-meta-loras" rows="3" spellcheck="false" placeholder="nombre:peso, uno por línea"></textarea>
+                <textarea id="gen-meta-loras" rows="3" spellcheck="false" placeholder="name:weight, one per line"></textarea>
             </div>
             <div class="gen-meta-field">
                 <div class="gen-meta-field-head">
-                    <label for="gen-meta-tool">Herramienta</label>
-                    <button type="button" class="gen-meta-copy" data-copy="tool">Copiar</button>
+                    <label for="gen-meta-tool" data-i18n="genMetaTool">Tool</label>
+                    <button type="button" class="gen-meta-copy" data-copy="tool" data-i18n="genMetaCopy">Copy</button>
                 </div>
                 <select id="gen-meta-tool">
-                    <option value="">Sin herramienta</option>
+                    <option value="" data-i18n="genMetaNoTool">No tool</option>
                     <option>Flow</option>
                     <option>Kling</option>
                     <option>Seedance</option>
                     <option>ComfyUI</option>
                     <option>A1111</option>
-                    <option>Otro</option>
+                    <option value="Otro">Other</option>
                 </select>
             </div>
             <div class="gen-meta-field">
                 <div class="gen-meta-field-head">
-                    <label for="gen-meta-notes">Notas</label>
-                    <button type="button" class="gen-meta-copy" data-copy="notes">Copiar</button>
+                    <label for="gen-meta-notes" data-i18n="genMetaNotes">Notes</label>
+                    <button type="button" class="gen-meta-copy" data-copy="notes" data-i18n="genMetaCopy">Copy</button>
                 </div>
                 <textarea id="gen-meta-notes" rows="3" spellcheck="true"></textarea>
             </div>
         </div>
         <div class="gen-meta-footer">
-            <button type="button" id="gen-meta-copy-all">Copiar todo</button>
+            <button type="button" id="gen-meta-copy-all" data-i18n="genMetaCopyAll">Copy all</button>
         </div>
     </aside>
 
-    <div id="gen-share-overlay" class="modal-overlay" style="display:none;">
-        <div class="app-modal gen-share-dialog" role="dialog" aria-modal="true" aria-labelledby="gen-share-title">
-            <h2 id="gen-share-title">Exportar para compartir</h2>
-            <p>Si lo dejás apagado, el archivo no lleva el prompt, el modelo ni las LoRAs.</p>
+    <dialog id="gen-share-overlay" class="modal-overlay" closedby="any" aria-labelledby="gen-share-title">
+        <div class="app-modal gen-share-dialog">
+            <h2 id="gen-share-title" data-i18n="genShareTitle">Export for sharing</h2>
+            <p data-i18n="genShareDesc">If left unchecked, the file will not include the prompt, model, or LoRAs.</p>
             <label class="gen-share-check">
                 <input type="checkbox" id="gen-share-include">
-                Incluir datos de generación
+                <span data-i18n="genShareInclude">Include generation metadata (.mood)</span>
             </label>
             <div class="modal-buttons">
-                <button type="button" id="gen-share-cancel" class="modal-button cancel">Cancelar</button>
-                <button type="button" id="gen-share-confirm" class="modal-button confirm">Exportar</button>
+                <button type="button" id="gen-share-cancel" class="modal-button cancel" autofocus data-i18n="cancel">Cancel</button>
+                <button type="button" id="gen-share-confirm" class="modal-button confirm" data-i18n="export">Export</button>
             </div>
         </div>
-    </div>
+    </dialog>
 
     <!-- Shared Board Viewer Top Bar -->
     <header id="share-viewer-bar" class="share-viewer-bar" hidden>
@@ -1592,12 +1641,12 @@
                         <input type="radio" name="decision" value="changes_requested">
                         <span class="share-radio-copy">
                             <strong>Pedir cambios</strong>
-                            <small>Dejá indicaciones específicas en el comentario para la próxima ronda.</small>
+                            <small>Deja indicaciones específicas en el comentario para la próxima ronda.</small>
                         </span>
                     </label>
                 </fieldset>
                 <div class="share-field">
-                    <label for="share-review-comment" class="share-field-label">Comentarios (obligatorio si pedís cambios)</label>
+                    <label for="share-review-comment" class="share-field-label">Comentarios (obligatorio si pides cambios)</label>
                     <textarea id="share-review-comment" name="comment" rows="4" class="share-textarea" maxlength="2000" placeholder="Notas privadas para el autor del tablero..."></textarea>
                     <span id="share-review-comment-error" class="share-field-error" hidden></span>
                 </div>
@@ -1610,16 +1659,19 @@
         </div>
     </dialog>
 
+    <!-- Classic non-deferred vendor globals & localforage fallback shim -->
+    <script src="vendor/jszip.min.js"></script>
+    <script src="modules/storage-shim.js"></script>
+    <script src="vendor/jspdf.umd.min.js"></script>
+
+    <!-- Deferred / ES module scripts execute strictly in document order before DOMContentLoaded -->
     <script type="module" src="modules/gen-meta.js"></script>
     <script type="module" src="modules/comfy-ui.js"></script>
     <script type="module" src="modules/comfy-gen-node.js"></script>
     <script type="module" src="modules/pwa.js"></script>
-    <script src="vendor/jszip.min.js"></script>
-    <script src="modules/storage-shim.js"></script>
-    <script src="vendor/jspdf.umd.min.js"></script>
-    <script src="script.js"></script>
-    <script src="modules/moodtone-node.js"></script>
-    <script src="cloud.js?v=3"></script>
+    <script type="module" src="modules/app-boot.js"></script>
+    <script defer src="modules/moodtone-node.js"></script>
+    <script defer src="cloud.js?v=3"></script>
     <script type="module" src="modules/share.js?v=4"></script>
     <script type="module" src="modules/metrics.js?v=1"></script>
 </body>

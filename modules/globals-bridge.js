@@ -1,0 +1,512 @@
+// Layer 4 (Rank R40) — Global Window Compatibility Bridge (190+ Symbols + Namespaces + Spy Cells)
+// Imports Layer 0..3 modules cleanly (strictly acyclic DAG) and bridges live state, RO refs, spyable cells, and helpers onto window.
+
+import {
+    generatePalette,
+    getContrastTextColor,
+    getDarkMineralInk,
+    hexToCmyk,
+    hexToHsl,
+    hexToRgb,
+    hslToHex,
+    paletteFromImage,
+} from './color-utils.js';
+import { MoodI18n } from './i18n.js';
+import {
+    state,
+    dom,
+    MIN_ZOOM,
+    callHook,
+    _isSafeImportedImageRef,
+    _resolveGanttLinkDisplay,
+    ganttAddDays,
+    ganttAddMonths,
+    ganttFormatDate,
+    ganttParseDate,
+    ganttToday,
+    genMetaFilterState,
+    getSharedWorkers,
+    isShareReadOnly,
+} from './state.js';
+import {
+    MoodModals,
+    showAndPositionMenu,
+    showToast,
+} from './ui-modals.js';
+import {
+    MoodStorage,
+    DRAG_SCRATCH_KEYS,
+    __getAutoSaveTimeout,
+    __setAutoSaveTimeout,
+    __getScheduleAutoSave,
+    __setScheduleAutoSave,
+    _stripSyncMetadata,
+    historyReplacer,
+    markMediaCacheDirty,
+    pruneUnusedMediaCaches,
+    restoreImages,
+    saveSettings,
+    saveToBrowser,
+    serializeItems,
+    storageReplacer,
+} from './storage.js';
+import {
+    HistoryManager,
+    __getHistoryStack,
+    __setHistoryStack,
+    __getHistoryIndex,
+    __setHistoryIndex,
+    loadStateFromHistory,
+    redoLastAction,
+    saveStateForUndo,
+    undoLastAction,
+    updateUndoRedoButtonState,
+} from './history.js';
+import {
+    colorPalettes,
+    __getSwitchTab,
+    __setSwitchTab,
+    createNewProject,
+    duplicateProject,
+    getDeduplicatedTabName,
+    openAssetLibrary,
+    rememberSharedWorker,
+    renderTabs,
+    updateScrollIndicators,
+    updateTabName,
+} from './projects.js';
+import { renderMoodpromptView } from './moodprompts.js';
+import {
+    __getReloadCurrentProjectFromBlob,
+    __setReloadCurrentProjectFromBlob,
+    cloneSharedBoardToLocalWorkspace,
+    loadFileAsNewTab,
+    loadFileFromObject,
+    loadProject,
+    loadSharedProjectFromBlob,
+    packImageEntryForZip,
+    saveProject,
+} from './bundle.js';
+import {
+    __getGetItemBoundingBox,
+    __setGetItemBoundingBox,
+    _getItemSelectionFrame,
+    _measureTextNoteLayout,
+    addItemToLayeredItems,
+    bringSelectedToFront,
+    buildConnectorRoute,
+    centerView,
+    createSimpleConnector,
+    focusOnSelection,
+    getCanvasSettings,
+    getGizmoAtPosition,
+    getHoveredConnector,
+    getItemAtPosition,
+    getItemPorts,
+    getTextListLayout,
+    groupSelectedItems,
+    normalizeTextNoteDimensions,
+    requestUpdate,
+    resetBoard,
+    resizeCanvas,
+    screenToWorld,
+    syncActiveMoodboard,
+    syncCanvasChrome,
+    ungroupSelectedItems,
+    updateHScrollOverflowHints,
+    updateMobileBottomToolbarHeight,
+    updateUIColors,
+    worldToScreen,
+} from './canvas-core.js';
+import {
+    __getDrawBoxItem,
+    __setDrawBoxItem,
+    draw,
+    drawTextItem,
+} from './canvas-render.js';
+import {
+    clearGenMetaSearch,
+    closeGenMetaPanel,
+    closeGenShareDialog,
+    moodboardHasImageCard,
+    openGenMetaPanel,
+    openGenShareDialog,
+    syncGenMetaSearchVisibility,
+} from './gen-meta-ui.js';
+import {
+    addStoryflowFrames,
+    buildMoodflowSheetHtml,
+    buildStoryflowPdf,
+    closeLightbox,
+    closeStoryLightbox,
+    exportMoodflowAsSheet,
+    openStoryLightbox,
+    renderStoryflowView,
+    saveStoryflowAsPdf,
+    showStoryflowFullscreenFrame,
+    stopStoryflowAnimatic,
+    stopStoryflowFullscreen,
+    toggleStoryflowScript,
+} from './moodflow.js';
+import {
+    ganttAddGroup,
+    ganttAddTask,
+    ganttCleanOrphanDependencies,
+    ganttGetColumns,
+    ganttJumpToToday,
+    ganttOpenDetail,
+    getGanttDescendants,
+    renderGanttView,
+    renderSharedWorkersList,
+} from './moodgantt.js';
+import {
+    copyToClipboard,
+    exportSelectionAsPng,
+    prepareAndPrint,
+    saveAsPng,
+} from './canvas-export.js';
+import {
+    __getHoveredItem,
+    _closeAllToolGroupFlyouts,
+    applyTextListBulkAction,
+    cancelNoteEditing,
+    copyItems,
+    deleteItem,
+    deleteSelectedItems,
+    duplicateItems,
+    editText,
+    finishEditingText,
+    getCheckboxHitIndex,
+    getGridCellScreenMetrics,
+    getHandleHitIndex,
+    loadFilesIntoGridCells,
+    onContextMenu,
+    onDoubleClick,
+    openComfySettings,
+    pasteItems,
+    positionToolGroupFlyout,
+    processFiles,
+    rejoinConnectorsAround,
+    setActiveGizmo,
+    setCurrentTool,
+    showLinkInputModal,
+    startMovingGenNode,
+    syncTextListProperty,
+    updateNoteDimensions,
+    updateSelectionToolbar,
+    updateTextListDimensions,
+    updateToolbarPosition,
+    validateAndNormalizeLinkUrl,
+} from './canvas-interact.js';
+
+let _bridgeInstalled = false;
+
+function _defineRW(target, prop, get, set) {
+    Object.defineProperty(target, prop, {
+        configurable: true,
+        enumerable: true,
+        get,
+        set,
+    });
+}
+
+function _defineRO(target, prop, get) {
+    Object.defineProperty(target, prop, {
+        configurable: true,
+        enumerable: true,
+        get,
+    });
+}
+
+export function installGlobalsBridge(target = (typeof window !== 'undefined' ? window : globalThis)) {
+    if (!target) return target;
+    if (_bridgeInstalled && target === (typeof window !== 'undefined' ? window : globalThis)) {
+        return target;
+    }
+
+    // ── Category A: Read-Write Live State Properties (35 defineProperty + 4 plain boot flags) ──
+    const stateRwKeys = [
+        'projects',
+        'activeProjectId',
+        'items',
+        'cameraOffset',
+        'clipboard',
+        'currentTool',
+        'activeGizmo',
+        'accentColor',
+        'canvasBackgroundColor',
+        'gridColor',
+        'showGrid',
+        'snapToGrid',
+        'showDropShadow',
+        'showNotifications',
+        'gridSize',
+        'gridOpacity',
+        'globalImageCache',
+        'globalVideoCache',
+        '_webpBlobCache',
+        'sharedWorkers',
+        'moodpromptFilterPlatform',
+        'moodpromptSearchQuery',
+        'ganttContextTarget',
+        'hoveredTextList',
+        'lastTap',
+        'currentlyEditingText',
+        'genMetaQuery',
+        'isMovingItems',
+        'isRearrangingList',
+        'isTransforming',
+    ];
+    for (const key of stateRwKeys) {
+        _defineRW(
+            target,
+            key,
+            () => state[key],
+            (val) => { state[key] = val; }
+        );
+    }
+
+    // RW properties with mandatory setter side effects
+    _defineRW(
+        target,
+        'selectedItems',
+        () => state.selectedItems,
+        (val) => {
+            state.selectedItems = val;
+            callHook('updateSelectionToolbar');
+        }
+    );
+    _defineRW(
+        target,
+        'cameraZoom',
+        () => state.cameraZoom,
+        (val) => {
+            state.cameraZoom = val;
+            callHook('syncCanvasChrome');
+        }
+    );
+
+    // Live historyStack / historyIndex backed by HistoryManager active board scope
+    _defineRW(target, 'historyStack', __getHistoryStack, __setHistoryStack);
+    _defineRW(target, 'historyIndex', __getHistoryIndex, __setHistoryIndex);
+
+    // Live autoSaveTimeout owned by storage.js
+    _defineRW(target, 'autoSaveTimeout', __getAutoSaveTimeout, __setAutoSaveTimeout);
+
+    // Plain writable boot flags
+    if (target.__moodinfiniteBootReady === undefined) target.__moodinfiniteBootReady = false;
+    if (target.__moodShareViewerMode === undefined) target.__moodShareViewerMode = false;
+    if (target.__pendingShareId === undefined) target.__pendingShareId = null;
+    if (target.__moodGameLoopStarted === undefined) target.__moodGameLoopStarted = false;
+
+    // ── Category B: 7 Read-Only State / Constants / DOM Refs ──
+    const moodinfiniteApi = {
+        get projects() { return state.projects; },
+        get activeProjectId() { return state.activeProjectId; },
+        get globalImageCache() { return state.globalImageCache; },
+        serializeItems,
+        loadFileFromObject,
+        showToast,
+    };
+    _defineRO(target, '__moodinfinite', () => moodinfiniteApi);
+    _defineRO(target, 'canvas', () => dom.canvas || state.canvas);
+    _defineRO(target, 'ctx', () => dom.ctx || state.ctx);
+    _defineRO(target, 'colorPalettes', () => colorPalettes);
+    _defineRO(target, 'DRAG_SCRATCH_KEYS', () => DRAG_SCRATCH_KEYS);
+    _defineRO(target, 'helpModalOverlay', () => dom.helpModalOverlay);
+    _defineRO(target, 'MIN_ZOOM', () => MIN_ZOOM);
+
+    // ── Category C: 5 Spy-Wrappable / Reassignable Functions ──
+    _defineRW(target, 'getItemBoundingBox', __getGetItemBoundingBox, __setGetItemBoundingBox);
+    _defineRW(target, 'drawBoxItem', __getDrawBoxItem, __setDrawBoxItem);
+    _defineRW(target, 'scheduleAutoSave', __getScheduleAutoSave, __setScheduleAutoSave);
+    _defineRW(target, 'switchTab', __getSwitchTab, __setSwitchTab);
+    _defineRW(target, 'reloadCurrentProjectFromBlob', __getReloadCurrentProjectFromBlob, __setReloadCurrentProjectFromBlob);
+
+    // ── Category D: Standard Bridged Functions & Namespaces ──
+    Object.assign(target, {
+        // Infrastructure Namespaces
+        MoodI18n,
+        MoodModals,
+        MoodStorage,
+        HistoryManager,
+        _packImageEntryForZip: packImageEntryForZip,
+
+        // color-utils.js (8)
+        generatePalette,
+        getContrastTextColor,
+        getDarkMineralInk,
+        hexToCmyk,
+        hexToHsl,
+        hexToRgb,
+        hslToHex,
+        paletteFromImage,
+
+        // state.js (10)
+        _isSafeImportedImageRef,
+        _resolveGanttLinkDisplay,
+        ganttAddDays,
+        ganttAddMonths,
+        ganttFormatDate,
+        ganttParseDate,
+        ganttToday,
+        genMetaFilterState,
+        getSharedWorkers,
+        isShareReadOnly,
+
+        // ui-modals.js (2)
+        showAndPositionMenu,
+        showToast,
+
+        // storage.js (9)
+        _stripSyncMetadata,
+        historyReplacer,
+        markMediaCacheDirty,
+        pruneUnusedMediaCaches,
+        restoreImages,
+        saveSettings,
+        saveToBrowser,
+        serializeItems,
+        storageReplacer,
+
+        // history.js (5)
+        loadStateFromHistory,
+        redoLastAction,
+        saveStateForUndo,
+        undoLastAction,
+        updateUndoRedoButtonState,
+
+        // projects.js (8)
+        createNewProject,
+        duplicateProject,
+        getDeduplicatedTabName,
+        openAssetLibrary,
+        rememberSharedWorker,
+        renderTabs,
+        updateScrollIndicators,
+        updateTabName,
+
+        // moodprompts.js (1)
+        renderMoodpromptView,
+
+        // bundle.js (6)
+        cloneSharedBoardToLocalWorkspace,
+        loadFileAsNewTab,
+        loadFileFromObject,
+        loadProject,
+        loadSharedProjectFromBlob,
+        saveProject,
+
+        // canvas-core.js (27)
+        _getItemSelectionFrame,
+        _measureTextNoteLayout,
+        addItemToLayeredItems,
+        bringSelectedToFront,
+        buildConnectorRoute,
+        centerView,
+        createSimpleConnector,
+        focusOnSelection,
+        getCanvasSettings,
+        getGizmoAtPosition,
+        getHoveredConnector,
+        getItemAtPosition,
+        getItemPorts,
+        getTextListLayout,
+        groupSelectedItems,
+        normalizeTextNoteDimensions,
+        requestUpdate,
+        resetBoard,
+        resizeCanvas,
+        screenToWorld,
+        syncActiveMoodboard,
+        syncCanvasChrome,
+        ungroupSelectedItems,
+        updateHScrollOverflowHints,
+        updateMobileBottomToolbarHeight,
+        updateUIColors,
+        worldToScreen,
+
+        // canvas-render.js (2)
+        draw,
+        drawTextItem,
+
+        // gen-meta-ui.js (7)
+        clearGenMetaSearch,
+        closeGenMetaPanel,
+        closeGenShareDialog,
+        moodboardHasImageCard,
+        openGenMetaPanel,
+        openGenShareDialog,
+        syncGenMetaSearchVisibility,
+
+        // moodflow.js (13)
+        addStoryflowFrames,
+        buildMoodflowSheetHtml,
+        buildStoryflowPdf,
+        closeLightbox,
+        closeStoryLightbox,
+        exportMoodflowAsSheet,
+        openStoryLightbox,
+        renderStoryflowView,
+        saveStoryflowAsPdf,
+        showStoryflowFullscreenFrame,
+        stopStoryflowAnimatic,
+        stopStoryflowFullscreen,
+        toggleStoryflowScript,
+
+        // moodgantt.js (9)
+        ganttAddGroup,
+        ganttAddTask,
+        ganttCleanOrphanDependencies,
+        ganttGetColumns,
+        ganttJumpToToday,
+        ganttOpenDetail,
+        getGanttDescendants,
+        renderGanttView,
+        renderSharedWorkersList,
+
+        // canvas-export.js (4)
+        copyToClipboard,
+        exportSelectionAsPng,
+        prepareAndPrint,
+        saveAsPng,
+
+        // canvas-interact.js (31)
+        __getHoveredItem,
+        _closeAllToolGroupFlyouts,
+        applyTextListBulkAction,
+        cancelNoteEditing,
+        copyItems,
+        deleteItem,
+        deleteSelectedItems,
+        duplicateItems,
+        editText,
+        finishEditingText,
+        getCheckboxHitIndex,
+        getGridCellScreenMetrics,
+        getHandleHitIndex,
+        loadFilesIntoGridCells,
+        onContextMenu,
+        onDoubleClick,
+        openComfySettings,
+        pasteItems,
+        positionToolGroupFlyout,
+        processFiles,
+        rejoinConnectorsAround,
+        setActiveGizmo,
+        setCurrentTool,
+        showLinkInputModal,
+        startMovingGenNode,
+        syncTextListProperty,
+        updateNoteDimensions,
+        updateSelectionToolbar,
+        updateTextListDimensions,
+        updateToolbarPosition,
+        validateAndNormalizeLinkUrl,
+    });
+
+    if (typeof window !== 'undefined' && target === window) {
+        _bridgeInstalled = true;
+    }
+    return target;
+}

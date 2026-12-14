@@ -38,8 +38,6 @@ const ALLOWED_ROOT_FILES = new Set([
     'google5b7d05c5585301d3.html',
     'manifest.webmanifest',
     'sw.js',
-    'style.css',
-    'script.js',
     'cloud.js',
     'fav_icon.png',
     'fav_icon_alternative.png',

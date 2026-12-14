@@ -802,6 +802,41 @@ const CloudSync = (() => {
         return true;
     }
 
+    function _openCloudDialog(overlay, initialFocus, onCancel) {
+        if (!overlay) return;
+        if (window.MoodModals && typeof window.MoodModals.openModal === 'function') {
+            window.MoodModals.openModal(overlay, {
+                initialFocus: initialFocus || null,
+                onCancel,
+            });
+            return;
+        }
+        if (typeof HTMLDialogElement !== 'undefined' && overlay instanceof HTMLDialogElement) {
+            if (!overlay.open) {
+                try { overlay.returnValue = ''; } catch (_) {}
+                overlay.showModal();
+            }
+            if (initialFocus && typeof initialFocus.focus === 'function') {
+                try { initialFocus.focus(); } catch (_) {}
+            }
+            return;
+        }
+        overlay.style.display = 'flex';
+    }
+
+    function _closeCloudDialog(overlay, returnValue = 'cancel') {
+        if (!overlay) return;
+        if (window.MoodModals && typeof window.MoodModals.closeModal === 'function') {
+            window.MoodModals.closeModal(overlay, returnValue);
+            return;
+        }
+        if (typeof HTMLDialogElement !== 'undefined' && overlay instanceof HTMLDialogElement) {
+            if (overlay.open) overlay.close(returnValue);
+            return;
+        }
+        overlay.style.display = 'none';
+    }
+
     // ─── CONFLICT DIALOG ────────────────────────────────────────────────────
     function _showConflictDialog(fileName, driveDate) {
         return new Promise(resolve => {
@@ -814,30 +849,30 @@ const CloudSync = (() => {
 
             fileNameEl.textContent = fileName;
             driveDateEl.textContent = driveDate;
-            overlay.style.display = 'flex';
 
             let settled = false;
-            function cleanup() {
-                overlay.style.display = 'none';
+            function cleanup(returnValue) {
                 keepLocalBtn.removeEventListener('click', onLocal);
                 keepDriveBtn.removeEventListener('click', onDrive);
                 cancelBtn.removeEventListener('click', onCancel);
                 _activeModalCancels.delete('cloud-conflict-overlay');
+                _closeCloudDialog(overlay, returnValue);
             }
-            function finish(val) {
+            function finish(val, returnValue) {
                 if (settled) return;
                 settled = true;
-                cleanup();
+                cleanup(returnValue);
                 resolve(val);
             }
-            function onLocal() { finish('keep-local'); }
-            function onDrive() { finish('keep-drive'); }
-            function onCancel() { finish('cancel'); }
+            function onLocal() { finish('keep-local', 'confirm'); }
+            function onDrive() { finish('keep-drive', 'confirm'); }
+            function onCancel() { finish('cancel', 'cancel'); }
 
             _activeModalCancels.set('cloud-conflict-overlay', onCancel);
             keepLocalBtn.addEventListener('click', onLocal);
             keepDriveBtn.addEventListener('click', onDrive);
             cancelBtn.addEventListener('click', onCancel);
+            _openCloudDialog(overlay, cancelBtn, onCancel);
         });
     }
 
@@ -850,30 +885,31 @@ const CloudSync = (() => {
             const cancelBtn   = document.getElementById('cloud-delete-cancel-btn');
 
             if (descEl) descEl.textContent = `Are you sure you want to permanently delete "${fileName}" from Google Drive? This action cannot be undone.`;
-            overlay.style.display = 'flex';
 
+            const isNativeDialog = typeof HTMLDialogElement !== 'undefined' && overlay instanceof HTMLDialogElement;
             let settled = false;
-            function cleanup() {
-                overlay.style.display = 'none';
+            function cleanup(returnValue) {
                 confirmBtn.removeEventListener('click', onConfirm);
                 cancelBtn.removeEventListener('click', onCancel);
-                overlay.removeEventListener('click', onOverlay);
+                if (!isNativeDialog) overlay.removeEventListener('click', onOverlay);
                 _activeModalCancels.delete('cloud-delete-confirm-overlay');
+                _closeCloudDialog(overlay, returnValue);
             }
-            function finish(val) {
+            function finish(val, returnValue) {
                 if (settled) return;
                 settled = true;
-                cleanup();
+                cleanup(returnValue);
                 resolve(val);
             }
-            function onConfirm() { finish(true); }
-            function onCancel()  { finish(false); }
-            function onOverlay(e) { if (e.target === overlay) finish(false); }
+            function onConfirm() { finish(true, 'confirm'); }
+            function onCancel()  { finish(false, 'cancel'); }
+            function onOverlay(e) { if (e.target === overlay) finish(false, 'cancel'); }
 
             _activeModalCancels.set('cloud-delete-confirm-overlay', onCancel);
             confirmBtn.addEventListener('click', onConfirm);
             cancelBtn.addEventListener('click', onCancel);
-            overlay.addEventListener('click', onOverlay);
+            if (!isNativeDialog) overlay.addEventListener('click', onOverlay);
+            _openCloudDialog(overlay, cancelBtn, onCancel);
         });
     }
 
@@ -885,7 +921,7 @@ const CloudSync = (() => {
                 return true;
             }
             const el = document.getElementById(overlayId);
-            if (el) el.style.display = 'none';
+            if (el) _closeCloudDialog(el, 'cancel');
             return false;
         }
         const order = ['cloud-delete-confirm-overlay', 'cloud-conflict-overlay', 'cloud-picker-overlay'];
@@ -1212,7 +1248,9 @@ const CloudSync = (() => {
                         <button class="cloud-picker-delete-btn"><iconify-icon icon="lucide:trash-2"></iconify-icon></button>
                     `;
                     item.addEventListener('click', (e) => {
-                        if (!e.target.closest('.cloud-picker-delete-btn')) { cleanup(); resolve(f.id); }
+                        if (!e.target.closest('.cloud-picker-delete-btn')) {
+                            finishSelection(f.id);
+                        }
                     });
                     item.querySelector('.cloud-picker-delete-btn').addEventListener('click', async (e) => {
                         e.stopPropagation();
@@ -1233,23 +1271,30 @@ const CloudSync = (() => {
                 });
             }
 
-            _renderList(currentFiles);
-            overlay.style.display = 'flex';
-            if (sortSel) sortSel.onchange = () => { currentSort = sortSel.value; _renderList(currentFiles); };
             let settled = false;
-            function cleanup() {
-                overlay.style.display = 'none';
+            function cleanup(returnValue) {
                 cancelBtn.onclick = null;
                 _activeModalCancels.delete('cloud-picker-overlay');
+                _closeCloudDialog(overlay, returnValue);
+            }
+            function finishSelection(fileId) {
+                if (settled) return;
+                settled = true;
+                cleanup('confirm');
+                resolve(fileId);
             }
             function onCancel() {
                 if (settled) return;
                 settled = true;
-                cleanup();
+                cleanup('cancel');
                 resolve(null);
             }
+
+            _renderList(currentFiles);
+            if (sortSel) sortSel.onchange = () => { currentSort = sortSel.value; _renderList(currentFiles); };
             _activeModalCancels.set('cloud-picker-overlay', onCancel);
             cancelBtn.onclick = onCancel;
+            _openCloudDialog(overlay, cancelBtn, onCancel);
         });
     }
 
@@ -1350,6 +1395,13 @@ const CloudSync = (() => {
                 const promises = Array.from(usedIds).map(id => new Promise(res => {
                     const b64 = cache[id];
                     if (!b64 || !b64.startsWith('data:image')) { localCache[id] = b64; return res(); }
+
+                    const parsed = _parseDataImageUri(b64);
+                    if (parsed && (parsed.ext === 'gif' || parsed.ext === 'svg')) {
+                        imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
+                        localCache[id] = `images/${id}.${parsed.ext}`;
+                        return res();
+                    }
 
                     // Check WebP Blob cache first
                     if (_webpBlobCache[id]) {
@@ -1987,6 +2039,13 @@ const CloudSync = (() => {
                 signIn();
             }
 
+        });
+
+        // Keep menu open when interacting with embedded preference/autosave controls
+        document.getElementById('cloud-user-menu')?.addEventListener('click', (e) => {
+            if (e.target.closest('.cloud-menu-prefs, .cloud-menu-autosave-section')) {
+                e.stopPropagation();
+            }
         });
 
         // Close menu on outside click

@@ -1,0 +1,1905 @@
+// Layer 1 (Rank R12) — Granular IndexedDB (moodinfinite_v2), Zero-Loss v1 Migration, Serialization & Media Cache
+// Imports only ./state.js (R10) and ./ui-modals.js (R11). NEVER imports history.js or upward modules.
+
+import {
+    state,
+    dom,
+    callHook,
+    isShareReadOnly,
+    _isSafeImportedImageRef,
+    _isSafeInlineImageDataUrl,
+    _isSafeInlineVideoDataUrl,
+    _resolveGanttLinkDisplay,
+    getSharedWorkers,
+} from './state.js';
+import { showToast } from './ui-modals.js';
+
+export const DB_NAME = 'moodinfinite_v2';
+export const DB_VERSION = 1;
+export const STORE_META = 'meta';
+export const STORE_PROJECTS = 'projects';
+export const STORE_MEDIA = 'media';
+export const PENDING_AUTOSAVE_KEY = 'moodinfinite_pending_autosave_v1';
+
+export const imageLazyObserver = (typeof IntersectionObserver !== 'undefined')
+    ? new IntersectionObserver((entries, observer) => {
+        entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+                const img = entry.target;
+                if (img.dataset.src) {
+                    img.src = img.dataset.src;
+                    img.removeAttribute('data-src');
+                }
+                img.classList.remove('lazy-load');
+                observer.unobserve(img);
+            }
+        });
+    }, { rootMargin: '200px' })
+    : { observe() {}, unobserve() {}, disconnect() {} };
+
+let autoSaveTimeout = null;
+let _hasPendingAutoSave = false;
+let _pendingAutosaveSeq = 0;
+let _lastFlushedAutosaveSeq = 0;
+let _lastSavedImageCacheSig = '';
+let _lastSavedVideoCacheSig = '';
+const _mediaCacheDirty = { image: false, video: false };
+
+let _dbPromise = null;
+let _useMemoryFallback = false;
+const _memoryStores = {
+    [STORE_META]: new Map(),
+    [STORE_PROJECTS]: new Map(),
+    [STORE_MEDIA]: new Map(),
+};
+
+const _boardDirtySeq = new Map();
+const _writtenBoardSeq = new Map();
+const _dirtyMetaKeys = new Set();
+const _persistedBoardIds = new Set();
+const _persistedMediaIds = new Set();
+const _persistedImageMap = new Map();
+const _persistedVideoMap = new Map();
+const _mediaBlobCache = new Map();
+
+let _workspaceMetaCache = null;
+let _completedSaveCount = 0;
+let _lastWriteBoardIds = [];
+let _pruneHandle = null;
+let _pruneIsIdleCallback = false;
+let _storageListenersBound = false;
+let _historySnapshotCollector = null;
+
+export function __getAutoSaveTimeout() {
+    return autoSaveTimeout;
+}
+
+export function __setAutoSaveTimeout(val) {
+    autoSaveTimeout = val;
+}
+
+export function setSavedCacheSignatures(imgSig, vidSig) {
+    if (imgSig !== undefined) _lastSavedImageCacheSig = String(imgSig);
+    if (vidSig !== undefined) _lastSavedVideoCacheSig = String(vidSig);
+}
+
+export function setHistorySnapshotCollector(fn) {
+    _historySnapshotCollector = typeof fn === 'function' ? fn : null;
+}
+
+export function markMediaCacheDirty(kind = 'both') {
+    if (kind === 'image' || kind === 'both') _mediaCacheDirty.image = true;
+    if (kind === 'video' || kind === 'both') _mediaCacheDirty.video = true;
+}
+
+export function markBoardDirty(boardId) {
+    if (boardId == null) return;
+    const key = String(boardId);
+    _boardDirtySeq.set(key, (_boardDirtySeq.get(key) || 0) + 1);
+}
+
+export function markMetaDirty(metaKey) {
+    if (metaKey) _dirtyMetaKeys.add(String(metaKey));
+}
+
+export function getCacheSignature(obj) {
+    if (!obj || typeof obj !== 'object') return '0:';
+    const keys = Object.keys(obj);
+    return `${keys.length}:${keys.join(',')}`;
+}
+
+function _realScheduleAutoSave() {
+    if (isShareReadOnly()) return;
+    clearTimeout(autoSaveTimeout);
+    _hasPendingAutoSave = true;
+    _pendingAutosaveSeq++;
+    const activeProject = state.projects.find((p) => p.id === state.activeProjectId);
+    if (activeProject && activeProject.data) {
+        activeProject.data._isDirty = true;
+    }
+    if (state.activeProjectId != null) {
+        markBoardDirty(state.activeProjectId);
+    }
+    autoSaveTimeout = setTimeout(() => { saveToBrowser(); }, 1500);
+}
+
+let _scheduleAutoSaveImpl = _realScheduleAutoSave;
+
+export function scheduleAutoSave(...args) {
+    return _scheduleAutoSaveImpl.apply(this, args);
+}
+
+export function __getScheduleAutoSave() {
+    return _scheduleAutoSaveImpl;
+}
+
+export function __setScheduleAutoSave(next) {
+    _scheduleAutoSaveImpl = typeof next === 'function' ? next : _realScheduleAutoSave;
+}
+
+function _cloneProjectForPendingSnapshot(proj) {
+    const clone = JSON.parse(JSON.stringify(proj, storageReplacer));
+    if (clone && clone.data && typeof clone.data === 'object') {
+        delete clone.data.historyStack;
+        delete clone.data.historyIndex;
+    }
+    return clone;
+}
+
+function _writePendingAutosaveSnapshot(seq, workersList, savedAt) {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        const projectsToSave = state.projects.map(_cloneProjectForPendingSnapshot);
+        const serialized = JSON.stringify({
+            savedAt,
+            seq,
+            activeProjectId: state.activeProjectId,
+            projects: projectsToSave,
+            workers: workersList,
+        });
+        localStorage.setItem(PENDING_AUTOSAVE_KEY, serialized);
+        return;
+    } catch {
+        // QuotaExceededError or storage limit; fall back to persisting active project only
+    }
+    try {
+        const activeProj = state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0] || null;
+        if (!activeProj) return;
+        const activeProjectToSave = _cloneProjectForPendingSnapshot(activeProj);
+        const fallbackSerialized = JSON.stringify({
+            savedAt,
+            seq,
+            activeProjectId: activeProj.id,
+            activeOnly: true,
+            project: activeProjectToSave,
+            workers: workersList,
+        });
+        localStorage.setItem(PENDING_AUTOSAVE_KEY, fallbackSerialized);
+    } catch {
+        // localStorage unavailable or still over quota
+    }
+}
+
+export function flushPendingAutoSave() {
+    if (isShareReadOnly()) return;
+    if (autoSaveTimeout === null && !_hasPendingAutoSave) return;
+    if (autoSaveTimeout === null && _lastFlushedAutosaveSeq === _pendingAutosaveSeq) return;
+    if (autoSaveTimeout !== null) {
+        clearTimeout(autoSaveTimeout);
+        autoSaveTimeout = null;
+    }
+    const savedAt = Date.now();
+    const currentProject = state.projects.find((p) => p.id === state.activeProjectId);
+    if (currentProject) {
+        if (!currentProject.data) currentProject.data = {};
+        currentProject.data._localModified = savedAt;
+        if (currentProject.type === 'moodinfinite') {
+            callHook('syncActiveMoodboard');
+            currentProject.data.cameraOffset = state.cameraOffset;
+            currentProject.data.cameraZoom = state.cameraZoom;
+        }
+        markBoardDirty(currentProject.id);
+    }
+    const flushSeq = ++_pendingAutosaveSeq;
+    const workersList = getSharedWorkers();
+    _writePendingAutosaveSnapshot(flushSeq, workersList, savedAt);
+    saveToBrowser();
+    _lastFlushedAutosaveSeq = _pendingAutosaveSeq;
+}
+
+export function setupStorageListeners() {
+    if (_storageListenersBound || typeof window === 'undefined' || typeof document === 'undefined') return;
+    _storageListenersBound = true;
+    window.addEventListener('pagehide', flushPendingAutoSave);
+    window.addEventListener('beforeunload', flushPendingAutoSave);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            flushPendingAutoSave();
+        }
+    });
+}
+
+export function _isSafeImportedCacheKey(val, allowedCache = null) {
+    if (typeof val !== 'string') return false;
+    const trimmed = val.trim();
+    if (!trimmed) return false;
+    if (trimmed === '__proto__' || trimmed === 'constructor' || trimmed === 'prototype') return false;
+    if (!/^[a-zA-Z0-9._-]+$/.test(trimmed)) return false;
+    if (allowedCache && typeof allowedCache === 'object') {
+        return Object.prototype.hasOwnProperty.call(allowedCache, trimmed);
+    }
+    return true;
+}
+
+export function _isUnsafeExternalMediaUrl(val) {
+    if (typeof val !== 'string') return true;
+    const trimmed = val.trim();
+    if (!trimmed) return true;
+    return !_isSafeInlineVideoDataUrl(trimmed);
+}
+
+export function _sanitizeImportedItems(list, allowedImageCache = null, allowedVideoCache = null) {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        if (item.type === 'image') {
+            if (item.imgSrc !== undefined && !_isSafeInlineImageDataUrl(item.imgSrc)) delete item.imgSrc;
+            if (item.imageSrc !== undefined && !_isSafeInlineImageDataUrl(item.imageSrc)) delete item.imageSrc;
+            if (item.src !== undefined && !_isSafeInlineImageDataUrl(item.src)) delete item.src;
+            if (typeof item.img === 'string' && !_isSafeInlineImageDataUrl(item.img)) delete item.img;
+            if (item.imageId !== undefined && !_isSafeImportedImageRef(item.imageId, allowedImageCache)) delete item.imageId;
+        } else if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
+            for (const cell of Object.values(item.cells)) {
+                if (!cell || typeof cell !== 'object') continue;
+                if (cell.imgSrc !== undefined && !_isSafeInlineImageDataUrl(cell.imgSrc)) delete cell.imgSrc;
+                if (cell.imageId !== undefined && !_isSafeImportedImageRef(cell.imageId, allowedImageCache)) delete cell.imageId;
+            }
+        } else if (item.type === 'video') {
+            if (item.videoSrc !== undefined) {
+                if (_isSafeInlineVideoDataUrl(item.videoSrc)) {
+                    item.videoSrc = item.videoSrc.trim();
+                } else {
+                    delete item.videoSrc;
+                }
+            }
+            if (item.videoId !== undefined) {
+                if (_isSafeImportedCacheKey(item.videoId, allowedVideoCache)) {
+                    item.videoId = item.videoId.trim();
+                } else {
+                    delete item.videoId;
+                }
+            }
+        } else if (item.type === 'group' && Array.isArray(item.items)) {
+            _sanitizeImportedItems(item.items, allowedImageCache, allowedVideoCache);
+        }
+    }
+}
+
+export function _sanitizeImportedBoardData(data, allowedImageCache = null, allowedVideoCache = null) {
+    if (!data || typeof data !== 'object') return;
+    if (Array.isArray(data.items)) {
+        _sanitizeImportedItems(data.items, allowedImageCache, allowedVideoCache);
+    }
+    if (data.data && Array.isArray(data.data.items)) {
+        _sanitizeImportedItems(data.data.items, allowedImageCache, allowedVideoCache);
+    }
+    if (Array.isArray(data.frames)) {
+        for (const frame of data.frames) {
+            if (frame && frame.image != null && !_isSafeImportedImageRef(frame.image, allowedImageCache)) {
+                frame.image = null;
+            }
+        }
+    }
+    if (Array.isArray(data.prompts)) {
+        for (const prompt of data.prompts) {
+            if (!prompt || typeof prompt !== 'object') continue;
+            if (prompt.image1 != null && !_isSafeImportedImageRef(prompt.image1, allowedImageCache)) prompt.image1 = null;
+            if (prompt.image2 != null && !_isSafeImportedImageRef(prompt.image2, allowedImageCache)) prompt.image2 = null;
+        }
+    }
+    if (Array.isArray(data.groups)) {
+        for (const group of data.groups) {
+            if (!group || !Array.isArray(group.tasks)) continue;
+            for (const task of group.tasks) {
+                if (task && task.attachment != null && !_isSafeImportedImageRef(task.attachment, allowedImageCache)) {
+                    delete task.attachment;
+                }
+            }
+        }
+    }
+    if (Array.isArray(data.cards)) {
+        for (const card of data.cards) {
+            if (card && card.image != null && !_isSafeImportedImageRef(card.image, allowedImageCache)) {
+                card.image = null;
+            }
+        }
+    }
+}
+
+export function _parseDataImageUri(dataUrl) {
+    if (typeof dataUrl !== 'string') return null;
+    const match = /^data:image\/([a-z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+    if (!match) return null;
+    const subtype = match[1].toLowerCase();
+    const extMap = {
+        png: 'png',
+        jpeg: 'jpg',
+        jpg: 'jpg',
+        webp: 'webp',
+        gif: 'gif',
+        avif: 'avif',
+        bmp: 'bmp',
+        'svg+xml': 'svg',
+    };
+    const ext = extMap[subtype] || 'png';
+    const base64 = match[2].replace(/\s+/g, '');
+    return { ext, base64 };
+}
+
+export const DRAG_SCRATCH_KEYS = new Set([
+    'originalX',
+    'originalY',
+    'originalStartX',
+    'originalStartY',
+    'originalEndX',
+    'originalEndY',
+    'originalPoints',
+    'originalItems',
+]);
+
+export function storageReplacer(key, val) {
+    if (key === 'img' || key === 'video' || key === '_cachedBox' || key === 'iconImage' || key === '_offscreenCanvas' || key === 'isHidden' || key === '_runtime' || key === '_domElement' || key === 'route' || key === 'computedStartX' || key === 'computedStartY' || key === 'computedEndX' || key === 'computedEndY' || DRAG_SCRATCH_KEYS.has(key)) return undefined;
+    if (typeof Element !== 'undefined' && val instanceof Element) return undefined;
+    if (typeof OffscreenCanvas !== 'undefined' && val instanceof OffscreenCanvas) return undefined;
+    return val;
+}
+
+export const HISTORY_TRANSIENT_KEYS = new Set([
+    'isHidden',
+    '_isDirty',
+    '_frameCount',
+    '_hasCachedFrame',
+    'iconLoading',
+    'iconError',
+    'computedStartX',
+    'computedStartY',
+    'computedEndX',
+    'computedEndY',
+    'route',
+    'isHovered',
+    ...DRAG_SCRATCH_KEYS,
+]);
+
+export function historyReplacer(key, val) {
+    if (HISTORY_TRANSIENT_KEYS.has(key)) return undefined;
+    return storageReplacer(key, val);
+}
+
+export function serializeItems(itemArray) {
+    if (!Array.isArray(itemArray)) return [];
+    return itemArray.map((t) => {
+        if (!t || typeof t !== 'object') return t;
+        const e = { ...t };
+        delete e._isDirty;
+        delete e._cachedBox;
+        delete e._runtime;
+        delete e._domElement;
+        delete e._offscreenCanvas;
+        delete e._frameCount;
+        delete e.iconImage;
+        delete e.iconLoading;
+        delete e.iconError;
+        delete e.isHovered;
+        delete e.route;
+        delete e.computedStartX;
+        delete e.computedStartY;
+        delete e.computedEndX;
+        delete e.computedEndY;
+        DRAG_SCRATCH_KEYS.forEach((k) => { delete e[k]; });
+        if (e.type === 'text' && e.ganttLink && typeof e.ganttLink === 'object') {
+            const resolved = _resolveGanttLinkDisplay(t);
+            e.ganttLink = { ...e.ganttLink };
+            if (resolved.liveTask) {
+                e.title = resolved.title;
+                e.text = resolved.text;
+                e.color = resolved.color;
+                e.ganttLink.cachedTitle = resolved.title;
+                e.ganttLink.cachedText = resolved.text;
+                e.ganttLink.cachedColor = resolved.color;
+                e.ganttLink.cachedStatus = resolved.status;
+            } else {
+                if (!e.title && e.ganttLink.cachedTitle != null && e.ganttLink.cachedTitle !== '') {
+                    e.title = String(e.ganttLink.cachedTitle);
+                }
+                if (!e.text && e.ganttLink.cachedText != null && e.ganttLink.cachedText !== '') {
+                    e.text = String(e.ganttLink.cachedText);
+                }
+                if (!e.color && typeof e.ganttLink.cachedColor === 'string' && e.ganttLink.cachedColor) {
+                    e.color = e.ganttLink.cachedColor;
+                }
+            }
+        }
+        if (e.type === 'image') delete e.img;
+        else if (e.type === 'video') {
+            delete e.video;
+            delete e.videoSrc;
+        } else if (e.type === 'group' && Array.isArray(e.items)) {
+            e.items = serializeItems(e.items);
+        } else if (e.type === 'grid' && e.cells && typeof e.cells === 'object') {
+            const cleanCells = {};
+            for (const [key, cell] of Object.entries(e.cells)) {
+                if (!cell || !cell.imageId) continue;
+                const copy = { ...cell };
+                delete copy.img;
+                delete copy.imgSrc;
+                cleanCells[key] = copy;
+            }
+            e.cells = cleanCells;
+        }
+        return e;
+    });
+}
+
+export function sanitizeStoredGenMeta(item) {
+    if (!item || typeof item !== 'object' || item.genMeta == null) {
+        if (item && item.genMeta === null) delete item.genMeta;
+        return;
+    }
+    if (typeof window === 'undefined' || !window.GenMeta || typeof window.GenMeta.sanitizeGenMeta !== 'function') return;
+    const clean = window.GenMeta.sanitizeGenMeta(item.genMeta);
+    if (clean) item.genMeta = clean;
+    else delete item.genMeta;
+}
+
+export function createGridCellImageElement(imageId, fallbackSrc = '') {
+    const img = new Image();
+    img.onload = () => callHook('requestUpdate');
+    const src = (imageId && state.globalImageCache[imageId]) || fallbackSrc || '';
+    if (_isSafeInlineImageDataUrl(src)) img.src = src.trim();
+    return img;
+}
+
+export function restoreGridCells(item) {
+    if (!item || item.type !== 'grid' || !item.cells || typeof item.cells !== 'object') return;
+    for (const [key, cell] of Object.entries(item.cells)) {
+        if (!cell || (!cell.imageId && !cell.imgSrc)) {
+            delete item.cells[key];
+            continue;
+        }
+        cell.fit = cell.fit === 'contain' ? 'contain' : 'cover';
+        cell.img = createGridCellImageElement(cell.imageId, cell.imgSrc || '');
+        delete cell.imgSrc;
+    }
+}
+
+export function _normalizeHydratedNode(item) {
+    if (!item || typeof item !== 'object') return item;
+    if (item.type === 'moodtone') {
+        if (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.ensureData === 'function') {
+            window.MoodtoneNodeManager.ensureData(item);
+        }
+    } else if (item.type === 'genNode') {
+        if (typeof window !== 'undefined' && window.ComfyGenNodeManager && typeof window.ComfyGenNodeManager.ensureData === 'function') {
+            window.ComfyGenNodeManager.ensureData(item);
+        } else {
+            if (!Number.isFinite(item.x)) item.x = 0;
+            if (!Number.isFinite(item.y)) item.y = 0;
+            if (!Number.isFinite(item.width) || item.width <= 0) item.width = 340;
+            if (!Number.isFinite(item.height) || item.height <= 0) item.height = 420;
+            if (!Number.isFinite(item.rotation)) item.rotation = 0;
+            if (!Number.isFinite(item.scaleX)) item.scaleX = 1;
+            if (!Number.isFinite(item.scaleY)) item.scaleY = 1;
+            if (typeof item.workflowId !== 'string' || !item.workflowId.trim()) item.workflowId = 'moss-image-t2i';
+            item.prompt = item.prompt == null ? '' : String(item.prompt);
+            item.negativePrompt = item.negativePrompt == null ? '' : String(item.negativePrompt);
+            if (typeof item.size !== 'string' || !/^\d+x\d+$/.test(item.size)) item.size = '1024x1024';
+            if (item.seedMode !== 'fixed' && item.seedMode !== 'random') item.seedMode = 'random';
+            const nSeed = (typeof item.seed !== 'boolean') ? Number(item.seed) : NaN;
+            item.seed = (item.seed == null || item.seed === '' || !Number.isFinite(nSeed))
+                ? 0
+                : (((Math.trunc(nSeed) % 0x100000000) + 0x100000000) % 0x100000000);
+            const nBatch = parseInt(item.batchCount, 10);
+            item.batchCount = (Number.isFinite(nBatch) && nBatch >= 1) ? nBatch : 1;
+            if (typeof item.outputMode !== 'string' || !item.outputMode) item.outputMode = 'add';
+            if (!Array.isArray(item.outputs)) item.outputs = [];
+        }
+        delete item._runtime;
+    }
+    return item;
+}
+
+export function restoreImages(itemArray) {
+    if (!Array.isArray(itemArray)) return;
+    itemArray.forEach((t) => {
+        if (!t || typeof t !== 'object') return;
+        if (t.type === 'image') {
+            const img = new Image();
+            img.onload = () => callHook('requestUpdate');
+            const candidateSrc = (t.imageId && state.globalImageCache[t.imageId])
+                ? state.globalImageCache[t.imageId]
+                : (t.imgSrc || (typeof t.img === 'string' && t.img) || '');
+            if (_isSafeInlineImageDataUrl(candidateSrc)) {
+                img.src = candidateSrc.trim();
+            }
+            t.img = img;
+            sanitizeStoredGenMeta(t);
+        } else if (t.type === 'video') {
+            const video = document.createElement('video');
+            video.loop = true;
+            const muted = t.isMuted !== false;
+            video.muted = muted;
+            t.isMuted = muted;
+            video.playsInline = true;
+            video.addEventListener('play', () => { callHook('registerVideoFrameCallback', video); });
+            t.isPlaying = t.isPlaying !== false;
+            t.video = video;
+        } else if (t.type === 'grid' && t.cells) {
+            restoreGridCells(t);
+        } else if (t.type === 'moodtone' || t.type === 'genNode') {
+            _normalizeHydratedNode(t);
+        } else if (t.type === 'group' && Array.isArray(t.items)) {
+            restoreImages(t.items);
+        }
+    });
+}
+
+export function _restoreProjectItemsAndAlignHistory(proj) {
+    if (!proj || proj.type !== 'moodinfinite' || !proj.data || !Array.isArray(proj.data.items)) return;
+    const hasCurrentSnap = Array.isArray(proj.data.historyStack)
+        && proj.data.historyIndex >= 0
+        && proj.data.historyIndex < proj.data.historyStack.length;
+    const beforeSig = hasCurrentSnap ? JSON.stringify(proj.data.items, historyReplacer) : null;
+    restoreImages(proj.data.items);
+    if (beforeSig !== null && proj.data.historyStack[proj.data.historyIndex] === beforeSig) {
+        proj.data.historyStack[proj.data.historyIndex] = JSON.stringify(proj.data.items, historyReplacer);
+    }
+}
+
+export function releaseVideoSrc(video) {
+    if (!video) return;
+    if (video.src) {
+        if (video.src.startsWith('blob:')) {
+            try { URL.revokeObjectURL(video.src); } catch (_) {}
+        }
+        video.removeAttribute('src');
+        video.load();
+    }
+    video._hasFrameCallback = false;
+}
+
+export function ensureVideoSrc(item) {
+    if (!item || !item.video) return;
+    const desiredMuted = item.isMuted !== false;
+    if (item.video.muted !== desiredMuted) {
+        item.video.muted = desiredMuted;
+    }
+    if (item.video.src) return;
+    if (item.videoId && typeof item.videoId === 'string' && Object.prototype.hasOwnProperty.call(state.globalVideoCache, item.videoId)) {
+        const videoData = state.globalVideoCache[item.videoId];
+        if (typeof Blob !== 'undefined' && videoData instanceof Blob) {
+            item.video.src = URL.createObjectURL(videoData);
+            return;
+        }
+        if (_isSafeInlineVideoDataUrl(videoData)) {
+            item.video.src = videoData.trim();
+            return;
+        }
+    }
+    if (_isSafeInlineVideoDataUrl(item.videoSrc)) {
+        item.video.src = item.videoSrc.trim();
+    } else if (typeof item.videoSrc === 'string' && item.videoSrc.startsWith('blob:')) {
+        item.video.src = item.videoSrc;
+    }
+}
+
+export function pauseAndReleaseVideos(itemList) {
+    if (!Array.isArray(itemList)) return;
+    itemList.forEach((item) => {
+        if (!item) return;
+        if (item.type === 'video' && item.video) {
+            if (!item.video.paused) item.video.pause();
+            releaseVideoSrc(item.video);
+        } else if (item.type === 'group' && Array.isArray(item.items)) {
+            pauseAndReleaseVideos(item.items);
+        }
+    });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// Granular IndexedDB (moodinfinite_v2) + Zero-Loss v1 Migration + Idle Orphan Pruning
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+
+export function openDb() {
+    if (_useMemoryFallback || typeof indexedDB === 'undefined') {
+        _useMemoryFallback = true;
+        return Promise.resolve(null);
+    }
+    if (_dbPromise) return _dbPromise;
+
+    _dbPromise = new Promise((resolve) => {
+        let settled = false;
+        const finish = (db) => {
+            if (settled) return;
+            settled = true;
+            resolve(db);
+        };
+
+        let req;
+        try {
+            req = indexedDB.open(DB_NAME, DB_VERSION);
+        } catch (_) {
+            _useMemoryFallback = true;
+            _dbPromise = null;
+            finish(null);
+            return;
+        }
+
+        req.onupgradeneeded = (ev) => {
+            const db = ev.target.result;
+            if (!db.objectStoreNames.contains(STORE_META)) {
+                db.createObjectStore(STORE_META);
+            }
+            if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
+                db.createObjectStore(STORE_PROJECTS);
+            }
+            if (!db.objectStoreNames.contains(STORE_MEDIA)) {
+                db.createObjectStore(STORE_MEDIA);
+            }
+        };
+
+        req.onsuccess = (ev) => {
+            const db = ev.target.result;
+            db.onversionchange = () => {
+                try { db.close(); } catch (_) {}
+                _dbPromise = null;
+            };
+            db.onclose = () => {
+                _dbPromise = null;
+            };
+            finish(db);
+        };
+
+        req.onerror = () => {
+            _useMemoryFallback = true;
+            _dbPromise = null;
+            finish(null);
+        };
+
+        req.onblocked = () => {
+            _dbPromise = null;
+            finish(null);
+        };
+    });
+
+    return _dbPromise;
+}
+
+function _reqToPromise(req) {
+    return new Promise((resolve, reject) => {
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('IndexedDB request failed'));
+    });
+}
+
+function _txComplete(tx) {
+    return new Promise((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction error'));
+    });
+}
+
+async function _readStoreEntries(storeName) {
+    const db = await openDb();
+    if (!db) {
+        return Array.from(_memoryStores[storeName].entries());
+    }
+    const tx = db.transaction(storeName, 'readonly');
+    const store = tx.objectStore(storeName);
+    const [keys, values] = await Promise.all([
+        _reqToPromise(store.getAllKeys()),
+        _reqToPromise(store.getAll()),
+    ]);
+    await _txComplete(tx);
+    const out = [];
+    for (let i = 0; i < keys.length; i++) {
+        out.push([keys[i], values[i]]);
+    }
+    return out;
+}
+
+function dataUrlToMediaRecord(id, value, kindHint = null, updatedAt = Date.now()) {
+    if (typeof Blob !== 'undefined' && value instanceof Blob) {
+        return {
+            id: String(id),
+            kind: kindHint || (value.type && value.type.startsWith('video/') ? 'video' : 'image'),
+            mime: value.type || (kindHint === 'image' ? 'image/png' : 'video/mp4'),
+            blob: value,
+            bytes: value.size,
+            updatedAt,
+        };
+    }
+    const str = String(value || '').trim();
+    const match = /^data:([^;]+);base64,([\s\S]+)$/i.exec(str);
+    const mime = match ? match[1].toLowerCase() : (kindHint === 'video' ? 'video/mp4' : 'image/png');
+    const kind = kindHint || (mime.startsWith('video/') ? 'video' : 'image');
+
+    if (match && typeof atob === 'function' && typeof Blob !== 'undefined') {
+        try {
+            const cleanB64 = match[2].replace(/\s+/g, '');
+            const bin = atob(cleanB64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) {
+                bytes[i] = bin.charCodeAt(i);
+            }
+            const blob = new Blob([bytes], { type: mime });
+            return {
+                id: String(id),
+                kind,
+                mime,
+                blob,
+                bytes: blob.size,
+                updatedAt,
+            };
+        } catch (_) {
+            // Synthetic non-base64 test fixture (e.g., VISITOR_KEEP_ME) — fall back safely to rawDataUrl
+        }
+    }
+
+    return {
+        id: String(id),
+        kind,
+        mime,
+        blob: null,
+        rawDataUrl: str,
+        bytes: str.length,
+        updatedAt,
+    };
+}
+
+async function blobToDataUrl(blob, mimeOverride = '') {
+    if (!blob) return '';
+    const mime = mimeOverride || blob.type || 'image/png';
+    if (typeof blob.arrayBuffer === 'function' && typeof btoa === 'function') {
+        const buf = await blob.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let binary = '';
+        const chunkSize = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunkSize) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+        }
+        return `data:${mime};base64,${btoa(binary)}`;
+    }
+    if (typeof FileReader !== 'undefined') {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(reader.error || new Error('FileReader failed'));
+            reader.readAsDataURL(blob);
+        });
+    }
+    return '';
+}
+
+function serializeBoardForStorage(board) {
+    const clean = JSON.parse(JSON.stringify(board, storageReplacer));
+    if (clean && clean.data && typeof clean.data === 'object') {
+        delete clean.data.historyStack;
+        delete clean.data.historyIndex;
+        delete clean.data._isDirty;
+    }
+    if (clean && typeof clean === 'object') {
+        delete clean.historyStack;
+        delete clean.historyIndex;
+    }
+    return clean;
+}
+
+async function legacyLocalforageExists() {
+    if (typeof indexedDB === 'undefined') return false;
+    if (typeof indexedDB.databases === 'function') {
+        try {
+            const dbs = await indexedDB.databases();
+            return Array.isArray(dbs) && dbs.some((d) => d && d.name === 'localforage');
+        } catch (_) {
+            // fall through to safe abort probe
+        }
+    }
+    return new Promise((resolve) => {
+        let abortedNew = false;
+        let settled = false;
+        const done = (val) => {
+            if (settled) return;
+            settled = true;
+            resolve(Boolean(val));
+        };
+        let req;
+        try {
+            req = indexedDB.open('localforage');
+        } catch (_) {
+            done(false);
+            return;
+        }
+        req.onupgradeneeded = (ev) => {
+            if (ev.oldVersion === 0) {
+                abortedNew = true;
+                try { req.transaction.abort(); } catch (_) {}
+            }
+        };
+        req.onsuccess = () => {
+            const db = req.result;
+            const exists = !abortedNew && db.objectStoreNames.contains('keyvaluepairs');
+            try { db.close(); } catch (_) {}
+            done(exists);
+        };
+        req.onerror = () => done(false);
+        req.onblocked = () => done(false);
+    });
+}
+
+async function readLegacyV1Bundle() {
+    if (typeof indexedDB === 'undefined') return null;
+    return new Promise((resolve) => {
+        let abortedNew = false;
+        let settled = false;
+        const done = (val) => {
+            if (settled) return;
+            settled = true;
+            resolve(val);
+        };
+        let req;
+        try {
+            req = indexedDB.open('localforage');
+        } catch (_) {
+            done(null);
+            return;
+        }
+        req.onupgradeneeded = (ev) => {
+            if (ev.oldVersion === 0) {
+                abortedNew = true;
+                try { req.transaction.abort(); } catch (_) {}
+            }
+        };
+        req.onsuccess = async () => {
+            const db = req.result;
+            if (abortedNew || !db.objectStoreNames.contains('keyvaluepairs')) {
+                try { db.close(); } catch (_) {}
+                done(null);
+                return;
+            }
+            try {
+                const tx = db.transaction('keyvaluepairs', 'readonly');
+                const store = tx.objectStore('keyvaluepairs');
+                const [projects, imageCache, videoCache, workers, activeTab] = await Promise.all([
+                    _reqToPromise(store.get('moodinfinite_projects')),
+                    _reqToPromise(store.get('moodinfinite_cache')),
+                    _reqToPromise(store.get('moodinfinite_video_cache')),
+                    _reqToPromise(store.get('moodinfinite_workers')),
+                    _reqToPromise(store.get('moodinfinite_active_tab')),
+                ]);
+                await _txComplete(tx);
+                try { db.close(); } catch (_) {}
+                const hasAny = (Array.isArray(projects) && projects.length > 0)
+                    || (imageCache && Object.keys(imageCache).length > 0)
+                    || (videoCache && Object.keys(videoCache).length > 0)
+                    || (Array.isArray(workers) && workers.length > 0)
+                    || activeTab != null;
+                done(hasAny ? { projects, imageCache, videoCache, workers, activeTab } : null);
+            } catch (_) {
+                try { db.close(); } catch (_) {}
+                done(null);
+            }
+        };
+        req.onerror = () => done(null);
+        req.onblocked = () => done(null);
+    });
+}
+
+async function migrateV1ToV2(legacy) {
+    const now = Date.now();
+    const rawProjects = Array.isArray(legacy.projects) ? legacy.projects : [];
+    const cleanProjects = rawProjects
+        .filter((p) => p && typeof p === 'object' && p.id != null)
+        .map((p) => serializeBoardForStorage(p));
+
+    const mediaRecords = [];
+    const imgCache = (legacy.imageCache && typeof legacy.imageCache === 'object') ? legacy.imageCache : {};
+    for (const [id, dataUrl] of Object.entries(imgCache)) {
+        if (typeof dataUrl !== 'string' || !dataUrl) continue;
+        mediaRecords.push(dataUrlToMediaRecord(id, dataUrl, 'image', now));
+    }
+    const vidCache = (legacy.videoCache && typeof legacy.videoCache === 'object') ? legacy.videoCache : {};
+    for (const [id, val] of Object.entries(vidCache)) {
+        if (val == null) continue;
+        mediaRecords.push(dataUrlToMediaRecord(id, val, 'video', now));
+    }
+
+    const workers = Array.isArray(legacy.workers)
+        ? legacy.workers.filter((s) => typeof s === 'string' && s.trim())
+        : [];
+
+    const workspaceMeta = {
+        schemaVersion: 2,
+        activeProjectId: legacy.activeTab ?? (cleanProjects[0]?.id ?? null),
+        boardOrder: cleanProjects.map((p) => p.id),
+        migratedFromV1: true,
+        migratedAt: now,
+        updatedAt: now,
+    };
+
+    const db = await openDb();
+    if (!db) {
+        _memoryStores[STORE_PROJECTS].clear();
+        _memoryStores[STORE_MEDIA].clear();
+        cleanProjects.forEach((b) => _memoryStores[STORE_PROJECTS].set('project:' + String(b.id), b));
+        mediaRecords.forEach((m) => _memoryStores[STORE_MEDIA].set('media:' + String(m.id), m));
+        _memoryStores[STORE_META].set('shared_workers', workers);
+        _memoryStores[STORE_META].set('workspace', workspaceMeta);
+    } else {
+        const tx = db.transaction([STORE_META, STORE_PROJECTS, STORE_MEDIA], 'readwrite');
+        const metaStore = tx.objectStore(STORE_META);
+        const projectsStore = tx.objectStore(STORE_PROJECTS);
+        const mediaStore = tx.objectStore(STORE_MEDIA);
+        cleanProjects.forEach((b) => projectsStore.put(b, 'project:' + String(b.id)));
+        mediaRecords.forEach((m) => mediaStore.put(m, 'media:' + String(m.id)));
+        metaStore.put(workers, 'shared_workers');
+        metaStore.put(workspaceMeta, 'workspace');
+        await _txComplete(tx);
+    }
+
+    _workspaceMetaCache = workspaceMeta;
+    _persistedBoardIds.clear();
+    _writtenBoardSeq.clear();
+    cleanProjects.forEach((b) => {
+        const key = String(b.id);
+        _persistedBoardIds.add(key);
+        _writtenBoardSeq.set(key, _boardDirtySeq.get(key) || 0);
+    });
+    _persistedMediaIds.clear();
+    mediaRecords.forEach((m) => _persistedMediaIds.add(String(m.id)));
+    return { workspaceMeta, migrated: true };
+}
+
+export async function getMeta(key) {
+    const k = String(key);
+    const db = await openDb();
+    if (!db) return _memoryStores[STORE_META].get(k);
+    const tx = db.transaction(STORE_META, 'readonly');
+    const val = await _reqToPromise(tx.objectStore(STORE_META).get(k));
+    await _txComplete(tx);
+    return val;
+}
+
+export async function setMeta(key, value) {
+    const k = String(key);
+    const db = await openDb();
+    if (!db) {
+        _memoryStores[STORE_META].set(k, value);
+        return;
+    }
+    const tx = db.transaction(STORE_META, 'readwrite');
+    tx.objectStore(STORE_META).put(value, k);
+    await _txComplete(tx);
+}
+
+export async function getProject(boardId) {
+    const key = 'project:' + String(boardId);
+    const db = await openDb();
+    if (!db) return _memoryStores[STORE_PROJECTS].get(key) || null;
+    const tx = db.transaction(STORE_PROJECTS, 'readonly');
+    const val = await _reqToPromise(tx.objectStore(STORE_PROJECTS).get(key));
+    await _txComplete(tx);
+    return val || null;
+}
+
+export async function getAllProjects() {
+    const [workspaceMeta, entries] = await Promise.all([
+        getMeta('workspace').catch(() => _workspaceMetaCache),
+        _readStoreEntries(STORE_PROJECTS),
+    ]);
+    const boards = entries
+        .filter(([k, v]) => String(k).startsWith('project:') && v && typeof v === 'object')
+        .map(([, v]) => v);
+    const order = Array.isArray(workspaceMeta?.boardOrder) ? workspaceMeta.boardOrder.map(String) : [];
+    if (order.length === 0) return boards;
+    const rank = new Map();
+    order.forEach((id, idx) => rank.set(id, idx));
+    return boards.slice().sort((a, b) => {
+        const ra = rank.has(String(a.id)) ? rank.get(String(a.id)) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(String(b.id)) ? rank.get(String(b.id)) : Number.MAX_SAFE_INTEGER;
+        return ra - rb;
+    });
+}
+
+export async function putProjectRecord(board) {
+    if (!board || board.id == null) return;
+    const clean = serializeBoardForStorage(board);
+    const idStr = String(clean.id);
+    const key = 'project:' + idStr;
+    const db = await openDb();
+    if (!db) {
+        _memoryStores[STORE_PROJECTS].set(key, clean);
+    } else {
+        const tx = db.transaction(STORE_PROJECTS, 'readwrite');
+        tx.objectStore(STORE_PROJECTS).put(clean, key);
+        await _txComplete(tx);
+    }
+    _persistedBoardIds.add(idStr);
+    _writtenBoardSeq.set(idStr, _boardDirtySeq.get(idStr) || 0);
+}
+
+export async function deleteProjectRecord(boardId) {
+    const idStr = String(boardId);
+    const key = 'project:' + idStr;
+    const db = await openDb();
+    if (!db) {
+        _memoryStores[STORE_PROJECTS].delete(key);
+    } else {
+        const tx = db.transaction(STORE_PROJECTS, 'readwrite');
+        tx.objectStore(STORE_PROJECTS).delete(key);
+        await _txComplete(tx);
+    }
+    _persistedBoardIds.delete(idStr);
+    _boardDirtySeq.delete(idStr);
+    _writtenBoardSeq.delete(idStr);
+}
+
+export async function getMedia(mediaId) {
+    const key = 'media:' + String(mediaId);
+    const db = await openDb();
+    if (!db) return _memoryStores[STORE_MEDIA].get(key) || null;
+    const tx = db.transaction(STORE_MEDIA, 'readonly');
+    const val = await _reqToPromise(tx.objectStore(STORE_MEDIA).get(key));
+    await _txComplete(tx);
+    return val || null;
+}
+
+export async function putMedia(mediaId, value, kind = null) {
+    const idStr = String(mediaId);
+    const rec = dataUrlToMediaRecord(idStr, value, kind, Date.now());
+    const db = await openDb();
+    if (!db) {
+        _memoryStores[STORE_MEDIA].set('media:' + idStr, rec);
+    } else {
+        const tx = db.transaction(STORE_MEDIA, 'readwrite');
+        tx.objectStore(STORE_MEDIA).put(rec, 'media:' + idStr);
+        await _txComplete(tx);
+    }
+    _persistedMediaIds.add(idStr);
+    if (rec.kind === 'video') {
+        _persistedVideoMap.set(idStr, value);
+    } else if (typeof value === 'string') {
+        _persistedImageMap.set(idStr, value);
+    }
+    if (rec.blob) _mediaBlobCache.set(idStr, rec.blob);
+    return rec;
+}
+
+export async function deleteMedia(mediaId) {
+    const idStr = String(mediaId);
+    const key = 'media:' + idStr;
+    const db = await openDb();
+    if (!db) {
+        _memoryStores[STORE_MEDIA].delete(key);
+    } else {
+        const tx = db.transaction(STORE_MEDIA, 'readwrite');
+        tx.objectStore(STORE_MEDIA).delete(key);
+        await _txComplete(tx);
+    }
+    _persistedMediaIds.delete(idStr);
+    _persistedImageMap.delete(idStr);
+    _persistedVideoMap.delete(idStr);
+    _mediaBlobCache.delete(idStr);
+}
+
+export async function getAllMediaMap(kind = 'image') {
+    const entries = await _readStoreEntries(STORE_MEDIA);
+    const out = {};
+    const conversions = [];
+    for (const [k, rec] of entries) {
+        if (!rec || !String(k).startsWith('media:')) continue;
+        const id = rec.id || String(k).slice('media:'.length);
+        if (kind && rec.kind !== kind) continue;
+        if (rec.kind === 'video') {
+            out[id] = rec.blob || rec.rawDataUrl || '';
+        } else if (rec.rawDataUrl) {
+            out[id] = rec.rawDataUrl;
+        } else if (rec.blob) {
+            conversions.push(
+                blobToDataUrl(rec.blob, rec.mime).then((dataUrl) => {
+                    out[id] = dataUrl;
+                }).catch(() => {})
+            );
+        }
+    }
+    if (conversions.length) await Promise.all(conversions);
+    return out;
+}
+
+export async function loadWorkspace({ applyToState = true } = {}) {
+    await openDb();
+    let workspaceMeta = await getMeta('workspace');
+    let migratedFromV1 = false;
+
+    if (!workspaceMeta) {
+        const hasV1 = await legacyLocalforageExists();
+        if (hasV1) {
+            const legacy = await readLegacyV1Bundle();
+            if (legacy) {
+                const res = await migrateV1ToV2(legacy);
+                workspaceMeta = res.workspaceMeta;
+                migratedFromV1 = res.migrated;
+            }
+        }
+    }
+    _workspaceMetaCache = workspaceMeta || null;
+
+    const [projectEntries, mediaEntries, workersMeta, groupsMeta, moodpromptsMeta, settingsMeta] = await Promise.all([
+        _readStoreEntries(STORE_PROJECTS),
+        _readStoreEntries(STORE_MEDIA),
+        getMeta('shared_workers'),
+        getMeta('project_groups'),
+        getMeta('moodprompts'),
+        getMeta('settings'),
+    ]);
+
+    const rawBoards = projectEntries
+        .filter(([k, v]) => String(k).startsWith('project:') && v && typeof v === 'object')
+        .map(([, v]) => v);
+    const order = Array.isArray(workspaceMeta?.boardOrder) ? workspaceMeta.boardOrder.map(String) : [];
+    const rank = new Map();
+    order.forEach((id, idx) => rank.set(id, idx));
+    let loadedProjects = order.length > 0
+        ? rawBoards.slice().sort((a, b) => {
+            const ra = rank.has(String(a.id)) ? rank.get(String(a.id)) : Number.MAX_SAFE_INTEGER;
+            const rb = rank.has(String(b.id)) ? rank.get(String(b.id)) : Number.MAX_SAFE_INTEGER;
+            return ra - rb;
+        })
+        : rawBoards;
+
+    const loadedImages = {};
+    const loadedVideos = {};
+    const imageConversions = [];
+
+    if (applyToState) {
+        _persistedBoardIds.clear();
+        _writtenBoardSeq.clear();
+        loadedProjects.forEach((b) => {
+            const key = String(b.id);
+            _persistedBoardIds.add(key);
+            _writtenBoardSeq.set(key, _boardDirtySeq.get(key) || 0);
+        });
+        _persistedMediaIds.clear();
+        _persistedImageMap.clear();
+        _persistedVideoMap.clear();
+        _mediaBlobCache.clear();
+    }
+
+    for (const [k, rec] of mediaEntries) {
+        if (!rec || !String(k).startsWith('media:')) continue;
+        const id = rec.id || String(k).slice('media:'.length);
+        if (applyToState) _persistedMediaIds.add(String(id));
+        if (rec.kind === 'video') {
+            const val = rec.blob || rec.rawDataUrl;
+            if (val != null) {
+                loadedVideos[id] = val;
+                if (applyToState) {
+                    _persistedVideoMap.set(String(id), val);
+                    if (rec.blob) _mediaBlobCache.set(String(id), rec.blob);
+                }
+            }
+        } else {
+            if (rec.rawDataUrl) {
+                loadedImages[id] = rec.rawDataUrl;
+                if (applyToState) _persistedImageMap.set(String(id), rec.rawDataUrl);
+            } else if (rec.blob) {
+                if (applyToState) _mediaBlobCache.set(String(id), rec.blob);
+                imageConversions.push(
+                    blobToDataUrl(rec.blob, rec.mime).then((dataUrl) => {
+                        if (!dataUrl) return;
+                        loadedImages[id] = dataUrl;
+                        if (applyToState) _persistedImageMap.set(String(id), dataUrl);
+                    }).catch(() => {})
+                );
+            }
+        }
+    }
+    if (imageConversions.length > 0) {
+        await Promise.all(imageConversions);
+    }
+
+    let loadedWorkers = Array.isArray(workersMeta)
+        ? workersMeta.filter((name) => typeof name === 'string' && name.trim())
+        : [];
+    let loadedActiveTabId = workspaceMeta ? workspaceMeta.activeProjectId : null;
+    const loadedProjectGroups = Array.isArray(groupsMeta) ? groupsMeta : [];
+    const loadedMoodprompts = (moodpromptsMeta && typeof moodpromptsMeta === 'object')
+        ? moodpromptsMeta
+        : { prompts: [], variables: {}, customProviders: [] };
+
+    let recoveredFromPendingSnapshot = false;
+    if (applyToState && typeof localStorage !== 'undefined') {
+        let rawPendingSnapshot = null;
+        try {
+            rawPendingSnapshot = localStorage.getItem(PENDING_AUTOSAVE_KEY);
+        } catch {
+            rawPendingSnapshot = null;
+        }
+        if (rawPendingSnapshot) {
+            try {
+                const snapshot = JSON.parse(rawPendingSnapshot);
+                const snapSavedAt = typeof snapshot?.savedAt === 'number' && Number.isFinite(snapshot.savedAt)
+                    ? snapshot.savedAt
+                    : 0;
+                const maxIdbModified = loadedProjects.reduce((max, p) => {
+                    const ts = Number(p?.data?._localModified) || 0;
+                    return ts > max ? ts : max;
+                }, 0);
+                const snapshotIsFresh = !maxIdbModified || (snapSavedAt > 0 && snapSavedAt >= maxIdbModified);
+                if (snapshot && typeof snapshot === 'object' && snapshotIsFresh) {
+                    if (snapshot.activeOnly && snapshot.project && typeof snapshot.project === 'object') {
+                        const nextList = loadedProjects.slice();
+                        const existingIdx = nextList.findIndex((p) => p && p.id === snapshot.project.id);
+                        if (existingIdx >= 0) nextList[existingIdx] = snapshot.project;
+                        else nextList.push(snapshot.project);
+                        loadedProjects = nextList;
+                        if (snapshot.activeProjectId != null) loadedActiveTabId = snapshot.activeProjectId;
+                        else if (snapshot.project.id != null) loadedActiveTabId = snapshot.project.id;
+                        if (Array.isArray(snapshot.workers)) {
+                            loadedWorkers = snapshot.workers.filter((name) => typeof name === 'string' && name.trim());
+                        }
+                        markBoardDirty(snapshot.project.id);
+                        recoveredFromPendingSnapshot = true;
+                    } else if (Array.isArray(snapshot.projects) && snapshot.projects.length > 0) {
+                        loadedProjects = snapshot.projects;
+                        if (snapshot.activeProjectId != null) loadedActiveTabId = snapshot.activeProjectId;
+                        if (Array.isArray(snapshot.workers)) {
+                            loadedWorkers = snapshot.workers.filter((name) => typeof name === 'string' && name.trim());
+                        }
+                        loadedProjects.forEach((p) => { if (p && p.id != null) markBoardDirty(p.id); });
+                        recoveredFromPendingSnapshot = true;
+                    } else {
+                        try { localStorage.removeItem(PENDING_AUTOSAVE_KEY); } catch (_) {}
+                    }
+                } else {
+                    try { localStorage.removeItem(PENDING_AUTOSAVE_KEY); } catch (_) {}
+                }
+            } catch {
+                try { localStorage.removeItem(PENDING_AUTOSAVE_KEY); } catch (_) {}
+            }
+        }
+    }
+
+    if (applyToState) {
+        state.globalImageCache = loadedImages;
+        state.globalVideoCache = loadedVideos;
+        state.sharedWorkers = loadedWorkers;
+        state.projectGroups = loadedProjectGroups;
+        state.moodpromptsStore = loadedMoodprompts;
+        _lastSavedImageCacheSig = getCacheSignature(state.globalImageCache);
+        _lastSavedVideoCacheSig = getCacheSignature(state.globalVideoCache);
+    }
+
+    return {
+        projects: loadedProjects,
+        activeProjectId: loadedActiveTabId,
+        imageCache: loadedImages,
+        videoCache: loadedVideos,
+        sharedWorkers: loadedWorkers,
+        projectGroups: loadedProjectGroups,
+        moodprompts: loadedMoodprompts,
+        settings: settingsMeta || null,
+        migratedFromV1,
+        recoveredFromPendingSnapshot,
+    };
+}
+
+function _scanCanvasItemsMedia(arr, usedImages, usedVideos) {
+    if (!Array.isArray(arr)) return;
+    for (const it of arr) {
+        if (!it || typeof it !== 'object') continue;
+        if (it.type === 'image' && it.imageId) usedImages.add(it.imageId);
+        else if (it.type === 'video' && it.videoId) usedVideos.add(it.videoId);
+        else if (it.type === 'grid' && it.cells && typeof it.cells === 'object') {
+            for (const cell of Object.values(it.cells)) {
+                if (cell && cell.imageId) usedImages.add(cell.imageId);
+            }
+        } else if (it.type === 'group' && Array.isArray(it.items)) {
+            _scanCanvasItemsMedia(it.items, usedImages, usedVideos);
+        }
+    }
+}
+
+export function collectLiveMediaIds() {
+    const usedImages = new Set();
+    const usedVideos = new Set();
+
+    for (const p of (state.projects || [])) {
+        if (!p || !p.data) continue;
+        if (p.type === 'moodinfinite') {
+            _scanCanvasItemsMedia(p.id === state.activeProjectId ? state.items : p.data.items, usedImages, usedVideos);
+            if (Array.isArray(p.data.historyStack)) {
+                for (const snap of p.data.historyStack) {
+                    if (typeof snap !== 'string') continue;
+                    try { _scanCanvasItemsMedia(JSON.parse(snap), usedImages, usedVideos); } catch (_) {}
+                }
+            }
+        } else if (p.type === 'storyflow' && Array.isArray(p.data.frames)) {
+            for (const frame of p.data.frames) {
+                if (frame && typeof frame.image === 'string' && frame.image && !frame.image.startsWith('data:')) {
+                    usedImages.add(frame.image);
+                }
+            }
+        } else if (p.type === 'moodgantt' && Array.isArray(p.data.groups)) {
+            for (const g of p.data.groups) {
+                for (const task of (g?.tasks || [])) {
+                    if (task && typeof task.attachment === 'string' && task.attachment && !task.attachment.startsWith('data:')) {
+                        usedImages.add(task.attachment);
+                    }
+                }
+            }
+        } else if (p.type === 'moodprompt' && Array.isArray(p.data.prompts)) {
+            for (const pr of p.data.prompts) {
+                if (pr && typeof pr.image1 === 'string' && pr.image1 && !pr.image1.startsWith('data:')) {
+                    usedImages.add(pr.image1);
+                }
+                if (pr && typeof pr.image2 === 'string' && pr.image2 && !pr.image2.startsWith('data:')) {
+                    usedImages.add(pr.image2);
+                }
+            }
+        }
+    }
+
+    if (state.moodpromptsStore && Array.isArray(state.moodpromptsStore.prompts)) {
+        for (const pr of state.moodpromptsStore.prompts) {
+            if (pr && typeof pr.image1 === 'string' && pr.image1 && !pr.image1.startsWith('data:')) usedImages.add(pr.image1);
+            if (pr && typeof pr.image2 === 'string' && pr.image2 && !pr.image2.startsWith('data:')) usedImages.add(pr.image2);
+        }
+    }
+
+    if (typeof window !== 'undefined' && window.MoodpromptsManager && typeof window.MoodpromptsManager.getReferencedImageIds === 'function') {
+        try {
+            const extra = window.MoodpromptsManager.getReferencedImageIds();
+            if (extra && typeof extra[Symbol.iterator] === 'function') {
+                for (const id of extra) {
+                    if (typeof id === 'string' && id && !id.startsWith('data:')) usedImages.add(id);
+                }
+            }
+        } catch (_) {}
+    }
+
+    if (typeof _historySnapshotCollector === 'function') {
+        try {
+            const snaps = _historySnapshotCollector();
+            if (snaps && typeof snaps[Symbol.iterator] === 'function') {
+                for (const snap of snaps) {
+                    if (typeof snap !== 'string') continue;
+                    try {
+                        const parsed = JSON.parse(snap);
+                        if (Array.isArray(parsed)) {
+                            _scanCanvasItemsMedia(parsed, usedImages, usedVideos);
+                        } else if (parsed && typeof parsed === 'object') {
+                            if (Array.isArray(parsed.frames)) {
+                                for (const f of parsed.frames) {
+                                    if (f && typeof f.image === 'string' && f.image && !f.image.startsWith('data:')) usedImages.add(f.image);
+                                }
+                            }
+                            if (Array.isArray(parsed.groups)) {
+                                for (const g of parsed.groups) {
+                                    for (const t of (g?.tasks || [])) {
+                                        if (t && typeof t.attachment === 'string' && t.attachment && !t.attachment.startsWith('data:')) usedImages.add(t.attachment);
+                                    }
+                                }
+                            }
+                            if (Array.isArray(parsed.prompts)) {
+                                for (const pr of parsed.prompts) {
+                                    if (pr && typeof pr.image1 === 'string' && pr.image1 && !pr.image1.startsWith('data:')) usedImages.add(pr.image1);
+                                    if (pr && typeof pr.image2 === 'string' && pr.image2 && !pr.image2.startsWith('data:')) usedImages.add(pr.image2);
+                                }
+                            }
+                        }
+                    } catch (_) {}
+                }
+            }
+        } catch (_) {}
+    }
+
+    return { usedImages, usedVideos };
+}
+
+export function pruneUnusedMediaCaches({ deleteFromDb = true } = {}) {
+    if (isShareReadOnly()) {
+        return Promise.resolve({ removedImages: [], removedVideos: [], removedDbKeys: [] });
+    }
+    const { usedImages, usedVideos } = collectLiveMediaIds();
+    const removedImages = [];
+    const removedVideos = [];
+
+    for (const id of Object.keys(state.globalImageCache)) {
+        if (!usedImages.has(id)) {
+            delete state.globalImageCache[id];
+            if (state._webpBlobCache) delete state._webpBlobCache[id];
+            _persistedImageMap.delete(id);
+            _mediaBlobCache.delete(id);
+            _mediaCacheDirty.image = true;
+            removedImages.push(id);
+        }
+    }
+    for (const id of Object.keys(state.globalVideoCache)) {
+        if (!usedVideos.has(id)) {
+            delete state.globalVideoCache[id];
+            _persistedVideoMap.delete(id);
+            _mediaBlobCache.delete(id);
+            _mediaCacheDirty.video = true;
+            removedVideos.push(id);
+        }
+    }
+
+    if (!deleteFromDb) {
+        return Promise.resolve({ removedImages, removedVideos, removedDbKeys: [] });
+    }
+
+    return (async () => {
+        const removedDbKeys = [];
+        try {
+            const db = await openDb();
+            if (!db) {
+                for (const key of Array.from(_memoryStores[STORE_MEDIA].keys())) {
+                    const id = String(key).startsWith('media:') ? String(key).slice('media:'.length) : String(key);
+                    if (!usedImages.has(id) && !usedVideos.has(id)) {
+                        _memoryStores[STORE_MEDIA].delete(key);
+                        _persistedMediaIds.delete(id);
+                        removedDbKeys.push(key);
+                    }
+                }
+                return { removedImages, removedVideos, removedDbKeys };
+            }
+            const readTx = db.transaction(STORE_MEDIA, 'readonly');
+            const keys = await _reqToPromise(readTx.objectStore(STORE_MEDIA).getAllKeys());
+            await _txComplete(readTx);
+            const orphanKeys = keys.filter((k) => {
+                const s = String(k);
+                const id = s.startsWith('media:') ? s.slice('media:'.length) : s;
+                return !usedImages.has(id) && !usedVideos.has(id);
+            });
+            if (orphanKeys.length > 0) {
+                const delTx = db.transaction(STORE_MEDIA, 'readwrite');
+                const store = delTx.objectStore(STORE_MEDIA);
+                orphanKeys.forEach((k) => {
+                    store.delete(k);
+                    const id = String(k).startsWith('media:') ? String(k).slice('media:'.length) : String(k);
+                    _persistedMediaIds.delete(id);
+                    removedDbKeys.push(k);
+                });
+                await _txComplete(delTx);
+            }
+        } catch (err) {
+            console.warn('pruneUnusedMediaCaches DB cleanup failed', err);
+        }
+        return { removedImages, removedVideos, removedDbKeys };
+    })();
+}
+
+export function scheduleOrphanMediaPrune() {
+    if (isShareReadOnly() || _pruneHandle !== null) return;
+    const exec = () => {
+        _pruneHandle = null;
+        _pruneIsIdleCallback = false;
+        void pruneUnusedMediaCaches({ deleteFromDb: true });
+    };
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        _pruneIsIdleCallback = true;
+        _pruneHandle = window.requestIdleCallback(exec, { timeout: 5000 });
+    } else {
+        _pruneIsIdleCallback = false;
+        _pruneHandle = setTimeout(exec, 250);
+    }
+}
+
+export async function saveWorkspace(opts = {}) {
+    if (isShareReadOnly()) return;
+    const targetProjects = Array.isArray(opts.projects) ? opts.projects : state.projects;
+    const targetActiveId = opts.activeProjectId !== undefined ? opts.activeProjectId : state.activeProjectId;
+    const targetImgCache = opts.globalImageCache || state.globalImageCache || {};
+    const targetVidCache = opts.globalVideoCache || state.globalVideoCache || {};
+    const targetWorkers = Array.isArray(opts.sharedWorkers) ? opts.sharedWorkers : getSharedWorkers();
+    const targetGroups = Array.isArray(opts.projectGroups) ? opts.projectGroups : state.projectGroups;
+    const targetMoodprompts = opts.moodprompts || state.moodpromptsStore;
+    const forceAllBoards = Boolean(opts.forceAllBoards);
+
+    const now = Date.now();
+    const currentIdSet = new Set();
+    const boardsToWrite = [];
+    const capturedBoardSeqs = new Map();
+
+    for (const p of targetProjects) {
+        if (!p || p.id == null) continue;
+        const idStr = String(p.id);
+        currentIdSet.add(idStr);
+        const dirtySeq = _boardDirtySeq.get(idStr) || 0;
+        const writtenSeq = _writtenBoardSeq.get(idStr);
+        const isDirty = forceAllBoards
+            || p.id === targetActiveId
+            || !_persistedBoardIds.has(idStr)
+            || dirtySeq !== writtenSeq
+            || Boolean(p.data && p.data._isDirty);
+
+        if (isDirty) {
+            boardsToWrite.push(p);
+            capturedBoardSeqs.set(idStr, dirtySeq);
+        }
+    }
+
+    const removedBoardIds = [..._persistedBoardIds].filter((idStr) => !currentIdSet.has(idStr));
+
+    // Pre-compute ALL serialized clones & media Blobs BEFORE opening IDB transaction
+    const projectRecords = boardsToWrite.map((b) => {
+        if (b.data && b.data._isDirty) b.data._isDirty = false;
+        return {
+            boardId: b.id,
+            idStr: String(b.id),
+            key: 'project:' + String(b.id),
+            value: serializeBoardForStorage(b),
+        };
+    });
+
+    const mediaRecordsToPut = [];
+    const newPersistedImages = new Map();
+    const newPersistedVideos = new Map();
+
+    for (const [id, val] of Object.entries(targetImgCache)) {
+        if (typeof val !== 'string' || !val) continue;
+        if (_persistedImageMap.get(id) !== val || !_persistedMediaIds.has(String(id))) {
+            const rec = dataUrlToMediaRecord(id, val, 'image', now);
+            mediaRecordsToPut.push({ id: String(id), key: 'media:' + String(id), rec });
+            newPersistedImages.set(String(id), val);
+        }
+    }
+
+    for (const [id, val] of Object.entries(targetVidCache)) {
+        if (val == null) continue;
+        if (_persistedVideoMap.get(id) !== val || !_persistedMediaIds.has(String(id))) {
+            const rec = dataUrlToMediaRecord(id, val, 'video', now);
+            mediaRecordsToPut.push({ id: String(id), key: 'media:' + String(id), rec });
+            newPersistedVideos.set(String(id), val);
+        }
+    }
+
+    const workspaceMeta = {
+        schemaVersion: 2,
+        activeProjectId: targetActiveId ?? null,
+        boardOrder: targetProjects.filter((p) => p && p.id != null).map((p) => p.id),
+        migratedFromV1: Boolean(_workspaceMetaCache?.migratedFromV1),
+        migratedAt: _workspaceMetaCache?.migratedAt ?? null,
+        updatedAt: now,
+    };
+
+    const db = await openDb();
+    if (!db) {
+        for (const rec of projectRecords) _memoryStores[STORE_PROJECTS].set(rec.key, rec.value);
+        for (const rmId of removedBoardIds) _memoryStores[STORE_PROJECTS].delete('project:' + rmId);
+        for (const m of mediaRecordsToPut) _memoryStores[STORE_MEDIA].set(m.key, m.rec);
+        _memoryStores[STORE_META].set('workspace', workspaceMeta);
+        _memoryStores[STORE_META].set('shared_workers', targetWorkers);
+        _memoryStores[STORE_META].set('project_groups', targetGroups || []);
+        _memoryStores[STORE_META].set('moodprompts', targetMoodprompts || { prompts: [], variables: {}, customProviders: [] });
+    } else {
+        const tx = db.transaction([STORE_META, STORE_PROJECTS, STORE_MEDIA], 'readwrite');
+        const metaStore = tx.objectStore(STORE_META);
+        const projectsStore = tx.objectStore(STORE_PROJECTS);
+        const mediaStore = tx.objectStore(STORE_MEDIA);
+
+        for (const rec of projectRecords) {
+            projectsStore.put(rec.value, rec.key);
+        }
+        for (const rmId of removedBoardIds) {
+            projectsStore.delete('project:' + rmId);
+        }
+        for (const m of mediaRecordsToPut) {
+            mediaStore.put(m.rec, m.key);
+        }
+        metaStore.put(workspaceMeta, 'workspace');
+        metaStore.put(targetWorkers, 'shared_workers');
+        if (targetGroups) metaStore.put(targetGroups, 'project_groups');
+        if (targetMoodprompts) metaStore.put(targetMoodprompts, 'moodprompts');
+
+        await _txComplete(tx);
+    }
+
+    _workspaceMetaCache = workspaceMeta;
+    for (const rec of projectRecords) {
+        _persistedBoardIds.add(rec.idStr);
+        _writtenBoardSeq.set(rec.idStr, capturedBoardSeqs.get(rec.idStr) ?? (_boardDirtySeq.get(rec.idStr) || 0));
+    }
+    for (const rmId of removedBoardIds) {
+        _persistedBoardIds.delete(rmId);
+        _boardDirtySeq.delete(rmId);
+        _writtenBoardSeq.delete(rmId);
+    }
+    for (const m of mediaRecordsToPut) {
+        _persistedMediaIds.add(m.id);
+        if (m.rec.blob) _mediaBlobCache.set(m.id, m.rec.blob);
+    }
+    for (const [id, val] of newPersistedImages.entries()) _persistedImageMap.set(id, val);
+    for (const [id, val] of newPersistedVideos.entries()) _persistedVideoMap.set(id, val);
+
+    _dirtyMetaKeys.clear();
+    _mediaCacheDirty.image = false;
+    _mediaCacheDirty.video = false;
+    _lastSavedImageCacheSig = getCacheSignature(targetImgCache);
+    _lastSavedVideoCacheSig = getCacheSignature(targetVidCache);
+    _lastWriteBoardIds = projectRecords.map((r) => r.boardId);
+    _completedSaveCount++;
+
+    if (_completedSaveCount % 5 === 0) {
+        scheduleOrphanMediaPrune();
+    }
+}
+
+export function saveToBrowser() {
+    if (isShareReadOnly()) return Promise.resolve();
+    clearTimeout(autoSaveTimeout);
+    autoSaveTimeout = null;
+    _hasPendingAutoSave = true;
+    const saveSeq = ++_pendingAutosaveSeq;
+
+    if (state.activeProjectId != null) {
+        const currentProject = state.projects.find((p) => p.id === state.activeProjectId);
+        if (currentProject) {
+            if (!currentProject.data) currentProject.data = {};
+            currentProject.data._localModified = Date.now();
+            if (currentProject.type === 'moodinfinite') {
+                currentProject.data.items = state.items;
+                currentProject.data.cameraOffset = state.cameraOffset;
+                currentProject.data.cameraZoom = state.cameraZoom;
+            }
+            markBoardDirty(currentProject.id);
+        }
+    }
+
+    return saveWorkspace().then(() => {
+        if (_pendingAutosaveSeq === saveSeq && autoSaveTimeout === null) {
+            _hasPendingAutoSave = false;
+            try {
+                if (typeof localStorage !== 'undefined') {
+                    localStorage.removeItem(PENDING_AUTOSAVE_KEY);
+                }
+            } catch {
+                // ignore storage errors
+            }
+        }
+    }).catch((err) => {
+        console.error('saveToBrowser IndexedDB write failed', err);
+        showToast('Failed to save locally (storage full or unavailable).', 'error');
+    });
+}
+
+export function getStats() {
+    return {
+        dbName: DB_NAME,
+        projectCount: _persistedBoardIds.size,
+        mediaCount: _persistedMediaIds.size,
+        saveCount: _completedSaveCount,
+        lastWriteBoardIds: _lastWriteBoardIds.slice(),
+    };
+}
+
+export async function seedWorkspaceForTest({
+    projects = [],
+    activeProjectId = null,
+    imageCache = {},
+    videoCache = {},
+    workers = [],
+    projectGroups = [],
+    moodprompts = { prompts: [], variables: {}, customProviders: [] },
+} = {}) {
+    const now = Date.now();
+    const cleanProjects = (Array.isArray(projects) ? projects : []).map((p) => serializeBoardForStorage(p));
+    const mediaRecords = [];
+    for (const [id, val] of Object.entries(imageCache || {})) {
+        if (typeof val === 'string' && val) mediaRecords.push(dataUrlToMediaRecord(id, val, 'image', now));
+    }
+    for (const [id, val] of Object.entries(videoCache || {})) {
+        if (val != null) mediaRecords.push(dataUrlToMediaRecord(id, val, 'video', now));
+    }
+    const workspaceMeta = {
+        schemaVersion: 2,
+        activeProjectId: activeProjectId ?? (cleanProjects[0]?.id ?? null),
+        boardOrder: cleanProjects.map((p) => p.id),
+        migratedFromV1: false,
+        migratedAt: null,
+        updatedAt: now,
+    };
+
+    const db = await openDb();
+    if (!db) {
+        _memoryStores[STORE_PROJECTS].clear();
+        _memoryStores[STORE_MEDIA].clear();
+        cleanProjects.forEach((b) => _memoryStores[STORE_PROJECTS].set('project:' + String(b.id), b));
+        mediaRecords.forEach((m) => _memoryStores[STORE_MEDIA].set('media:' + String(m.id), m));
+        _memoryStores[STORE_META].set('workspace', workspaceMeta);
+        _memoryStores[STORE_META].set('shared_workers', Array.isArray(workers) ? workers : []);
+        _memoryStores[STORE_META].set('project_groups', projectGroups);
+        _memoryStores[STORE_META].set('moodprompts', moodprompts);
+    } else {
+        const tx = db.transaction([STORE_META, STORE_PROJECTS, STORE_MEDIA], 'readwrite');
+        const metaStore = tx.objectStore(STORE_META);
+        const projectsStore = tx.objectStore(STORE_PROJECTS);
+        const mediaStore = tx.objectStore(STORE_MEDIA);
+        projectsStore.clear();
+        mediaStore.clear();
+        cleanProjects.forEach((b) => projectsStore.put(b, 'project:' + String(b.id)));
+        mediaRecords.forEach((m) => mediaStore.put(m, 'media:' + String(m.id)));
+        metaStore.put(workspaceMeta, 'workspace');
+        metaStore.put(Array.isArray(workers) ? workers : [], 'shared_workers');
+        metaStore.put(projectGroups, 'project_groups');
+        metaStore.put(moodprompts, 'moodprompts');
+        await _txComplete(tx);
+    }
+
+    _workspaceMetaCache = workspaceMeta;
+    _persistedBoardIds.clear();
+    _writtenBoardSeq.clear();
+    cleanProjects.forEach((b) => {
+        const key = String(b.id);
+        _persistedBoardIds.add(key);
+        _writtenBoardSeq.set(key, _boardDirtySeq.get(key) || 0);
+    });
+    _persistedMediaIds.clear();
+    mediaRecords.forEach((m) => _persistedMediaIds.add(String(m.id)));
+}
+
+export function saveSettings() {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        const savedSettings = localStorage.getItem('moodinfinite-settings');
+        let settings = {};
+        try {
+            if (savedSettings) settings = JSON.parse(savedSettings);
+        } catch (_) {}
+        delete settings.baseStyle;
+        delete settings.showUiBlur;
+        Object.assign(settings, {
+            showGrid: state.showGrid,
+            snapToGrid: state.snapToGrid,
+            showDropShadow: state.showDropShadow,
+            showNotifications: state.showNotifications,
+            gridSize: state.gridSize,
+            gridOpacity: state.gridOpacity,
+        });
+        localStorage.setItem('moodinfinite-settings', JSON.stringify(settings));
+        void setMeta('settings', settings).catch(() => {});
+    } catch (error) {
+        console.error('Could not save settings to localStorage:', error);
+    }
+}
+
+export function loadSettings() {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        const savedSettings = localStorage.getItem('moodinfinite-settings');
+        if (savedSettings) {
+            const settings = JSON.parse(savedSettings);
+            state.showGrid = settings.showGrid ?? state.showGrid;
+            state.snapToGrid = settings.snapToGrid ?? state.snapToGrid;
+            state.showDropShadow = settings.showDropShadow ?? state.showDropShadow;
+            state.showNotifications = settings.showNotifications ?? state.showNotifications;
+            state.gridSize = settings.gridSize ?? state.gridSize;
+            state.gridOpacity = settings.gridOpacity ?? state.gridOpacity;
+            state.defaultCanvasBg = settings.defaultCanvasBg ?? state.defaultCanvasBg;
+            state.defaultAccent = settings.defaultAccent ?? state.defaultAccent;
+            state.defaultGridColor = settings.defaultGridColor ?? state.defaultGridColor;
+            state.canvasBackgroundColor = state.defaultCanvasBg;
+            state.accentColor = state.defaultAccent;
+            state.gridColor = state.defaultGridColor;
+        }
+    } catch (error) {
+        console.error('Could not load settings from localStorage:', error);
+    }
+}
+
+export function saveDefaultTheme() {
+    state.defaultCanvasBg = state.canvasBackgroundColor;
+    state.defaultAccent = state.accentColor;
+    state.defaultGridColor = state.gridColor;
+    if (typeof localStorage !== 'undefined') {
+        const savedSettings = localStorage.getItem('moodinfinite-settings');
+        let settings = {};
+        try {
+            if (savedSettings) settings = JSON.parse(savedSettings);
+        } catch (_) {}
+        settings.defaultCanvasBg = state.defaultCanvasBg;
+        settings.defaultAccent = state.defaultAccent;
+        settings.defaultGridColor = state.defaultGridColor;
+        localStorage.setItem('moodinfinite-settings', JSON.stringify(settings));
+    }
+    showToast('Current theme set as default for new boards.');
+}
+
+export function applySettingsToUI() {
+    if (dom.showGridToggle) dom.showGridToggle.checked = state.showGrid;
+    if (dom.snapGridToggle) dom.snapGridToggle.checked = state.snapToGrid;
+    if (dom.dropShadowToggle) dom.dropShadowToggle.checked = state.showDropShadow;
+    if (dom.showNotificationsToggle) dom.showNotificationsToggle.checked = state.showNotifications;
+    if (dom.gridSizeSlider) dom.gridSizeSlider.value = state.gridSize;
+    if (dom.gridSizeValue) dom.gridSizeValue.textContent = `${state.gridSize}px`;
+    if (dom.gridOpacitySlider) dom.gridOpacitySlider.value = state.gridOpacity;
+    if (dom.gridOpacityValue) dom.gridOpacityValue.textContent = `${Math.round(state.gridOpacity * 100)}%`;
+    callHook('updateUIColors');
+}
+
+export function ensureImageInCache(dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string') return null;
+    const existingId = Object.keys(state.globalImageCache).find((k) => state.globalImageCache[k] === dataUrl);
+    if (existingId) return existingId;
+    const id = 'img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+    state.globalImageCache[id] = dataUrl;
+    markMediaCacheDirty('image');
+    return id;
+}
+
+export function handleImageFile(file, callback) {
+    if (file && file.type && file.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onload = (e) => callback(e.target.result);
+        reader.readAsDataURL(file);
+    }
+}
+
+export function _detectImageMimeFromPath(path) {
+    const lower = String(path || '').toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.avif')) return 'image/avif';
+    if (lower.endsWith('.bmp')) return 'image/bmp';
+    if (lower.endsWith('.svg')) return 'image/svg+xml';
+    return 'image/webp';
+}
+
+export function _stripSyncMetadata(dataObj) {
+    if (!dataObj || typeof dataObj !== 'object') return;
+    delete dataObj.globalImageCache;
+    delete dataObj.globalVideoCache;
+    delete dataObj._cloudFileId;
+    delete dataObj._cloudFileName;
+    delete dataObj._cloudModifiedTime;
+    delete dataObj._cloudVersion;
+    delete dataObj._cloudSaved;
+    delete dataObj._cloudSynced;
+    delete dataObj._localModified;
+    delete dataObj._isDirty;
+    delete dataObj._needsMergeOrReload;
+    delete dataObj._shareId;
+}
+
+export const MoodStorage = {
+    DB_NAME,
+    DB_VERSION,
+    STORE_META,
+    STORE_PROJECTS,
+    STORE_MEDIA,
+    openDb,
+    loadWorkspace,
+    saveWorkspace,
+    markBoardDirty,
+    markMetaDirty,
+    markMediaCacheDirty,
+    scheduleAutoSave,
+    flushPendingAutoSave,
+    saveToBrowser,
+    getAllProjects,
+    getProject,
+    putProjectRecord,
+    deleteProjectRecord,
+    getMedia,
+    putMedia,
+    deleteMedia,
+    getAllMediaMap,
+    getMeta,
+    setMeta,
+    pruneUnusedMediaCaches,
+    scheduleOrphanMediaPrune,
+    getStats,
+    seedWorkspaceForTest,
+};

@@ -822,28 +822,28 @@ async function runBrowserE2ETests(baseUrl) {
                 await window.saveToBrowser();
             }
             try { localStorage.removeItem('moodinfinite_pending_autosave_v1'); } catch {}
-            await window.localforage.setItem('moodinfinite_projects', [
-                {
-                    id: 999001,
-                    type: 'moodinfinite',
-                    name: 'Visitor Private Board',
-                    pinned: false,
-                    data: {
-                        items: [],
-                        cameraOffset: { x: 400, y: 300 },
-                        cameraZoom: 1,
-                        historyStack: [],
-                        historyIndex: -1,
-                        canvasBackgroundColor: '#121110',
-                        accentColor: '#D4A359',
-                        gridColor: '#F4F1EA',
+            await window.MoodStorage.seedWorkspaceForTest({
+                activeProjectId: 999001,
+                projects: [
+                    {
+                        id: 999001,
+                        type: 'moodinfinite',
+                        name: 'Visitor Private Board',
+                        pinned: false,
+                        data: {
+                            items: [],
+                            cameraOffset: { x: 400, y: 300 },
+                            cameraZoom: 1,
+                            canvasBackgroundColor: '#121110',
+                            accentColor: '#D4A359',
+                            gridColor: '#F4F1EA',
+                        },
                     },
+                ],
+                imageCache: {
+                    img_shared_1: 'data:image/png;base64,VISITOR_KEEP_ME',
                 },
-            ]);
-            await window.localforage.setItem('moodinfinite_cache', {
-                img_shared_1: 'data:image/png;base64,VISITOR_KEEP_ME',
             });
-            await window.localforage.setItem('moodinfinite_active_tab', 999001);
         });
 
         // Navigate as visitor to PIN-protected copy share (?share=ownerSlug)
@@ -917,7 +917,7 @@ async function runBrowserE2ETests(baseUrl) {
 
         // Visitor IndexedDB remains untouched before cloning!
         const untouchedSaved = await visitorPage.evaluate(async () => {
-            const saved = await window.localforage.getItem('moodinfinite_projects');
+            const saved = await window.MoodStorage.getAllProjects();
             return saved.map((p) => p.name);
         });
         assert.deepEqual(untouchedSaved, ['Visitor Private Board']);
@@ -1011,14 +1011,14 @@ async function runBrowserE2ETests(baseUrl) {
                 !new URL(window.location.href).searchParams.has('share');
         });
         await visitorPage.waitForFunction(async () => {
-            const p = await window.localforage.getItem('moodinfinite_projects');
-            const c = await window.localforage.getItem('moodinfinite_cache');
+            const p = await window.MoodStorage.getAllProjects();
+            const c = await window.MoodStorage.getAllMediaMap('image');
             return Array.isArray(p) && p.some((x) => x.name && x.name.includes('(Copia)')) && c && Object.keys(c).length >= 2;
         });
 
         const afterClone = await visitorPage.evaluate(async () => {
-            const persistedProjects = await window.localforage.getItem('moodinfinite_projects');
-            const persistedImages = await window.localforage.getItem('moodinfinite_cache');
+            const persistedProjects = await window.MoodStorage.getAllProjects();
+            const persistedImages = await window.MoodStorage.getAllMediaMap('image');
             return {
                 projectNames: (persistedProjects || []).map((p) => p.name),
                 visitorOriginalImgIntact: persistedImages?.img_shared_1 === 'data:image/png;base64,VISITOR_KEEP_ME',

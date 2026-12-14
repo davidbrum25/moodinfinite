@@ -667,7 +667,8 @@ async function runTests() {
             // M-15: Escape settles active CloudSync picker modal cleanly without hanging Promise
             const pickerPromise = CloudSync.openFromDrive();
             await window.__flushMicrotasks(6);
-            const overlayVisible = document.getElementById('cloud-picker-overlay')?.style.display !== 'none';
+            const pickerEl = document.getElementById('cloud-picker-overlay');
+            const overlayVisible = Boolean(pickerEl && pickerEl.open);
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
             const pickerSettled = await Promise.race([
                 pickerPromise.then(() => true),

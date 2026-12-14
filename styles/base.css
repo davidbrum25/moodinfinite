@@ -1,0 +1,202 @@
+/* ==========================================================================
+   Moodinfinite — Base Tokens, Reset, Scrollbars & Global Top-Layer Rules
+   ========================================================================== */
+
+        :root {
+            --tabs-bar-height: 48px;
+            --bottom-toolbar-height: 60px;
+            --left-toolbar-width: 56px;
+            --left-toolbar-right: 72px;
+            --safe-area-inset-top: env(safe-area-inset-top, 0px);
+            --safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
+            --safe-area-inset-left: env(safe-area-inset-left, 0px);
+            --safe-area-inset-right: env(safe-area-inset-right, 0px);
+            --color-bg-dark: #121110;
+            --color-surface: #24201B;
+            --color-surface-elevated: #1E1B17;
+            --color-text-light: #F4F1EA;
+            --color-text-muted: rgba(244, 241, 234, 0.65);
+            --color-text-dim: rgba(244, 241, 234, 0.55);
+            --color-accent: #D4A359;
+            --color-accent-glow: rgba(212, 163, 89, 0.25);
+            --color-secondary: #2589BD;
+            --color-secondary-glow: rgba(37, 137, 189, 0.30);
+            --color-border: rgba(244, 241, 234, 0.08);
+            --color-border-strong: rgba(244, 241, 234, 0.30);
+            --color-border-accent: rgba(212, 163, 89, 0.40);
+            --color-border-cobalt: rgba(37, 137, 189, 0.40);
+            --color-error: #E8A0A0;
+            --font-display: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+            --dur-1: 150ms;
+            --dur-2: 300ms;
+            --dur-3: 600ms;
+            --transition-fast: var(--dur-1) var(--ease-out);
+            --transition-smooth: var(--dur-2) var(--ease-out);
+            --gold: #D4A359;
+            --cobalt: #2589BD;
+            --muted: #B8AFA0;
+        }
+
+        html {
+            color-scheme: dark;
+            scrollbar-color: #7A6E60 #24201B;
+            accent-color: var(--switch-bg-checked, #D4A359);
+        }
+
+        ::selection {
+            background: #2589BD;
+            color: #FFFFFF;
+        }
+
+        html,
+        body {
+            height: 100%;
+            width: 100%;
+            overflow: hidden;
+            position: fixed;
+            /* Prevents bouncing on mobile */
+        }
+
+        body {
+            font-family: var(--font-body);
+            background-color: var(--bg-page);
+            color: var(--color-text-light);
+            margin: 0;
+            overscroll-behavior: none;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* --- GLOBAL & SCROLLBAR STYLES --- */
+        * {
+            box-sizing: border-box;
+            scrollbar-color: #7A6E60 #24201B;
+        }
+
+        iconify-icon {
+            display: inline-block;
+            vertical-align: middle;
+        }
+
+        #left-bar iconify-icon[width="18"][height="18"] {
+            width: 18px;
+            height: 18px;
+        }
+
+        #left-bar iconify-icon[width="20"][height="20"] {
+            width: 20px;
+            height: 20px;
+        }
+
+        #left-bar iconify-icon[width="22"][height="22"] {
+            width: 22px;
+            height: 22px;
+        }
+
+        ::-webkit-scrollbar {
+            width: 10px;
+            height: 10px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background-color: var(--border-color);
+            border-radius: 10px;
+            border: 2px solid transparent;
+            background-clip: content-box;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background-color: rgba(255, 255, 255, 0.3);
+        }
+
+
+        .flex {
+            display: flex
+        }
+
+        .items-center {
+            align-items: center
+        }
+
+        .gap-2 {
+            gap: .5rem
+        }
+
+        .border-t {
+            border-top-width: 1px
+        }
+
+        .my-2 {
+            margin-top: .5rem;
+            margin-bottom: .5rem
+        }
+
+        .print-only {
+            display: none;
+        }
+
+        /* Lazy loading animation */
+        .lazy-load {
+            opacity: 0;
+            transition: opacity 0.3s ease-in;
+        }
+
+        img:not(.lazy-load) {
+            opacity: 1;
+        }
+
+
+/* Firefox will not open input[type=color] when the control uses appearance:none. */
+@supports (-moz-appearance: none) {
+    .color-picker-input,
+    .moodtone-base-picker,
+    input[type="color"] {
+        -moz-appearance: auto !important;
+        appearance: auto !important;
+        overflow: visible !important;
+    }
+}
+
+*:focus-visible {
+    outline: 2px solid #2589BD;
+    outline-offset: 3px;
+}
+
+
+/* Generation metadata. Same chrome tokens as the board menus.
+   Side panel, not a card grid: one record per image.
+   Opaque fills because the panel sits on top of photos. */
+.gen-meta-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+/* Prevent underlying page scroll while any modal dialog is open.
+   Never apply overflow: hidden or position: fixed toggling to html/body on modal open. */
+dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+}

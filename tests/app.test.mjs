@@ -52,7 +52,7 @@ const HOTKEY_SNIPPETS = [
     'flipVertical()',
     "setActiveGizmo('scale')",
     "setActiveGizmo('rotate')",
-    'selectedItems = [...items]',
+    'state.selectedItems = [...state.items]',
     'Selection inverted',
 ];
 
@@ -96,7 +96,7 @@ async function waitForServer(port) {
 }
 
 function isFirstParty(text) {
-    return /script\.js|modules\/moodtone-node\.js|modules\/gen-meta\.js|modules\/pwa\.js|cloud\.js|sw\.js/.test(text);
+    return /modules\/[a-z0-9-]+\.js|cloud\.js|sw\.js/.test(text);
 }
 
 function wait(ms) {
@@ -509,25 +509,6 @@ async function assertNextImprovements(page) {
     });
     assert.ok(pixel[1] > 80 && pixel[1] > pixel[0], `caption badge was not painted on the image: ${JSON.stringify(pixel)}`);
     await page.$eval('#image-caption-input', (el) => el.blur());
-    await page.waitForFunction(async () => {
-        const saved = await window.localforage.getItem('moodinfinite_projects');
-        return JSON.stringify(saved || []).includes('"caption":"Hello"');
-    }, { timeout: 8000 });
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => {
-        return window.projects && window.projects.length > 0
-            && items.some((item) => item.id === 'cap-img' && item.caption === 'Hello');
-    }, { timeout: 15000 });
-    const reloaded = await page.evaluate(() => {
-        draw();
-        const item = items.find((entry) => entry.id === 'cap-img');
-        return { caption: item && item.caption, at: worldToScreen({ x: 370, y: 260 }) };
-    });
-    assert.equal(reloaded.caption, 'Hello');
-    const reloadedCanvas = await page.$('#moodboard-canvas');
-    const reloadedBox = await reloadedCanvas.boundingBox();
-    await page.mouse.click(reloadedBox.x + reloaded.at.x, reloadedBox.y + reloaded.at.y);
-    await page.waitForFunction(() => document.getElementById('image-caption-input').value === 'Hello');
     await page.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
     await page.keyboard.down('Control');
     await page.keyboard.press('z');
@@ -551,6 +532,36 @@ async function assertNextImprovements(page) {
         const item = items.find((entry) => entry.id === 'cap-img');
         return item && item.caption === 'Hello';
     });
+    await page.waitForFunction(async () => {
+        const saved = await window.MoodStorage.getAllProjects();
+        return JSON.stringify(saved || []).includes('"caption":"Hello"');
+    }, { timeout: 8000 });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+        return window.projects && window.projects.length > 0
+            && items.some((item) => item.id === 'cap-img' && item.caption === 'Hello');
+    }, { timeout: 15000 });
+    const reloaded = await page.evaluate(async () => {
+        draw();
+        const item = items.find((entry) => entry.id === 'cap-img');
+        const stored = await window.MoodStorage.getAllProjects();
+        const hasPersistedHistory = stored.some((p) => p?.data && ('historyStack' in p.data || 'historyIndex' in p.data));
+        return {
+            caption: item && item.caption,
+            at: worldToScreen({ x: 370, y: 260 }),
+            historyLen: historyStack.length,
+            historyIdx: historyIndex,
+            hasPersistedHistory,
+        };
+    });
+    assert.equal(reloaded.caption, 'Hello');
+    assert.equal(reloaded.historyLen, 1, 'RAM-only history starts at clean baseline after reload');
+    assert.equal(reloaded.historyIdx, 0);
+    assert.equal(reloaded.hasPersistedHistory, false, 'historyStack/historyIndex must not be persisted to IndexedDB');
+    const reloadedCanvas = await page.$('#moodboard-canvas');
+    const reloadedBox = await reloadedCanvas.boundingBox();
+    await page.mouse.click(reloadedBox.x + reloaded.at.x, reloadedBox.y + reloaded.at.y);
+    await page.waitForFunction(() => document.getElementById('image-caption-input').value === 'Hello');
 
     await page.evaluate(() => {
         moodpromptFilterPlatform = "all";
@@ -1287,7 +1298,7 @@ async function assertNonCanvasRound1(page) {
         const visibleBefore = [...document.querySelectorAll('.prompt-title-input')].map((el) => el.value);
         document.querySelector('.prompt-delete-btn').click();
         const confirmOverlay = document.getElementById('confirmation-modal-overlay');
-        if (confirmOverlay && confirmOverlay.style.display === 'flex') {
+        if (confirmOverlay && confirmOverlay.open) {
             document.getElementById('confirm-new-btn').click();
         }
         const afterDelete = projects.find((p) => p.id === project.id).data.prompts.map((p) => p.id);
@@ -1365,7 +1376,7 @@ async function assertNonCanvasRound1(page) {
 
     const promptStored = await page.evaluate(async (boardId) => {
         await saveToBrowser();
-        const stored = await window.localforage.getItem('moodinfinite_projects');
+        const stored = await window.MoodStorage.getAllProjects();
         const board = stored.find((p) => p.id === boardId);
         const prompt = board.data.prompts.find((p) => p.id === 'a');
         return { title: prompt.title, platform: prompt.platform, mediaType: prompt.mediaType };
@@ -1426,7 +1437,7 @@ async function assertNonCanvasRound1(page) {
     assert.notEqual(ganttFix.viewStart, '2020-01-01');
     const ganttStored = await page.evaluate(async (id) => {
         await saveToBrowser();
-        const stored = await window.localforage.getItem('moodinfinite_projects');
+        const stored = await window.MoodStorage.getAllProjects();
         return stored.find((p) => p.id === id).data.viewStartDate;
     }, ganttFix.id);
     assert.equal(ganttStored, ganttFix.viewStart);
@@ -1617,14 +1628,18 @@ async function assertNonCanvasRound1(page) {
 
     await page.evaluate(async () => {
         await saveToBrowser();
-        const stored = (await window.localforage.getItem('moodinfinite_projects')) || [];
-        stored.push({
+        const legacyProj = {
             id: 999991,
             name: 'Raw Legacy Tone',
             type: 'colorseeker',
             data: { baseColor: '#abcdef', mode: 'triadic', colors: ['#abcdef', '#123456'], lockedColors: [null, '#123456'] },
-        });
-        await window.localforage.setItem('moodinfinite_projects', stored);
+        };
+        await window.MoodStorage.putProjectRecord(legacyProj);
+        const wsMeta = (await window.MoodStorage.getMeta('workspace')) || { schemaVersion: 2, activeProjectId: 999991, boardOrder: [] };
+        const order = Array.isArray(wsMeta.boardOrder) ? wsMeta.boardOrder.slice() : [];
+        if (!order.includes(999991)) order.push(999991);
+        wsMeta.boardOrder = order;
+        await window.MoodStorage.setMeta('workspace', wsMeta);
     });
     await page.setViewport({ width: 1280, height: 800 });
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -1650,10 +1665,13 @@ const pageErrors = [];
 try {
     await waitForServer(PORT);
 
-    assert.equal(await rawStatus(PORT, '/style.css'), 200);
+    assert.equal(await rawStatus(PORT, '/styles/base.css'), 200);
+    assert.equal(await rawStatus(PORT, '/modules/app-boot.js'), 200);
+    assert.equal(await rawStatus(PORT, '/script.js'), 404);
+    assert.equal(await rawStatus(PORT, '/style.css'), 404);
     assert.equal(await rawStatus(PORT, '/%2e%2e/%2e%2e/%2e%2e/etc/passwd'), 403);
 
-    const scriptText = await (await fetch(`http://127.0.0.1:${PORT}/script.js`)).text();
+    const scriptText = await (await fetch(`http://127.0.0.1:${PORT}/modules/canvas-interact.js`)).text();
     for (const snippet of HOTKEY_SNIPPETS) {
         assert.ok(scriptText.includes(snippet), `missing hotkey command: ${snippet}`);
     }
@@ -1792,7 +1810,7 @@ try {
         } catch (err) {
             saveError = String(err && err.name || err) + ': ' + String(err && err.message || err);
         }
-        const saved = await localforage.getItem('moodinfinite_projects');
+        const saved = await window.MoodStorage.getAllProjects();
         const stored = saved.find(p => p.id === board.id);
         const storedLink = stored.data.items.find(i => i.type === 'link');
         const storedVideo = stored.data.items.find(i => i.id === 'vidlive');
@@ -2015,6 +2033,7 @@ try {
     await assertNewBoardMenuAndTemplates(page);
     await assertTextListCanvasQoL(page);
     await assertPhase1Regressions(page);
+    await assertMilestone3Architecture(page, browser, PORT);
 
     const lateErrors = pageErrors.filter(isFirstParty);
     assert.deepEqual(lateErrors, [], `first-party errors:\n${lateErrors.join('\n')}`);
@@ -2089,7 +2108,7 @@ async function assertConnectorHoverClearBug(page) {
             Object.defineProperty(window, 'selectedItems', { get: () => { try { return selectedItems; } catch(e){return [];} } });
         }
         // Force close all modals and ensure we can click the canvas
-        if (typeof helpModalOverlay !== 'undefined' && helpModalOverlay) helpModalOverlay.style.display = 'none';
+        if (typeof helpModalOverlay !== 'undefined' && helpModalOverlay && helpModalOverlay.open) helpModalOverlay.close();
         const sfLightbox = document.getElementById('storyflow-lightbox');
         if (sfLightbox) sfLightbox.classList.remove('open');
         const overlay = document.getElementById('modal-overlay');
@@ -3619,7 +3638,7 @@ function boxItem(id, x, y, width = 80, height = 50) {
 
 async function storedTabRows(page) {
     return page.evaluate(async () => {
-        const stored = await window.localforage.getItem('moodinfinite_projects');
+        const stored = await window.MoodStorage.getAllProjects();
         return (stored || []).map((p) => ({ id: p.id, name: p.name }));
     });
 }
@@ -3777,9 +3796,9 @@ async function assertShellCanvasFixes(page) {
             });
             saveStateForUndo();
             editText(items[0]);
-            return document.getElementById('note-editor-overlay').style.display;
+            return document.getElementById('note-editor-overlay').open;
         });
-        assert.equal(note, 'flex');
+        assert.equal(note, true);
         await wait(40);
         await page.evaluate(() => {
             document.getElementById('note-title-input').value = 'New title';
@@ -3804,14 +3823,14 @@ async function assertShellCanvasFixes(page) {
                 title: item && item.title,
                 text: item && item.text,
                 hidden: item && item.isHidden === true,
-                overlay: document.getElementById('note-editor-overlay').style.display,
+                overlay: document.getElementById('note-editor-overlay').open,
             };
         });
         assert.equal(noteRestored.count, 1);
         assert.equal(noteRestored.title, 'Old title');
         assert.equal(noteRestored.text, 'Old body');
         assert.equal(noteRestored.hidden, false, 'undo hid the note');
-        assert.equal(noteRestored.overlay, 'none');
+        assert.equal(noteRestored.overlay, false);
         await page.keyboard.down('Control');
         await page.keyboard.down('Shift');
         try {
@@ -3941,17 +3960,29 @@ async function assertShellCanvasFixes(page) {
         const guarded = await page.evaluate(() => ({
             tool: currentTool,
             count: items.length,
-            index: historyIndex,
+            canvasScopeIndex: window.HistoryManager.getScope('board:' + String(projects.find((p) => p.type === 'moodinfinite').id))?.index ?? -1,
         }));
-        await pressEditingKeys(page);
+        await page.keyboard.press('t');
+        await page.keyboard.press('Delete');
+        await page.keyboard.press('Backspace');
+        await page.keyboard.press('b');
+        const beforeCtrlZIndex = await page.evaluate(() => historyIndex);
+        await page.keyboard.down('Control');
+        try {
+            await page.keyboard.press('z');
+        } finally {
+            await page.keyboard.up('Control');
+        }
         const promptKeys = await page.evaluate(() => ({
             tool: currentTool,
             count: items.length,
             index: historyIndex,
+            canvasScopeIndex: window.HistoryManager.getScope('board:' + String(projects.find((p) => p.type === 'moodinfinite').id))?.index ?? -1,
         }));
         assert.equal(promptKeys.tool, guarded.tool, 'tool shortcut fired in a prompt field');
         assert.equal(promptKeys.count, guarded.count, 'delete shortcut fired in a prompt field');
-        assert.equal(promptKeys.index, guarded.index, 'undo shortcut fired in a prompt field');
+        assert.equal(promptKeys.canvasScopeIndex, guarded.canvasScopeIndex, 'undo shortcut fired on canvas scope from a prompt field');
+        assert.equal(promptKeys.index, beforeCtrlZIndex, 'board-level undo shortcut fired while prompt field was focused');
 
         await page.evaluate(() => {
             const board = projects.find((p) => p.type === 'moodinfinite');
@@ -4580,7 +4611,7 @@ async function assertRound5NoteTabCommit(page) {
         document.getElementById('note-body-input').value = 'Line one\nLine two';
         const before = {
             hidden: items[0].isHidden === true,
-            overlay: document.getElementById('note-editor-overlay').style.display,
+            overlay: document.getElementById('note-editor-overlay').open,
             editing: !!currentlyEditingText,
         };
         createNewProject('moodprompt');
@@ -4597,7 +4628,7 @@ async function assertRound5NoteTabCommit(page) {
             title: note && note.title,
             text: note && note.text,
             hidden: !!(note && note.isHidden),
-            overlay: document.getElementById('note-editor-overlay').style.display,
+            overlay: document.getElementById('note-editor-overlay').open,
             editor: document.getElementById('text-editor').style.display,
             editing: !!currentlyEditingText,
             comment: comment && comment.text,
@@ -4606,12 +4637,12 @@ async function assertRound5NoteTabCommit(page) {
         };
     });
     assert.equal(committed.before.hidden, true);
-    assert.equal(committed.before.overlay, 'flex');
+    assert.equal(committed.before.overlay, true);
     assert.equal(committed.before.editing, true);
     assert.equal(committed.title, 'Kept');
     assert.equal(committed.text, 'Line one\nLine two');
     assert.equal(committed.hidden, false, 'note stayed hidden after the tab round trip');
-    assert.equal(committed.overlay, 'none');
+    assert.equal(committed.overlay, false);
     assert.equal(committed.editing, false);
     assert.equal(committed.comment, 'Hi\nThere');
     assert.equal(committed.commentHidden, false, 'comment stayed hidden after the tab round trip');
@@ -4641,7 +4672,7 @@ async function assertRound5NoteTabCommit(page) {
             title: note && note.title,
             text: note && note.text,
             hidden: !!(note && note.isHidden),
-            overlay: document.getElementById('note-editor-overlay').style.display,
+            overlay: document.getElementById('note-editor-overlay').open,
             scrollW: document.documentElement.scrollWidth,
             innerW: window.innerWidth,
             doneW: rect ? rect.width : 0,
@@ -4651,7 +4682,7 @@ async function assertRound5NoteTabCommit(page) {
     assert.equal(phone.title, 'Phone');
     assert.equal(phone.text, 'Line one\nLine two');
     assert.equal(phone.hidden, false, 'phone note stayed hidden');
-    assert.equal(phone.overlay, 'none', 'note editor stayed open on the phone');
+    assert.equal(phone.overlay, false, 'note editor stayed open on the phone');
     assert.ok(phone.scrollW <= phone.innerW + 1, `note tab switch overflowed (${phone.scrollW})`);
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
     console.log('Note commit across tab switch passed.');
@@ -5251,19 +5282,49 @@ async function assertBaseStyle(page) {
     const removedPattern = new RegExp(['gl', 'ass', 'morph'].join('') + '|' + ['gl', 'ass', '-modal'].join('') + '|backdrop-filter|ui-blur-toggle|base-style-group', 'i');
     const productFiles = [
         'index.html',
-        'style.css',
-        'script.js',
+        'styles/base.css',
+        'styles/layout.css',
+        'styles/canvas.css',
+        'styles/moodprompts.css',
+        'styles/moodflow.css',
+        'styles/moodgantt.css',
+        'styles/modals.css',
+        'styles/chrome-overrides.css',
+        'styles/mobile.css',
+        'styles/print.css',
         'README.md',
         '404.html',
         'privacy.html',
         'terms.html',
+        'modules/analytics-dashboard.js',
+        'modules/app-boot.js',
+        'modules/bundle.js',
+        'modules/canvas-core.js',
+        'modules/canvas-export.js',
+        'modules/canvas-interact.js',
+        'modules/canvas-render.js',
+        'modules/color-utils.js',
+        'modules/comfy-client.js',
         'modules/comfy-gen-node.js',
         'modules/comfy-ui.js',
+        'modules/comfy-workflows.js',
+        'modules/gen-meta-ui.js',
+        'modules/gen-meta.js',
+        'modules/globals-bridge.js',
+        'modules/history.js',
+        'modules/i18n.js',
+        'modules/metrics.js',
+        'modules/moodflow.js',
+        'modules/moodgantt.js',
+        'modules/moodprompts.js',
         'modules/moodtone-node.js',
+        'modules/projects.js',
         'modules/pwa.js',
         'modules/share.js',
-        'modules/metrics.js',
+        'modules/state.js',
         'modules/storage-shim.js',
+        'modules/storage.js',
+        'modules/ui-modals.js',
         'analytics.html',
         'sw.js',
         'cloud.js',
@@ -6716,7 +6777,7 @@ async function assertGenMetaStage1(page) {
             genMeta: item.genMeta,
         };
     });
-    assert.equal(legacy.shown, 'Sin datos de generación');
+    assert.equal(legacy.shown, 'No generation metadata');
     assert.equal(legacy.promptLength, 4000, 'manual edit did not cap the prompt');
     assert.equal(legacy.panelHidden, true, 'Escape did not close the generation panel');
     assert.ok(legacy.focusId === 'gen-meta-open-btn' || legacy.focusId === 'gen-meta-search-input', `focus did not return (${legacy.focusId})`);
@@ -7022,7 +7083,7 @@ async function assertGenMetaStage1(page) {
         }
         const normal = await readZip();
         await saveToBrowser();
-        const stored = await window.localforage.getItem('moodinfinite_projects');
+        const stored = await window.MoodStorage.getAllProjects();
         const savedBoard = stored.find((entry) => entry.id === activeProjectId);
         const savedMeta = savedBoard && savedBoard.data && savedBoard.data.items && savedBoard.data.items[0] && savedBoard.data.items[0].genMeta;
 
@@ -7070,7 +7131,7 @@ async function assertGenMetaStage1(page) {
     assert.equal(shared.initialChecked, false);
     assert.equal(shared.initialAttr, false);
     assert.equal(shared.openedChecked, false);
-    assert.ok(shared.label.includes('Incluir datos de generación'));
+    assert.ok(shared.label.includes('Include generation metadata'));
     assert.equal(shared.off, false, 'share export kept genMeta while the checkbox was off');
     assert.equal(shared.on, true, 'share export dropped genMeta while the checkbox was on');
     assert.equal(shared.normal, true, 'normal save dropped genMeta');
@@ -8575,7 +8636,7 @@ async function assertGridImageCells(page) {
         await page.mouse.move(c01.x, c01.y);
         await page.waitForFunction(() => !document.getElementById('grid-cell-overlay').hidden);
         await page.click('#grid-cell-overlay [data-grid-action="library"]');
-        await page.waitForFunction(() => document.getElementById('asset-library-overlay').style.display === 'flex');
+        await page.waitForFunction(() => document.getElementById('asset-library-overlay').open === true);
         const activeIdStr = await page.evaluate(() => String(activeProjectId));
         await page.waitForFunction((pid) => {
             const sel = document.getElementById('asset-library-filter');
@@ -8586,7 +8647,7 @@ async function assertGridImageCells(page) {
         await page.click('#asset-library-grid .asset-library-item');
         await page.waitForFunction(() => {
             const g = items.find((it) => it.type === 'grid');
-            return document.getElementById('asset-library-overlay').style.display === 'none' &&
+            return !document.getElementById('asset-library-overlay').open &&
                 g && g.cells && g.cells['0,1'] && g.cells['0,1'].img && g.cells['0,1'].img.complete;
         });
 
@@ -8811,12 +8872,12 @@ async function assertGridImageCells(page) {
             return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         });
         await page.touchscreen.tap(libCenter.x, libCenter.y);
-        await page.waitForFunction(() => document.getElementById('asset-library-overlay').style.display === 'flex');
+        await page.waitForFunction(() => document.getElementById('asset-library-overlay').open === true);
         await page.waitForFunction(() => document.querySelectorAll('#asset-library-grid .asset-library-item').length >= 1);
         await page.click('#asset-library-grid .asset-library-item');
         await page.waitForFunction(() => {
             const g = items.find((it) => it.id === 'mobile-grid-1');
-            return document.getElementById('asset-library-overlay').style.display === 'none' &&
+            return !document.getElementById('asset-library-overlay').open &&
                 g && g.cells && g.cells['0,1'] && g.cells['0,1'].img && g.cells['0,1'].img.complete;
         });
 
@@ -11990,3 +12051,488 @@ async function assertPhase1Regressions(page) {
     await page.waitForFunction(() => window.innerWidth === 1280 && window.innerHeight === 800 && window.projects && window.projects.length > 0).catch(() => {});
     console.log('Phase 1 regressions (incl. T2-48, F1/F1-R2/F1-R3A/F1-R3B/F1-R3C/R4-1/F2/F3) passed.');
 }
+
+async function assertMilestone3Architecture(page, browser, port) {
+    console.log('Testing Milestone 3 architecture (granular v2 IDB, v1 migration, universal RAM undo, split CSS, native <dialog>, i18n, telemetry opt-out, lossless GIF/SVG)...');
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. Fresh Profile: moodinfinite_v2 only (no localforage), dirty-only board writes, RAM-only history, orphan media prune
+    const freshCtx = await browser.createBrowserContext();
+    try {
+        const freshPage = await freshCtx.newPage();
+        const freshErrors = [];
+        freshPage.on('pageerror', (err) => freshErrors.push(String((err && err.stack) || err)));
+        await freshPage.setViewport({ width: 1280, height: 800 });
+        await freshPage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await freshPage.waitForFunction(() => window.__moodinfiniteBootReady === true && window.projects && window.projects.length > 0, { timeout: 15000 });
+
+        const storageAudit = await freshPage.evaluate(async () => {
+            const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : [];
+            const dbNames = dbs.map((d) => d && d.name).filter(Boolean);
+
+            const b1 = window.projects[0];
+            await window.saveToBrowser();
+
+            window.createNewProject('moodinfinite');
+            const b2 = window.projects.find((p) => p.id === window.activeProjectId);
+            const orphanImgId = 'img_orphan_m3_test';
+            window.globalImageCache[orphanImgId] = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+            window.markMediaCacheDirty('image');
+            b2.data.items.push({
+                id: 'm3_orphan_img_item',
+                type: 'image',
+                imageId: orphanImgId,
+                x: 10,
+                y: 10,
+                width: 40,
+                height: 40,
+                rotation: 0,
+                opacity: 1,
+                scaleX: 1,
+                scaleY: 1,
+            });
+            await window.saveToBrowser();
+            const statsAfterBoth = window.MoodStorage.getStats();
+
+            // Mutate ONLY B2, saveToBrowser(), assert only B2 written (NOT B1)
+            b2.data.items.push({
+                id: 'm3_b2_box',
+                type: 'box',
+                x: 80,
+                y: 80,
+                width: 60,
+                height: 40,
+                color: '#d4a359',
+                rotation: 0,
+                opacity: 1,
+                scaleX: 1,
+                scaleY: 1,
+            });
+            window.saveStateForUndo();
+            await window.saveToBrowser();
+            const statsAfterMutateB2 = window.MoodStorage.getStats();
+
+            const storedProjects = await window.MoodStorage.getAllProjects();
+            const anyHistoryPersisted = storedProjects.some((p) => (
+                (p && Object.prototype.hasOwnProperty.call(p, 'historyStack'))
+                || (p && Object.prototype.hasOwnProperty.call(p, 'historyIndex'))
+                || (p?.data && (Object.prototype.hasOwnProperty.call(p.data, 'historyStack') || Object.prototype.hasOwnProperty.call(p.data, 'historyIndex')))
+            ));
+
+            // Close B2 without modal (shiftKey) via UI button and verify orphan media pruned from RAM & IDB
+            const b2CloseBtn = document.querySelector(`#tabs-list .tab-item[data-id="${b2.id}"] .tab-close-btn`);
+            b2CloseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+            await window.saveToBrowser();
+            const pruneRes = await window.MoodStorage.pruneUnusedMediaCaches({ deleteFromDb: true });
+            const mediaAfterPrune = await window.MoodStorage.getAllMediaMap('image');
+            const b2StillInDb = Boolean(await window.MoodStorage.getProject(b2.id));
+
+            // Verify 10 split stylesheets & zero legacy monoliths
+            const linkHrefs = Array.from(document.querySelectorAll('head link[rel="stylesheet"]'))
+                .map((l) => ({
+                    href: l.getAttribute('href') || '',
+                    media: l.getAttribute('media') || '',
+                }))
+                .filter((l) => l.href.startsWith('styles/'));
+
+            return {
+                dbNames,
+                b1Id: b1.id,
+                b2Id: b2.id,
+                statsAfterBoth,
+                statsAfterMutateB2,
+                anyHistoryPersisted,
+                orphanStillInRam: Object.prototype.hasOwnProperty.call(window.globalImageCache, orphanImgId),
+                orphanStillInDb: Object.prototype.hasOwnProperty.call(mediaAfterPrune, orphanImgId),
+                b2StillInDb,
+                removedImages: pruneRes.removedImages,
+                linkHrefs,
+                docLang: document.documentElement.lang,
+            };
+        });
+
+        assert.equal(storageAudit.dbNames.includes('moodinfinite_v2'), true, `expected moodinfinite_v2 in ${JSON.stringify(storageAudit.dbNames)}`);
+        assert.equal(storageAudit.dbNames.includes('localforage'), false, `fresh profile must NOT create localforage: ${JSON.stringify(storageAudit.dbNames)}`);
+        assert.deepEqual(storageAudit.statsAfterMutateB2.lastWriteBoardIds, [storageAudit.b2Id], `expected dirty-only write of B2 (${storageAudit.b2Id}), got ${JSON.stringify(storageAudit.statsAfterMutateB2.lastWriteBoardIds)}`);
+        assert.equal(storageAudit.anyHistoryPersisted, false, 'historyStack/historyIndex must remain RAM-only');
+        assert.equal(storageAudit.orphanStillInRam, false, 'orphan media must be pruned from RAM');
+        assert.equal(storageAudit.orphanStillInDb, false, 'orphan media must be pruned from IDB media store');
+        assert.equal(storageAudit.b2StillInDb, false, 'closed board B2 must be deleted from moodinfinite_v2 projects store');
+        assert.equal(storageAudit.linkHrefs.length, 10, `expected 10 split CSS links, got ${storageAudit.linkHrefs.length}`);
+        assert.equal(storageAudit.linkHrefs[9].href, 'styles/print.css');
+        assert.equal(storageAudit.linkHrefs[9].media, 'print');
+        assert.equal(storageAudit.docLang, 'en', 'en-US default browser language must initialize html[lang="en"]');
+        assert.deepEqual(freshErrors.filter(isFirstParty), [], `fresh profile boot errors: ${freshErrors.join('; ')}`);
+    } finally {
+        await freshCtx.close();
+    }
+
+    // 2. Clean-profile v1 (localforage) -> v2 (moodinfinite_v2) automatic zero-loss migration
+    const migCtx = await browser.createBrowserContext();
+    try {
+        const migPage = await migCtx.newPage();
+        const migErrors = [];
+        migPage.on('pageerror', (err) => migErrors.push(String((err && err.stack) || err)));
+        await migPage.goto(`${baseUrl}/404.html`, { waitUntil: 'domcontentloaded' });
+        await migPage.evaluate(async () => {
+            await new Promise((resolve, reject) => {
+                const req = indexedDB.open('localforage', 2);
+                req.onupgradeneeded = () => {
+                    const db = req.result;
+                    if (!db.objectStoreNames.contains('keyvaluepairs')) db.createObjectStore('keyvaluepairs');
+                };
+                req.onsuccess = () => {
+                    const db = req.result;
+                    const tx = db.transaction('keyvaluepairs', 'readwrite');
+                    const store = tx.objectStore('keyvaluepairs');
+                    store.put([
+                        {
+                            id: 777001,
+                            type: 'moodinfinite',
+                            name: 'Legacy V1 Board',
+                            pinned: false,
+                            data: {
+                                items: [{ id: 'v1_img', type: 'image', imageId: 'v1_img_key', x: 10, y: 10, width: 32, height: 32, rotation: 0, opacity: 1, scaleX: 1, scaleY: 1 }],
+                                cameraOffset: { x: 0, y: 0 },
+                                cameraZoom: 1,
+                                historyStack: ['[]'],
+                                historyIndex: 0,
+                            },
+                        },
+                        {
+                            id: 777002,
+                            type: 'moodprompt',
+                            name: 'Legacy V1 Prompts',
+                            pinned: false,
+                            data: { prompts: [{ id: 'pr1', title: 'V1 Prompt', text: 'hello', platform: 'midjourney', mediaType: 'image', image1: null, image2: null, tags: [] }] },
+                        },
+                    ], 'moodinfinite_projects');
+                    store.put({
+                        v1_img_key: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+                    }, 'moodinfinite_cache');
+                    store.put(['Alice V1', 'Bob V1'], 'moodinfinite_workers');
+                    store.put(777002, 'moodinfinite_active_tab');
+                    tx.oncomplete = () => { db.close(); resolve(); };
+                    tx.onerror = () => reject(tx.error);
+                };
+                req.onerror = () => reject(req.error);
+            });
+        });
+
+        await migPage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await migPage.waitForFunction(() => window.__moodinfiniteBootReady === true && window.projects && window.projects.length >= 2, { timeout: 15000 });
+
+        const migrated = await migPage.evaluate(async () => {
+            const v2Projects = await window.MoodStorage.getAllProjects();
+            const v2Images = await window.MoodStorage.getAllMediaMap('image');
+            const v2Workers = await window.MoodStorage.getMeta('shared_workers');
+            const wsMeta = await window.MoodStorage.getMeta('workspace');
+            return {
+                projectNames: v2Projects.map((p) => p.name),
+                activeId: window.activeProjectId,
+                wsActiveId: wsMeta && wsMeta.activeProjectId,
+                migratedFromV1: Boolean(wsMeta && wsMeta.migratedFromV1),
+                hasImg: Boolean(v2Images && v2Images.v1_img_key && v2Images.v1_img_key.startsWith('data:image/')),
+                workers: v2Workers,
+                ramWorkers: window.sharedWorkers,
+                hasHistoryPersisted: v2Projects.some((p) => p.data && ('historyStack' in p.data || 'historyIndex' in p.data)),
+            };
+        });
+        assert.deepEqual(migrated.projectNames, ['Legacy V1 Board', 'Legacy V1 Prompts']);
+        assert.equal(migrated.activeId, 777002);
+        assert.equal(migrated.wsActiveId, 777002);
+        assert.equal(migrated.migratedFromV1, true);
+        assert.equal(migrated.hasImg, true);
+        assert.deepEqual(migrated.workers, ['Alice V1', 'Bob V1']);
+        assert.deepEqual(migrated.ramWorkers, ['Alice V1', 'Bob V1']);
+        assert.equal(migrated.hasHistoryPersisted, false);
+        assert.deepEqual(migErrors.filter(isFirstParty), [], `v1->v2 migration errors: ${migErrors.join('; ')}`);
+    } finally {
+        await migCtx.close();
+    }
+
+    // 3. Universal RAM-Only 4-Board Undo/Redo (Ctrl+Z / Ctrl+Shift+Z across moodinfinite, storyflow, moodgantt, moodprompt)
+    const undoBoards = await page.evaluate(() => {
+        window.createNewProject('moodinfinite');
+        const cId = window.activeProjectId;
+        window.items.push({ id: 'u_box', type: 'box', x: 20, y: 20, width: 60, height: 40, color: '#d4a359', rotation: 0, opacity: 1, scaleX: 1, scaleY: 1 });
+        window.saveStateForUndo();
+
+        window.createNewProject('storyflow');
+        const sId = window.activeProjectId;
+        const sProj = window.projects.find((p) => p.id === sId);
+        document.getElementById('storyflow-add-frame-btn').click();
+        const sFramesAfterAdd = sProj.data.frames.length;
+
+        window.createNewProject('moodgantt');
+        const gId = window.activeProjectId;
+        const gProj = window.projects.find((p) => p.id === gId);
+        document.getElementById('gantt-add-group-btn').click();
+        const gGroupsAfterAdd = gProj.data.groups.length;
+
+        window.createNewProject('moodprompt');
+        const pId = window.activeProjectId;
+        const pProj = window.projects.find((p) => p.id === pId);
+        document.getElementById('moodprompt-empty-add').click();
+        const pPromptsAfterAdd = pProj.data.prompts.length;
+
+        return { cId, sId, gId, pId, sFramesAfterAdd, gGroupsAfterAdd, pPromptsAfterAdd };
+    });
+    assert.equal(undoBoards.sFramesAfterAdd, 1);
+    assert.equal(undoBoards.gGroupsAfterAdd, 1);
+    assert.equal(undoBoards.pPromptsAfterAdd, 1);
+
+    // Check Ctrl+Z / Ctrl+Shift+Z on moodprompt, moodgantt, storyflow, moodinfinite + input focus guard
+    for (const [label, boardId, checkFn] of [
+        ['moodprompt', undoBoards.pId, () => window.projects.find((p) => p.id === window.activeProjectId).data.prompts.length],
+        ['moodgantt', undoBoards.gId, () => window.projects.find((p) => p.id === window.activeProjectId).data.groups.length],
+        ['storyflow', undoBoards.sId, () => window.projects.find((p) => p.id === window.activeProjectId).data.frames.length],
+        ['moodinfinite', undoBoards.cId, () => window.items.length],
+    ]) {
+        await page.evaluate((id) => {
+            window.switchTab(id);
+            if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        }, boardId);
+
+        await page.keyboard.down('Control');
+        await page.keyboard.press('z');
+        await page.keyboard.up('Control');
+        const afterUndo = await page.evaluate(checkFn);
+        assert.equal(afterUndo, 0, `${label}: Ctrl+Z must undo mutation (got ${afterUndo})`);
+
+        await page.keyboard.down('Control');
+        await page.keyboard.down('Shift');
+        await page.keyboard.press('z');
+        await page.keyboard.up('Shift');
+        await page.keyboard.up('Control');
+        const afterRedo = await page.evaluate(checkFn);
+        assert.equal(afterRedo, 1, `${label}: Ctrl+Shift+Z must redo mutation (got ${afterRedo})`);
+    }
+
+    // Focus guard on Moodprompt text field: Ctrl+Z must NOT hijack Undo while typing in a prompt input
+    await page.evaluate((pId) => {
+        window.switchTab(pId);
+        const inp = document.querySelector('.prompt-title-input');
+        if (inp) inp.focus();
+    }, undoBoards.pId);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('z');
+    await page.keyboard.up('Control');
+    const promptCountWhileFocused = await page.evaluate(() => window.projects.find((p) => p.id === window.activeProjectId).data.prompts.length);
+    assert.equal(promptCountWhileFocused, 1, 'Ctrl+Z inside focused prompt input must NOT trigger board-level undo');
+
+    // 4. Native <dialog> Modals, closedby, returnValue reset & Escape dismissal
+    const dialogAudit = await page.evaluate(() => {
+        const ids = [
+            'confirmation-modal-overlay',
+            'close-board-modal-overlay',
+            'delete-group-modal-overlay',
+            'input-modal-overlay',
+            'note-editor-overlay',
+            'help-modal-overlay',
+            'asset-library-overlay',
+            'gantt-workers-modal-overlay',
+            'gen-share-overlay',
+            'cloud-conflict-overlay',
+            'cloud-delete-confirm-overlay',
+            'cloud-picker-overlay',
+        ];
+        return ids.map((id) => {
+            const el = document.getElementById(id);
+            return {
+                id,
+                isDialog: el instanceof HTMLDialogElement,
+                closedBy: el ? el.getAttribute('closedby') : null,
+            };
+        });
+    });
+    for (const d of dialogAudit) {
+        assert.equal(d.isDialog, true, `${d.id} must be a native <dialog> element`);
+        const expectedClosedBy = d.id === 'note-editor-overlay' ? 'closerequest' : 'any';
+        assert.equal(d.closedBy, expectedClosedBy, `${d.id} must declare closedby="${expectedClosedBy}"`);
+    }
+
+    await page.evaluate(() => {
+        const help = document.getElementById('help-modal-overlay');
+        window.MoodModals.openModal(help);
+    });
+    const helpOpened = await page.evaluate(() => {
+        const help = document.getElementById('help-modal-overlay');
+        return { open: help.open, modalMatch: help.matches(':modal') };
+    });
+    assert.equal(helpOpened.open, true);
+    assert.equal(helpOpened.modalMatch, true);
+    await page.keyboard.press('Escape');
+    const helpClosed = await page.evaluate(() => {
+        const help = document.getElementById('help-modal-overlay');
+        return { open: help.open, rv: help.returnValue };
+    });
+    assert.equal(helpClosed.open, false);
+    assert.equal(helpClosed.rv, '');
+
+    // 5. EN <-> ES Language Toggle + Persistence
+    await page.evaluate(() => {
+        const help = document.getElementById('help-modal-overlay');
+        window.MoodModals.openModal(help);
+    });
+    await page.click('#help-lang-switcher [data-lang-btn="es"]');
+    const esState = await page.evaluate(() => ({
+        lang: document.documentElement.lang,
+        stored: localStorage.getItem('moodinfinite_lang'),
+        genEmpty: document.getElementById('gen-meta-empty').textContent.trim(),
+        shareCheck: document.querySelector('.gen-share-check span').textContent.trim(),
+        helpTitle: document.getElementById('help-modal-title').textContent.trim(),
+    }));
+    assert.equal(esState.lang, 'es');
+    assert.equal(esState.stored, 'es');
+    assert.equal(esState.genEmpty, 'Sin datos de generación');
+    assert.equal(esState.shareCheck, 'Incluir datos de generación (.mood)');
+    assert.equal(esState.helpTitle, 'Ayuda de Moodinfinite');
+
+    await page.click('#help-lang-switcher [data-lang-btn="en"]');
+    await page.keyboard.press('Escape');
+    const enState = await page.evaluate(() => ({
+        lang: document.documentElement.lang,
+        stored: localStorage.getItem('moodinfinite_lang'),
+        genEmpty: document.getElementById('gen-meta-empty').textContent.trim(),
+        shareCheck: document.querySelector('.gen-share-check span').textContent.trim(),
+    }));
+    assert.equal(enState.lang, 'en');
+    assert.equal(enState.stored, 'en');
+    assert.equal(enState.genEmpty, 'No generation metadata');
+    assert.equal(enState.shareCheck, 'Include generation metadata (.mood)');
+
+    // 6. Telemetry Opt-Out Sync + DNT/GPC enforcement
+    await page.evaluate(() => {
+        const help = document.getElementById('help-modal-overlay');
+        window.MoodModals.openModal(help);
+        document.querySelector('#help-modal .help-prefs-section')?.scrollIntoView({ block: 'center' });
+    });
+    await page.click('label.switch:has(#help-metrics-optout-toggle)');
+    const optOutOn = await page.evaluate(() => ({
+        ls: localStorage.getItem('moodinfinite_metrics_optout'),
+        menuChecked: document.getElementById('metrics-optout-toggle').checked,
+        helpChecked: document.getElementById('help-metrics-optout-toggle').checked,
+        isOptedOut: window.MoodMetrics.isOptedOut(),
+    }));
+    assert.equal(optOutOn.ls, '1');
+    assert.equal(optOutOn.menuChecked, false);
+    assert.equal(optOutOn.helpChecked, false);
+    assert.equal(optOutOn.isOptedOut, true);
+    await page.click('label.switch:has(#help-metrics-optout-toggle)');
+    await page.keyboard.press('Escape');
+
+    const dntCtx = await browser.createBrowserContext();
+    try {
+        const dntPage = await dntCtx.newPage();
+        await dntPage.evaluateOnNewDocument(() => {
+            Object.defineProperty(navigator, 'doNotTrack', { value: '1', configurable: true });
+        });
+        await dntPage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await dntPage.waitForFunction(() => window.__moodinfiniteBootReady === true, { timeout: 15000 });
+        const dntUi = await dntPage.evaluate(() => ({
+            menuChecked: document.getElementById('metrics-optout-toggle').checked,
+            menuDisabled: document.getElementById('metrics-optout-toggle').disabled,
+            menuNoteHidden: document.getElementById('metrics-optout-dnt-note').hidden,
+            helpChecked: document.getElementById('help-metrics-optout-toggle').checked,
+            helpDisabled: document.getElementById('help-metrics-optout-toggle').disabled,
+            helpNoteHidden: document.getElementById('help-metrics-optout-dnt-note').hidden,
+        }));
+        assert.equal(dntUi.menuChecked, false);
+        assert.equal(dntUi.menuDisabled, true);
+        assert.equal(dntUi.menuNoteHidden, false);
+        assert.equal(dntUi.helpChecked, false);
+        assert.equal(dntUi.helpDisabled, true);
+        assert.equal(dntUi.helpNoteHidden, false);
+    } finally {
+        await dntCtx.close();
+    }
+
+    // 7. Lossless .gif / .svg ZIP export parity & #prompt-image-input accept parity
+    const mediaAudit = await page.evaluate(async () => {
+        const promptAccept = document.getElementById('prompt-image-input')?.getAttribute('accept') || '';
+        window.createNewProject('moodinfinite');
+        const gifB64 = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+        const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#d4a359"/></svg>';
+        const svgB64 = btoa(svgText);
+        window.globalImageCache['gif_m3_id'] = `data:image/gif;base64,${gifB64}`;
+        window.globalImageCache['svg_m3_id'] = `data:image/svg+xml;base64,${svgB64}`;
+        window.items.push(
+            { id: 'item_gif_m3', type: 'image', imageId: 'gif_m3_id', x: 0, y: 0, width: 10, height: 10, rotation: 0, opacity: 1, scaleX: 1, scaleY: 1 },
+            { id: 'item_svg_m3', type: 'image', imageId: 'svg_m3_id', x: 20, y: 0, width: 10, height: 10, rotation: 0, opacity: 1, scaleX: 1, scaleY: 1 }
+        );
+
+        window.__downloads = [];
+        const origClick = HTMLAnchorElement.prototype.click;
+        URL.revokeObjectURL = () => {};
+        HTMLAnchorElement.prototype.click = function () {
+            window.__downloads.push({ download: this.download || '', href: this.href || '' });
+        };
+        try {
+            window.saveProject();
+            for (let i = 0; i < 80 && !window.__downloads.length; i++) {
+                await new Promise((r) => setTimeout(r, 25));
+            }
+            const href = window.__downloads.at(-1)?.href || '';
+            const buf = await (await fetch(href)).arrayBuffer();
+            const zip = await window.JSZip.loadAsync(buf);
+            const keys = Object.keys(zip.files);
+            const gifPath = keys.find((k) => k.endsWith('/images/gif_m3_id.gif'));
+            const svgPath = keys.find((k) => k.endsWith('/images/svg_m3_id.svg'));
+            const gifOut = gifPath ? await zip.files[gifPath].async('base64') : null;
+            const svgOut = svgPath ? await zip.files[svgPath].async('string') : null;
+
+            // Round-trip re-import via loadFileFromObject
+            const beforeTabCount = window.projects.length;
+            await window.loadFileFromObject(new File([buf], 'lossless-m3.mood', { type: 'application/octet-stream' }));
+            for (let i = 0; i < 60 && window.projects.length === beforeTabCount; i++) {
+                await new Promise((r) => setTimeout(r, 25));
+            }
+            const importedImgs = window.items.filter((it) => it && it.type === 'image');
+            const reimportedGif = importedImgs.some((it) => (window.globalImageCache[it.imageId] || '').startsWith('data:image/gif;base64,'));
+            const reimportedSvg = importedImgs.some((it) => (window.globalImageCache[it.imageId] || '').startsWith('data:image/svg+xml;base64,'));
+
+            return {
+                promptAccept,
+                gifPath,
+                svgPath,
+                gifMatch: gifOut === gifB64,
+                svgMatch: svgOut === svgText,
+                reimportedGif,
+                reimportedSvg,
+            };
+        } finally {
+            HTMLAnchorElement.prototype.click = origClick;
+        }
+    });
+    assert.ok(mediaAudit.promptAccept.includes('image/gif') && mediaAudit.promptAccept.includes('image/svg+xml'), `prompt-image-input accept missing gif/svg: ${mediaAudit.promptAccept}`);
+    assert.ok(mediaAudit.gifPath, 'saveProject must preserve .gif extension without converting to .webp');
+    assert.ok(mediaAudit.svgPath, 'saveProject must preserve .svg extension without converting to .webp');
+    assert.equal(mediaAudit.gifMatch, true, 'GIF bytes must match verbatim in exported .mood ZIP');
+    assert.equal(mediaAudit.svgMatch, true, 'SVG bytes must match verbatim in exported .mood ZIP');
+    assert.equal(mediaAudit.reimportedGif, true, 'Re-imported .mood must preserve data:image/gif MIME');
+    assert.equal(mediaAudit.reimportedSvg, true, 'Re-imported .mood must preserve data:image/svg+xml MIME');
+
+    // 8. Share read-only mode disables Undo/Redo buttons and ignores undo/redo calls
+    const shareUndoGuard = await page.evaluate(() => {
+        window.createNewProject('moodinfinite');
+        window.items.push({ id: 'ro_box', type: 'box', x: 10, y: 10, width: 40, height: 40, color: '#d4a359', rotation: 0, opacity: 1, scaleX: 1, scaleY: 1 });
+        window.saveStateForUndo();
+        const prevViewer = window.__moodShareViewerMode;
+        window.__moodShareViewerMode = true;
+        window.updateUndoRedoButtonState();
+        const undoBtn = document.getElementById('undo-btn');
+        const redoBtn = document.getElementById('redo-btn');
+        const disabledInShare = Boolean(undoBtn?.disabled && redoBtn?.disabled && undoBtn?.hidden && redoBtn?.hidden);
+        window.undoLastAction();
+        const countAfterBlockedUndo = window.items.length;
+        window.__moodShareViewerMode = prevViewer;
+        window.updateUndoRedoButtonState();
+        return { disabledInShare, countAfterBlockedUndo };
+    });
+    assert.equal(shareUndoGuard.disabledInShare, true, 'Share read-only mode must hide & disable Undo/Redo buttons');
+    assert.equal(shareUndoGuard.countAfterBlockedUndo, 1, 'undoLastAction must be a no-op in Share read-only mode');
+
+    console.log('Milestone 3 architecture checks passed.');
+}
+
