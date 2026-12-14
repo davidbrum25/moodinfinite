@@ -255,6 +255,42 @@
     display: none !important;
 }
 
+.mp-scope-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.35rem;
+}
+
+.mp-scope-row[hidden] {
+    display: none !important;
+}
+
+.mp-scope-btn {
+    padding: 0.32rem 0.5rem;
+    border: 1px solid var(--border-color, #7A6E60);
+    background: var(--bg-page, #121110);
+    color: var(--text-color-light, #D0C9B8);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mp-scope-btn.active {
+    background: var(--accent-control-bg, var(--switch-bg-checked, #D4A359));
+    color: var(--accent-control-ink, var(--on-accent, #121110));
+    border-color: var(--accent-control-bg, #D4A359);
+    font-weight: 700;
+}
+
+.mp-card.mp-card-highlight {
+    outline: 2px solid var(--accent-control-bg, #D4A359);
+    outline-offset: 2px;
+}
+
 .mp-selects-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -874,16 +910,17 @@
 .mp-slot-actions {
     position: absolute;
     inset: auto 4px 4px 4px;
-    display: none;
+    display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 4px;
     z-index: 8;
+    opacity: 0.92;
 }
 
 .mp-image-slot:hover .mp-slot-actions,
 .mp-image-slot:focus-within .mp-slot-actions {
-    display: flex;
+    opacity: 1;
 }
 
 .mp-slot-btn {

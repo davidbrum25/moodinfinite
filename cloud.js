@@ -25,6 +25,7 @@ const CloudSync = (() => {
         'moodlist': 'Moodlist (Legacy)',
         'moodprompt': 'Moodprompt (Legacy)',
         'moodprompts_global': 'Moodprompts (Global)',
+        'moodbundle': 'Proyecto',
         'unknown': 'Unknown Board'
     };
 
@@ -36,6 +37,7 @@ const CloudSync = (() => {
         'moodlist': 'lucide:list-check',
         'moodprompt': 'lucide:pen-tool',
         'moodprompts_global': 'lucide:sparkles',
+        'moodbundle': 'lucide:folder-kanban',
         'unknown': 'lucide:help-circle'
     };
 
@@ -47,6 +49,7 @@ const CloudSync = (() => {
         'moodlist': '#8b5cf6',
         'moodprompt': '#f97316',
         'moodprompts_global': '#D4A359',
+        'moodbundle': '#2589BD',
         'unknown': '#B8AFA0'
     };
 
@@ -85,6 +88,7 @@ const CloudSync = (() => {
     let _backoffAttempts = 0;
     let _backoffUntil = 0;
     let _isCheckingRemote = false;
+    let _openFromDriveInFlight = false;
     let _isAutoSaving = false;
     let _pendingAutoSave = false;
     let _storageCache = null;      // { data, fetchedAt, email }
@@ -611,17 +615,15 @@ const CloudSync = (() => {
     async function listFiles() {
         await _ensureAuth();
         // With drive.file scope the parent folder ID is unreliable across sessions,
-        // so we search all accessible files and exclude folders by mimeType.
+        // so we search all accessible files and filter folders client-side by mimeType.
         const q = encodeURIComponent(
-            `(name contains '.mood' or name contains '.zip') ` +
-            `and mimeType != 'application/vnd.google-apps.folder' ` +
-            `and trashed=false`
+            `(name contains '.mood' or name contains '.zip') and trashed=false`
         );
         const result = await _fetchJSON(
-            `${DRIVE_API}/files?q=${q}&fields=files(id,name,modifiedTime,size,createdTime,appProperties)&orderBy=modifiedTime desc`,
+            `${DRIVE_API}/files?q=${q}&fields=files(id,name,mimeType,modifiedTime,size,createdTime,appProperties)&orderBy=modifiedTime desc`,
             { headers: _driveHeaders() }
         );
-        return result.files || [];
+        return (result.files || []).filter((f) => f && f.mimeType !== 'application/vnd.google-apps.folder');
     }
 
     // ─── DRIVE STORAGE INFO ────────────────────────────────────────────────
@@ -1117,91 +1119,203 @@ const CloudSync = (() => {
         }
     }
 
+    async function saveProjectBundle(groupId, isAutoSave = false) {
+        try {
+            setCloudStatus('syncing');
+            if (!isAutoSave) {
+                await _ensureAuth();
+            } else if (!_isTokenValid()) {
+                setCloudStatus('idle');
+                return null;
+            }
+
+            const group = window.getProjectGroup?.(groupId)
+                || (Array.isArray(window.projectGroups) ? window.projectGroups.find((g) => g && String(g.id) === String(groupId)) : null);
+            if (!group || typeof window.buildProjectBundleBlob !== 'function') {
+                setCloudStatus('idle');
+                return null;
+            }
+
+            if (!isAutoSave) {
+                showCloudToast('Saving project bundle to Google Drive…', 'info');
+            }
+
+            const blob = await window.buildProjectBundleBlob(group.id, { includeGenMeta: true, includeMoodprompts: true });
+            if (!blob) {
+                setCloudStatus('idle');
+                return null;
+            }
+
+            const fileName = `${(group.name || 'project').replace(/[^a-z0-9 _-]/gi, '_').trim() || 'project'}.moodbundle`;
+            const existingFileId = group._cloudBundleFileId || null;
+            const existingModifiedTime = group._cloudBundleModifiedTime || null;
+
+            const result = await uploadFile(
+                blob,
+                fileName,
+                'moodbundle',
+                isAutoSave,
+                existingFileId,
+                false,
+                existingModifiedTime
+            );
+
+            if (result?.id) {
+                group._cloudBundleFileId = result.id;
+                group._cloudBundleModifiedTime = result.modifiedTime || group._cloudBundleModifiedTime || null;
+                group._cloudBundleVersion = result.version || group._cloudBundleVersion || null;
+                group._cloudBundleSaved = Date.now();
+                group._bundleDirty = false;
+                if (typeof window.markMetaDirty === 'function') window.markMetaDirty('workspace');
+                if (typeof window.saveToBrowser === 'function') await window.saveToBrowser();
+                if (typeof window.renderTabs === 'function') window.renderTabs();
+
+                _invalidateStorageCache();
+                _pollStep = 0;
+                _backoffAttempts = 0;
+                _backoffUntil = 0;
+                _lastCheckTime = Date.now();
+
+                showCloudToast(window.MoodI18n?.t?.('toastBundleSyncedDrive') || `Saved "${fileName}" to Drive ✓`, 'success');
+                setCloudStatus('synced');
+                _scheduleNextPoll();
+                window.MoodShare?.notifyDriveFileSaved?.(result.id);
+                return { fileId: result.id, name: group.name, type: 'moodbundle', group };
+            }
+            setCloudStatus('idle');
+            return null;
+        } catch (err) {
+            console.error('[CloudSync] saveProjectBundle error:', err);
+            showCloudToast('Failed to save project bundle to Drive.', 'error');
+            setCloudStatus('error');
+            return null;
+        }
+    }
+
+    async function ensureBundleSyncedForShare(groupId) {
+        const group = window.getProjectGroup?.(groupId)
+            || (Array.isArray(window.projectGroups) ? window.projectGroups.find((g) => g && String(g.id) === String(groupId)) : null);
+        if (!group) throw new Error('Project group not found for Share');
+        const synced = await saveProjectBundle(group.id, false);
+        const fileId = synced?.fileId || group._cloudBundleFileId;
+        if (!fileId) throw new Error('No se pudo sincronizar el paquete .moodbundle con Drive.');
+        return { fileId, name: group.name, type: 'moodbundle', driveFileId: fileId, boardTitle: group.name, boardType: 'moodbundle' };
+    }
+
     /**
      * Opens a Drive file picker dialog showing files in the Moodinfinite folder,
      * then loads the selected file into the app.
      */
     async function openFromDrive() {
+        if (_openFromDriveInFlight) return null;
+        _openFromDriveInFlight = true;
         try {
-            setCloudStatus('syncing');
-            const files = await listFiles();
+            try {
+                setCloudStatus('syncing');
+                const files = await listFiles();
 
-            if (files.length === 0) {
-                showCloudToast('No projects found in your Moodinfinite Drive folder.', 'error');
-                setCloudStatus('idle');
-                return;
-            }
-
-            const fileId = await _showDriveFilePicker(files);
-            if (!fileId) { setCloudStatus('idle'); return; }
-
-            showCloudToast('Loading project from Drive…', 'info');
-
-            // Get metadata first to store version/modifiedTime
-            const meta = await _fetchJSON(`${DRIVE_API}/files/${fileId}?fields=id,name,modifiedTime,version,appProperties`, { headers: _driveHeaders() });
-
-            const blob = await downloadFile(fileId);
-            const file = new File([blob], meta.name || 'project.mood');
-
-            // Reuse the existing loadFileFromObject function (returns Promise<project | importResult>)
-            const newProj = await window.loadFileFromObject(file, { silentToast: true });
-            if (!newProj) {
-                throw new Error('Failed to unpack loaded project');
-            }
-
-            if (newProj.importedToMoodprompts) {
-                const isGlobalSyncFile = meta?.appProperties?.boardType === 'moodprompts_global'
-                    || /^moodprompts(?:_global)?\.mood$/i.test(String(meta?.name || ''));
-                const mpStore = window.MoodpromptsManager?.getStore?.();
-                if (isGlobalSyncFile && mpStore && typeof mpStore === 'object') {
-                    mpStore._cloudFileId = fileId;
-                    if (meta.modifiedTime) mpStore._cloudModifiedTime = meta.modifiedTime;
-                    if (meta.version) mpStore._cloudVersion = meta.version;
-                    mpStore._cloudFileName = meta.name || 'moodprompts.mood';
-                    mpStore._cloudSaved = true;
-                    await window.MoodStorage?.saveMoodpromptsStore?.(true);
-                    mpStore._cloudSavedAt = Number(mpStore.updatedAt) || Date.now();
+                if (files.length === 0) {
+                    showCloudToast('No projects found in your Moodinfinite Drive folder.', 'error');
+                    setCloudStatus('idle');
+                    return;
                 }
+
+                const fileId = await _showDriveFilePicker(files);
+                if (!fileId) { setCloudStatus('idle'); return; }
+
+                showCloudToast('Loading project from Drive…', 'info');
+
+                // Get metadata first to store version/modifiedTime
+                const meta = await _fetchJSON(`${DRIVE_API}/files/${fileId}?fields=id,name,modifiedTime,version,appProperties`, { headers: _driveHeaders() });
+
+                const blob = await downloadFile(fileId);
+                const file = new File([blob], meta.name || 'project.mood');
+
+                // Reuse the existing loadFileFromObject function (returns Promise<project | importResult>)
+                const newProj = await window.loadFileFromObject(file, { silentToast: true });
+                if (!newProj) {
+                    throw new Error('Failed to unpack loaded project');
+                }
+
+                if (newProj.importedToMoodprompts) {
+                    const isGlobalSyncFile = meta?.appProperties?.boardType === 'moodprompts_global'
+                        || /^moodprompts(?:_global)?\.mood$/i.test(String(meta?.name || ''));
+                    const mpStore = window.MoodpromptsManager?.getStore?.();
+                    if (isGlobalSyncFile && mpStore && typeof mpStore === 'object') {
+                        mpStore._cloudFileId = fileId;
+                        if (meta.modifiedTime) mpStore._cloudModifiedTime = meta.modifiedTime;
+                        if (meta.version) mpStore._cloudVersion = meta.version;
+                        mpStore._cloudFileName = meta.name || 'moodprompts.mood';
+                        mpStore._cloudSaved = true;
+                        await window.MoodStorage?.saveMoodpromptsStore?.(true);
+                        mpStore._cloudSavedAt = Number(mpStore.updatedAt) || Date.now();
+                    }
+                    _pollStep = 0;
+                    _backoffAttempts = 0;
+                    _backoffUntil = 0;
+                    _lastCheckTime = Date.now();
+                    const toastMsg = window.MoodI18n?.t?.('importedDrivePromptsToast', { count: newProj.importedCount });
+                    showCloudToast(
+                        toastMsg && toastMsg !== 'importedDrivePromptsToast'
+                            ? toastMsg
+                            : `Imported ${newProj.importedCount} prompts from Drive into Moodprompts.`,
+                        'success'
+                    );
+                    updateBottomLeftIndicator();
+                    setCloudStatus('synced');
+                    return newProj;
+                }
+
+                if (newProj.importedProjectBundle && newProj.group) {
+                    newProj.group._cloudBundleFileId = fileId;
+                    newProj.group._cloudBundleModifiedTime = meta.modifiedTime || null;
+                    newProj.group._cloudBundleVersion = meta.version || null;
+                    newProj.group._cloudBundleSaved = Date.now();
+                    newProj.group._bundleDirty = false;
+                    if (typeof window.saveToBrowser === 'function') await window.saveToBrowser();
+                    if (typeof window.renderTabs === 'function') window.renderTabs();
+                    _pollStep = 0;
+                    _backoffAttempts = 0;
+                    _backoffUntil = 0;
+                    _lastCheckTime = Date.now();
+                    updateBottomLeftIndicator();
+                    _scheduleNextPoll();
+                    setCloudStatus('synced');
+                    showCloudToast(
+                        window.MoodI18n?.t?.('toastBundleImported', { name: newProj.group.name, count: (newProj.boards || []).length })
+                            || `Loaded project bundle "${newProj.group.name}" from Drive.`,
+                        'success'
+                    );
+                    return newProj;
+                }
+
+                if (!newProj.data) newProj.data = {};
+                newProj.data._cloudFileId = fileId;
+                newProj.data._cloudModifiedTime = meta.modifiedTime;
+                newProj.data._cloudVersion = meta.version;
+                newProj.data._cloudSaved = Date.now();
+                newProj.data._isDirty = false;
+                newProj.data._needsMergeOrReload = false;
                 _pollStep = 0;
                 _backoffAttempts = 0;
                 _backoffUntil = 0;
                 _lastCheckTime = Date.now();
-                const toastMsg = window.MoodI18n?.t?.('importedDrivePromptsToast', { count: newProj.importedCount });
-                showCloudToast(
-                    toastMsg && toastMsg !== 'importedDrivePromptsToast'
-                        ? toastMsg
-                        : `Imported ${newProj.importedCount} prompts from Drive into Moodprompts.`,
-                    'success'
-                );
                 updateBottomLeftIndicator();
+                _scheduleNextPoll();
+
+                // If boardType is not set in Drive metadata, update it now
+                if (newProj.type && (!meta.appProperties || !meta.appProperties.boardType)) {
+                    _updateMetadata(fileId, newProj.type);
+                }
+
                 setCloudStatus('synced');
-                return newProj;
+            } catch (err) {
+                console.error('[CloudSync] Load error:', err);
+                showCloudToast('Failed to load from Drive.', 'error');
+                setCloudStatus('error');
             }
-
-            if (!newProj.data) newProj.data = {};
-            newProj.data._cloudFileId = fileId;
-            newProj.data._cloudModifiedTime = meta.modifiedTime;
-            newProj.data._cloudVersion = meta.version;
-            newProj.data._cloudSaved = Date.now();
-            newProj.data._isDirty = false;
-            newProj.data._needsMergeOrReload = false;
-            _pollStep = 0;
-            _backoffAttempts = 0;
-            _backoffUntil = 0;
-            _lastCheckTime = Date.now();
-            updateBottomLeftIndicator();
-            _scheduleNextPoll();
-
-            // If boardType is not set in Drive metadata, update it now
-            if (newProj.type && (!meta.appProperties || !meta.appProperties.boardType)) {
-                _updateMetadata(fileId, newProj.type);
-            }
-
-            setCloudStatus('synced');
-        } catch (err) {
-            console.error('[CloudSync] Load error:', err);
-            showCloudToast('Failed to load from Drive.', 'error');
-            setCloudStatus('error');
+        } finally {
+            _openFromDriveInFlight = false;
         }
     }
 
@@ -2626,6 +2740,8 @@ const CloudSync = (() => {
         signOut,
         switchAccount,
         saveCurrentProject,
+        saveProjectBundle,
+        ensureBundleSyncedForShare,
         openFromDrive,
         syncMoodpromptsToDrive,
         syncGlobalMoodprompts: syncMoodpromptsToDrive,

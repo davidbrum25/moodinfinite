@@ -102,6 +102,9 @@
         <button id="add-moodgantt-tab-btn" class="tab-add-btn" title="New Moodgantt Board" aria-label="New Moodgantt Board" data-i18n-title="newMoodgantt" data-i18n-aria-label="newMoodgantt">
             <iconify-icon icon="lucide:gantt-chart" width="20" height="20"></iconify-icon>
         </button>
+        <button id="add-project-group-btn" type="button" class="tab-add-btn" title="New Project Group" aria-label="New Project Group" data-i18n-title="newProjectGroup" data-i18n-aria-label="newProjectGroup">
+            <iconify-icon icon="lucide:folder-plus" width="20" height="20" aria-hidden="true"></iconify-icon>
+        </button>
 
         <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
 
@@ -144,6 +147,10 @@
             </button>
             <button id="copy-to-clipboard-btn" title="Copy to Clipboard (Shift+C)" aria-label="Copy to Clipboard (Shift+C)" data-i18n-title="copyClipboard" data-i18n-aria-label="copyClipboard" class="tab-add-btn">
                 <iconify-icon icon="lucide:copy" width="20" height="20"></iconify-icon>
+            </button>
+            <button id="command-palette-btn" type="button" class="tab-add-btn cmd-palette-trigger-btn" title="Global Search (F3 / Ctrl+K)" aria-label="Global Search (F3 / Ctrl+K)">
+                <iconify-icon icon="lucide:search" width="16" height="16" aria-hidden="true"></iconify-icon>
+                <kbd id="command-palette-kbd" class="cmd-shortcut-badge">F3 / Ctrl+K</kbd>
             </button>
             <button id="moodprompts-toggle-btn" type="button" class="tab-add-btn mp-toggle-btn" title="Moodprompts" aria-label="Moodprompts" data-i18n-title="toggleMoodprompts" data-i18n-aria-label="toggleMoodprompts" aria-expanded="false" aria-controls="moodprompts-panel">
                 <iconify-icon icon="lucide:sparkles" width="16" height="16" aria-hidden="true"></iconify-icon>
@@ -545,6 +552,10 @@
                         <iconify-icon icon="lucide:external-link" width="18" height="18"></iconify-icon>
                     </button>
                 </div>
+                <button type="button" id="open-gantt-link-btn" class="selection-tool-btn selection-tool-btn--label" data-action="open-gantt-link" title="Open in Moodgantt" aria-label="Open in Moodgantt" style="display: none;">
+                    <iconify-icon icon="lucide:gantt-chart" width="16" height="16" aria-hidden="true"></iconify-icon>
+                    <span data-i18n="openInMoodgantt">Open in Moodgantt</span>
+                </button>
                 <div id="text-tools-container"><select id="font-family-select" class="selection-tool-select"
                         title="Font Family">
                         <option value="Inter">Inter</option>
@@ -639,6 +650,10 @@
                 <button id="storyflow-play-btn" type="button" class="storyflow-icon-btn" title="Play frames for their durations" aria-label="Play frames for their durations"><iconify-icon icon="lucide:play" width="16" height="16"></iconify-icon></button>
                 <button id="storyflow-fullscreen-btn" type="button" class="storyflow-icon-btn" title="Play the story fullscreen" aria-label="Play the story fullscreen"><iconify-icon icon="lucide:maximize-2" width="16" height="16"></iconify-icon></button>
                 <button id="storyflow-script-btn" type="button" class="storyflow-icon-btn" title="Show the script beside the frames" aria-label="Show the script beside the frames"><iconify-icon icon="lucide:scroll-text" width="16" height="16"></iconify-icon></button>
+                <button id="storyflow-send-gantt-btn" type="button" class="storyflow-icon-btn storyflow-bridge-btn" data-action="send-gantt" title="Send to Moodgantt" aria-label="Send to Moodgantt">
+                    <iconify-icon icon="lucide:gantt-chart" width="16" height="16" aria-hidden="true"></iconify-icon>
+                    <span data-i18n="sendToMoodgantt">Send to Moodgantt</span>
+                </button>
                 <div class="stats-item">
                     <iconify-icon icon="lucide:clock" width="16" height="16"></iconify-icon>
                     <span id="stats-total-duration">0s Total</span>
@@ -894,7 +909,7 @@
         style="display: none;" multiple>
     <input type="file" id="video-input" accept="video/mp4, video/webm, video/ogg"
         style="display: none;" multiple>
-    <input type="file" id="project-input" accept=".json, .mood" style="display: none;">
+    <input type="file" id="project-input" accept=".json, .mood, .moodbundle" style="display: none;">
     <input type="file" id="prompt-image-input" accept="image/png, image/jpeg, image/gif, image/svg+xml, image/webp" style="display: none;">
     <input type="file" id="grid-cell-image-input" accept="image/*" multiple style="display: none;">
 
@@ -1054,12 +1069,31 @@
     <div id="tab-context-menu">
         <div class="menu-item" id="rename-tab-btn"><span class="menu-label" data-i18n="rename">Rename</span></div>
         <div class="menu-item" id="duplicate-tab-btn"><span class="menu-label" data-i18n="duplicate">Duplicate</span></div>
+        <div class="border-t my-2" id="tab-ctx-project-sep" style="border-color:var(--border-color)"></div>
+        <div id="tab-ctx-project-section"></div>
         <div class="border-t my-2" style="border-color:var(--border-color)"></div>
         <div class="menu-item" id="pin-tab-btn"><span class="menu-label" data-i18n="pinToStart">Pin to Start</span></div>
         <div class="menu-item" id="send-tab-to-start-btn"><span class="menu-label" data-i18n="sendToStart">Send to Start</span></div>
         <div class="menu-item" id="send-tab-to-last-btn"><span class="menu-label" data-i18n="sendToLast">Send to Last</span></div>
         <div class="border-t my-2" style="border-color:var(--border-color)"></div>
         <div class="menu-item" id="close-context-tab-btn"><span class="menu-label text-red-500" data-i18n="closeTab">Close Tab</span></div>
+    </div>
+
+    <div id="project-group-context-menu" class="context-menu project-group-menu" role="menu" aria-label="Project options" style="display: none;"></div>
+
+    <div id="tab-group-add-menu" class="context-menu tab-group-add-menu" role="menu" aria-label="Add board to project" style="display: none;">
+        <button type="button" class="menu-item" role="menuitem" data-add-board-type="moodinfinite" data-board-type="moodinfinite">
+            <span class="menu-label">Moodinfinite</span>
+            <iconify-icon icon="lucide:image" width="16" height="16" aria-hidden="true"></iconify-icon>
+        </button>
+        <button type="button" class="menu-item" role="menuitem" data-add-board-type="storyflow" data-board-type="storyflow">
+            <span class="menu-label">Moodflow</span>
+            <iconify-icon icon="lucide:clapperboard" width="16" height="16" aria-hidden="true"></iconify-icon>
+        </button>
+        <button type="button" class="menu-item" role="menuitem" data-add-board-type="moodgantt" data-board-type="moodgantt">
+            <span class="menu-label">Moodgantt</span>
+            <iconify-icon icon="lucide:gantt-chart" width="16" height="16" aria-hidden="true"></iconify-icon>
+        </button>
     </div>
 
     <div id="gantt-context-menu" class="context-menu" style="display: none;">
@@ -1598,6 +1632,10 @@
             </div>
         </header>
         <search class="mp-filters" aria-label="Filter prompts">
+            <div id="mp-scope-row" class="mp-scope-row" role="group" aria-label="Prompt scope" hidden>
+                <button type="button" id="mp-scope-all-btn" class="mp-scope-btn active" data-scope="all" aria-pressed="true" data-i18n="projectScopeAll">All Prompts</button>
+                <button type="button" id="mp-scope-project-btn" class="mp-scope-btn" data-scope="project" aria-pressed="false">Project</button>
+            </div>
             <div class="mp-search-row">
                 <input type="search" id="mp-search-input" class="mp-search-input" enterkeyhint="search" autocomplete="off" placeholder="Search prompts, tags, providers..." aria-label="Search prompts, tags, providers" data-i18n-placeholder="searchPromptsPlaceholder">
                 <button type="button" id="mp-search-clear-btn" class="mp-search-clear" hidden aria-label="Clear search">×</button>
@@ -1611,7 +1649,7 @@
                 </select>
             </div>
             <div class="mp-actions-row">
-                <button type="button" id="mp-add-btn" class="mp-primary-btn">
+                <button type="button" id="mp-add-btn" class="mp-primary-btn mp-add-btn" data-action="add-prompt">
                     <iconify-icon icon="lucide:plus" width="15" height="15" aria-hidden="true"></iconify-icon>
                     <span>New Prompt</span>
                 </button>
@@ -1644,6 +1682,107 @@
         </div>
     </dialog>
 
+    <dialog id="new-project-group-dialog" class="project-dialog" closedby="any" aria-labelledby="new-project-group-title">
+        <form id="new-project-group-form" class="project-dialog-inner" method="dialog">
+            <div class="project-dialog-header">
+                <h2 id="new-project-group-title" data-i18n="newProjectGroup">New Project Group</h2>
+                <button type="button" id="new-project-close-btn" class="share-dialog-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="project-field">
+                <label for="new-project-name-input" data-i18n="projectName">Project Name</label>
+                <input type="text" id="new-project-name-input" name="name" maxlength="80" placeholder="Project 1" autocomplete="off" autofocus>
+            </div>
+            <div class="project-field">
+                <label data-i18n="projectColor">Project Color</label>
+                <div id="new-project-color-row" class="group-color-swatch-row" role="radiogroup" aria-label="Project Color"></div>
+            </div>
+            <label class="gen-share-check">
+                <input type="checkbox" id="new-project-wrap-cb" checked>
+                <span data-i18n="wrapCurrentTab">Wrap current board in this project</span>
+            </label>
+            <label class="gen-share-check">
+                <input type="checkbox" id="new-project-starter-cb">
+                <span data-i18n="starterPackBoards">Include starter pack (Moodboard + Moodflow + Moodgantt)</span>
+            </label>
+            <div class="modal-buttons">
+                <button type="button" id="new-project-cancel-btn" class="modal-button cancel" data-i18n="cancel">Cancel</button>
+                <button type="submit" id="new-project-submit-btn" class="modal-button confirm btn-primary" data-i18n="createProject">Create Project</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="project-settings-dialog" class="project-dialog project-settings-dialog" closedby="any" aria-labelledby="project-settings-title">
+        <form id="project-settings-form" class="project-dialog-inner" method="dialog">
+            <div class="project-dialog-header">
+                <h2 id="project-settings-title" data-i18n="projectSettings">Project Info &amp; Variables</h2>
+                <button type="button" id="project-settings-close-btn" class="share-dialog-close" aria-label="Close">&times;</button>
+            </div>
+            <div class="project-field">
+                <label for="project-settings-name" data-i18n="projectName">Project Name</label>
+                <input type="text" id="project-settings-name" name="name" maxlength="80" autocomplete="off">
+            </div>
+            <div class="project-field">
+                <label for="project-shared-notes" data-i18n="sharedNotes">Project Notes / Brief</label>
+                <textarea id="project-shared-notes" name="sharedNotes" rows="3" placeholder="Brief, client feedback, production specs..."></textarea>
+            </div>
+            <div class="project-field">
+                <label for="project-worker-input" data-i18n="sharedWorkers">Project Crew / Workers</label>
+                <div class="project-inline-row">
+                    <input type="text" id="project-worker-input" name="newWorker" class="project-worker-input" placeholder="Add crew member..." autocomplete="off">
+                    <button type="button" id="project-add-worker-btn" class="modal-button confirm" data-action="add-worker" data-i18n="add">Add</button>
+                </div>
+                <div id="project-workers-list" class="project-chip-list"></div>
+            </div>
+            <div class="project-field">
+                <label for="project-var-key-input" data-i18n="sharedVariables">Project Variables</label>
+                <div class="project-inline-row">
+                    <input type="text" id="project-var-key-input" name="varKey" placeholder="key (e.g. hero)" autocomplete="off">
+                    <input type="text" id="project-var-val-input" name="varValue" placeholder="value" autocomplete="off">
+                    <button type="button" id="project-add-var-btn" class="modal-button confirm" data-action="add-var" data-i18n="add">Add</button>
+                </div>
+                <div id="project-vars-list" class="project-vars-list"></div>
+            </div>
+            <div class="modal-buttons">
+                <button type="button" id="project-settings-cancel-btn" class="modal-button cancel" data-i18n="cancel">Cancel</button>
+                <button type="submit" id="project-settings-save-btn" class="modal-button confirm btn-primary" data-action="save" data-i18n="confirm">Confirm</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="command-palette-dialog" class="cmd-palette-dialog" closedby="any" aria-labelledby="cmd-palette-title">
+        <h1 id="cmd-palette-title" class="gen-meta-visually-hidden" data-i18n="commandPaletteTitle">Global Search &amp; Command Palette</h1>
+        <div class="cmd-palette-header">
+            <iconify-icon icon="lucide:search" width="18" height="18" aria-hidden="true"></iconify-icon>
+            <input id="cmd-palette-input" type="search" role="combobox"
+                aria-autocomplete="list" aria-expanded="true" aria-controls="cmd-palette-results"
+                aria-activedescendant=""
+                placeholder="Search boards, prompts, notes, shots, tasks, or type > for commands..."
+                data-i18n-placeholder="commandPalettePlaceholder"
+                autocomplete="off" spellcheck="false" autofocus>
+            <kbd class="cmd-kbd">Esc</kbd>
+            <button type="button" id="cmd-palette-close-btn" class="cmd-palette-close-btn" aria-label="Close">&times;</button>
+        </div>
+        <div class="cmd-palette-filters" role="tablist" aria-label="Search scope">
+            <button type="button" class="cmd-scope-tab" role="tab" aria-selected="true" data-scope="all" data-i18n="scopeAll">All</button>
+            <button type="button" class="cmd-scope-tab" role="tab" aria-selected="false" data-scope="canvas" data-i18n="scopeCanvas">Canvas</button>
+            <button type="button" class="cmd-scope-tab" role="tab" aria-selected="false" data-scope="prompts" data-i18n="scopePrompts">Prompts</button>
+            <button type="button" class="cmd-scope-tab" role="tab" aria-selected="false" data-scope="flow" data-i18n="scopeFlow">Moodflow</button>
+            <button type="button" class="cmd-scope-tab" role="tab" aria-selected="false" data-scope="gantt" data-i18n="scopeGantt">Moodgantt</button>
+            <button type="button" class="cmd-scope-tab" role="tab" aria-selected="false" data-scope="boards" data-i18n="scopeBoards">Projects &amp; Tabs</button>
+            <button type="button" class="cmd-scope-tab" role="tab" aria-selected="false" data-scope="commands" data-i18n="scopeCommands">Commands</button>
+        </div>
+        <ul id="cmd-palette-results" role="listbox" aria-label="Search results"></ul>
+        <div id="cmd-palette-status" class="gen-meta-visually-hidden" role="status" aria-live="polite"></div>
+        <footer class="cmd-palette-footer">
+            <span><kbd>↑↓</kbd> Navigate</span>
+            <span><kbd>Enter</kbd> Open / Run</span>
+            <span><kbd>Tab</kbd> Filter</span>
+            <span><kbd>&gt;</kbd> Commands</span>
+            <span><kbd>@</kbd> Tabs</span>
+            <span><kbd>#</kbd> Prompts</span>
+        </footer>
+    </dialog>
+
     <!-- Shared Board Viewer Top Bar -->
     <header id="share-viewer-bar" class="share-viewer-bar" hidden>
         <div class="share-viewer-brand-group">
@@ -1652,6 +1791,7 @@
             <span id="share-viewer-type-pill" class="share-viewer-pill"></span>
             <span id="share-viewer-mode-pill" class="share-viewer-pill"></span>
         </div>
+        <nav id="share-viewer-bundle-tabs" class="share-viewer-bundle-tabs" role="tablist" aria-label="Shared project boards" hidden></nav>
         <div class="share-viewer-actions">
             <span id="share-viewer-status-pill" class="share-status-pill" hidden></span>
             <button id="share-viewer-fit-btn" type="button" class="share-bar-btn" title="Encuadrar tablero" hidden>

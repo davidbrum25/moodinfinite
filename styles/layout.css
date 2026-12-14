@@ -1070,3 +1070,253 @@ button.menu-item .menu-label {
     display: none !important;
 }
 
+/* --- CHROME/FIREFOX PROJECT TAB-GROUPS --- */
+.tab-group {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    flex-shrink: 0;
+    height: 100%;
+    padding: 0 4px 0 2px;
+    margin-right: 6px;
+    position: relative;
+    border-bottom: 2px solid var(--group-color, #D4A359);
+    background: color-mix(in srgb, var(--group-color, #D4A359) 8%, transparent);
+    box-sizing: border-box;
+}
+
+.tab-group[data-collapsed="true"] {
+    padding-right: 2px;
+}
+
+.tab-group.drag-over-group,
+.tab-group-pill.drag-over-group {
+    outline: 2px solid var(--group-color, #D4A359);
+    outline-offset: -2px;
+}
+
+.tab-group-header {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    align-self: center;
+    flex-shrink: 0;
+    margin-right: 2px;
+}
+
+.tab-group-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 26px;
+    max-width: 170px;
+    padding: 2px 8px;
+    border: 1px solid color-mix(in srgb, var(--group-color, #D4A359) 70%, #000 30%);
+    background: var(--group-color, #D4A359);
+    color: var(--group-ink, #121110);
+    font-family: var(--font-display, inherit);
+    font-size: 0.76rem;
+    font-weight: 700;
+    line-height: 1.2;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.tab-group-pill:hover {
+    filter: brightness(1.06);
+}
+
+.tab-group-pill-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tab-group-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 0.68rem;
+    font-weight: 800;
+    background: rgba(18, 17, 16, 0.22);
+    color: inherit;
+}
+
+.tab-group-sync-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.85;
+    flex-shrink: 0;
+}
+
+.tab-group-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-color-light);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.tab-group-menu-btn:hover {
+    background: var(--bg-ui-hover);
+    color: var(--text-color-strong);
+    border-color: var(--border-color);
+}
+
+.tab-group-name-input {
+    width: 120px;
+    padding: 2px 6px;
+    background: #121110;
+    color: #F4F1EA;
+    border: 1px solid var(--group-color, #D4A359);
+    font-size: 0.78rem;
+}
+
+.tab-group-tabs {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 100%;
+}
+
+.tab-group-tabs[hidden] {
+    display: none !important;
+}
+
+.tab-group-add-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 4px;
+    margin-left: 2px;
+    background: transparent;
+    border: 1px dashed var(--border-color);
+    color: var(--text-color-light);
+    font-size: 0.85rem;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.tab-group-add-btn:hover {
+    color: var(--text-color-strong);
+    border-color: var(--group-color, #D4A359);
+    background: var(--bg-ui-hover);
+}
+
+/* --- COMMAND PALETTE TOP-BAR BUTTON --- */
+.cmd-palette-trigger-btn {
+    gap: 5px;
+    padding: 0.35rem 0.5rem;
+}
+
+.cmd-shortcut-badge {
+    font-family: 'Source Code Pro', monospace;
+    font-size: 0.65rem;
+    font-weight: 700;
+    padding: 1px 4px;
+    border: 1px solid var(--border-color);
+    background: rgba(18, 17, 16, 0.7);
+    color: var(--text-color-light);
+    line-height: 1.2;
+}
+
+/* --- STORYFLOW & SELECTION BRIDGE BUTTONS --- */
+.storyflow-bridge-btn,
+.selection-tool-btn--label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0.3rem 0.55rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+/* --- BUNDLE SHARE VIEWER MULTI-TAB STRIP --- */
+.share-viewer-bundle-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    max-width: 44vw;
+    min-width: 0;
+    scrollbar-width: none;
+}
+
+.share-viewer-bundle-tabs::-webkit-scrollbar {
+    display: none;
+}
+
+.share-viewer-bundle-tabs[hidden] {
+    display: none !important;
+}
+
+.share-bundle-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 30px;
+    padding: 0 10px;
+    background: #121110;
+    border: 1px solid #7A6E60;
+    color: #B8AFA0;
+    font: 600 0.76rem/1 var(--font-body);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.share-bundle-tab:hover {
+    background: #3A342C;
+    color: #F4F1EA;
+}
+
+.share-bundle-tab[aria-selected="true"] {
+    background: #D4A359;
+    border-color: #D4A359;
+    color: #121110;
+}
+
+@media (max-width: 1180px) and (min-width: 769px) {
+    #tabs-bar {
+        padding: 0 4px;
+        gap: 2px;
+    }
+
+    #tabs-bar > .h-scroll-track {
+        gap: 2px;
+    }
+
+    #tabs-bar > .h-scroll-track > div[style*="margin-left: auto"] {
+        gap: 2px !important;
+    }
+
+    #tabs-bar .tab-add-btn {
+        padding: 0.3rem;
+        min-width: 30px;
+    }
+
+    #tabs-bar .cmd-palette-trigger-btn {
+        padding: 0.3rem;
+    }
+
+    #tabs-bar .cmd-shortcut-badge {
+        display: none;
+    }
+}

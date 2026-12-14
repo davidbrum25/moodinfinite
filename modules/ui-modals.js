@@ -264,7 +264,7 @@ export function hasOpenModalDialog() {
         'cloud-delete-confirm-overlay',
         'cloud-picker-overlay',
         'image-lightbox-overlay',
-        'variable-manager-overlay',
+        'variable-manager-dialog',
     ];
     for (const id of legacyOverlayIds) {
         const el = document.getElementById(id);
@@ -372,7 +372,7 @@ function _runNonModalEscapeCascade(e) {
         dom.assetLibraryOverlay.style.display = 'none';
         closed = true;
     }
-    const variableManagerOverlay = document.getElementById('variable-manager-overlay');
+    const variableManagerOverlay = document.getElementById('variable-manager-dialog') || document.getElementById('variable-manager-overlay');
     if (variableManagerOverlay && !isDialogElement(variableManagerOverlay) && variableManagerOverlay.style.display === 'flex') {
         variableManagerOverlay.style.display = 'none';
         closed = true;

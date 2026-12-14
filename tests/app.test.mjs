@@ -1716,17 +1716,19 @@ async function assertNonCanvasRound1(page) {
     });
     await page.setViewport({ width: 1280, height: 800 });
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.projects && window.projects.some((p) => p.id === 999991), { timeout: 15000 });
+    await page.waitForFunction(() => window.projects && window.projects.some((p) => p.name === 'Raw Legacy Tone'), { timeout: 15000 });
     const reloaded = await page.evaluate(() => {
-        const board = projects.find((p) => p.id === 999991);
+        const board = projects.find((p) => p.name === 'Raw Legacy Tone');
         const mt = board && board.data && Array.isArray(board.data.items) ? board.data.items.find((it) => it.type === 'moodtone') : null;
         return {
+            id: board && board.id,
             type: board && board.type,
             mode: mt && mt.mode,
             baseColor: mt && mt.baseColor,
             colors: mt && mt.colors,
         };
     });
+    assert.match(String(reloaded.id), /^b_/, 'legacy numeric board id must migrate to UUID b_* on reload');
     assert.equal(reloaded.type, 'moodinfinite', 'startup migration should convert legacy colorseeker board to moodinfinite');
     assert.equal(reloaded.mode, 'triadic');
     assert.equal(reloaded.baseColor, '#abcdef');
@@ -4201,7 +4203,7 @@ async function assertShellCanvasFixes(page) {
             input.focus();
             input.value = name;
             input.select();
-            return Number(tab.dataset.id);
+            return String(tab.dataset.id);
         }, uniqueName);
         await page.keyboard.press('Enter');
         const renamedNow = await page.evaluate((id) => projects.find((p) => p.id === id).name, renameId);
@@ -8124,7 +8126,7 @@ async function assertDesktopNarrowTopbar(page) {
             const rightArrow = document.getElementById('scroll-right-indicator');
             return {
                 hasActive: !!activeTab,
-                activeId: activeTab ? Number(activeTab.dataset.id) : null,
+                activeId: activeTab ? String(activeTab.dataset.id) : null,
                 expectedId: lastBoard.id,
                 containerRect: { left: containerRect.left, right: containerRect.right, width: containerRect.width },
                 listRect: { left: listRect.left, right: listRect.right, width: listRect.width },
@@ -8512,7 +8514,7 @@ async function assertTabDragReorderOverflow(page) {
         const orderAfterDrop = projects.map((p) => p.id);
         renderTabs();
         const orderAfterRender = projects.map((p) => p.id);
-        const domOrderAfterRender = Array.from(list.querySelectorAll('.tab-item')).map((el) => Number(el.dataset.id));
+        const domOrderAfterRender = Array.from(list.querySelectorAll('.tab-item')).map((el) => String(el.dataset.id));
 
         return {
             orderBefore,
@@ -12383,6 +12385,7 @@ async function assertMilestone3Architecture(page, browser, port) {
             const mpMeta = await window.MoodStorage.getMeta('moodprompts');
             const panel = document.getElementById('moodprompts-panel');
             return {
+                v1BoardId: v2Projects.find((p) => p.name === 'Legacy V1 Board')?.id,
                 projectNames: v2Projects.map((p) => p.name),
                 activeId: window.activeProjectId,
                 wsActiveId: wsMeta && wsMeta.activeProjectId,
@@ -12396,8 +12399,9 @@ async function assertMilestone3Architecture(page, browser, port) {
             };
         });
         assert.deepEqual(migrated.projectNames, ['Legacy V1 Board']);
-        assert.equal(migrated.activeId, 777001);
-        assert.equal(migrated.wsActiveId, 777001);
+        assert.match(String(migrated.v1BoardId), /^b_/, 'v1 numeric board id must migrate to UUID b_*');
+        assert.equal(migrated.activeId, migrated.v1BoardId);
+        assert.equal(migrated.wsActiveId, migrated.v1BoardId);
         assert.equal(migrated.migratedFromV1, true);
         assert.equal(migrated.hasImg, true);
         assert.deepEqual(migrated.workers, ['Alice V1', 'Bob V1']);
@@ -13233,7 +13237,7 @@ async function assertMilestone4AMoodprompts(page, browser, port) {
         const hadMissingWarning = Boolean(defineBtn && nanoCard.querySelector('.mp-var-warning-pill')?.textContent.includes('missing_style'));
         defineBtn.click();
 
-        const varDlg = document.getElementById('variable-manager-overlay');
+        const varDlg = document.getElementById('variable-manager-dialog');
         const varDlgOpen = Boolean(varDlg && varDlg.open);
         const rows = [...varDlg.querySelectorAll('.var-row')];
         const missingRow = rows.find((r) => r.querySelector('.var-key')?.value === 'missing_style');

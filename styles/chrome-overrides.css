@@ -253,7 +253,8 @@ body * {
 .cloud-storage-dot,
 .gantt-group-color-dot,
 .gantt-task-status-dot,
-.minimap-status-light {
+.minimap-status-light,
+.tab-group-sync-dot {
     border-radius: 50% !important;
 }
 .minimap-status-lights {

@@ -438,18 +438,17 @@
         #gantt-detail-panel {
             position: fixed;
             top: calc(var(--tabs-bar-height) + 1rem);
-            right: -340px;
+            right: 0;
             width: 320px;
             bottom: 0;
             background: var(--bg-ui);
             border-left: 1px solid var(--border-color);
             z-index: 200;
-            display: flex;
+            display: none;
             flex-direction: column;
-            transition: right 0.25s cubic-bezier(0.4, 0, 0.2, 1);
             box-shadow: -8px 0 32px rgba(0,0,0,0.3);
         }
-        #gantt-detail-panel.open { right: 0; }
+        #gantt-detail-panel.open { display: flex; right: 0; }
         #gantt-detail-header {
             display: flex;
             align-items: center;

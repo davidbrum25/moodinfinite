@@ -38,6 +38,8 @@ import {
     forgetSharedWorker,
     fillWorkerSelect,
     refreshWorkerSelects,
+    toggleProjectGroupCollapsed,
+    switchTab,
 } from './projects.js';
 
 export const GANTT_MS_DAY = 86400000;
@@ -759,16 +761,19 @@ export function renderGanttView(project) {
                     setupHandleDrag(leftHandle, true);
                     setupHandleDrag(rightHandle, false);
 
+                    let suppressNextBarClick = false;
                     bar.onpointerdown = (e) => {
                         if (e.target.closest('.gantt-bar-handle-left, .gantt-bar-handle-right')) return;
                         trackPointer(e, (delta) => {
                             bar.style.left = Math.max(0, left + delta) + 'px';
                         }, (deltaLeft) => {
                             if (Math.abs(deltaLeft) < 5) {
+                                suppressNextBarClick = true;
                                 ganttOpenDetail(project, group.id, task.id);
                                 bar.style.left = left + 'px';
                                 return;
                             }
+                            suppressNextBarClick = true;
                             const foundDate = ganttRoundToDay(ganttPixelToDate(startAnchor + deltaLeft, cols, colWidth, zoom));
                             const daysShift = Math.round((foundDate.getTime() - ganttParseDate(task.startDate).getTime()) / GANTT_MS_DAY);
                             if (daysShift !== 0) {
@@ -781,6 +786,14 @@ export function renderGanttView(project) {
                             }
                             renderGanttView(project);
                         });
+                    };
+                    bar.onclick = (e) => {
+                        if (e.target.closest('.gantt-bar-handle-left, .gantt-bar-handle-right')) return;
+                        if (suppressNextBarClick) {
+                            suppressNextBarClick = false;
+                            return;
+                        }
+                        ganttOpenDetail(project, group.id, task.id);
                     };
                 }
 
@@ -1103,6 +1116,54 @@ export function ganttCloseDetail() {
     ganttDetailTarget = null;
 }
 
+export function jumpToGanttTask(ganttLink) {
+    if (!ganttLink || typeof ganttLink !== 'object') return false;
+    const targetProj = state.projects.find((p) => String(p.id) === String(ganttLink.projectId) && p.type === 'moodgantt');
+    if (!targetProj) {
+        showToast(t('linkedTaskNotFound') || 'Linked Gantt task not found.', 'error');
+        return false;
+    }
+    if (targetProj.groupId) {
+        toggleProjectGroupCollapsed(targetProj.groupId, false);
+    }
+    const groups = Array.isArray(targetProj.data?.groups) ? targetProj.data.groups : [];
+    let foundGroup = ganttLink.groupId
+        ? groups.find((g) => String(g.id) === String(ganttLink.groupId))
+        : null;
+    let foundTask = foundGroup
+        ? (foundGroup.tasks || []).find((entry) => String(entry.id) === String(ganttLink.taskId))
+        : null;
+    if (!foundTask && ganttLink.taskId != null) {
+        for (const g of groups) {
+            const hit = (g.tasks || []).find((entry) => String(entry.id) === String(ganttLink.taskId));
+            if (hit) {
+                foundGroup = g;
+                foundTask = hit;
+                break;
+            }
+        }
+    }
+    if (!foundGroup || !foundTask) {
+        showToast(t('linkedTaskNotFound') || 'Linked Gantt task not found.', 'error');
+        return false;
+    }
+    if (foundGroup.collapsed) {
+        foundGroup.collapsed = false;
+        markBoardDirty(targetProj.id);
+    }
+    switchTab(targetProj.id);
+    renderGanttView(targetProj);
+    if (typeof document !== 'undefined' && typeof CSS !== 'undefined') {
+        const escapedTaskId = typeof CSS.escape === 'function'
+            ? CSS.escape(String(foundTask.id))
+            : String(foundTask.id).replace(/"/g, '\\"');
+        const bar = document.querySelector(`.gantt-bar[data-task-id="${escapedTaskId}"]`);
+        bar?.scrollIntoView?.({ behavior: 'auto', block: 'center', inline: 'center' });
+    }
+    ganttOpenDetail(targetProj, foundGroup.id, foundTask.id);
+    return true;
+}
+
 export function ganttSyncDetailToTask(ev) {
     if (isShareReadOnly()) return;
     if (!ganttDetailTarget) return;
@@ -1153,10 +1214,30 @@ export function ganttSyncDetailToTask(ev) {
     const statusEl = document.getElementById('gantt-detail-status');
     const assigneeEl = document.getElementById('gantt-detail-assignee');
     const notesEl = document.getElementById('gantt-detail-notes');
+    const prevStatus = task.status;
     if (progEl) task.progress = parseInt(progEl.value, 10) || 0;
     if (statusEl) task.status = statusEl.value;
     if (assigneeEl) task.assignee = assigneeEl.value;
     if (notesEl) task.notes = notesEl.value;
+
+    if (statusEl && prevStatus !== task.status && !state._syncingFlowGanttStatus && task.sourceBoardId && task.sourceFrameId) {
+        const sf = state.projects.find((p) => String(p.id) === String(task.sourceBoardId) && p.type === 'storyflow');
+        const frames = sf && sf.data && Array.isArray(sf.data.frames) ? sf.data.frames : null;
+        const frame = frames ? frames.find((f) => f && f.id != null && String(f.id) === String(task.sourceFrameId)) : null;
+        if (frame) {
+            state._syncingFlowGanttStatus = true;
+            try {
+                if (!frame.meta || typeof frame.meta !== 'object') frame.meta = {};
+                frame.meta.status = task.status === 'done' ? 'approved' : (task.status === 'review' ? 'wip' : null);
+                markBoardDirty(sf.id);
+                if (String(state.activeProjectId) === String(sf.id)) {
+                    callHook('renderStoryflowView', sf);
+                }
+            } finally {
+                state._syncingFlowGanttStatus = false;
+            }
+        }
+    }
 
     const isHistoryInput = typeof ev?.inputType === 'string' && ev.inputType.startsWith('history');
     let coalesceKey = null;
@@ -1372,8 +1453,22 @@ export function setupGanttListeners() {
     document.getElementById('gantt-detail-close')?.addEventListener('click', ganttCloseDetail);
 
     // Sync detail fields live
-    document.getElementById('gantt-detail-name')?.addEventListener('input', ganttSyncDetailToTask);
-    document.getElementById('gantt-detail-name')?.addEventListener('change', ganttSyncDetailToTask);
+    const detailNameEl = document.getElementById('gantt-detail-name');
+    if (detailNameEl) {
+        let _selectDetailNameOnClick = false;
+        detailNameEl.addEventListener('focus', () => {
+            _selectDetailNameOnClick = true;
+            try { detailNameEl.select(); } catch (_) {}
+        });
+        detailNameEl.addEventListener('click', (e) => {
+            if (_selectDetailNameOnClick || e.detail >= 2) {
+                _selectDetailNameOnClick = false;
+                try { detailNameEl.select(); } catch (_) {}
+            }
+        });
+        detailNameEl.addEventListener('input', ganttSyncDetailToTask);
+        detailNameEl.addEventListener('change', ganttSyncDetailToTask);
+    }
     ['gantt-detail-start', 'gantt-detail-end', 'gantt-detail-depends', 'gantt-detail-status', 'gantt-detail-assignee'].forEach((id) => {
         document.getElementById(id)?.addEventListener('change', ganttSyncDetailToTask);
     });

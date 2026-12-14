@@ -9,6 +9,9 @@ import {
     callHook,
     isShareReadOnly,
     _isSafeInlineImageDataUrl,
+    ganttToday,
+    ganttAddDays,
+    ganttFormatDate,
 } from './state.js';
 import {
     openModal,
@@ -29,7 +32,169 @@ import {
 import {
     openAssetLibrary,
     fillWorkerSelect,
+    getBoardsInGroup,
+    createNewProject,
 } from './projects.js';
+
+export function mapStoryToGanttStatus(status) {
+    if (status === 'approved') return 'done';
+    if (status === 'wip') return 'review';
+    return '';
+}
+
+export function mapGanttToStoryStatus(status) {
+    if (status === 'done') return 'approved';
+    if (status === 'review') return 'wip';
+    return null;
+}
+
+function _syncStoryFrameStatusToLinkedGantt(flowBoard, frame) {
+    if (!flowBoard || !frame || state._syncingFlowGanttStatus) return;
+    const flowId = String(flowBoard.id);
+    const frameId = frame.id != null ? String(frame.id) : null;
+    if (!frameId) return;
+    const targetStatus = mapStoryToGanttStatus(frame.meta?.status);
+    state._syncingFlowGanttStatus = true;
+    try {
+        const candidateBoards = [];
+        if (flowBoard.data?.linkedGanttBoardId) {
+            const linked = state.projects.find((p) => String(p.id) === String(flowBoard.data.linkedGanttBoardId) && p.type === 'moodgantt');
+            if (linked) candidateBoards.push(linked);
+        }
+        if (flowBoard.groupId) {
+            for (const b of getBoardsInGroup(flowBoard.groupId)) {
+                if (b && b.type === 'moodgantt' && !candidateBoards.includes(b)) candidateBoards.push(b);
+            }
+        }
+        for (const ganttBoard of candidateBoards) {
+            const groups = ganttBoard.data?.groups;
+            if (!Array.isArray(groups)) continue;
+            let changed = false;
+            for (const grp of groups) {
+                for (const tsk of (grp.tasks || [])) {
+                    if (String(tsk.sourceBoardId || '') === flowId && String(tsk.sourceFrameId || '') === frameId) {
+                        if (tsk.status !== targetStatus) {
+                            tsk.status = targetStatus;
+                            if (targetStatus === 'done') tsk.progress = 100;
+                            else if (targetStatus === 'review' && (Number(tsk.progress) || 0) === 0) tsk.progress = 50;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if (changed) {
+                markBoardDirty(ganttBoard.id);
+                if (String(state.activeProjectId) === String(ganttBoard.id)) {
+                    callHook('renderGanttView', ganttBoard);
+                }
+            }
+        }
+    } finally {
+        state._syncingFlowGanttStatus = false;
+    }
+}
+
+export function syncStoryflowToMoodgantt(flowBoard = null) {
+    if (isShareReadOnly()) return null;
+    const sourceBoard = flowBoard || state.projects.find((p) => String(p.id) === String(state.activeProjectId));
+    if (!sourceBoard || sourceBoard.type !== 'storyflow') return null;
+    if (!sourceBoard.data || typeof sourceBoard.data !== 'object') sourceBoard.data = { frames: [] };
+    const frames = Array.isArray(sourceBoard.data.frames) ? sourceBoard.data.frames : [];
+
+    let targetGantt = null;
+    if (sourceBoard.data.linkedGanttBoardId) {
+        targetGantt = state.projects.find((p) => String(p.id) === String(sourceBoard.data.linkedGanttBoardId) && p.type === 'moodgantt') || null;
+    }
+    if (!targetGantt && sourceBoard.groupId) {
+        targetGantt = getBoardsInGroup(sourceBoard.groupId).find((p) => p && p.type === 'moodgantt') || null;
+    }
+    if (!targetGantt) {
+        targetGantt = createNewProject('moodgantt', {
+            groupId: sourceBoard.groupId || null,
+            name: `${sourceBoard.name || 'Moodflow'} Schedule`,
+            activate: false,
+        });
+    }
+    if (!targetGantt) return null;
+    if (!targetGantt.data || typeof targetGantt.data !== 'object') targetGantt.data = {};
+    if (!Array.isArray(targetGantt.data.groups)) targetGantt.data.groups = [];
+    sourceBoard.data.linkedGanttBoardId = targetGantt.id;
+
+    const baseDate = ganttToday();
+    const sourceIdStr = String(sourceBoard.id);
+    frames.forEach((frame, idx) => {
+        if (!frame) return;
+        if (!frame.id) frame.id = `fr_${Date.now()}_${idx}`;
+        const frameIdStr = String(frame.id);
+        const sceneName = (typeof frame.scene === 'string' && frame.scene.trim())
+            ? frame.scene.trim()
+            : (sourceBoard.name || 'Moodflow');
+        const taskName = (typeof frame.title === 'string' && frame.title.trim())
+            ? frame.title.trim()
+            : `Frame ${idx + 1}`;
+        const mappedStatus = mapStoryToGanttStatus(frame.meta?.status);
+        const assignee = frame.meta?.artist || '';
+        const notes = frame.description || '';
+
+        let existingTask = null;
+        for (const grp of targetGantt.data.groups) {
+            const hit = (grp.tasks || []).find((entry) => String(entry.sourceBoardId || '') === sourceIdStr && String(entry.sourceFrameId || '') === frameIdStr);
+            if (hit) {
+                existingTask = hit;
+                break;
+            }
+        }
+        if (existingTask) {
+            existingTask.name = taskName;
+            existingTask.status = mappedStatus;
+            existingTask.assignee = assignee;
+            existingTask.notes = notes;
+            if (mappedStatus === 'done') existingTask.progress = 100;
+            else if (mappedStatus === 'review' && (Number(existingTask.progress) || 0) === 0) existingTask.progress = 50;
+        } else {
+            let targetGrp = targetGantt.data.groups.find((g) => String(g.sourceBoardId || '') === sourceIdStr && String(g.name || '') === sceneName)
+                || targetGantt.data.groups.find((g) => String(g.name || '') === sceneName);
+            if (!targetGrp) {
+                targetGrp = {
+                    id: 'g_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                    name: sceneName,
+                    color: '#2589BD',
+                    collapsed: false,
+                    sourceBoardId: sourceBoard.id,
+                    tasks: [],
+                };
+                targetGantt.data.groups.push(targetGrp);
+            } else if (!targetGrp.sourceBoardId) {
+                targetGrp.sourceBoardId = sourceBoard.id;
+            }
+            const startD = ganttAddDays(baseDate, idx * 2);
+            const endD = ganttAddDays(startD, 2);
+            targetGrp.tasks.push({
+                id: 't_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6) + '_' + idx,
+                name: taskName,
+                startDate: ganttFormatDate(startD),
+                endDate: ganttFormatDate(endD),
+                progress: mappedStatus === 'done' ? 100 : (mappedStatus === 'review' ? 50 : 0),
+                status: mappedStatus,
+                assignee,
+                dependsOn: '',
+                notes,
+                attachment: null,
+                sourceBoardId: sourceBoard.id,
+                sourceFrameId: frame.id,
+            });
+        }
+    });
+
+    markBoardDirty(sourceBoard.id);
+    markBoardDirty(targetGantt.id);
+    if (String(state.activeProjectId) === String(targetGantt.id)) {
+        callHook('renderGanttView', targetGantt);
+    }
+    scheduleAutoSave();
+    showToast(t('toastSyncedToGantt', { count: frames.length }));
+    return targetGantt;
+}
 
 export const STORY_SKETCH_SWATCHES = Object.freeze([
     { color: '#ff4d6a', label: 'Coral Red' },
@@ -496,6 +661,8 @@ export function renderStoryflowView(project) {
     if (!containerEl || !project || !project.data) return;
     if (!Array.isArray(project.data.frames)) project.data.frames = [];
     const ro = isShareReadOnly();
+    const sendGanttBtn = typeof document !== 'undefined' ? document.getElementById('storyflow-send-gantt-btn') : null;
+    if (sendGanttBtn) sendGanttBtn.hidden = ro;
     const scrollArea = document.getElementById('storyflow-scroll-area');
     if (!scrollArea) return;
     const scriptView = document.getElementById('storyflow-script-view');
@@ -1256,6 +1423,7 @@ export function createStoryCard(project, frame, index) {
         _ensureStoryflowHistoryBaseline(project);
         frame.meta.status = frame.meta.status === 'approved' ? null : 'approved';
         _recordStoryflowHistoryMutation(project);
+        _syncStoryFrameStatusToLinkedGantt(project, frame);
         scheduleAutoSave();
         renderStoryflowView(project);
     };
@@ -1269,6 +1437,7 @@ export function createStoryCard(project, frame, index) {
         _ensureStoryflowHistoryBaseline(project);
         frame.meta.status = frame.meta.status === 'wip' ? null : 'wip';
         _recordStoryflowHistoryMutation(project);
+        _syncStoryFrameStatusToLinkedGantt(project, frame);
         scheduleAutoSave();
         renderStoryflowView(project);
     };
@@ -2493,6 +2662,15 @@ export function setupMoodflowListeners() {
                 return;
             }
             exportMoodflowAsSheet(activeProject);
+        });
+    }
+
+    const sendGanttBtn = document.getElementById('storyflow-send-gantt-btn');
+    if (sendGanttBtn) {
+        sendGanttBtn.addEventListener('click', () => {
+            const activeProject = state.projects.find((p) => p.id === state.activeProjectId);
+            if (!activeProject || activeProject.type !== 'storyflow') return;
+            syncStoryflowToMoodgantt(activeProject);
         });
     }
 

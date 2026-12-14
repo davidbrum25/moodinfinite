@@ -292,14 +292,17 @@ export function saveCurrentGenMetaToMoodprompts() {
 export function closeGenMetaPanel() {
     if (typeof document === 'undefined') return;
     const panel = document.getElementById('gen-meta-panel');
-    if (panel && !panel.hidden) commitGenMetaFromPanel();
+    const wasOpen = Boolean(panel && !panel.hidden);
+    if (wasOpen) commitGenMetaFromPanel();
     state.genMetaPanelItemId = null;
     if (panel) panel.hidden = true;
     const opener = state.genMetaReturnFocus;
     state.genMetaReturnFocus = null;
-    if (!focusIfVisible(opener)) {
-        const search = document.getElementById('gen-meta-search-input');
-        if (search) search.focus();
+    if (wasOpen) {
+        if (!focusIfVisible(opener)) {
+            const search = document.getElementById('gen-meta-search-input');
+            if (search) search.focus();
+        }
     }
 }
 

@@ -12,6 +12,7 @@ import {
     getSharedWorkers,
     stripGenMetaFromItems,
     normalizeMoodpromptsStore,
+    normalizeProjectGroup,
 } from './state.js';
 import { showToast } from './ui-modals.js';
 import {
@@ -42,8 +43,13 @@ import {
 } from './history.js';
 import {
     getDeduplicatedTabName,
+    getDeduplicatedProjectGroupName,
+    getBoardsInGroup,
+    getProjectGroup,
     migrateLegacyProject,
+    nextProjectGroupId,
     nextProjectId,
+    _normalizeProjectOrdering,
     renderTabs,
     switchTab,
 } from './projects.js';
@@ -700,9 +706,666 @@ export function loadProject(e) {
     }
 }
 
+function _rewriteStoryflowImageIds(data, imgRemap) {
+    if (!data || !imgRemap || Object.keys(imgRemap).length === 0) return;
+    const rewriteFrames = (frames) => {
+        if (!Array.isArray(frames)) return;
+        frames.forEach((f) => {
+            if (!f || typeof f !== 'object') return;
+            if (typeof f.imageId === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, f.imageId)) {
+                f.imageId = imgRemap[f.imageId];
+            }
+            if (typeof f.image === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, f.image)) {
+                f.image = imgRemap[f.image];
+            }
+        });
+    };
+    rewriteFrames(data.frames);
+    if (data.data) rewriteFrames(data.data.frames);
+}
+
+function _remapBundleCrossBoardRefs(data, boardType, boardIdRemap) {
+    if (!data || typeof data !== 'object' || !(boardIdRemap instanceof Map) || boardIdRemap.size === 0) return;
+    if (boardType === 'moodinfinite' && Array.isArray(data.items)) {
+        const walkItems = (arr) => {
+            if (!Array.isArray(arr)) return;
+            arr.forEach((item) => {
+                if (!item || typeof item !== 'object') return;
+                if (item.ganttLink && typeof item.ganttLink === 'object' && item.ganttLink.projectId != null) {
+                    const remapped = boardIdRemap.get(String(item.ganttLink.projectId));
+                    if (remapped) item.ganttLink.projectId = remapped;
+                }
+                if (Array.isArray(item.items)) walkItems(item.items);
+            });
+        };
+        walkItems(data.items);
+    } else if (boardType === 'storyflow') {
+        if (data.linkedGanttBoardId != null) {
+            const remapped = boardIdRemap.get(String(data.linkedGanttBoardId));
+            if (remapped) data.linkedGanttBoardId = remapped;
+        }
+    } else if (boardType === 'moodgantt' && Array.isArray(data.groups)) {
+        data.groups.forEach((g) => {
+            if (!g || typeof g !== 'object') return;
+            if (g.sourceBoardId != null) {
+                const remapped = boardIdRemap.get(String(g.sourceBoardId));
+                if (remapped) g.sourceBoardId = remapped;
+            }
+            (g.tasks || []).forEach((task) => {
+                if (task && typeof task === 'object' && task.sourceBoardId != null) {
+                    const remapped = boardIdRemap.get(String(task.sourceBoardId));
+                    if (remapped) task.sourceBoardId = remapped;
+                }
+            });
+        });
+    }
+}
+
+function _mergeBundleMoodpromptsIntoStore(bundleMp, imgRemap, targetGroupId) {
+    if (!bundleMp || typeof bundleMp !== 'object') return;
+    const store = normalizeMoodpromptsStore(state.moodpromptsStore || {});
+    if (!Array.isArray(store.customProviders)) store.customProviders = [];
+    if (!Array.isArray(store.prompts)) store.prompts = [];
+
+    const providerIdRemap = new Map();
+    const rawCps = Array.isArray(bundleMp.customProviders) ? bundleMp.customProviders : [];
+    rawCps.forEach((rawCp) => {
+        if (!rawCp || typeof rawCp !== 'object' || !rawCp.name) return;
+        const cleanName = String(rawCp.name).trim().slice(0, 60);
+        if (!cleanName) return;
+        const rawId = typeof rawCp.id === 'string' && rawCp.id.trim()
+            ? rawCp.id.trim()
+            : `custom_${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now().toString(36)}`;
+        const existing = store.customProviders.find(
+            (cp) => cp && (cp.id === rawId || String(cp.name || '').trim().toLowerCase() === cleanName.toLowerCase())
+        );
+        if (existing) {
+            providerIdRemap.set(rawId, existing.id);
+        } else {
+            store.customProviders.push({
+                id: rawId,
+                name: cleanName,
+                category: 'custom',
+                createdAt: Number(rawCp.createdAt) || Date.now(),
+            });
+            providerIdRemap.set(rawId, rawId);
+        }
+    });
+
+    const seenPromptIds = new Set(store.prompts.map((p) => String(p.id)));
+    const rawPrompts = Array.isArray(bundleMp.prompts) ? bundleMp.prompts : [];
+    rawPrompts.forEach((rawP) => {
+        if (!rawP || typeof rawP !== 'object') return;
+        const cloned = JSON.parse(JSON.stringify(rawP));
+        if (cloned.platform && providerIdRemap.has(String(cloned.platform))) {
+            cloned.platform = providerIdRemap.get(String(cloned.platform));
+        }
+        for (const k of ['image1Id', 'image2Id', 'image1', 'image2']) {
+            if (typeof cloned[k] === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, cloned[k])) {
+                cloned[k] = imgRemap[cloned[k]];
+            }
+        }
+        cloned.projectGroupId = targetGroupId;
+        let pid = typeof cloned.id === 'string' && cloned.id.trim() ? cloned.id.trim() : '';
+        if (!pid || seenPromptIds.has(pid)) {
+            pid = `mp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        }
+        seenPromptIds.add(pid);
+        cloned.id = pid;
+        store.prompts.push(cloned);
+    });
+
+    store.updatedAt = Date.now();
+    state.moodpromptsStore = store;
+    // Normalize eagerly via MoodpromptsManager if loaded
+    window.MoodpromptsManager?.getStore?.();
+}
+
+async function _extractBundleZipMediaForReadonly(zip, rootDir, manifest, existingImages = {}, existingVideos = {}) {
+    const extractedImages = {};
+    const extractedVideos = {};
+    const imgRemap = {};
+    const vidRemap = {};
+
+    const manifestImages = (manifest?.media && manifest.media.images && typeof manifest.media.images === 'object')
+        ? manifest.media.images
+        : {};
+    const manifestVideos = (manifest?.media && manifest.media.videos && typeof manifest.media.videos === 'object')
+        ? manifest.media.videos
+        : {};
+
+    const combinedImgCheck = () => ({ ...existingImages, ...extractedImages });
+    const combinedVidCheck = () => ({ ...existingVideos, ...extractedVideos });
+
+    const seenZipPaths = new Set();
+    const resolveImageEntry = async (keyHint, relPath) => {
+        const cleanRel = typeof relPath === 'string' ? relPath.trim() : '';
+        const entry = cleanRel
+            ? (zip.file(rootDir + cleanRel) || zip.file(cleanRel) || zip.file(rootDir + 'media/' + cleanRel))
+            : null;
+        if (entry) {
+            seenZipPaths.add(entry.name);
+            const bytes = await entry.async('uint8array');
+            const mime = _detectImageMimeFromBytes(bytes, cleanRel);
+            const dataUrl = `data:${mime};base64,${_bytesToBase64(bytes)}`;
+            let targetKey = keyHint;
+            const currentAll = combinedImgCheck();
+            if (!_isSafeImportedCacheKey(targetKey)
+                || (Object.prototype.hasOwnProperty.call(currentAll, targetKey) && currentAll[targetKey] !== dataUrl)) {
+                targetKey = _allocateUniqueCacheKey(currentAll, 'bundle_img');
+            }
+            extractedImages[targetKey] = dataUrl;
+            if (keyHint) imgRemap[keyHint] = targetKey;
+            if (cleanRel) imgRemap[cleanRel] = targetKey;
+        } else if (_isSafeInlineImageDataUrl(cleanRel)) {
+            const currentAll = combinedImgCheck();
+            let targetKey = keyHint;
+            if (!_isSafeImportedCacheKey(targetKey)
+                || (Object.prototype.hasOwnProperty.call(currentAll, targetKey) && currentAll[targetKey] !== cleanRel)) {
+                targetKey = _allocateUniqueCacheKey(currentAll, 'bundle_img');
+            }
+            extractedImages[targetKey] = cleanRel;
+            if (keyHint) imgRemap[keyHint] = targetKey;
+        }
+    };
+
+    for (const [key, rel] of Object.entries(manifestImages)) {
+        await resolveImageEntry(key, rel);
+    }
+
+    // Fallback scan for any loose files under media/images/ not indexed in manifest.media.images
+    for (const [zipName, zObj] of Object.entries(zip.files)) {
+        if (zObj.dir || seenZipPaths.has(zipName)) continue;
+        const prefix = rootDir + 'media/images/';
+        if (zipName.startsWith(prefix) || zipName.startsWith('media/images/')) {
+            const rel = zipName.startsWith(rootDir) ? zipName.slice(rootDir.length) : zipName;
+            const stem = rel.split('/').pop().replace(/\.[^.]+$/, '');
+            await resolveImageEntry(stem, rel);
+        }
+    }
+
+    for (const [key, rel] of Object.entries(manifestVideos)) {
+        const cleanRel = typeof rel === 'string' ? rel.trim() : '';
+        const entry = cleanRel ? (zip.file(rootDir + cleanRel) || zip.file(cleanRel)) : null;
+        if (entry) {
+            const blob = await entry.async('blob');
+            const currentAll = combinedVidCheck();
+            let targetKey = key;
+            if (!_isSafeImportedCacheKey(targetKey) || Object.prototype.hasOwnProperty.call(currentAll, targetKey)) {
+                targetKey = _allocateUniqueCacheKey(currentAll, 'bundle_vid');
+            }
+            extractedVideos[targetKey] = blob;
+            if (key) vidRemap[key] = targetKey;
+            if (cleanRel) vidRemap[cleanRel] = targetKey;
+        } else if (_isSafeInlineVideoDataUrl(cleanRel)) {
+            const currentAll = combinedVidCheck();
+            let targetKey = key;
+            if (!_isSafeImportedCacheKey(targetKey) || Object.prototype.hasOwnProperty.call(currentAll, targetKey)) {
+                targetKey = _allocateUniqueCacheKey(currentAll, 'bundle_vid');
+            }
+            extractedVideos[targetKey] = cleanRel;
+            if (key) vidRemap[key] = targetKey;
+        }
+    }
+
+    return { extractedImages, extractedVideos, imgRemap, vidRemap };
+}
+
+export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, includeMoodprompts = true } = {}) {
+    const group = getProjectGroup(groupId);
+    const boards = group ? getBoardsInGroup(group.id) : [];
+    if (!group || boards.length === 0) return null;
+
+    // Sync active board live canvas state before packaging
+    const activeBoard = state.projects.find((p) => p && String(p.id) === String(state.activeProjectId));
+    if (activeBoard && activeBoard.type === 'moodinfinite') {
+        if (!activeBoard.data || typeof activeBoard.data !== 'object') activeBoard.data = {};
+        activeBoard.data.items = state.items;
+        activeBoard.data.cameraOffset = state.cameraOffset;
+        activeBoard.data.cameraZoom = state.cameraZoom;
+        activeBoard.data.canvasBackgroundColor = state.canvasBackgroundColor;
+        activeBoard.data.accentColor = state.accentColor;
+        activeBoard.data.gridColor = state.gridColor;
+        activeBoard.data.showGrid = state.showGrid;
+        activeBoard.data.snapToGrid = state.snapToGrid;
+        activeBoard.data.showDropShadow = state.showDropShadow;
+        activeBoard.data.gridSize = state.gridSize;
+        activeBoard.data.gridOpacity = state.gridOpacity;
+    }
+
+    const zip = new window.JSZip();
+    const mediaImgFolder = zip.folder('media/images');
+    const mediaVidFolder = zip.folder('media/videos');
+
+    const canonicalByDataUrl = new Map();
+    const usedImgKeys = new Set();
+    const mediaImagesManifest = {};
+    const tempImgCache = {};
+    const packPromises = [];
+
+    const usedVidKeys = new Set();
+    const mediaVideosManifest = {};
+
+    const registerImageRef = (preferredKey, rawRef) => {
+        let dataUrl = null;
+        let keyHint = (typeof preferredKey === 'string' && _isSafeImportedCacheKey(preferredKey)) ? preferredKey : '';
+        if (typeof rawRef === 'string' && rawRef.trim()) {
+            const trimmed = rawRef.trim();
+            if (state.globalImageCache[trimmed] && _isSafeInlineImageDataUrl(state.globalImageCache[trimmed])) {
+                dataUrl = state.globalImageCache[trimmed].trim();
+                if (!keyHint && _isSafeImportedCacheKey(trimmed)) keyHint = trimmed;
+            } else if (_isSafeInlineImageDataUrl(trimmed)) {
+                dataUrl = trimmed;
+            }
+        }
+        if (!dataUrl && keyHint && state.globalImageCache[keyHint] && _isSafeInlineImageDataUrl(state.globalImageCache[keyHint])) {
+            dataUrl = state.globalImageCache[keyHint].trim();
+        }
+        if (!dataUrl) return null;
+
+        if (canonicalByDataUrl.has(dataUrl)) {
+            return canonicalByDataUrl.get(dataUrl);
+        }
+
+        let key = keyHint && !usedImgKeys.has(keyHint) ? keyHint : '';
+        if (!key) {
+            let idx = usedImgKeys.size + 1;
+            do {
+                key = `img_${idx++}`;
+            } while (usedImgKeys.has(key));
+        }
+        usedImgKeys.add(key);
+
+        const rec = { key, zipPath: '' };
+        canonicalByDataUrl.set(dataUrl, rec);
+
+        packPromises.push(
+            packImageEntryForZip(mediaImgFolder, key, dataUrl, tempImgCache).then(() => {
+                const rawRel = tempImgCache[key];
+                const finalPath = (typeof rawRel === 'string' && rawRel.startsWith('images/'))
+                    ? 'media/' + rawRel
+                    : (typeof rawRel === 'string' ? rawRel : `media/images/${key}.png`);
+                rec.zipPath = finalPath;
+                mediaImagesManifest[key] = finalPath;
+            })
+        );
+        return rec;
+    };
+
+    const registerVideoRef = (videoId) => {
+        if (!videoId || typeof videoId !== 'string') return null;
+        if (mediaVideosManifest[videoId]) return videoId;
+        const videoData = state.globalVideoCache[videoId];
+        if (!videoData) return null;
+        if (usedVidKeys.has(videoId)) return videoId;
+        usedVidKeys.add(videoId);
+        if (typeof Blob !== 'undefined' && videoData instanceof Blob) {
+            mediaVidFolder.file(`${videoId}.bin`, videoData);
+            mediaVideosManifest[videoId] = `media/videos/${videoId}.bin`;
+        } else {
+            mediaVideosManifest[videoId] = videoData;
+        }
+        return videoId;
+    };
+
+    const boardPayloads = [];
+    for (let i = 0; i < boards.length; i++) {
+        const b = boards[i];
+        let boardData;
+        const boardImgEntries = new Set();
+        const boardVidIds = new Set();
+
+        if (b.type === 'moodinfinite') {
+            const rawItems = Array.isArray(b.data?.items) ? b.data.items : [];
+            const serializedItems = includeGenMeta ? serializeItems(rawItems) : stripGenMetaFromItems(serializeItems(rawItems));
+            boardData = {
+                items: serializedItems,
+                cameraOffset: b.data?.cameraOffset || { x: 0, y: 0 },
+                cameraZoom: b.data?.cameraZoom || 1,
+                canvasBackgroundColor: b.data?.canvasBackgroundColor || state.defaultCanvasBg,
+                accentColor: b.data?.accentColor || state.defaultAccent,
+                gridColor: b.data?.gridColor || state.defaultGridColor,
+                showGrid: b.data?.showGrid !== undefined ? b.data.showGrid : true,
+                snapToGrid: Boolean(b.data?.snapToGrid),
+                showDropShadow: Boolean(b.data?.showDropShadow),
+                gridSize: b.data?.gridSize || 40,
+                gridOpacity: b.data?.gridOpacity ?? 0.08,
+            };
+            const walkItems = (arr) => {
+                if (!Array.isArray(arr)) return;
+                arr.forEach((item) => {
+                    if (!item || typeof item !== 'object') return;
+                    if (item.type === 'image' && item.imageId) {
+                        const rec = registerImageRef(item.imageId, item.imageId);
+                        if (rec) {
+                            item.imageId = rec.key;
+                            boardImgEntries.add(rec);
+                        }
+                    }
+                    if (item.type === 'video' && item.videoId) {
+                        const vidKey = registerVideoRef(item.videoId);
+                        if (vidKey) boardVidIds.add(vidKey);
+                    }
+                    if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
+                        Object.values(item.cells).forEach((cell) => {
+                            if (cell && cell.imageId) {
+                                const rec = registerImageRef(cell.imageId, cell.imageId);
+                                if (rec) {
+                                    cell.imageId = rec.key;
+                                    boardImgEntries.add(rec);
+                                }
+                            }
+                        });
+                    }
+                    if (item.type === 'group' && Array.isArray(item.items)) walkItems(item.items);
+                });
+            };
+            walkItems(boardData.items);
+        } else {
+            boardData = JSON.parse(JSON.stringify(b.data || {}, (k, v) => (k === 'historyStack' || k === 'historyIndex') ? undefined : v));
+            if (b.type === 'storyflow' && Array.isArray(boardData.frames)) {
+                boardData.frames.forEach((frame, fIdx) => {
+                    if (!frame || typeof frame !== 'object') return;
+                    const rec = registerImageRef(frame.imageId || `frame_img_${fIdx}`, frame.imageId || frame.image)
+                        || registerImageRef(`frame_img_${fIdx}`, frame.image);
+                    if (rec) {
+                        frame.image = rec.key;
+                        frame.imageId = rec.key;
+                        boardImgEntries.add(rec);
+                    }
+                });
+            } else if (b.type === 'moodgantt' && Array.isArray(boardData.groups)) {
+                boardData.groups.forEach((g) => {
+                    (g?.tasks || []).forEach((task, tIdx) => {
+                        if (!task || typeof task.attachment !== 'string' || !task.attachment.trim()) return;
+                        const rec = registerImageRef(task.attachment, task.attachment)
+                            || registerImageRef(`gantt_att_${tIdx}`, task.attachment);
+                        if (rec) {
+                            task.attachment = rec.key;
+                            boardImgEntries.add(rec);
+                        }
+                    });
+                });
+            }
+        }
+
+        _stripSyncMetadata(boardData);
+        boardPayloads.push({
+            meta: {
+                id: String(b.id),
+                type: b.type,
+                name: b.name,
+                path: `boards/${b.id}/data.json`,
+                order: i,
+                pinned: Boolean(b.pinned),
+            },
+            data: boardData,
+            imgRecs: Array.from(boardImgEntries),
+            vidIds: Array.from(boardVidIds),
+        });
+    }
+
+    const bundledPrompts = [];
+    const bundledCustomProviders = [];
+    if (includeMoodprompts && state.moodpromptsStore && Array.isArray(state.moodpromptsStore.prompts)) {
+        const seenCpIds = new Set();
+        const allCps = Array.isArray(state.moodpromptsStore.customProviders) ? state.moodpromptsStore.customProviders : [];
+        state.moodpromptsStore.prompts.forEach((p) => {
+            if (!p || String(p.projectGroupId || '') !== String(group.id)) return;
+            const cloned = JSON.parse(JSON.stringify(p));
+            for (const slotKey of ['image1Id', 'image2Id']) {
+                if (typeof cloned[slotKey] === 'string' && cloned[slotKey]) {
+                    const rec = registerImageRef(cloned[slotKey], cloned[slotKey]);
+                    if (rec) cloned[slotKey] = rec.key;
+                }
+            }
+            bundledPrompts.push(cloned);
+            if (cloned.platform && !seenCpIds.has(String(cloned.platform))) {
+                const cpMatch = allCps.find((cp) => cp && String(cp.id) === String(cloned.platform));
+                if (cpMatch) {
+                    seenCpIds.add(String(cpMatch.id));
+                    bundledCustomProviders.push(JSON.parse(JSON.stringify(cpMatch)));
+                }
+            }
+        });
+        allCps.forEach((cp) => {
+            if (!cp || !cp.id || seenCpIds.has(String(cp.id))) return;
+            seenCpIds.add(String(cp.id));
+            bundledCustomProviders.push(JSON.parse(JSON.stringify(cp)));
+        });
+    }
+
+    await Promise.all(packPromises);
+
+    boardPayloads.forEach((bp) => {
+        const gImg = {};
+        bp.imgRecs.forEach((rec) => {
+            if (rec && rec.key && mediaImagesManifest[rec.key]) {
+                gImg[rec.key] = mediaImagesManifest[rec.key];
+            }
+        });
+        const gVid = {};
+        bp.vidIds.forEach((vk) => {
+            if (mediaVideosManifest[vk]) gVid[vk] = mediaVideosManifest[vk];
+        });
+        bp.data.globalImageCache = gImg;
+        bp.data.globalVideoCache = gVid;
+        zip.file(bp.meta.path, JSON.stringify(bp.data, null, 2));
+    });
+
+    const manifest = {
+        format: 'moodbundle',
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        includeGenMeta: Boolean(includeGenMeta),
+        projectGroup: {
+            id: String(group.id),
+            name: group.name,
+            color: group.color || 'gold',
+            sharedNotes: group.sharedNotes || '',
+            sharedWorkers: Array.isArray(group.sharedWorkers) ? group.sharedWorkers.slice() : [],
+            sharedVariables: (group.sharedVariables && typeof group.sharedVariables === 'object') ? { ...group.sharedVariables } : {},
+        },
+        boards: boardPayloads.map((bp) => bp.meta),
+        moodprompts: {
+            prompts: bundledPrompts,
+            customProviders: bundledCustomProviders,
+        },
+        media: {
+            images: mediaImagesManifest,
+            videos: mediaVideosManifest,
+        },
+    };
+
+    zip.file('bundle.json', JSON.stringify(manifest, null, 2));
+    return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+}
+
+export async function exportProjectBundle(groupId, opts = {}) {
+    if (isShareReadOnly()) {
+        showToast('Descarga de .moodbundle deshabilitada en modo solo lectura.', 'info');
+        return null;
+    }
+    const group = getProjectGroup(groupId);
+    if (!group) {
+        showToast('No project group found to export.', 'error');
+        return null;
+    }
+    try {
+        const blob = await buildProjectBundleBlob(group.id, opts);
+        if (!blob) return null;
+        const safeName = (group.name || 'project').replace(/[^a-z0-9 _-]/gi, '_').trim() || 'project';
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `${safeName}.moodbundle`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(link.href);
+        showToast(t('toastBundleExported'));
+        return blob;
+    } catch (err) {
+        console.error('exportProjectBundle failed:', err);
+        showToast('Failed to export project bundle.', 'error');
+        return null;
+    }
+}
+
+export async function importProjectBundle(zip, fileName = 'Project.moodbundle', opts = {}) {
+    if (!zip || !zip.files) throw new Error('Invalid bundle archive');
+    const bundleKey = Object.keys(zip.files).find((k) => !zip.files[k].dir && (k === 'bundle.json' || k.endsWith('/bundle.json')));
+    if (!bundleKey) throw new Error('Archive missing bundle.json');
+
+    const rootDir = bundleKey.slice(0, bundleKey.length - 'bundle.json'.length);
+    const manifestStr = await zip.file(bundleKey).async('string');
+    const manifest = JSON.parse(manifestStr);
+    if (!manifest || manifest.format !== 'moodbundle' || !Array.isArray(manifest.boards) || manifest.boards.length === 0) {
+        throw new Error('Invalid .moodbundle manifest');
+    }
+
+    const { extractedImages, extractedVideos, imgRemap, vidRemap } = await _extractBundleZipMediaForReadonly(
+        zip,
+        rootDir,
+        manifest,
+        state.globalImageCache,
+        state.globalVideoCache
+    );
+
+    const newGroupId = nextProjectGroupId();
+    const boardIdRemap = new Map();
+    manifest.boards.forEach((entry) => {
+        if (entry && entry.id != null) {
+            boardIdRemap.set(String(entry.id), nextProjectId());
+        }
+    });
+
+    const mergedCachePreview = () => ({ ...state.globalImageCache, ...extractedImages });
+    const parsedBoards = [];
+    for (let i = 0; i < manifest.boards.length; i++) {
+        const entry = manifest.boards[i];
+        if (!entry || entry.id == null) continue;
+        const boardPath = entry.path || `boards/${entry.id}/data.json`;
+        const zipEntry = zip.file(rootDir + boardPath) || zip.file(boardPath);
+        if (!zipEntry) {
+            throw new Error(`Missing board payload: ${boardPath}`);
+        }
+        const rawStr = await zipEntry.async('string');
+        const data = JSON.parse(rawStr);
+        if (!data || typeof data !== 'object') {
+            throw new Error(`Invalid board JSON: ${boardPath}`);
+        }
+
+        if (data.globalImageCache && typeof data.globalImageCache === 'object') {
+            for (const [k, v] of Object.entries(data.globalImageCache)) {
+                if (typeof v === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, v)) {
+                    imgRemap[k] = imgRemap[v];
+                } else if (typeof v === 'string' && _isSafeInlineImageDataUrl(v)) {
+                    const cleanVal = v.trim();
+                    const cur = mergedCachePreview();
+                    let targetKey = k;
+                    if (!_isSafeImportedCacheKey(targetKey)
+                        || (Object.prototype.hasOwnProperty.call(cur, targetKey) && cur[targetKey] !== cleanVal)) {
+                        targetKey = _allocateUniqueCacheKey(cur, 'bundle_img');
+                    }
+                    extractedImages[targetKey] = cleanVal;
+                    imgRemap[k] = targetKey;
+                }
+            }
+            delete data.globalImageCache;
+        }
+        if (data.globalVideoCache && typeof data.globalVideoCache === 'object') {
+            for (const [k, v] of Object.entries(data.globalVideoCache)) {
+                if (typeof v === 'string' && Object.prototype.hasOwnProperty.call(vidRemap, v)) {
+                    vidRemap[k] = vidRemap[v];
+                }
+            }
+            delete data.globalVideoCache;
+        }
+
+        _stripSyncMetadata(data);
+        _rewriteBoardMediaRefs(data, imgRemap, vidRemap);
+        _rewriteStoryflowImageIds(data, imgRemap);
+        _sanitizeImportedBoardData(data, { ...state.globalImageCache, ...extractedImages }, { ...state.globalVideoCache, ...extractedVideos });
+
+        const boardType = entry.type || (Array.isArray(data.frames) ? 'storyflow' : (Array.isArray(data.groups) ? 'moodgantt' : 'moodinfinite'));
+        const newBoardId = boardIdRemap.get(String(entry.id)) || nextProjectId();
+        _remapBundleCrossBoardRefs(data, boardType, boardIdRemap);
+
+        parsedBoards.push({
+            id: newBoardId,
+            type: boardType,
+            name: getDeduplicatedTabName(entry.name || `Board ${i + 1}`),
+            pinned: Boolean(entry.pinned),
+            groupId: newGroupId,
+            order: state.projects.length + i,
+            data,
+        });
+    }
+
+    if (parsedBoards.length === 0) {
+        throw new Error('Bundle contains no valid boards');
+    }
+
+    // All validation passed — commit atomically
+    for (const [k, v] of Object.entries(extractedImages)) {
+        state.globalImageCache[k] = v;
+        markMediaCacheDirty('image');
+    }
+    for (const [k, v] of Object.entries(extractedVideos)) {
+        state.globalVideoCache[k] = v;
+        markMediaCacheDirty('video');
+    }
+
+    const baseGroupName = (manifest.projectGroup && manifest.projectGroup.name)
+        ? manifest.projectGroup.name
+        : String(fileName || 'Imported Project').replace(/\.moodbundle$/i, '');
+    const newGroup = normalizeProjectGroup({
+        ...(manifest.projectGroup && typeof manifest.projectGroup === 'object' ? manifest.projectGroup : {}),
+        id: newGroupId,
+        name: getDeduplicatedProjectGroupName(baseGroupName),
+        collapsed: false,
+    });
+    if (!Array.isArray(state.projectGroups)) state.projectGroups = [];
+    state.projectGroups.push(newGroup);
+    state.sharedWorkers = getSharedWorkers();
+
+    parsedBoards.forEach((b) => {
+        migrateLegacyProject(b);
+        if (b.type === 'moodinfinite' && Array.isArray(b.data?.items)) {
+            restoreImages(b.data.items);
+        }
+        state.projects.push(b);
+        markBoardDirty(b.id);
+        HistoryManager.ensureScope('board:' + String(b.id), serializeBoardForHistory(b));
+    });
+    _normalizeProjectOrdering();
+
+    if (manifest.moodprompts && typeof manifest.moodprompts === 'object') {
+        _mergeBundleMoodpromptsIntoStore(manifest.moodprompts, imgRemap, newGroupId);
+        await saveMoodpromptsStore(false);
+        markMetaDirty('moodprompts');
+        window.MoodpromptsManager?.renderPanel?.();
+    }
+
+    markMetaDirty('workspace');
+    markMetaDirty('shared_workers');
+    renderTabs();
+    switchTab(parsedBoards[0].id, { force: true });
+    await saveToBrowser();
+    if (!opts?.silentToast) {
+        showToast(t('toastBundleImported', { name: newGroup.name, count: parsedBoards.length }));
+    }
+    return { importedProjectBundle: true, group: newGroup, boards: parsedBoards };
+}
+
 export function loadFileFromObject(t, opts = null) {
-    if (t.name.endsWith('.zip') || t.name.endsWith('.mood')) {
+    const lowerName = String(t?.name || '').toLowerCase();
+    if (lowerName.endsWith('.zip') || lowerName.endsWith('.mood') || lowerName.endsWith('.moodbundle')) {
         return window.JSZip.loadAsync(t).then(async (zip) => {
+            const bundleKey = Object.keys(zip.files).find((k) => !zip.files[k].dir && (k === 'bundle.json' || k.endsWith('/bundle.json')));
+            if (bundleKey) {
+                return await importProjectBundle(zip, t.name, opts || {});
+            }
             const rootKey = Object.keys(zip.files).find((k) => k.endsWith('data.json'));
             if (!rootKey) {
                 showToast('Invalid project format', 'error');
@@ -858,6 +1521,140 @@ export function __setReloadCurrentProjectFromBlob(next) {
     _reloadCurrentProjectFromBlobImpl = typeof next === 'function' ? next : _realReloadCurrentProjectFromBlob;
 }
 
+async function _loadSharedBundleFromZip(zip, bundleKey, meta = {}) {
+    const rootDir = bundleKey.slice(0, bundleKey.length - 'bundle.json'.length);
+    const manifestStr = await zip.file(bundleKey).async('string');
+    const manifest = JSON.parse(manifestStr);
+    if (!manifest || manifest.format !== 'moodbundle' || !Array.isArray(manifest.boards) || manifest.boards.length === 0) {
+        throw new Error('Invalid shared .moodbundle manifest');
+    }
+
+    const { extractedImages, extractedVideos, imgRemap, vidRemap } = await _extractBundleZipMediaForReadonly(zip, rootDir, manifest);
+    const includeGenMeta = manifest.includeGenMeta === true;
+
+    const loadedBoards = [];
+    for (let i = 0; i < manifest.boards.length; i++) {
+        const entry = manifest.boards[i];
+        if (!entry || entry.id == null) continue;
+        const boardPath = entry.path || `boards/${entry.id}/data.json`;
+        const zipEntry = zip.file(rootDir + boardPath) || zip.file(boardPath);
+        if (!zipEntry) continue;
+        const rawStr = await zipEntry.async('string');
+        const data = JSON.parse(rawStr);
+        if (!data || typeof data !== 'object') continue;
+
+        if (data.globalImageCache && typeof data.globalImageCache === 'object') {
+            for (const [k, v] of Object.entries(data.globalImageCache)) {
+                if (typeof v === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, v)) {
+                    imgRemap[k] = imgRemap[v];
+                } else if (typeof v === 'string' && _isSafeInlineImageDataUrl(v) && !extractedImages[k]) {
+                    extractedImages[k] = v.trim();
+                }
+            }
+            delete data.globalImageCache;
+        }
+        if (data.globalVideoCache && typeof data.globalVideoCache === 'object') {
+            for (const [k, v] of Object.entries(data.globalVideoCache)) {
+                if (typeof v === 'string' && Object.prototype.hasOwnProperty.call(vidRemap, v)) {
+                    vidRemap[k] = vidRemap[v];
+                } else if (typeof v === 'string' && _isSafeInlineVideoDataUrl(v) && !extractedVideos[k]) {
+                    extractedVideos[k] = v.trim();
+                }
+            }
+            delete data.globalVideoCache;
+        }
+
+        _stripSyncMetadata(data);
+        _rewriteBoardMediaRefs(data, imgRemap, vidRemap);
+        _rewriteStoryflowImageIds(data, imgRemap);
+        _sanitizeImportedBoardData(data, extractedImages, extractedVideos);
+
+        const boardType = entry.type || (Array.isArray(data.frames) ? 'storyflow' : (Array.isArray(data.groups) ? 'moodgantt' : 'moodinfinite'));
+        const proj = {
+            id: String(entry.id),
+            type: boardType,
+            name: entry.name || `Board ${i + 1}`,
+            pinned: Boolean(entry.pinned),
+            order: Number.isFinite(Number(entry.order)) ? Number(entry.order) : i,
+            data,
+        };
+        migrateLegacyProject(proj);
+
+        if (proj.type === 'moodinfinite') {
+            const rawItems = Array.isArray(proj.data.items) ? proj.data.items : [];
+            const cleanItems = includeGenMeta ? rawItems : stripGenMetaFromItems(rawItems);
+            proj.data.items = [
+                ...cleanItems.filter((item) => item.type !== 'comment'),
+                ...cleanItems.filter((item) => item.type === 'comment'),
+            ];
+            proj.data.canvasBackgroundColor = proj.data.canvasBackgroundColor || '#121110';
+            proj.data.accentColor = proj.data.accentColor || '#D4A359';
+            proj.data.gridColor = proj.data.gridColor || '#F4F1EA';
+            proj.data.cameraOffset = proj.data.cameraOffset || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+            proj.data.cameraZoom = proj.data.cameraZoom || 1;
+            delete proj.data.historyStack;
+            delete proj.data.historyIndex;
+        } else if (proj.type === 'storyflow') {
+            proj.data.frames = Array.isArray(proj.data.frames) ? proj.data.frames : [];
+            proj.data.canvasBackgroundColor = proj.data.canvasBackgroundColor || '#121110';
+        } else if (proj.type === 'moodgantt') {
+            proj.data.groups = Array.isArray(proj.data.groups) ? proj.data.groups : [];
+        }
+        loadedBoards.push(proj);
+    }
+
+    if (loadedBoards.length === 0) {
+        throw new Error('Shared .moodbundle contains no valid boards');
+    }
+
+    const groupObj = normalizeProjectGroup({
+        ...(manifest.projectGroup && typeof manifest.projectGroup === 'object' ? manifest.projectGroup : {}),
+        id: (manifest.projectGroup && manifest.projectGroup.id) ? String(manifest.projectGroup.id) : nextProjectGroupId(),
+        name: (manifest.projectGroup && manifest.projectGroup.name) || meta.boardTitle || 'Proyecto compartido',
+        collapsed: false,
+    });
+    loadedBoards.forEach((b) => { b.groupId = groupObj.id; });
+
+    pauseAndReleaseVideos(state.items);
+    state.projects.forEach((p) => pauseAndReleaseVideos(p?.data?.items));
+    HistoryManager.clearAllScopes();
+
+    state.globalImageCache = extractedImages;
+    state.globalVideoCache = extractedVideos;
+    state.projectGroups = [groupObj];
+    state.projects = loadedBoards;
+    _normalizeProjectOrdering();
+    state.selectedItems = [];
+    state.activeProjectId = null;
+    state._sharedBundleMeta = { manifest, group: groupObj, boards: loadedBoards };
+    state._sharedBundleMoodprompts = (manifest.moodprompts && typeof manifest.moodprompts === 'object')
+        ? manifest.moodprompts
+        : null;
+
+    loadedBoards.forEach((b) => {
+        if (b.type === 'moodinfinite') restoreImages(b.data.items);
+    });
+
+    renderTabs();
+    const firstBoard = state.projects[0];
+    switchTab(firstBoard.id, { force: true });
+    updateUndoRedoButtonState();
+    callHook('resizeCanvas');
+    callHook('updateUIColors');
+
+    requestAnimationFrame(() => {
+        if (firstBoard.type === 'moodinfinite') {
+            if (state.items.length > 0) callHook('focusOnSelection');
+            else callHook('centerView');
+        }
+        callHook('syncGenMetaSearchVisibility');
+        updateUndoRedoButtonState();
+        callHook('requestUpdate');
+    });
+
+    return { isBundle: true, group: groupObj, boards: loadedBoards, primary: firstBoard };
+}
+
 export async function loadSharedProjectFromBlob(blob, meta = {}) {
     if (!blob) throw new Error('Shared project payload is empty');
 
@@ -869,6 +1666,11 @@ export async function loadSharedProjectFromBlob(blob, meta = {}) {
     if (window.JSZip && typeof blob.arrayBuffer === 'function') {
         try {
             const zip = await window.JSZip.loadAsync(blob);
+            const bundleKey = Object.keys(zip.files).find((k) => !zip.files[k].dir && (k === 'bundle.json' || k.endsWith('/bundle.json')));
+            if (bundleKey) {
+                loadedAsZip = true;
+                return await _loadSharedBundleFromZip(zip, bundleKey, meta);
+            }
             const rootKey = Object.keys(zip.files).find((k) => !zip.files[k].dir && (k === 'data.json' || k.endsWith('/data.json')));
             if (!rootKey) throw new Error('Shared archive missing data.json');
             loadedAsZip = true;
@@ -1047,7 +1849,197 @@ async function _readLegacyLocalforageIfPresent() {
     };
 }
 
+async function _cloneSharedBundleToLocalWorkspace() {
+    const bundleMeta = state._sharedBundleMeta;
+    const bundleGroup = bundleMeta?.group || { name: 'Shared Project', color: 'gold' };
+    const bundleBoards = state.projects.slice();
+    const bundleMp = state._sharedBundleMoodprompts;
+    const sharedImages = { ...state.globalImageCache };
+    const sharedVideos = { ...state.globalVideoCache };
+
+    // Sync active canvas items if currently on a moodinfinite board
+    const curActive = bundleBoards.find((p) => p && String(p.id) === String(state.activeProjectId));
+    if (curActive && curActive.type === 'moodinfinite') {
+        if (!curActive.data || typeof curActive.data !== 'object') curActive.data = {};
+        curActive.data.items = serializeItems(state.items);
+        curActive.data.cameraOffset = { ...state.cameraOffset };
+        curActive.data.cameraZoom = state.cameraZoom;
+    }
+
+    pauseAndReleaseVideos(state.items);
+    bundleBoards.forEach((p) => pauseAndReleaseVideos(p?.data?.items));
+
+    const [v2Ws, legacyBundle] = await Promise.all([
+        MoodStorage.loadWorkspace({ applyToState: false }),
+        _readLegacyLocalforageIfPresent(),
+    ]);
+
+    window.__moodShareViewerMode = false;
+    window.__pendingShareId = null;
+    state._sharedBundleMeta = null;
+    state._sharedBundleMoodprompts = null;
+    document.documentElement.classList.remove('share-viewer-mode');
+    document.body.classList.remove('share-viewer-mode');
+    const bar = document.getElementById('share-viewer-bar');
+    if (bar) bar.hidden = true;
+    const gate = document.getElementById('share-viewer-gate');
+    if (gate) gate.hidden = true;
+
+    try {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('share');
+        window.history.replaceState(null, '', cleanUrl.pathname + (cleanUrl.search || '') + cleanUrl.hash);
+    } catch (_) {}
+
+    const mergedImages = { ...(v2Ws?.imageCache || {}) };
+    const mergedVideos = { ...(v2Ws?.videoCache || {}) };
+    const mergedProjects = Array.isArray(v2Ws?.projects) ? v2Ws.projects.slice() : [];
+    const mergedGroups = Array.isArray(v2Ws?.projectGroups) ? v2Ws.projectGroups.map((g) => normalizeProjectGroup(g)).filter(Boolean) : [];
+    const seenProjectIds = new Set(mergedProjects.map((p) => String(p.id)));
+    const mergedWorkers = new Set(Array.isArray(v2Ws?.sharedWorkers) ? v2Ws.sharedWorkers : []);
+
+    if (legacyBundle) {
+        for (const [k, v] of Object.entries(legacyBundle.imageCache)) {
+            if (!Object.prototype.hasOwnProperty.call(mergedImages, k)) mergedImages[k] = v;
+        }
+        for (const [k, v] of Object.entries(legacyBundle.videoCache)) {
+            if (!Object.prototype.hasOwnProperty.call(mergedVideos, k)) mergedVideos[k] = v;
+        }
+        for (const lp of legacyBundle.projects) {
+            if (lp && lp.id != null && !seenProjectIds.has(String(lp.id))) {
+                seenProjectIds.add(String(lp.id));
+                mergedProjects.push(lp);
+                markBoardDirty(lp.id);
+            }
+        }
+        for (const w of legacyBundle.workers) mergedWorkers.add(w);
+    }
+
+    state.globalVideoCache = mergedVideos;
+    state.globalImageCache = mergedImages;
+    setSavedCacheSignatures('', '');
+    state.sharedWorkers = Array.from(mergedWorkers);
+    state.projectGroups = mergedGroups;
+    state.moodpromptsStore = normalizeMoodpromptsStore(v2Ws?.moodprompts);
+
+    mergedProjects.forEach((p) => {
+        migrateLegacyProject(p);
+        _restoreProjectItemsAndAlignHistory(p);
+    });
+    if (mergedProjects.some((p) => p && (p.type === 'moodprompt' || Array.isArray(p.data?.prompts)))) {
+        await migrateLegacyMoodpromptTabs(mergedProjects, { activeProjectId: v2Ws?.activeProjectId ?? null });
+    }
+
+    // Remap shared images & videos cleanly into local workspace caches
+    const imgRemap = {};
+    for (const [oldId, val] of Object.entries(sharedImages)) {
+        if (!val) continue;
+        let targetId = oldId;
+        if (Object.prototype.hasOwnProperty.call(state.globalImageCache, targetId) && state.globalImageCache[targetId] !== val) {
+            targetId = _allocateUniqueCacheKey(state.globalImageCache, 'copy_img');
+            imgRemap[oldId] = targetId;
+        }
+        state.globalImageCache[targetId] = val;
+        markMediaCacheDirty('image');
+    }
+    const vidRemap = {};
+    for (const [oldId, val] of Object.entries(sharedVideos)) {
+        if (!val) continue;
+        let targetId = oldId;
+        if (Object.prototype.hasOwnProperty.call(state.globalVideoCache, targetId) && state.globalVideoCache[targetId] !== val) {
+            targetId = _allocateUniqueCacheKey(state.globalVideoCache, 'copy_vid');
+            vidRemap[oldId] = targetId;
+        }
+        state.globalVideoCache[targetId] = val;
+        markMediaCacheDirty('video');
+    }
+
+    state.projects = mergedProjects;
+    const newGroupId = nextProjectGroupId();
+    const clonedGroupName = getDeduplicatedProjectGroupName(bundleGroup?.name || 'Shared Project');
+    const newGroup = normalizeProjectGroup({
+        ...bundleGroup,
+        id: newGroupId,
+        name: clonedGroupName,
+        collapsed: false,
+    });
+    if (newGroup.sharedWorkers.length) {
+        newGroup.sharedWorkers.forEach((w) => mergedWorkers.add(w));
+    }
+    state.projectGroups.push(newGroup);
+    state.sharedWorkers = getSharedWorkers();
+
+    const boardIdRemap = new Map();
+    bundleBoards.forEach((b) => {
+        if (b && b.id != null) boardIdRemap.set(String(b.id), nextProjectId());
+    });
+
+    const clonedBoards = [];
+    bundleBoards.forEach((b, idx) => {
+        if (!b) return;
+        const newId = boardIdRemap.get(String(b.id)) || nextProjectId();
+        let dataClone = JSON.parse(JSON.stringify(b.data || {}, storageReplacer));
+        _stripSyncMetadata(dataClone);
+        _rewriteBoardMediaRefs(dataClone, imgRemap, vidRemap);
+        _rewriteStoryflowImageIds(dataClone, imgRemap);
+        _remapBundleCrossBoardRefs(dataClone, b.type, boardIdRemap);
+        const clonedBoard = {
+            id: newId,
+            type: b.type || 'moodinfinite',
+            name: getDeduplicatedTabName(b.name || `Board ${idx + 1}`),
+            pinned: Boolean(b.pinned),
+            groupId: newGroupId,
+            order: mergedProjects.length + idx,
+            data: dataClone,
+        };
+        migrateLegacyProject(clonedBoard);
+        if (clonedBoard.type === 'moodinfinite') {
+            clonedBoard.data.items = stripGenMetaFromItems(Array.isArray(clonedBoard.data.items) ? clonedBoard.data.items : []);
+            restoreImages(clonedBoard.data.items);
+        }
+        mergedProjects.push(clonedBoard);
+        clonedBoards.push(clonedBoard);
+    });
+
+    // Merge bundled Moodprompts & Custom Providers into local global Moodprompts store
+    if (bundleMp && typeof bundleMp === 'object') {
+        _mergeBundleMoodpromptsIntoStore(bundleMp, imgRemap, newGroupId);
+    }
+
+    _normalizeProjectOrdering();
+    state.activeProjectId = null;
+    HistoryManager.clearAllScopes();
+    state.projects.forEach((p) => {
+        if (p && p.id != null) {
+            markBoardDirty(p.id);
+            HistoryManager.ensureScope('board:' + String(p.id), serializeBoardForHistory(p));
+        }
+    });
+    markMetaDirty('workspace');
+    markMetaDirty('shared_workers');
+    markMetaDirty('moodprompts');
+
+    renderTabs();
+    const firstBoard = clonedBoards[0] || state.projects[0];
+    if (firstBoard) {
+        switchTab(firstBoard.id, { force: true });
+    }
+    callHook('resizeCanvas');
+    callHook('updateUIColors');
+    await saveToBrowser();
+    await saveMoodpromptsStore(true);
+    window.MoodpromptsManager?.renderPanel?.();
+
+    if (window.CloudSync && typeof window.CloudSync.init === 'function') {
+        window.CloudSync.init();
+    }
+    return { group: newGroup, boards: clonedBoards };
+}
+
 export async function cloneSharedBoardToLocalWorkspace() {
+    if (state._sharedBundleMeta) {
+        return _cloneSharedBundleToLocalWorkspace();
+    }
     const activeProj = state.projects.find((p) => p.id === state.activeProjectId);
     if (!activeProj) {
         throw new Error('No active shared board to copy');

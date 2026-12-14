@@ -13,6 +13,7 @@ import {
     getSharedWorkers,
     createDefaultMoodpromptsStore,
     normalizeMoodpromptsStore,
+    normalizeProjectGroup,
 } from './state.js';
 import { showToast } from './ui-modals.js';
 
@@ -203,11 +204,15 @@ function _writePendingAutosaveSnapshot(seq, workersList, savedAt, opts = {}) {
             }
         }
         const projectsToSave = state.projects.map(_cloneProjectForPendingSnapshot);
+        const groupsToSave = Array.isArray(state.projectGroups)
+            ? state.projectGroups.map((g) => normalizeProjectGroup(g))
+            : [];
         const serialized = JSON.stringify({
             savedAt,
             seq,
             activeProjectId: state.activeProjectId,
             projects: projectsToSave,
+            projectGroups: groupsToSave,
             workers: workersList,
             moodprompts: moodpromptsToSave,
         });
@@ -219,12 +224,16 @@ function _writePendingAutosaveSnapshot(seq, workersList, savedAt, opts = {}) {
     try {
         if (typeof localStorage === 'undefined') return;
         const moodpromptsToSave = _cloneMoodpromptsForStorage(state.moodpromptsStore);
+        const groupsToSave = Array.isArray(state.projectGroups)
+            ? state.projectGroups.map((g) => normalizeProjectGroup(g))
+            : [];
         const activeProj = state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0] || null;
         if (!activeProj) {
             localStorage.setItem(PENDING_AUTOSAVE_KEY, JSON.stringify({
                 savedAt,
                 seq,
                 metaOnly: true,
+                projectGroups: groupsToSave,
                 moodprompts: moodpromptsToSave,
             }));
             return;
@@ -236,6 +245,7 @@ function _writePendingAutosaveSnapshot(seq, workersList, savedAt, opts = {}) {
             activeProjectId: activeProj.id,
             activeOnly: true,
             project: activeProjectToSave,
+            projectGroups: groupsToSave,
             workers: workersList,
             moodprompts: moodpromptsToSave,
         });
@@ -1304,7 +1314,9 @@ export async function loadWorkspace({ applyToState = true } = {}) {
         ? workersMeta.filter((name) => typeof name === 'string' && name.trim())
         : [];
     let loadedActiveTabId = workspaceMeta ? workspaceMeta.activeProjectId : null;
-    const loadedProjectGroups = Array.isArray(groupsMeta) ? groupsMeta : [];
+    let loadedProjectGroups = Array.isArray(groupsMeta)
+        ? groupsMeta.filter((g) => g && typeof g === 'object').map((g) => normalizeProjectGroup(g))
+        : [];
     let loadedMoodprompts = normalizeMoodpromptsStore(moodpromptsMeta);
 
     let recoveredFromPendingSnapshot = false;
@@ -1341,6 +1353,10 @@ export async function loadWorkspace({ applyToState = true } = {}) {
                             if (Array.isArray(snapshot.workers)) {
                                 loadedWorkers = snapshot.workers.filter((name) => typeof name === 'string' && name.trim());
                             }
+                            if (Array.isArray(snapshot.projectGroups)) {
+                                loadedProjectGroups = snapshot.projectGroups.filter((g) => g && typeof g === 'object').map((g) => normalizeProjectGroup(g));
+                                markMetaDirty('project_groups');
+                            }
                             markBoardDirty(snapshot.project.id);
                             recoveredAny = true;
                         } else if (Array.isArray(snapshot.projects) && snapshot.projects.length > 0) {
@@ -1349,7 +1365,15 @@ export async function loadWorkspace({ applyToState = true } = {}) {
                             if (Array.isArray(snapshot.workers)) {
                                 loadedWorkers = snapshot.workers.filter((name) => typeof name === 'string' && name.trim());
                             }
+                            if (Array.isArray(snapshot.projectGroups)) {
+                                loadedProjectGroups = snapshot.projectGroups.filter((g) => g && typeof g === 'object').map((g) => normalizeProjectGroup(g));
+                                markMetaDirty('project_groups');
+                            }
                             loadedProjects.forEach((p) => { if (p && p.id != null) markBoardDirty(p.id); });
+                            recoveredAny = true;
+                        } else if (Array.isArray(snapshot.projectGroups) && snapshot.projectGroups.length > 0 && loadedProjectGroups.length === 0) {
+                            loadedProjectGroups = snapshot.projectGroups.filter((g) => g && typeof g === 'object').map((g) => normalizeProjectGroup(g));
+                            markMetaDirty('project_groups');
                             recoveredAny = true;
                         }
                     }
@@ -1456,6 +1480,9 @@ export function collectLiveMediaIds() {
             for (const frame of p.data.frames) {
                 if (frame && typeof frame.image === 'string' && frame.image && !frame.image.startsWith('data:')) {
                     usedImages.add(frame.image);
+                }
+                if (frame && typeof frame.imageId === 'string' && frame.imageId && !frame.imageId.startsWith('data:')) {
+                    usedImages.add(frame.imageId);
                 }
             }
         } else if (p.type === 'moodgantt' && Array.isArray(p.data.groups)) {
@@ -2020,6 +2047,13 @@ export function _stripSyncMetadata(dataObj) {
     delete dataObj._cloudVersion;
     delete dataObj._cloudSaved;
     delete dataObj._cloudSynced;
+    delete dataObj._cloudBundleFileId;
+    delete dataObj._cloudBundleFileName;
+    delete dataObj._cloudBundleModifiedTime;
+    delete dataObj._cloudBundleVersion;
+    delete dataObj._cloudBundleSaved;
+    delete dataObj._shareBundleId;
+    delete dataObj._bundleDirty;
     delete dataObj._localModified;
     delete dataObj._isDirty;
     delete dataObj._needsMergeOrReload;

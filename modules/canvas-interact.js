@@ -1808,6 +1808,10 @@ export function onDoubleClick(e) {
         editText(o);
         return;
     }
+    if (o && o.type === 'text' && o.ganttLink && o.ganttLink.taskId && (e.ctrlKey || e.metaKey)) {
+        callHook('jumpToGanttTask', o.ganttLink);
+        return;
+    }
     if (o && (o.type === 'text' || o.type === 'comment' || o.type === 'box' || o.type === 'circle') && !o.isPinned) {
         editText(o);
         return;
@@ -4058,6 +4062,13 @@ export function syncTextListProperty(item) {
     item.text = lines.join('\n');
 }
 
+function _syncGanttLinkToolbarButton() {
+    const single = state.selectedItems.length === 1 ? state.selectedItems[0] : null;
+    const hasGanttLink = Boolean(single && single.type === 'text' && single.ganttLink && single.ganttLink.taskId);
+    const btn = dom.openGanttLinkBtn || (typeof document !== 'undefined' ? document.getElementById('open-gantt-link-btn') : null);
+    if (btn) btn.style.display = hasGanttLink ? 'flex' : 'none';
+}
+
 export function updateSelectionToolbar() {
     if (!dom.selectionToolbar) return;
     const isBoxOrCircle = state.selectedItems.some((item) => item.type === 'box' || item.type === 'circle');
@@ -4266,6 +4277,7 @@ export function updateSelectionToolbar() {
             if (delBtn) delBtn.style.display = 'flex';
         }
 
+        _syncGanttLinkToolbarButton();
         updateToolbarPosition();
     } else {
         dom.selectionToolbar.style.display = 'none';
@@ -4284,6 +4296,7 @@ export function updateSelectionToolbar() {
         if (dom.videoToolsContainer) dom.videoToolsContainer.style.display = 'none';
         if (dom.linkToolsContainer) dom.linkToolsContainer.style.display = 'none';
         if (dom.imageCaptionContainer) dom.imageCaptionContainer.style.display = 'none';
+        _syncGanttLinkToolbarButton();
         state.activeGizmo = null;
     }
 }
@@ -4304,6 +4317,10 @@ export function openSafeUrl(rawUrl) {
 
 export function updateToolbarPosition() {
     if (!dom.selectionToolbar || state.selectedItems.length === 0) return;
+    if (dom.selectionToolbar.style.display === 'none' && !state.activeQuickAddList && !state.activeInlineListEdit) {
+        dom.selectionToolbar.style.display = 'flex';
+    }
+    _syncGanttLinkToolbarButton();
     const e = getCollectiveBoundingBox(state.selectedItems);
     const t = worldToScreen({ x: e.x + e.width / 2, y: e.y + e.height });
 
@@ -5486,6 +5503,16 @@ export function setupCanvasInteractListeners() {
         dom.contextConnectBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
             toggleConnectionMode();
+        });
+    }
+    const openGanttLinkBtnEl = dom.openGanttLinkBtn || (typeof document !== 'undefined' ? document.getElementById('open-gantt-link-btn') : null);
+    if (openGanttLinkBtnEl) {
+        openGanttLinkBtnEl.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const single = state.selectedItems.length === 1 ? state.selectedItems[0] : null;
+            if (single && single.type === 'text' && single.ganttLink && single.ganttLink.taskId) {
+                callHook('jumpToGanttTask', single.ganttLink);
+            }
         });
     }
     if (dom.mobileContextBtn) {

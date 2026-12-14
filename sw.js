@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.6.0-r3-m4';
+const CACHE_VERSION = 'v1.6.0-r3-m4b';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
@@ -48,6 +48,7 @@ const PRECACHE_PATHS = [
     './modules/moodgantt.js',
     './modules/gen-meta.js',
     './modules/gen-meta-ui.js',
+    './modules/search-palette.js',
     './modules/globals-bridge.js',
     './modules/app-boot.js',
     './modules/comfy-client.js',

@@ -43,6 +43,7 @@ import {
     _stripSyncMetadata,
     historyReplacer,
     markMediaCacheDirty,
+    markMetaDirty,
     pruneUnusedMediaCaches,
     restoreImages,
     saveSettings,
@@ -63,15 +64,33 @@ import {
     updateUndoRedoButtonState,
 } from './history.js';
 import {
+    ProjectContext,
     colorPalettes,
     __getSwitchTab,
     __setSwitchTab,
+    addBoardToProjectGroup,
+    assignBoardToProjectGroup,
     createNewProject,
+    createProjectGroup,
+    deleteProjectGroup,
     duplicateProject,
+    getBoardsInGroup,
     getDeduplicatedTabName,
+    getProjectGroup,
+    getProjectGroupForBoard,
+    migrateWorkspaceIds,
+    nextProjectGroupId,
+    nextProjectId,
     openAssetLibrary,
+    openNewProjectGroupDialog,
+    openProjectSettingsDialog,
     rememberSharedWorker,
+    renderMobileTabsPopup,
     renderTabs,
+    renameProjectGroup,
+    setProjectGroupColor,
+    toggleProjectGroupCollapsed,
+    ungroupProjectGroup,
     updateScrollIndicators,
     updateTabName,
 } from './projects.js';
@@ -95,7 +114,10 @@ import {
 import {
     __getReloadCurrentProjectFromBlob,
     __setReloadCurrentProjectFromBlob,
+    buildProjectBundleBlob,
     cloneSharedBoardToLocalWorkspace,
+    exportProjectBundle,
+    importProjectBundle,
     loadFileAsNewTab,
     loadFileFromObject,
     loadProject,
@@ -162,6 +184,7 @@ import {
     showStoryflowFullscreenFrame,
     stopStoryflowAnimatic,
     stopStoryflowFullscreen,
+    syncStoryflowToMoodgantt,
     toggleStoryflowScript,
 } from './moodflow.js';
 import {
@@ -172,9 +195,15 @@ import {
     ganttJumpToToday,
     ganttOpenDetail,
     getGanttDescendants,
+    jumpToGanttTask,
     renderGanttView,
     renderSharedWorkersList,
 } from './moodgantt.js';
+import {
+    CommandPalette,
+    openCommandPalette,
+    toggleCommandPalette,
+} from './search-palette.js';
 import {
     copyToClipboard,
     exportSelectionAsPng,
@@ -243,6 +272,7 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
     // ── Category A: Read-Write Live State Properties (35 defineProperty + 4 plain boot flags) ──
     const stateRwKeys = [
         'projects',
+        'projectGroups',
         'activeProjectId',
         'items',
         'cameraOffset',
@@ -374,10 +404,11 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         showAndPositionMenu,
         showToast,
 
-        // storage.js (9)
+        // storage.js (10)
         _stripSyncMetadata,
         historyReplacer,
         markMediaCacheDirty,
+        markMetaDirty,
         pruneUnusedMediaCaches,
         restoreImages,
         saveSettings,
@@ -392,13 +423,31 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         undoLastAction,
         updateUndoRedoButtonState,
 
-        // projects.js (8)
+        // projects.js
+        ProjectContext,
+        nextProjectId,
+        nextProjectGroupId,
+        migrateWorkspaceIds,
+        getProjectGroup,
+        getProjectGroupForBoard,
+        getBoardsInGroup,
+        createProjectGroup,
+        addBoardToProjectGroup,
+        assignBoardToProjectGroup,
+        renameProjectGroup,
+        setProjectGroupColor,
+        toggleProjectGroupCollapsed,
+        ungroupProjectGroup,
+        deleteProjectGroup,
+        openNewProjectGroupDialog,
+        openProjectSettingsDialog,
         createNewProject,
         duplicateProject,
         getDeduplicatedTabName,
         openAssetLibrary,
         rememberSharedWorker,
         renderTabs,
+        renderMobileTabsPopup,
         updateScrollIndicators,
         updateTabName,
 
@@ -419,7 +468,10 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         renderLegacyMoodpromptShareViewer,
         renderMoodpromptView,
 
-        // bundle.js (6)
+        // bundle.js
+        buildProjectBundleBlob,
+        exportProjectBundle,
+        importProjectBundle,
         cloneSharedBoardToLocalWorkspace,
         loadFileAsNewTab,
         loadFileFromObject,
@@ -482,9 +534,10 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         showStoryflowFullscreenFrame,
         stopStoryflowAnimatic,
         stopStoryflowFullscreen,
+        syncStoryflowToMoodgantt,
         toggleStoryflowScript,
 
-        // moodgantt.js (9)
+        // moodgantt.js
         ganttAddGroup,
         ganttAddTask,
         ganttCleanOrphanDependencies,
@@ -492,8 +545,14 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         ganttJumpToToday,
         ganttOpenDetail,
         getGanttDescendants,
+        jumpToGanttTask,
         renderGanttView,
         renderSharedWorkersList,
+
+        // search-palette.js
+        CommandPalette,
+        openCommandPalette,
+        toggleCommandPalette,
 
         // canvas-export.js (4)
         copyToClipboard,

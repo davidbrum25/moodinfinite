@@ -390,8 +390,36 @@ function _decoupleImageSlotRef(primaryId, legacyRef, imageMap = null, { requireC
 }
 
 const _normalizedPromptsWeak = new WeakSet();
+let _cachedSharedBundleSource = null;
+let _cachedSharedBundleStore = null;
+
+function _getActiveProjectGroup() {
+    if (!Array.isArray(state.projects) || !Array.isArray(state.projectGroups)) return null;
+    const activeProj = state.projects.find((p) => p && String(p.id) === String(state.activeProjectId));
+    if (!activeProj || !activeProj.groupId) return null;
+    return state.projectGroups.find((g) => g && String(g.id) === String(activeProj.groupId)) || null;
+}
 
 function _ensureStore() {
+    if (isShareReadOnly()) {
+        const sharedMp = state._sharedBundleMoodprompts;
+        if (sharedMp && typeof sharedMp === 'object') {
+            if (_cachedSharedBundleSource !== sharedMp || !_cachedSharedBundleStore) {
+                _cachedSharedBundleSource = sharedMp;
+                _cachedSharedBundleStore = normalizeMoodpromptsStore({
+                    schemaVersion: 2,
+                    prompts: Array.isArray(sharedMp.prompts) ? sharedMp.prompts : [],
+                    customProviders: Array.isArray(sharedMp.customProviders) ? sharedMp.customProviders : [],
+                    variables: (sharedMp.variables && typeof sharedMp.variables === 'object') ? sharedMp.variables : {},
+                });
+            }
+            return _cachedSharedBundleStore;
+        }
+        return createDefaultMoodpromptsStore();
+    }
+    _cachedSharedBundleSource = null;
+    _cachedSharedBundleStore = null;
+
     const current = state.moodpromptsStore;
     if (!current || typeof current !== 'object' || Array.isArray(current)) {
         state.moodpromptsStore = createDefaultMoodpromptsStore();
@@ -408,6 +436,9 @@ function _ensureStore() {
     const store = state.moodpromptsStore;
     if (!store.variables || typeof store.variables !== 'object' || Array.isArray(store.variables)) {
         store.variables = {};
+    }
+    if (store.uiState.projectScope !== 'project') {
+        store.uiState.projectScope = 'all';
     }
 
     // Deduplicate & normalize customProviders in-place only when needed
@@ -562,6 +593,7 @@ function _normalizePrompt(raw, { store = null, seenIds = null, imageMap = null, 
         status: ['draft', 'ready', 'archived'].includes(raw.status) ? raw.status : 'draft',
         collapsed: Boolean(raw.collapsed),
         sourceBoard: typeof raw.sourceBoard === 'string' && raw.sourceBoard.trim() ? raw.sourceBoard.trim() : null,
+        projectGroupId: typeof raw.projectGroupId === 'string' && raw.projectGroupId.trim() ? raw.projectGroupId.trim() : null,
         createdAt,
         updatedAt,
     };
@@ -756,9 +788,16 @@ export function resolveVariablesDetailed(text, extraVars = null, baseVarsOverrid
     const str = text == null ? '' : String(text);
     if (!str) return { resolved: '', missing: [] };
     const store = _ensureStore();
+    const storeVars = (store.variables && typeof store.variables === 'object' && !Array.isArray(store.variables))
+        ? store.variables
+        : {};
+    const activeGroup = _getActiveProjectGroup();
+    const projectVars = (activeGroup && activeGroup.sharedVariables && typeof activeGroup.sharedVariables === 'object' && !Array.isArray(activeGroup.sharedVariables))
+        ? activeGroup.sharedVariables
+        : {};
     const baseVars = (baseVarsOverride && typeof baseVarsOverride === 'object' && !Array.isArray(baseVarsOverride))
         ? baseVarsOverride
-        : (store.variables && typeof store.variables === 'object' ? store.variables : {});
+        : { ...storeVars, ...projectVars };
     const merged = (extraVars && typeof extraVars === 'object' && !Array.isArray(extraVars))
         ? { ...baseVars, ...extraVars }
         : { ...baseVars };
@@ -1167,7 +1206,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
 
     if (isGlobal) _ensureMoodpromptsHistoryBaseline();
 
-    const existing = document.getElementById('variable-manager-overlay');
+    const existing = document.getElementById('variable-manager-dialog') || document.getElementById('variable-manager-overlay');
     if (existing) {
         if (typeof HTMLDialogElement !== 'undefined' && existing instanceof HTMLDialogElement && existing.open) {
             closeModal(existing, '');
@@ -1189,7 +1228,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
     }
 
     const overlay = document.createElement('dialog');
-    overlay.id = 'variable-manager-overlay';
+    overlay.id = 'variable-manager-dialog';
     overlay.className = 'modal-overlay';
     overlay.setAttribute('closedby', 'any');
     overlay.setAttribute('aria-labelledby', 'variable-manager-title');
@@ -1246,7 +1285,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
         listEl.style.flexDirection = 'column';
         listEl.style.gap = '0.5rem';
         listEl.style.marginBottom = '1rem';
-        listEl.style.maxHeight = '300px';
+        listEl.style.maxHeight = '260px';
         listEl.style.overflowY = 'auto';
         currentListEl = listEl;
 
@@ -1255,6 +1294,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
         Object.entries(varsOwner.variables).forEach(([key, val]) => {
             const row = document.createElement('div');
             row.className = 'var-row';
+            row.dataset.varKey = key;
             row.style.display = 'flex';
             row.style.gap = '0.5rem';
 
@@ -1316,6 +1356,72 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
             listEl.appendChild(row);
         });
 
+        const quickRow = document.createElement('div');
+        quickRow.className = 'var-quick-add-row';
+        quickRow.style.display = 'flex';
+        quickRow.style.gap = '0.5rem';
+        quickRow.style.marginBottom = '0.75rem';
+
+        const quickKeyInput = document.createElement('input');
+        quickKeyInput.id = 'mp-var-key-input';
+        quickKeyInput.type = 'text';
+        quickKeyInput.name = 'varKey';
+        quickKeyInput.className = 'form-input var-key-input';
+        quickKeyInput.placeholder = 'Name (e.g. subject)';
+        quickKeyInput.setAttribute('aria-label', 'New variable name');
+        quickKeyInput.style.width = '32%';
+
+        const quickValInput = document.createElement('input');
+        quickValInput.id = 'mp-var-val-input';
+        quickValInput.type = 'text';
+        quickValInput.name = 'varValue';
+        quickValInput.className = 'form-input var-val-input';
+        quickValInput.placeholder = 'Value';
+        quickValInput.setAttribute('aria-label', 'New variable value');
+        quickValInput.style.flexGrow = '1';
+
+        const quickAddBtn = document.createElement('button');
+        quickAddBtn.id = 'mp-var-add-btn';
+        quickAddBtn.type = 'button';
+        quickAddBtn.className = 'modal-button confirm';
+        quickAddBtn.dataset.action = 'add-var';
+        quickAddBtn.append(_makeIcon('lucide:plus', 15), ' ', document.createTextNode(t('addVariable')));
+
+        const handleQuickAdd = () => {
+            commitVarsFromDom();
+            const k = (quickKeyInput.value || '').trim().replace(/[{}]/g, '');
+            const v = quickValInput.value ?? '';
+            if (!k) {
+                quickKeyInput.focus();
+                return;
+            }
+            if (isGlobal) _ensureMoodpromptsHistoryBaseline();
+            const _hasVar = Object.prototype.hasOwnProperty.call(varsOwner.variables, k);
+            varsOwner.variables[k] = v;
+            focusKeyOnRender = null;
+            if (isGlobal || _hasVar) {
+                if (isGlobal) {
+                    _recordMoodpromptsHistoryMutation();
+                    void saveMoodpromptsStore(false);
+                }
+            }
+            renderContent();
+            _refreshLivePreviewsAndWarningsInPanel();
+            _openVarManagerWatchers.forEach((fn) => {
+                try { fn(); } catch (_) {}
+            });
+        };
+        quickAddBtn.addEventListener('click', handleQuickAdd);
+        [quickKeyInput, quickValInput].forEach((inp) => {
+            inp.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+                    e.preventDefault();
+                    handleQuickAdd();
+                }
+            });
+        });
+        quickRow.append(quickKeyInput, quickValInput, quickAddBtn);
+
         const addBtn = document.createElement('button');
         addBtn.id = 'add-var-btn';
         addBtn.type = 'button';
@@ -1344,6 +1450,8 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
         closeBtn.id = 'close-var-btn';
         closeBtn.type = 'button';
         closeBtn.className = 'modal-button confirm';
+        closeBtn.dataset.action = 'close';
+        closeBtn.setAttribute('aria-label', 'Close');
         closeBtn.textContent = t('noteEditorDone');
         closeBtn.addEventListener('click', () => {
             commitVarsFromDom();
@@ -1352,7 +1460,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
         closeBtnEl = closeBtn;
         btns.appendChild(closeBtn);
 
-        modal.append(title, desc, listEl, addBtn, btns);
+        modal.append(title, desc, listEl, quickRow, addBtn, btns);
         overlay.appendChild(modal);
 
         if (targetFocusValInput && typeof targetFocusValInput.focus === 'function') {
@@ -1764,12 +1872,19 @@ function _createProviderCombobox(prompt, { readOnly = false, onChanged } = {}) {
     };
 
     if (!readOnly) {
+        let _selectOnFirstClick = false;
         input.addEventListener('focus', () => {
             clearTimeout(blurTimer);
             if (!isOpen) openListbox(false);
+            _selectOnFirstClick = true;
+            try { input.select(); } catch (_) {}
         });
-        input.addEventListener('click', () => {
+        input.addEventListener('click', (e) => {
             if (!isOpen) openListbox(false);
+            if (_selectOnFirstClick || e.detail >= 2) {
+                _selectOnFirstClick = false;
+                try { input.select(); } catch (_) {}
+            }
         });
         input.addEventListener('input', () => {
             openListbox(true);
@@ -1891,6 +2006,7 @@ function _createPanelImageSlot(prompt, slotNumber, { readOnly = false } = {}) {
             const replaceBtn = document.createElement('button');
             replaceBtn.type = 'button';
             replaceBtn.className = 'mp-slot-btn';
+            replaceBtn.dataset.action = 'upload';
             replaceBtn.title = t('replaceImage');
             replaceBtn.setAttribute('aria-label', t('replaceImage'));
             replaceBtn.appendChild(_makeIcon('lucide:upload', 13));
@@ -1901,7 +2017,8 @@ function _createPanelImageSlot(prompt, slotNumber, { readOnly = false } = {}) {
 
             const libBtn = document.createElement('button');
             libBtn.type = 'button';
-            libBtn.className = 'mp-slot-btn';
+            libBtn.className = 'mp-slot-btn mp-slot-library-btn';
+            libBtn.dataset.action = 'library';
             libBtn.title = t('pickFromLibrary');
             libBtn.setAttribute('aria-label', t('pickFromLibrary'));
             libBtn.appendChild(_makeIcon('lucide:folder-open', 13));
@@ -1943,6 +2060,7 @@ function _createPanelImageSlot(prompt, slotNumber, { readOnly = false } = {}) {
             const uploadBtn = document.createElement('button');
             uploadBtn.type = 'button';
             uploadBtn.className = 'mp-slot-btn';
+            uploadBtn.dataset.action = 'upload';
             uploadBtn.title = t('uploadImage');
             uploadBtn.setAttribute('aria-label', t('uploadImage'));
             uploadBtn.appendChild(_makeIcon('lucide:upload', 13));
@@ -1953,7 +2071,8 @@ function _createPanelImageSlot(prompt, slotNumber, { readOnly = false } = {}) {
 
             const libBtn = document.createElement('button');
             libBtn.type = 'button';
-            libBtn.className = 'mp-slot-btn';
+            libBtn.className = 'mp-slot-btn mp-slot-library-btn';
+            libBtn.dataset.action = 'library';
             libBtn.title = t('pickFromLibrary');
             libBtn.setAttribute('aria-label', t('pickFromLibrary'));
             libBtn.appendChild(_makeIcon('lucide:folder-open', 13));
@@ -2027,7 +2146,7 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
     const boardType = activeProject?.type || 'moodinfinite';
 
     const card = document.createElement('article');
-    card.className = 'mp-card';
+    card.className = 'mp-card prompt-card';
     card.draggable = !ro;
     card.dataset.promptId = String(prompt.id);
 
@@ -2132,6 +2251,7 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
     const titleInput = document.createElement('input');
     titleInput.type = 'text';
     titleInput.className = 'mp-card-title';
+    titleInput.dataset.field = 'title';
     titleInput.value = prompt.title || '';
     titleInput.placeholder = ro ? '' : t('promptTitlePlaceholder');
     titleInput.setAttribute('aria-label', t('promptTitlePlaceholder'));
@@ -2238,6 +2358,7 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
     const historyBtn = document.createElement('button');
     historyBtn.type = 'button';
     historyBtn.className = 'mp-action-btn mp-history-btn';
+    historyBtn.dataset.action = 'history';
     historyBtn.hidden = ro;
     const syncHistoryBtnLabel = () => {
         const count = Array.isArray(prompt.versions) ? prompt.versions.length : 0;
@@ -2366,9 +2487,10 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
             list.appendChild(emptyMsg);
         } else {
             const reversed = versions.slice().reverse();
-            for (const ver of reversed) {
+            reversed.forEach((ver, revIdx) => {
                 const itemEl = document.createElement('div');
-                itemEl.className = 'mp-history-item';
+                itemEl.className = 'mp-history-item mp-version-item';
+                itemEl.dataset.versionIndex = String(versions.length - 1 - revIdx);
 
                 const itemHead = document.createElement('div');
                 itemHead.className = 'mp-history-item-head';
@@ -2378,6 +2500,7 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
                 const restoreBtn = document.createElement('button');
                 restoreBtn.type = 'button';
                 restoreBtn.className = 'mp-action-btn mp-restore-version-btn';
+                restoreBtn.dataset.action = 'restore';
                 restoreBtn.textContent = t('restoreVersion');
                 restoreBtn.addEventListener('click', () => {
                     if (ro) return;
@@ -2411,13 +2534,17 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
                 });
                 itemHead.append(timeSpan, restoreBtn);
 
+                const snapEl = document.createElement('div');
+                snapEl.className = 'mp-version-text';
+                snapEl.textContent = ver.text || '';
+
                 const diffEl = document.createElement('div');
                 diffEl.className = 'mp-history-diff';
                 diffEl.appendChild(_buildDiffFragment(ver.text || '', prompt.text || ''));
 
-                itemEl.append(itemHead, diffEl);
+                itemEl.append(itemHead, snapEl, diffEl);
                 list.appendChild(itemEl);
-            }
+            });
         }
         historyPopover.appendChild(list);
     };
@@ -2454,7 +2581,9 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
     textareaWrap.className = 'mp-textarea-wrap';
 
     promptText = document.createElement('textarea');
-    promptText.className = 'mp-prompt-textarea';
+    promptText.className = 'mp-prompt-textarea prompt-text-area';
+    promptText.dataset.field = 'text';
+    promptText.dataset.role = 'positive';
     promptText.placeholder = ro ? '' : t('promptTextPlaceholder');
     promptText.value = prompt.text || '';
     promptText.setAttribute('aria-label', 'Prompt text');
@@ -2499,7 +2628,9 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
     const negSummary = document.createElement('summary');
     negSummary.textContent = t('negativePrompt');
     negTextarea = document.createElement('textarea');
-    negTextarea.className = 'mp-negative-textarea';
+    negTextarea.className = 'mp-negative-textarea prompt-negative-area';
+    negTextarea.name = 'negativePrompt';
+    negTextarea.dataset.field = 'negativePrompt';
     negTextarea.placeholder = ro ? '' : t('negativePromptPlaceholder');
     negTextarea.value = prompt.negativePrompt || '';
     negTextarea.setAttribute('aria-label', t('negativePrompt'));
@@ -2536,6 +2667,8 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
         const inp = document.createElement('input');
         inp.id = inputId;
         inp.type = pf.type;
+        inp.name = pf.key;
+        inp.dataset.param = pf.key;
         if (pf.step) inp.step = pf.step;
         inp.placeholder = pf.placeholder;
         inp.value = pParams[pf.key] === '' ? '' : String(pParams[pf.key]);
@@ -2567,7 +2700,8 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
     varWarnings.hidden = true;
 
     const previewBox = document.createElement('div');
-    previewBox.className = 'mp-preview-box';
+    previewBox.className = 'mp-preview-box mp-resolved-preview';
+    previewBox.dataset.role = 'resolved-preview';
     previewBox.hidden = !store.uiState.showPreview;
 
     const refreshVarPreview = () => {
@@ -2580,13 +2714,14 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
             varWarnings.hidden = false;
             for (const varName of missingAll) {
                 const pill = document.createElement('span');
-                pill.className = 'mp-var-warning-pill';
+                pill.className = 'mp-var-warning-pill mp-var-warning';
                 pill.appendChild(_makeIcon('lucide:alert-triangle', 12));
                 const txt = document.createElement('span');
                 txt.textContent = t('undefinedVariable', { name: varName });
                 const defineBtn = document.createElement('button');
                 defineBtn.type = 'button';
                 defineBtn.className = 'mp-var-define-btn';
+                defineBtn.dataset.defineVar = varName;
                 defineBtn.textContent = t('defineVariable');
                 defineBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -2840,9 +2975,12 @@ function _getFilteredPrompts() {
     const filterPlatform = store.uiState.filterPlatform || 'all';
     const filterTag = (store.uiState.filterTag || 'all').toLowerCase();
     const q = (store.uiState.searchQuery || '').trim().toLowerCase();
+    const activeGroup = _getActiveProjectGroup();
+    const projectScopedId = (store.uiState.projectScope === 'project' && activeGroup) ? String(activeGroup.id) : null;
 
     return store.prompts.filter((p) => {
         if (!p) return false;
+        if (projectScopedId && String(p.projectGroupId || '') !== projectScopedId) return false;
         const matchesPlatform = filterPlatform === 'all' || String(p.platform) === String(filterPlatform);
         const matchesTag = filterTag === 'all'
             || (Array.isArray(p.tags) && p.tags.some((tg) => String(tg || '').trim().toLowerCase() === filterTag));
@@ -2886,6 +3024,29 @@ function _syncStaticPanelControls() {
     const clearBtn = document.getElementById('mp-search-clear-btn');
     const previewCb = document.getElementById('mp-preview-toggle-cb');
     const addBtn = document.getElementById('mp-add-btn');
+    const scopeRow = document.getElementById('mp-scope-row');
+    const scopeAllBtn = document.getElementById('mp-scope-all-btn');
+    const scopeProjectBtn = document.getElementById('mp-scope-project-btn');
+    const activeGroup = _getActiveProjectGroup();
+
+    if (scopeRow) {
+        scopeRow.hidden = !activeGroup;
+        if (activeGroup) {
+            const isProjectScope = store.uiState.projectScope === 'project';
+            if (scopeAllBtn) {
+                scopeAllBtn.textContent = t('projectScopeAll');
+                scopeAllBtn.classList.toggle('active', !isProjectScope);
+                scopeAllBtn.setAttribute('aria-pressed', isProjectScope ? 'false' : 'true');
+            }
+            if (scopeProjectBtn) {
+                const labelText = t('projectScopeCurrent', { name: activeGroup.name || 'Project' });
+                scopeProjectBtn.textContent = labelText;
+                scopeProjectBtn.title = labelText;
+                scopeProjectBtn.classList.toggle('active', isProjectScope);
+                scopeProjectBtn.setAttribute('aria-pressed', isProjectScope ? 'true' : 'false');
+            }
+        }
+    }
 
     if (searchInput && searchInput.value !== store.uiState.searchQuery) {
         searchInput.value = store.uiState.searchQuery || '';
@@ -3163,7 +3324,12 @@ export function toggleMoodprompts() {
 export function onActiveBoardChanged(project) {
     const ro = isShareReadOnly();
     const toggleBtn = _getToggleBtnEl();
-    const isRelevant = !ro && Boolean(project && (project.type === 'moodinfinite' || project.type === 'storyflow'));
+    const hasBundlePrompts = ro && Boolean(
+        state._sharedBundleMoodprompts
+        && Array.isArray(state._sharedBundleMoodprompts.prompts)
+        && state._sharedBundleMoodprompts.prompts.length > 0
+    );
+    const isRelevant = (!ro || hasBundlePrompts) && Boolean(project && (project.type === 'moodinfinite' || project.type === 'storyflow'));
 
     if (toggleBtn) {
         toggleBtn.hidden = !isRelevant;
@@ -3176,13 +3342,13 @@ export function onActiveBoardChanged(project) {
 
     _syncToggleBadge();
     const store = _ensureStore();
-    if (!_isMobileViewport()) {
+    if (!_isMobileViewport() && !ro) {
         if (store.uiState.desktopOpen) {
             openMoodprompts({ preservePreference: true });
-        } else if (isMoodpromptsOpen()) {
-            renderMoodpromptsPanel();
+            return;
         }
-    } else if (isMoodpromptsOpen()) {
+    }
+    if (isMoodpromptsOpen()) {
         renderMoodpromptsPanel();
     }
 }
@@ -3230,6 +3396,8 @@ export function addPrompt(partial = {}) {
     const store = _ensureStore();
     _ensureMoodpromptsHistoryBaseline();
     const seenIds = new Set(store.prompts.map((p) => String(p.id)));
+    const activeGroup = _getActiveProjectGroup();
+    const defaultGroupId = activeGroup ? activeGroup.id : null;
     const normalized = _normalizePrompt({
         title: 'New Prompt',
         platform: 'midjourney',
@@ -3237,6 +3405,7 @@ export function addPrompt(partial = {}) {
         text: '',
         tags: [],
         ...partial,
+        ...(partial.projectGroupId === undefined ? { projectGroupId: defaultGroupId } : {}),
         id: partial.id || generatePromptId(),
     }, {
         store,
@@ -4355,6 +4524,15 @@ export function setupMoodpromptsListeners() {
         });
     }
 
+    const setScope = (scopeVal) => {
+        const st = _ensureStore().uiState;
+        st.projectScope = scopeVal === 'project' ? 'project' : 'all';
+        void saveMoodpromptsStore(false);
+        renderMoodpromptsPanel();
+    };
+    document.getElementById('mp-scope-all-btn')?.addEventListener('click', () => setScope('all'));
+    document.getElementById('mp-scope-project-btn')?.addEventListener('click', () => setScope('project'));
+
     document.getElementById('mp-add-btn')?.addEventListener('click', () => {
         const created = addPrompt({});
         if (created) renderMoodpromptsPanel({ focusPromptId: created.id, focusSelector: '.mp-card-title' });
@@ -4515,6 +4693,50 @@ export function setupMoodpromptsListeners() {
     updateUndoRedoButtonState();
 }
 
+export function focusPromptById(promptId) {
+    if (!promptId) return false;
+    const store = _ensureStore();
+    const target = store.prompts.find((p) => p && String(p.id) === String(promptId));
+    if (!target) return false;
+
+    const activeGroup = _getActiveProjectGroup();
+    if (store.uiState.projectScope === 'project' && (!activeGroup || String(target.projectGroupId || '') !== String(activeGroup.id))) {
+        store.uiState.projectScope = 'all';
+    }
+    if (store.uiState.filterPlatform && store.uiState.filterPlatform !== 'all' && String(target.platform) !== String(store.uiState.filterPlatform)) {
+        store.uiState.filterPlatform = 'all';
+        state.moodpromptFilterPlatform = 'all';
+    }
+    if (store.uiState.filterTag && store.uiState.filterTag !== 'all') {
+        const hasTag = Array.isArray(target.tags) && target.tags.some((tg) => String(tg || '').trim().toLowerCase() === String(store.uiState.filterTag).toLowerCase());
+        if (!hasTag) store.uiState.filterTag = 'all';
+    }
+    if (store.uiState.searchQuery) {
+        store.uiState.searchQuery = '';
+        state.moodpromptSearchQuery = '';
+    }
+    if (target.collapsed) {
+        target.collapsed = false;
+    }
+
+    openMoodprompts({ focus: false });
+    renderMoodpromptsPanel({ focusPromptId: target.id, focusSelector: '.mp-card-title' });
+
+    const panel = _getPanelEl();
+    if (panel && typeof CSS !== 'undefined') {
+        const escapedId = typeof CSS.escape === 'function'
+            ? CSS.escape(String(target.id))
+            : String(target.id).replace(/"/g, '\\"');
+        const card = panel.querySelector(`.mp-card[data-prompt-id="${escapedId}"]`);
+        if (card) {
+            card.classList.add('mp-card-highlight');
+            card.scrollIntoView?.({ block: 'nearest' });
+            setTimeout(() => card.classList.remove('mp-card-highlight'), 1600);
+        }
+    }
+    return true;
+}
+
 export const MoodpromptsManager = {
     BUILT_IN_PROVIDERS,
     LEGACY_PLATFORM_MAP,
@@ -4527,7 +4749,14 @@ export const MoodpromptsManager = {
     onActiveBoardChanged,
     getStore: () => _ensureStore(),
     getAllPrompts: () => _ensureStore().prompts.slice(),
-    getVariables: () => ({ ..._ensureStore().variables }),
+    getVariables: () => {
+        const store = _ensureStore();
+        const activeGroup = _getActiveProjectGroup();
+        return {
+            ...(store.variables || {}),
+            ...(activeGroup?.sharedVariables && typeof activeGroup.sharedVariables === 'object' ? activeGroup.sharedVariables : {}),
+        };
+    },
     getCustomProviders: () => _ensureStore().customProviders.slice(),
     resolveVariables: (text, extraVars) => resolveVariablesDetailed(text, extraVars),
     addCustomProvider: (rawName) => addCustomProvider(rawName),
@@ -4537,6 +4766,7 @@ export const MoodpromptsManager = {
     importLegacyMoodpromptData: (data, opts) => importLegacyMoodpromptData(data, opts),
     migrateLegacyMoodpromptTabs: (savedProjects, opts) => migrateLegacyMoodpromptTabs(savedProjects, opts),
     getReferencedImageIds,
+    focusPromptById,
     sendToGenNode,
     sendToNote,
     sendToMoodflow,

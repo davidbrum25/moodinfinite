@@ -33,6 +33,77 @@ export const CANVAS_TEMPLATES = [
     { id: 'color-palette', label: 'Color palette', icon: 'lucide:swatch-book' },
 ];
 
+export const PROJECT_GROUP_COLORS = Object.freeze([
+    Object.freeze({ key: 'amber',   label: 'Amber',   hex: '#D4A359' }),
+    Object.freeze({ key: 'cobalt',  label: 'Cobalt',  hex: '#2589BD' }),
+    Object.freeze({ key: 'coral',   label: 'Coral',   hex: '#E06C75' }),
+    Object.freeze({ key: 'emerald', label: 'Emerald', hex: '#3FB978' }),
+    Object.freeze({ key: 'violet',  label: 'Violet',  hex: '#9B7EDE' }),
+    Object.freeze({ key: 'teal',    label: 'Teal',    hex: '#2EB8AC' }),
+    Object.freeze({ key: 'rose',    label: 'Rose',    hex: '#E67EB3' }),
+    Object.freeze({ key: 'slate',   label: 'Slate',   hex: '#94A3B8' }),
+]);
+
+export function getProjectGroupColorHex(colorKeyOrHex) {
+    const raw = String(colorKeyOrHex || '').trim();
+    if (!raw) return '#D4A359';
+    const byKey = PROJECT_GROUP_COLORS.find((c) => c.key === raw.toLowerCase());
+    if (byKey) return byKey.hex;
+    if (/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(raw)) return raw;
+    return '#D4A359';
+}
+
+export function normalizeProjectGroup(raw) {
+    const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    const now = Date.now();
+    const id = (typeof src.id === 'string' && src.id.trim())
+        ? src.id.trim()
+        : ('pg_' + (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${now}_${Math.random().toString(36).slice(2, 8)}`));
+    const rawColor = (typeof src.color === 'string' && src.color.trim()) ? src.color.trim() : 'amber';
+    const colorEntry = PROJECT_GROUP_COLORS.find((c) => c.key === rawColor.toLowerCase() || c.hex.toLowerCase() === rawColor.toLowerCase());
+    const color = colorEntry ? colorEntry.key : (/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(rawColor) ? rawColor : 'amber');
+    const sharedVariables = {};
+    if (src.sharedVariables && typeof src.sharedVariables === 'object' && !Array.isArray(src.sharedVariables)) {
+        Object.entries(src.sharedVariables).forEach(([k, v]) => {
+            const cleanKey = String(k || '').trim();
+            if (cleanKey && cleanKey !== '__proto__' && cleanKey !== 'constructor' && cleanKey !== 'prototype') {
+                sharedVariables[cleanKey] = v == null ? '' : String(v);
+            }
+        });
+    }
+    const seenWorkers = new Set();
+    const sharedWorkers = [];
+    if (Array.isArray(src.sharedWorkers)) {
+        src.sharedWorkers.forEach((w) => {
+            const clean = String(w || '').trim();
+            const low = clean.toLowerCase();
+            if (!clean || seenWorkers.has(low)) return;
+            seenWorkers.add(low);
+            sharedWorkers.push(clean);
+        });
+    }
+    const out = {
+        id,
+        name: (typeof src.name === 'string' && src.name.trim()) ? src.name.trim() : 'Project 1',
+        color,
+        collapsed: Boolean(src.collapsed),
+        sharedVariables,
+        sharedWorkers,
+        sharedNotes: src.sharedNotes == null ? '' : String(src.sharedNotes),
+        createdAt: (typeof src.createdAt === 'number' && Number.isFinite(src.createdAt)) ? src.createdAt : now,
+        updatedAt: (typeof src.updatedAt === 'number' && Number.isFinite(src.updatedAt)) ? src.updatedAt : now,
+    };
+    if (typeof src._cloudBundleFileId === 'string' && src._cloudBundleFileId) out._cloudBundleFileId = src._cloudBundleFileId;
+    if (typeof src._cloudBundleModifiedTime === 'string' && src._cloudBundleModifiedTime) out._cloudBundleModifiedTime = src._cloudBundleModifiedTime;
+    if (src._cloudBundleVersion != null) out._cloudBundleVersion = src._cloudBundleVersion;
+    if (typeof src._cloudBundleSaved === 'number' && Number.isFinite(src._cloudBundleSaved)) out._cloudBundleSaved = src._cloudBundleSaved;
+    if (typeof src._shareBundleId === 'string' && src._shareBundleId) out._shareBundleId = src._shareBundleId;
+    if (typeof src._bundleDirty === 'boolean') out._bundleDirty = src._bundleDirty;
+    return out;
+}
+
 export function createDefaultMoodpromptsStore() {
     return {
         schemaVersion: 2,
@@ -45,6 +116,7 @@ export function createDefaultMoodpromptsStore() {
             panelWidth: 400,
             filterPlatform: 'all',
             filterTag: 'all',
+            projectScope: 'all',
             searchQuery: '',
             showPreview: false,
         },
@@ -81,6 +153,7 @@ export function normalizeMoodpromptsStore(raw) {
             panelWidth,
             filterPlatform: (typeof rawUi.filterPlatform === 'string' && rawUi.filterPlatform) ? rawUi.filterPlatform : 'all',
             filterTag: (typeof rawUi.filterTag === 'string' && rawUi.filterTag) ? rawUi.filterTag : 'all',
+            projectScope: rawUi.projectScope === 'project' ? 'project' : 'all',
             searchQuery: typeof rawUi.searchQuery === 'string' ? rawUi.searchQuery : '',
             showPreview: Boolean(rawUi.showPreview),
         },
@@ -189,6 +262,8 @@ export const state = {
 
     sharedWorkers: [],
     projectGroups: [],
+    _sharedBundleMeta: null,
+    _sharedBundleMoodprompts: null,
     moodpromptsStore: createDefaultMoodpromptsStore(),
     lastTap: 0,
     ganttContextTarget: null,
@@ -203,6 +278,14 @@ export const dom = {
     tabsList: null,
     addMoodinfiniteTabBtn: null,
     addStoryflowTabBtn: null,
+    addProjectGroupBtn: null,
+    commandPaletteBtn: null,
+    commandPaletteDialog: null,
+    projectGroupContextMenu: null,
+    projectSettingsDialog: null,
+    newProjectGroupDialog: null,
+    openGanttLinkBtn: null,
+    storyflowSendGanttBtn: null,
     moodinfiniteContainer: null,
     storyflowContainer: null,
     promptImageInput: null,
@@ -371,6 +454,14 @@ export function initDomRefs() {
     dom.tabsList = byId('tabs-list');
     dom.addMoodinfiniteTabBtn = byId('add-moodinfinite-tab-btn');
     dom.addStoryflowTabBtn = byId('add-storyflow-tab-btn');
+    dom.addProjectGroupBtn = byId('add-project-group-btn');
+    dom.commandPaletteBtn = byId('command-palette-btn');
+    dom.commandPaletteDialog = byId('command-palette-dialog');
+    dom.projectGroupContextMenu = byId('project-group-context-menu');
+    dom.projectSettingsDialog = byId('project-settings-dialog');
+    dom.newProjectGroupDialog = byId('new-project-group-dialog');
+    dom.openGanttLinkBtn = byId('open-gantt-link-btn');
+    dom.storyflowSendGanttBtn = byId('storyflow-send-gantt-btn');
     dom.moodinfiniteContainer = byId('moodinfinite-container');
     dom.storyflowContainer = byId('storyflow-container');
     dom.promptImageInput = byId('prompt-image-input');

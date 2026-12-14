@@ -96,7 +96,7 @@
     {
       "action": "./",
       "accept": {
-        "application/vnd.moodinfinite+zip": [".mood"]
+        "application/vnd.moodinfinite+zip": [".mood", ".moodbundle"]
       }
     }
   ]

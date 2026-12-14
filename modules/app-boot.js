@@ -34,8 +34,10 @@ import {
     createNewProject,
     hideCloseBoardModal,
     migrateLegacyProject,
+    migrateWorkspaceIds,
     nextProjectId,
     openAssetLibrary,
+    renderMobileTabsPopup,
     renderTabs,
     setupProjectListeners,
     switchTab,
@@ -55,7 +57,12 @@ import {
     toggleMoodprompts,
     undoMoodprompts,
 } from './moodprompts.js';
-import { setupBundleListeners } from './bundle.js';
+import {
+    setupBundleListeners,
+    buildProjectBundleBlob,
+    exportProjectBundle,
+    importProjectBundle,
+} from './bundle.js';
 import {
     centerView,
     createNewMoodinfiniteBoard,
@@ -115,6 +122,7 @@ import {
     setupMoodflowListeners,
     stopStoryflowAnimatic,
     stopStoryflowFullscreen,
+    syncStoryflowToMoodgantt,
 } from './moodflow.js';
 import {
     ganttAddGroup,
@@ -123,11 +131,17 @@ import {
     ganttJumpToToday,
     ganttShiftView,
     ganttSyncOrCloseDetailOnHistory,
+    jumpToGanttTask,
     renderGanttView,
     renderSharedWorkersList,
     setupGanttListeners,
 } from './moodgantt.js';
 import { installGlobalsBridge } from './globals-bridge.js';
+import {
+    setupSearchPaletteListeners,
+    openCommandPalette,
+    toggleCommandPalette,
+} from './search-palette.js';
 
 const METRICS_OPTOUT_KEY = 'moodinfinite_metrics_optout';
 const ALLOWED_SHORTCUT_BOARDS = new Set(['moodinfinite', 'storyflow', 'moodgantt']);
@@ -331,6 +345,13 @@ function registerAppHooks() {
         sendPromptToCanvasNote: sendPromptToCanvasNoteAdapter,
         sendPromptToMoodflowFrame: sendPromptToMoodflowFrameAdapter,
         prepareAndPrintMoodprompts: prepareAndPrintMoodpromptsAdapter,
+        jumpToGanttTask,
+        syncStoryflowToMoodgantt,
+        buildProjectBundleBlob,
+        exportProjectBundle,
+        importProjectBundle,
+        openCommandPalette,
+        toggleCommandPalette,
     });
 }
 
@@ -413,6 +434,11 @@ function setupLangRefreshListeners() {
     window.addEventListener('moodinfinite:lang-change', () => {
         buildPaletteMenu();
         buildNewBoardMenu();
+        renderTabs();
+        const mobilePopup = document.getElementById('mobile-tabs-popup');
+        if (mobilePopup && !mobilePopup.hidden) {
+            renderMobileTabsPopup();
+        }
         syncMetricsOptOutUI();
     });
 }
@@ -464,6 +490,7 @@ function initSyncStage() {
     setupGanttListeners();
     setupGenMetaUi();
     setupMoodpromptsListeners();
+    setupSearchPaletteListeners();
 
     buildPaletteMenu();
     buildNewBoardMenu();
@@ -595,6 +622,8 @@ async function bootLocalWorkspace() {
                 delete p.data.historyIndex;
             }
         });
+        const idMigration = migrateWorkspaceIds(savedProjects, { activeProjectId: savedActiveTabId });
+        savedActiveTabId = idMigration.activeProjectId;
         state.projects = savedProjects;
         state.sharedWorkers = getSharedWorkers();
         renderTabs();
@@ -608,7 +637,7 @@ async function bootLocalWorkspace() {
             HistoryManager.ensureScope('board:' + String(targetProject.id), serializeBoardForHistory(targetProject));
         }
 
-        if (ws.recoveredFromPendingSnapshot || ws.migratedFromV1 || mpMigration.migratedCount > 0) {
+        if (ws.recoveredFromPendingSnapshot || ws.migratedFromV1 || mpMigration.migratedCount > 0 || idMigration.migratedCount > 0) {
             await saveToBrowser();
         } else if (migratedLegacy) {
             scheduleAutoSave();
