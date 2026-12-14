@@ -304,15 +304,16 @@ function createTestFetch() {
             if (grantType === 'authorization_code') {
                 const code = params.get('code') || '';
                 const redirectUri = params.get('redirect_uri') || '';
-                if (redirectUri !== 'postmessage') {
-                    return new Response(JSON.stringify({ error: 'redirect_uri_mismatch' }), {
+                const entry = testMockRegistry.authCodes.get(code);
+                if (!entry) {
+                    return new Response(JSON.stringify({ error: 'invalid_grant' }), {
                         status: 400,
                         headers: { 'Content-Type': 'application/json' },
                     });
                 }
-                const entry = testMockRegistry.authCodes.get(code);
-                if (!entry) {
-                    return new Response(JSON.stringify({ error: 'invalid_grant' }), {
+                const expectedRedirectUri = entry.expectedRedirectUri || 'postmessage';
+                if (redirectUri !== expectedRedirectUri) {
+                    return new Response(JSON.stringify({ error: 'redirect_uri_mismatch' }), {
                         status: 400,
                         headers: { 'Content-Type': 'application/json' },
                     });

@@ -12,6 +12,7 @@ import {
     historyReplacer,
     restoreGridCells,
     sanitizeStoredGenMeta,
+    configureVideoElement,
     _normalizeHydratedNode,
     scheduleAutoSave,
     markBoardDirty,
@@ -488,14 +489,11 @@ export function loadStateFromHistory(snapStr) {
                 sanitizeStoredGenMeta(t);
             } else if (t.type === 'video') {
                 const video = document.createElement('video');
-                video.loop = true;
                 const muted = t.isMuted !== false;
-                video.muted = muted;
                 t.isMuted = muted;
-                video.playsInline = true;
-                video.addEventListener('play', () => { callHook('registerVideoFrameCallback', video); });
                 t.isPlaying = t.isPlaying !== false;
                 t.video = video;
+                configureVideoElement(video, t);
             } else if (t.type === 'link') {
                 delete t.iconImage;
                 delete t.iconLoading;

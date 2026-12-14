@@ -36,6 +36,10 @@ import {
 import {
     historyReplacer,
     storageReplacer,
+    captureVideoFrameCache,
+    ensureVideoSrc,
+    releaseVideoSrc,
+    pauseVideosInList,
     pauseAndReleaseVideos,
     pruneUnusedMediaCaches,
     markBoardDirty,
@@ -87,6 +91,19 @@ function _invokeHookOrWindow(name, ...args) {
 
 // ── Frame Scheduling & Render Loop ──────────────────────────────────────────
 
+export function _nowMs() {
+    return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+export function markCanvasNavigating() {
+    state.lastCanvasNavAt = _nowMs();
+    scheduleVideoMaintenance();
+}
+
+export function isCanvasNavigating() {
+    return Boolean(state.isDragging || state.isPinching || (_nowMs() - (state.lastCanvasNavAt || 0) < 140));
+}
+
 export function scheduleFrame() {
     if (!state.rafId && typeof requestAnimationFrame === 'function') {
         state.rafId = requestAnimationFrame(gameLoop);
@@ -95,20 +112,40 @@ export function scheduleFrame() {
 
 export function requestUpdate() {
     state.needsUpdate = true;
+    state.chromeDirty = true;
     if (state.pointerHeld) schedulePresentedDraw();
     else scheduleFrame();
 }
 
+export function requestVideoFrameUpdate() {
+    state.needsUpdate = true;
+    if (state.pointerHeld) schedulePresentedDraw();
+    else scheduleFrame();
+}
+
+export function scheduleVideoSpinnerFrame() {
+    if (state.videoSpinnerTimer) return;
+    state.videoSpinnerTimer = setTimeout(() => {
+        state.videoSpinnerTimer = 0;
+        requestVideoFrameUpdate();
+    }, 66);
+}
+
 export function schedulePresentedDraw() {
     if (state.presentedDrawTimer) return;
-    state.presentedDrawTimer = setTimeout(flushPresentedDraw, 0);
+    const elapsed = _nowMs() - (state.lastPresentedDrawAt || 0);
+    const delay = elapsed >= 14 ? 0 : Math.ceil(14 - elapsed);
+    state.presentedDrawTimer = setTimeout(flushPresentedDraw, delay);
 }
 
 export function flushPresentedDraw() {
     state.presentedDrawTimer = 0;
     if (!state.needsUpdate && !hasPlayingVideoInViewport()) return;
+    state.lastPresentedDrawAt = _nowMs();
+    const videoTickOnly = !state.chromeDirty;
+    state.chromeDirty = false;
     state.needsUpdate = false;
-    _invokeHookOrWindow('draw');
+    _invokeHookOrWindow('draw', { videoTickOnly });
     if (state.needsUpdate && state.pointerHeld) schedulePresentedDraw();
 }
 
@@ -139,9 +176,24 @@ export function registerVideoFrameCallback(video) {
     if (!video || video._hasFrameCallback) return;
     if (video.requestVideoFrameCallback) {
         video._hasFrameCallback = true;
-        const cb = () => {
-            if (!video.paused && video.src) {
-                requestUpdate();
+        let lastMediaTime = null;
+        let lastPresented = null;
+        const cb = (_now, metadata) => {
+            if (!video.paused && (video.src || video.srcObject)) {
+                video._frameSeq = (video._frameSeq || 0) + 1;
+                if (metadata && Number.isFinite(metadata.mediaTime) && Number.isFinite(metadata.presentedFrames)) {
+                    if (lastMediaTime !== null && metadata.presentedFrames - lastPresented === 1) {
+                        const dt = metadata.mediaTime - lastMediaTime;
+                        if (dt >= 0.008 && dt <= 0.1) {
+                            video._detectedFrameDuration = video._detectedFrameDuration
+                                ? (video._detectedFrameDuration * 0.7 + dt * 0.3)
+                                : dt;
+                        }
+                    }
+                    lastMediaTime = metadata.mediaTime;
+                    lastPresented = metadata.presentedFrames;
+                }
+                requestVideoFrameUpdate();
                 video.requestVideoFrameCallback(cb);
             } else {
                 video._hasFrameCallback = false;
@@ -186,14 +238,169 @@ export function hasPlayingVideoInViewport() {
     return checkVideoList(state.items);
 }
 
+export function scheduleVideoMaintenance(delayMs = 160) {
+    if (delayMs <= 250 || !state.videoMaintenanceTimer) {
+        if (state.videoMaintenanceTimer) clearTimeout(state.videoMaintenanceTimer);
+        state.videoMaintenanceTimer = setTimeout(runVideoMaintenance, delayMs);
+    }
+}
+
+export function runVideoMaintenance() {
+    state.videoMaintenanceTimer = 0;
+    if (!state.activeProjectId) return;
+    const activeProject = state.projects.find((p) => p.id === state.activeProjectId);
+    if (!activeProject || activeProject.type !== 'moodinfinite') return;
+    if (isCanvasNavigating()) {
+        scheduleVideoMaintenance(160);
+        return;
+    }
+
+    const canvas = _canvasEl();
+    if (!canvas) return;
+    const zoom = state.cameraZoom || 1;
+    const padding = 50 / zoom;
+    const vStart = screenToWorld({ x: -padding, y: -padding });
+    const vEnd = screenToWorld({ x: canvas.width + padding, y: canvas.height + padding });
+    if (!vStart || !vEnd) return;
+    const minX = Math.min(vStart.x, vEnd.x);
+    const minY = Math.min(vStart.y, vEnd.y);
+    const maxX = Math.max(vStart.x, vEnd.x);
+    const maxY = Math.max(vStart.y, vEnd.y);
+    const farThresholdX = (maxX - minX) * 2;
+    const farThresholdY = (maxY - minY) * 2;
+    const now = _nowMs();
+    let minRemaining = Infinity;
+    let needsRedraw = false;
+
+    const hydrateGroupVideos = (list) => {
+        if (!Array.isArray(list)) return;
+        for (const child of list) {
+            if (!child || child.isHidden) continue;
+            if (child.type === 'group') {
+                hydrateGroupVideos(child.items);
+            } else if (child.type === 'video' && child.video) {
+                child._offscreenSince = 0;
+                if (zoom >= 0.15) {
+                    if (!child.video.src && !child.video.srcObject) {
+                        ensureVideoSrc(child);
+                        needsRedraw = true;
+                    }
+                    if (child.video.paused && child.isPlaying && !child.video._playPending) {
+                        child.video._playPending = true;
+                        child.video.play().then(() => {
+                            child.video._playPending = false;
+                            registerVideoFrameCallback(child.video);
+                            requestUpdate();
+                        }).catch(() => {
+                            child.video._playPending = false;
+                        });
+                    }
+                }
+            }
+        }
+    };
+
+    const releaseFarGroupVideos = (list) => {
+        if (!Array.isArray(list)) return;
+        for (const child of list) {
+            if (!child) continue;
+            if (child.type === 'group') {
+                releaseFarGroupVideos(child.items);
+            } else if (child.type === 'video' && child.video) {
+                if (!child.video.paused) {
+                    captureVideoFrameCache(child);
+                    child.video.pause();
+                }
+                child.video._playPending = false;
+                if (!child._offscreenSince) child._offscreenSince = now;
+                const age = now - child._offscreenSince;
+                if (age >= 3000) {
+                    if (child.video.src) releaseVideoSrc(child.video, child);
+                } else if (child.video.src) {
+                    minRemaining = Math.min(minRemaining, 3000 - age + 50);
+                }
+            }
+        }
+    };
+
+    for (let i = 0; i < state.items.length; i++) {
+        const e = state.items[i];
+        if (!e || e.isHidden) continue;
+        if (e.type !== 'video' && e.type !== 'group') continue;
+        const box = (e._cachedBox && !e._isDirty) ? e._cachedBox : getItemBoundingBox(e);
+        const offscreen = (
+            box.x + box.width < minX || box.x > maxX ||
+            box.y + box.height < minY || box.y > maxY
+        );
+        if (e.type === 'video' && e.video) {
+            if (offscreen) {
+                if (!e.video.paused) {
+                    captureVideoFrameCache(e);
+                    e.video.pause();
+                }
+                e.video._playPending = false;
+                const farOffscreen = (
+                    box.x + box.width < minX - farThresholdX || box.x > maxX + farThresholdX ||
+                    box.y + box.height < minY - farThresholdY || box.y > maxY + farThresholdY
+                );
+                if (farOffscreen) {
+                    if (!e._offscreenSince) e._offscreenSince = now;
+                    const age = now - e._offscreenSince;
+                    if (age >= 3000) {
+                        if (e.video.src) releaseVideoSrc(e.video, e);
+                    } else if (e.video.src) {
+                        minRemaining = Math.min(minRemaining, 3000 - age + 50);
+                    }
+                }
+            } else {
+                e._offscreenSince = 0;
+                if (zoom >= 0.15) {
+                    if (!e.video.src && !e.video.srcObject) {
+                        ensureVideoSrc(e);
+                        needsRedraw = true;
+                    }
+                    if (e.video.paused && e.isPlaying && !e.video._playPending) {
+                        e.video._playPending = true;
+                        e.video.play().then(() => {
+                            e.video._playPending = false;
+                            registerVideoFrameCallback(e.video);
+                            requestUpdate();
+                        }).catch(() => {
+                            e.video._playPending = false;
+                        });
+                    }
+                }
+            }
+        } else if (e.type === 'group' && Array.isArray(e.items)) {
+            if (offscreen) {
+                pauseVideosInList(e.items);
+                const farOffscreen = (
+                    box.x + box.width < minX - farThresholdX || box.x > maxX + farThresholdX ||
+                    box.y + box.height < minY - farThresholdY || box.y > maxY + farThresholdY
+                );
+                if (farOffscreen) releaseFarGroupVideos(e.items);
+            } else {
+                hydrateGroupVideos(e.items);
+            }
+        }
+    }
+
+    if (needsRedraw) requestUpdate();
+    if (Number.isFinite(minRemaining)) {
+        scheduleVideoMaintenance(Math.max(260, Math.ceil(minRemaining)));
+    }
+}
+
 export function gameLoop() {
     state.rafId = 0;
     if (state.needsUpdate || hasPlayingVideoInViewport()) {
         if (state.pointerHeld) {
             schedulePresentedDraw();
         } else {
-            _invokeHookOrWindow('draw');
+            const videoTickOnly = !state.chromeDirty;
+            state.chromeDirty = false;
             state.needsUpdate = false;
+            _invokeHookOrWindow('draw', { videoTickOnly });
         }
     }
     if (state.needsUpdate || hasPlayingVideoInViewport()) {
@@ -341,7 +548,7 @@ export function initHScrollOverflowHints() {
     updateHScrollOverflowHints();
 }
 
-export function syncCanvasMinimap() {
+export function _realSyncCanvasMinimap() {
     if (typeof document === 'undefined') return;
     const root = document.getElementById('canvas-minimap');
     const map = document.getElementById('canvas-minimap-map');
@@ -397,6 +604,20 @@ export function syncCanvasMinimap() {
     view.style.top = (pad + vy) + 'px';
     view.style.width = Math.max(6, vw) + 'px';
     view.style.height = Math.max(6, vh) + 'px';
+}
+
+let _syncCanvasMinimapImpl = _realSyncCanvasMinimap;
+
+export function syncCanvasMinimap(...args) {
+    return _syncCanvasMinimapImpl.apply(this, args);
+}
+
+export function __getSyncCanvasMinimap() {
+    return _syncCanvasMinimapImpl;
+}
+
+export function __setSyncCanvasMinimap(next) {
+    _syncCanvasMinimapImpl = typeof next === 'function' ? next : _realSyncCanvasMinimap;
 }
 
 export function panCanvasToWorldPoint(world) {
@@ -2501,9 +2722,10 @@ export function adjustZoom(e, t) {
     if (state.isDragging) return;
     const evLoc = getEventLocation(e);
     if (!evLoc) return;
+    markCanvasNavigating();
     const o = screenToWorld(evLoc);
     state.cameraZoom = clampCameraZoom(state.cameraZoom * (1 + t));
-    const a = screenToWorld(getEventLocation(e));
+    const a = screenToWorld(evLoc);
     state.cameraOffset.x += a.x - o.x;
     state.cameraOffset.y += a.y - o.y;
     requestUpdate();
@@ -2682,6 +2904,7 @@ export function setupCanvasCoreListeners() {
         canvasMinimap.addEventListener('pointercancel', endMinimapDrag);
         if (typeof window !== 'undefined') {
             window.addEventListener('resize', () => {
+                _invokeHookOrWindow('markToolbarSizeDirty');
                 updateMobileBottomToolbarHeight();
                 updateHScrollOverflowHints();
                 if (dom.newBoardPanel && dom.newBoardPanel.classList.contains('open')) positionNewBoardPanel();

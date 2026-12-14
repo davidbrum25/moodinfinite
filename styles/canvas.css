@@ -510,6 +510,7 @@
             gap: .35rem;
             border: 1px solid var(--border-color);
             transform: translate(-50%, 10px);
+            width: max-content;
             max-width: calc(100vw - 24px);
             flex-wrap: wrap;
             justify-content: center;
@@ -596,6 +597,129 @@
             border-right: 1px solid var(--border-color);
             padding-right: .35rem;
             margin-right: .35rem
+        }
+
+        .video-tools-container {
+            display: none;
+            align-items: center;
+            gap: 0.25rem;
+            border-right: 1px solid var(--border-color);
+            padding-right: 0.4rem;
+            margin-right: 0.2rem;
+        }
+
+        .video-scrubber-wrap {
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0 0.25rem;
+        }
+
+        .video-time-display {
+            font-family: var(--font-body);
+            font-size: 0.72rem;
+            font-variant-numeric: tabular-nums;
+            color: var(--text-color-light, #B8AFA0);
+            white-space: nowrap;
+            user-select: none;
+            min-width: 68px;
+            text-align: center;
+        }
+
+        .video-seek-slider {
+            --slider-track-size: 4px;
+            --slider-thumb-size: 12px;
+            --slider-track-radius: 0;
+            --slider-thumb-radius: 0;
+            --slider-track-color: #7A6E60;
+            --slider-fill-color: var(--switch-bg-checked, #D4A359);
+            --slider-thumb-color: #F4F1EA;
+            --slider-direction: to right;
+            --attr-min: 0;
+            --attr-max: 100;
+            --control-value: 0;
+            --slider-progress: calc(
+                progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
+            );
+            -webkit-appearance: none;
+            appearance: none;
+            inline-size: 120px;
+            block-size: 28px;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            border-radius: 0;
+            background: transparent;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .video-seek-slider:dir(rtl) {
+            --slider-direction: to left;
+        }
+
+        .video-seek-slider:disabled {
+            opacity: 0.4;
+            cursor: default;
+        }
+
+        .video-seek-slider:focus-visible {
+            outline: 2px solid var(--slider-fill-color);
+            outline-offset: 2px;
+        }
+
+        @supports not (opacity: progress(1, 0, 100)) {
+            .video-seek-slider {
+                --slider-progress: calc(
+                    (var(--control-value) - var(--attr-min)) /
+                    max(0.0001, (var(--attr-max) - var(--attr-min))) * 100%
+                );
+            }
+        }
+
+        .video-seek-slider::-webkit-slider-runnable-track {
+            block-size: var(--slider-track-size);
+            border: 0;
+            border-radius: var(--slider-track-radius);
+            background: linear-gradient(
+                var(--slider-direction),
+                var(--slider-fill-color) var(--slider-progress),
+                var(--slider-track-color) var(--slider-progress)
+            );
+        }
+
+        .video-seek-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            inline-size: var(--slider-thumb-size);
+            block-size: var(--slider-thumb-size);
+            margin-block-start: calc(
+                (var(--slider-track-size) - var(--slider-thumb-size)) / 2
+            );
+            border: 1px solid #121110;
+            border-radius: var(--slider-thumb-radius);
+            background: var(--slider-thumb-color);
+        }
+
+        .video-seek-slider::-moz-range-track {
+            block-size: var(--slider-track-size);
+            border: 0;
+            border-radius: var(--slider-track-radius);
+            background: var(--slider-track-color);
+        }
+
+        .video-seek-slider::-moz-range-progress {
+            block-size: var(--slider-track-size);
+            border-radius: var(--slider-track-radius);
+            background: var(--slider-fill-color);
+        }
+
+        .video-seek-slider::-moz-range-thumb {
+            inline-size: var(--slider-thumb-size);
+            block-size: var(--slider-thumb-size);
+            border: 1px solid #121110;
+            border-radius: var(--slider-thumb-radius);
+            background: var(--slider-thumb-color);
         }
 
         #grid-tools-container .grid-input {

@@ -256,10 +256,18 @@ export const state = {
     gridOpacity: 0.05,
     currentProjectName: 'moodinfinite',
     needsUpdate: true,
+    chromeDirty: true,
     rafId: 0,
     pointerHeld: false,
     isSpacePressed: false,
     presentedDrawTimer: 0,
+    lastPresentedDrawAt: 0,
+    lastCanvasNavAt: 0,
+    videoMaintenanceTimer: 0,
+    videoSpinnerTimer: 0,
+    isScrubbingVideoSlider: false,
+    wasPlayingBeforeScrub: false,
+    hoveredVideoPlayBtn: null,
 
     sharedWorkers: [],
     projectGroups: [],
@@ -318,8 +326,13 @@ export const dom = {
     videoPlayAllBtn: null,
     videoPauseAllBtn: null,
     videoToolsContainer: null,
+    videoPrevFrameBtn: null,
     videoPlayPauseBtn: null,
+    videoNextFrameBtn: null,
+    videoSeekSlider: null,
+    videoTimeDisplay: null,
     videoMuteBtn: null,
+    videoExtractFrameBtn: null,
     imageCaptionContainer: null,
     imageCaptionInput: null,
     addTextBtn: null,
@@ -507,8 +520,13 @@ export function initDomRefs() {
     dom.videoPlayAllBtn = byId('video-play-all-btn');
     dom.videoPauseAllBtn = byId('video-pause-all-btn');
     dom.videoToolsContainer = byId('video-tools-container');
+    dom.videoPrevFrameBtn = byId('video-prev-frame-btn');
     dom.videoPlayPauseBtn = byId('video-play-pause-btn');
+    dom.videoNextFrameBtn = byId('video-next-frame-btn');
+    dom.videoSeekSlider = byId('video-seek-slider');
+    dom.videoTimeDisplay = byId('video-time-display');
     dom.videoMuteBtn = byId('video-mute-btn');
+    dom.videoExtractFrameBtn = byId('video-extract-frame-btn');
     dom.imageCaptionContainer = byId('image-caption-container');
     dom.imageCaptionInput = byId('image-caption-input');
     dom.addTextBtn = byId('add-text-btn');

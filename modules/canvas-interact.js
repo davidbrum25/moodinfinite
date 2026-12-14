@@ -42,6 +42,9 @@ import {
     createGridCellImageElement,
     restoreGridCells,
     _normalizeHydratedNode,
+    DEFAULT_VIDEO_FRAME_STEP,
+    captureVideoFrameCache,
+    configureVideoElement,
     ensureVideoSrc,
     _isSafeImportedCacheKey,
 } from './storage.js';
@@ -72,9 +75,12 @@ import {
     requestUpdate,
     resizeCanvas,
     registerVideoFrameCallback,
+    markCanvasNavigating,
+    scheduleVideoMaintenance,
     setPointerHeldFromEvent,
     normalizeTextNoteDimensions,
     _getItemSelectionFrame,
+    getItemBoundingBox,
     getGridDimensions,
     getTextListLayout,
     getItemPorts,
@@ -125,6 +131,7 @@ import {
     syncSnapIndicator,
     setupCanvasCoreListeners,
 } from './canvas-core.js';
+import { isVideoPlayButtonHit } from './canvas-render.js';
 import {
     copyToClipboard,
     saveAsPng,
@@ -144,6 +151,13 @@ let isPinching = false;
 let initialPinchDistance = null;
 let lastPinchCenter = null;
 let initialCameraZoomOnPinch = 1;
+
+let _lastVideoTimeText = '';
+let _lastVideoSliderVal = '';
+let _lastVideoSliderMax = '';
+const _cachedToolbarSize = { w: 0, h: 0 };
+let _toolbarSizeDirty = true;
+const _lastToolbarPos = { left: '', top: '' };
 
 let _lastGridOverlayCache = {
     visible: false,
@@ -174,6 +188,230 @@ function _invokeHookOrWindow(name, ...args) {
 }
 
 // ── Exported Helpers for Bridges / Debug ────────────────────────────────────
+
+export function markToolbarSizeDirty() {
+    _toolbarSizeDirty = true;
+}
+
+export function getSelectedVideoItem() {
+    return (Array.isArray(state.selectedItems) && state.selectedItems.length === 1 && state.selectedItems[0] && state.selectedItems[0].type === 'video')
+        ? state.selectedItems[0]
+        : null;
+}
+
+export function formatVideoTime(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+    const totalSec = Math.floor(seconds);
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const secStr = String(secs).padStart(2, '0');
+    if (hrs > 0) {
+        return `${hrs}:${String(mins).padStart(2, '0')}:${secStr}`;
+    }
+    return `${mins}:${secStr}`;
+}
+
+export function syncVideoToolbarPlayback(item, opts = {}) {
+    if (!item || item.type !== 'video' || !item.video) return;
+    if (dom.videoPlayPauseBtn) {
+        const playPauseIcon = dom.videoPlayPauseBtn.querySelector('iconify-icon');
+        const nextIcon = (item.video.paused && !item.video._playPending) ? 'lucide:play' : 'lucide:pause';
+        if (playPauseIcon && (opts.force || playPauseIcon.getAttribute('icon') !== nextIcon)) {
+            playPauseIcon.setAttribute('icon', nextIcon);
+        }
+    }
+    if (dom.videoMuteBtn) {
+        const muteIcon = dom.videoMuteBtn.querySelector('iconify-icon');
+        const nextMuteIcon = item.video.muted ? 'lucide:volume-x' : 'lucide:volume-2';
+        if (muteIcon && (opts.force || muteIcon.getAttribute('icon') !== nextMuteIcon)) {
+            muteIcon.setAttribute('icon', nextMuteIcon);
+        }
+    }
+    const dur = Number.isFinite(item.video.duration) && item.video.duration > 0 ? item.video.duration : 0;
+    const curRaw = (opts.overrideTime !== undefined)
+        ? opts.overrideTime
+        : (Number.isFinite(item.video.currentTime) ? item.video.currentTime : (item._savedTime || 0));
+    const cur = Math.max(0, dur > 0 ? Math.min(dur, curRaw) : curRaw);
+    const durText = dur > 0 ? formatVideoTime(dur) : '--:--';
+    const timeText = `${formatVideoTime(cur)} / ${durText}`;
+    if (dom.videoTimeDisplay && (opts.force || _lastVideoTimeText !== timeText)) {
+        _lastVideoTimeText = timeText;
+        dom.videoTimeDisplay.textContent = timeText;
+    }
+    if (dom.videoSeekSlider && (!state.isScrubbingVideoSlider || opts.overrideTime !== undefined || opts.force)) {
+        const hasDur = dur > 0;
+        dom.videoSeekSlider.disabled = !hasDur;
+        const maxStr = hasDur ? String(dur) : '100';
+        if (opts.force || _lastVideoSliderMax !== maxStr) {
+            dom.videoSeekSlider.min = '0';
+            dom.videoSeekSlider.max = maxStr;
+            dom.videoSeekSlider.style.setProperty('--attr-min', '0');
+            dom.videoSeekSlider.style.setProperty('--attr-max', maxStr);
+            _lastVideoSliderMax = maxStr;
+        }
+        const valStr = hasDur ? cur.toFixed(3) : '0';
+        if (opts.force || _lastVideoSliderVal !== valStr) {
+            dom.videoSeekSlider.value = valStr;
+            dom.videoSeekSlider.style.setProperty('--control-value', valStr);
+            dom.videoSeekSlider.setAttribute('aria-valuetext', timeText);
+            _lastVideoSliderVal = valStr;
+        }
+    }
+}
+
+export function playVideoItem(item) {
+    if (!item || item.type !== 'video' || !item.video) return;
+    ensureVideoSrc(item);
+    item._hasCachedFrame = false;
+    item._offscreenSince = 0;
+    item.isPlaying = true;
+    if (item._savedTime > 0 && item.video.readyState >= 1 && (item.video.currentTime || 0) === 0) {
+        const dur = Number.isFinite(item.video.duration) && item.video.duration > 0 ? item.video.duration : 0;
+        item.video.currentTime = dur > 0 ? Math.min(item._savedTime, Math.max(0, dur - 0.05)) : item._savedTime;
+        item._savedTime = 0;
+    }
+    item.video._playPending = true;
+    const p = item.video.play();
+    if (p && typeof p.then === 'function') {
+        p.then(() => {
+            item.video._playPending = false;
+            registerVideoFrameCallback(item.video);
+            if (getSelectedVideoItem() === item) syncVideoToolbarPlayback(item, { force: true });
+            requestUpdate();
+        }).catch(() => {
+            item.video._playPending = false;
+            if (item.video.paused) item.isPlaying = false;
+            if (getSelectedVideoItem() === item) syncVideoToolbarPlayback(item, { force: true });
+            requestUpdate();
+        });
+    } else {
+        item.video._playPending = false;
+        registerVideoFrameCallback(item.video);
+    }
+    if (getSelectedVideoItem() === item) syncVideoToolbarPlayback(item, { force: true });
+    requestUpdate();
+}
+
+export function pauseVideoItem(item) {
+    if (!item || item.type !== 'video' || !item.video) return;
+    item.isPlaying = false;
+    item.video._playPending = false;
+    if (!item.video.paused) item.video.pause();
+    if (item.video.readyState >= 2) captureVideoFrameCache(item);
+    if (getSelectedVideoItem() === item) syncVideoToolbarPlayback(item, { force: true });
+    requestUpdate();
+}
+
+export function toggleVideoPlayPause(item) {
+    if (!item || item.type !== 'video' || !item.video) return;
+    if (item.video.paused && !item.video._playPending) {
+        playVideoItem(item);
+    } else {
+        pauseVideoItem(item);
+    }
+}
+
+export function stepVideoFrame(item, direction) {
+    if (!item || item.type !== 'video' || !item.video) return;
+    ensureVideoSrc(item);
+    if (!item.video.paused || item.isPlaying) {
+        pauseVideoItem(item);
+    }
+    const step = (item.video._detectedFrameDuration && item.video._detectedFrameDuration >= 0.008 && item.video._detectedFrameDuration <= 0.1)
+        ? item.video._detectedFrameDuration
+        : DEFAULT_VIDEO_FRAME_STEP;
+    const duration = Number.isFinite(item.video.duration) && item.video.duration > 0 ? item.video.duration : 0;
+    const current = Number.isFinite(item.video.currentTime) ? item.video.currentTime : (item._savedTime || 0);
+    let nextTime = current + (direction >= 0 ? step : -step);
+    if (nextTime < 0) nextTime = 0;
+    if (duration > 0 && nextTime > duration) nextTime = duration;
+    item._hasCachedFrame = false;
+    if (item.video.readyState < 1) {
+        item._savedTime = nextTime;
+    } else {
+        item.video.currentTime = nextTime;
+    }
+    syncVideoToolbarPlayback(item, { overrideTime: nextTime, force: true });
+    requestUpdate();
+}
+
+export function extractVideoFrame(item) {
+    if (isShareReadOnly() || !item || item.type !== 'video' || typeof document === 'undefined') return null;
+    const hasLiveFrame = Boolean(item.video && item.video.readyState >= 2);
+    const hasCached = Boolean(item._hasCachedFrame && item._offscreenCanvas);
+    if (!hasLiveFrame && !hasCached) {
+        showToast('Video is still loading. Try again in a moment.', 'error');
+        return null;
+    }
+    const srcEl = hasLiveFrame ? item.video : item._offscreenCanvas;
+    const naturalW = Math.max(1, hasLiveFrame ? (item.video.videoWidth || Math.round(Math.abs(item.width)) || 320) : (item._offscreenCanvas.width || 320));
+    const naturalH = Math.max(1, hasLiveFrame ? (item.video.videoHeight || Math.round(Math.abs(item.height)) || 180) : (item._offscreenCanvas.height || 180));
+    const extractCanvas = document.createElement('canvas');
+    extractCanvas.width = naturalW;
+    extractCanvas.height = naturalH;
+    const extractCtx = extractCanvas.getContext('2d');
+    if (!extractCtx) {
+        showToast('Cannot extract frame from this video source.', 'error');
+        return null;
+    }
+    let dataUrl;
+    try {
+        extractCtx.drawImage(srcEl, 0, 0, naturalW, naturalH);
+        dataUrl = extractCanvas.toDataURL('image/png');
+    } catch (_) {
+        showToast('Cannot extract frame from this video source.', 'error');
+        return null;
+    }
+
+    const imageId = 'frame_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+    state.globalImageCache[imageId] = dataUrl;
+    markMediaCacheDirty('image');
+
+    const bbox = getItemBoundingBox(item);
+    const gap = 24;
+    const cardW = Math.abs(item.width || 320);
+    const cardH = Math.abs(item.height || 180);
+    let targetX = bbox.x + bbox.width + gap;
+    const targetY = bbox.y;
+    for (let slot = 0; slot < 20; slot++) {
+        const occupied = state.items.some((existing) =>
+            existing && existing.type === 'image' &&
+            Math.abs(existing.x - targetX) < 10 &&
+            Math.abs(existing.y - targetY) < 10
+        );
+        if (!occupied) break;
+        targetX += cardW + gap;
+    }
+
+    const img = new Image();
+    img.onload = () => requestUpdate();
+    img.src = dataUrl;
+
+    const imageItem = {
+        id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+        type: 'image',
+        imageId,
+        img,
+        x: targetX,
+        y: targetY,
+        width: cardW,
+        height: cardH,
+        originalWidth: cardW,
+        originalHeight: cardH,
+        rotation: 0,
+        isPinned: false,
+        opacity: 1,
+        scaleX: 1,
+        scaleY: 1,
+    };
+    addItemToLayeredItems(imageItem);
+    saveStateForUndo();
+    _invokeHookOrWindow('syncGenMetaSearchVisibility');
+    requestUpdate();
+    showToast('Frame extracted.');
+    return imageItem;
+}
 
 export function __getHoveredItem() {
     return state.hoveredItem;
@@ -1702,6 +1940,25 @@ export function handleKeyDown(e) {
         }
     }
 
+    if (state.selectedItems.length === 1 && state.selectedItems[0] && state.selectedItems[0].type === 'video' && !mod && !e.altKey) {
+        const selVideo = state.selectedItems[0];
+        if (e.code === 'Space' && !e.shiftKey && !state.pointerHeld && !state.isDragging) {
+            e.preventDefault();
+            toggleVideoPlayPause(selVideo);
+            return;
+        }
+        if (key === 'arrowleft') {
+            e.preventDefault();
+            stepVideoFrame(selVideo, -1);
+            return;
+        }
+        if (key === 'arrowright') {
+            e.preventDefault();
+            stepVideoFrame(selVideo, 1);
+            return;
+        }
+    }
+
     if (e.code === 'Space' && !mod && !e.altKey && !e.shiftKey) {
         e.preventDefault();
         if (!state.isSpacePressed) {
@@ -1779,7 +2036,7 @@ export function handleKeyDown(e) {
     const item = state.selectedItems[0];
     if (key === 'p') { e.preventDefault(); togglePin(); requestUpdate(); return; }
     if (item.isPinned) return;
-    if (key === 'r') { e.preventDefault(); setActiveGizmo('rotate'); requestUpdate(); }
+    if (key === 'r' && item.type !== 'video') { e.preventDefault(); setActiveGizmo('rotate'); requestUpdate(); }
     else if (key === 's') { e.preventDefault(); setActiveGizmo('scale'); requestUpdate(); }
 }
 
@@ -1849,18 +2106,11 @@ export function onDoubleClick(e) {
         return;
     }
     if (o && o.type === 'video' && !o.isPinned) {
-        if (o.video) {
-            if (o.video.paused) {
-                ensureVideoSrc(o);
-                o.video.play().catch((err) => console.log(err));
-                o.isPlaying = true;
-            } else {
-                o.video.pause();
-                o.isPlaying = false;
-            }
-            updateSelectionToolbar();
-            requestUpdate();
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (o._lastPlayBtnClickAt && nowMs - o._lastPlayBtnClickAt < 350) {
+            return;
         }
+        toggleVideoPlayPause(o);
         return;
     }
     if (o && o.type === 'counter' && !o.isPinned) {
@@ -1931,6 +2181,7 @@ export function beginCanvasPan(e) {
 
 export function applyCanvasPan(e) {
     if (!state.isDragging) return;
+    markCanvasNavigating();
     const loc = getEventLocation(e);
     state.cameraOffset.x = loc.x / (state.cameraZoom || 1) - state.dragStart.x;
     state.cameraOffset.y = loc.y / (state.cameraZoom || 1) - state.dragStart.y;
@@ -1949,11 +2200,13 @@ export function endCanvasPan() {
     const canvas = _canvasEl();
     if (canvas) canvas.classList.remove('grabbing');
     syncActiveMoodboard();
+    scheduleVideoMaintenance();
     requestUpdate();
 }
 
 export function onMouseDown(e) {
     state.pointerHeld = true;
+    state.hoveredVideoPlayBtn = null;
     clearGridCellHover();
     syncGridCellOverlay();
     state.hoveredFlowNode = null;
@@ -2227,6 +2480,20 @@ export function onMouseDown(e) {
                     return;
                 }
             }
+            if (itemUnderMouse && itemUnderMouse.type === 'video' && isVideoPlayButtonHit(itemUnderMouse, o)) {
+                if (e.shiftKey) {
+                    if (!state.selectedItems.includes(itemUnderMouse)) state.selectedItems.push(itemUnderMouse);
+                } else {
+                    state.selectedItems = [itemUnderMouse];
+                }
+                state.hoveredVideoPlayBtn = null;
+                itemUnderMouse._lastPlayBtnClickAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                playVideoItem(itemUnderMouse);
+                updateSelectionToolbar();
+                updateLeftBarState();
+                requestUpdate();
+                return;
+            }
             if (itemUnderMouse && itemUnderMouse.type === 'textList') {
                 if (!itemUnderMouse.isPinned) {
                     const handleIndex = getHandleHitIndex(itemUnderMouse, o);
@@ -2350,15 +2617,7 @@ export function onMouseUp(e) {
                 if (hit && hit.type === 'link' && hit.url) {
                     openSafeUrl(hit.url);
                 } else if (hit && hit.type === 'video' && hit.video) {
-                    if (hit.video.paused) {
-                        ensureVideoSrc(hit);
-                        hit.video.play().catch(() => {});
-                        hit.isPlaying = true;
-                    } else {
-                        hit.video.pause();
-                        hit.isPlaying = false;
-                    }
-                    requestUpdate();
+                    toggleVideoPlayPause(hit);
                 }
             }
         }
@@ -2526,6 +2785,7 @@ export function clearHoverStates(e) {
     state.isPointerOnFlowOverlay = false;
     if (state.hoveredTextList !== null) { state.hoveredTextList = null; changed = true; }
     if (state.hoveredListControl !== null) { state.hoveredListControl = null; changed = true; }
+    if (state.hoveredVideoPlayBtn !== null) { state.hoveredVideoPlayBtn = null; changed = true; }
     state.isPointerOnTextListOverlay = false;
     if (state.hoveredPort !== null) { state.hoveredPort = null; changed = true; }
     if (state.hoveredConnector !== null) { state.hoveredConnector = null; changed = true; }
@@ -2552,6 +2812,7 @@ export function onMouseMove(e) {
         return;
     }
     const prevHoveredItem = state.hoveredItem;
+    const prevHoveredVideoPlayBtn = state.hoveredVideoPlayBtn;
     const prevHoveredGridCell = state.hoveredGridCell;
     const prevHoveredFlowNode = state.hoveredFlowNode;
     const prevHoveredTextList = state.hoveredTextList;
@@ -2628,6 +2889,9 @@ export function onMouseMove(e) {
 
     state.hoveredListControl = (!state.isRearrangingList && flowIdle && state.hoveredItem && state.hoveredItem.type === 'textList' && !state.hoveredPort && !state.hoveredGizmo)
         ? getTextListHoverControl(state.hoveredItem, worldPos)
+        : null;
+    state.hoveredVideoPlayBtn = (!state.isRearrangingList && flowIdle && state.hoveredItem && state.hoveredItem.type === 'video' && !state.hoveredPort && !state.hoveredGizmo && isVideoPlayButtonHit(state.hoveredItem, worldPos))
+        ? state.hoveredItem
         : null;
 
     if (state.isRearrangingList) {
@@ -2956,7 +3220,7 @@ export function onMouseMove(e) {
 
         state.hoveredGizmo = currentGizmo;
         state.hoveredArrowHandle = currentArrowHandle;
-        updateCursor(e);
+        updateCursor(e, worldPos);
     }
 
     const activeInteraction = state.isDragging || state.isMovingItems || state.isTransforming || state.isTransformingArrow || state.isDrawing || state.isSelectingBox || state.isDraggingConnector;
@@ -2972,6 +3236,7 @@ export function onMouseMove(e) {
         (state.hoveredListControl?.kind !== prevHoveredListControl?.kind);
     const hoverChanged =
         state.hoveredItem !== prevHoveredItem ||
+        state.hoveredVideoPlayBtn !== prevHoveredVideoPlayBtn ||
         gridCellChanged ||
         flowNodeChanged ||
         textListChanged ||
@@ -2997,7 +3262,7 @@ export function onMouseMove(e) {
     }
 }
 
-export function updateCursor(e) {
+export function updateCursor(e, precomputedWorldPos) {
     const canvas = _canvasEl();
     if (!canvas) return;
     if (state.isDragging) {
@@ -3019,8 +3284,11 @@ export function updateCursor(e) {
     } else if (state.hoveredGizmo || state.hoveredArrowHandle) {
         canvas.style.cursor = 'pointer';
     } else if (state.hoveredItem) {
-        if (state.hoveredItem.type === 'link' && isLinkButtonHit(state.hoveredItem, screenToWorld(getEventLocation(e)))) {
+        const curWorldPos = precomputedWorldPos || screenToWorld(getEventLocation(e));
+        if (state.hoveredItem.type === 'link' && isLinkButtonHit(state.hoveredItem, curWorldPos)) {
             state.hoveredItem.isHovered = true;
+            canvas.style.cursor = 'pointer';
+        } else if (state.hoveredItem.type === 'video' && (state.hoveredVideoPlayBtn === state.hoveredItem || isVideoPlayButtonHit(state.hoveredItem, curWorldPos))) {
             canvas.style.cursor = 'pointer';
         } else if (state.hoveredItem.type === 'textList' && state.hoveredListControl && state.hoveredListControl.item === state.hoveredItem) {
             if (state.hoveredListControl.kind === 'handle' && !state.hoveredItem.isPinned) canvas.style.cursor = 'grab';
@@ -3465,40 +3733,43 @@ export function processVideoFiles(files, worldPos) {
         markMediaCacheDirty('video');
 
         const video = document.createElement('video');
-        video.loop = true;
-        video.muted = true;
-        video.playsInline = true;
-        video.addEventListener('play', () => { registerVideoFrameCallback(video); });
-
         const objectURL = URL.createObjectURL(file);
+        const newItem = {
+            id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5) + index,
+            type: 'video',
+            videoId: videoId,
+            videoSrc: objectURL,
+            video: video,
+            x: worldPos.x,
+            y: worldPos.y,
+            width: 320,
+            height: 180,
+            originalWidth: 320,
+            originalHeight: 180,
+            rotation: 0,
+            isPinned: false,
+            opacity: 1,
+            scaleX: 1,
+            scaleY: 1,
+            isPlaying: true,
+            isMuted: true,
+        };
+        configureVideoElement(video, newItem);
 
         video.addEventListener('loadedmetadata', () => {
             const aspectRatio = video.videoWidth / video.videoHeight || 16 / 9;
             const initialWidth = 320;
             const initialHeight = initialWidth / aspectRatio;
+            newItem.x = worldPos.x - initialWidth / 2 + index * 20;
+            newItem.y = worldPos.y - initialHeight / 2 + index * 20;
+            newItem.width = initialWidth;
+            newItem.height = initialHeight;
+            newItem.originalWidth = initialWidth;
+            newItem.originalHeight = initialHeight;
 
-            addItemToLayeredItems({
-                id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5) + index,
-                type: 'video',
-                videoId: videoId,
-                videoSrc: objectURL,
-                video: video,
-                x: worldPos.x - initialWidth / 2 + index * 20,
-                y: worldPos.y - initialHeight / 2 + index * 20,
-                width: initialWidth,
-                height: initialHeight,
-                originalWidth: initialWidth,
-                originalHeight: initialHeight,
-                rotation: 0,
-                isPinned: false,
-                opacity: 1,
-                scaleX: 1,
-                scaleY: 1,
-                isPlaying: true,
-                isMuted: true,
-            });
+            addItemToLayeredItems(newItem);
 
-            video.play().catch((err) => console.log('Autoplay prevented:', err));
+            playVideoItem(newItem);
             bringSelectedToFront();
             resolve(true);
         }, { once: true });
@@ -3693,15 +3964,12 @@ export function pasteItems() {
             sanitizeStoredGenMeta(node);
         } else if (node.type === 'video') {
             const video = document.createElement('video');
-            video.loop = true;
             const muted = node.isMuted !== false;
-            video.muted = muted;
             node.isMuted = muted;
-            video.playsInline = true;
-            video.addEventListener('play', () => { registerVideoFrameCallback(video); });
             node.isPlaying = node.isPlaying !== false;
             delete node.videoSrc;
             node.video = video;
+            configureVideoElement(video, node);
         } else if (node.type === 'genNode') {
             node.outputs = [];
             _normalizeHydratedNode(node);
@@ -3774,14 +4042,11 @@ export function duplicateItems() {
                 clone.videoId = item.videoId;
                 delete clone.videoSrc;
                 const video = document.createElement('video');
-                video.loop = true;
                 const muted = item.isMuted !== false;
-                video.muted = muted;
                 clone.isMuted = muted;
-                video.playsInline = true;
-                video.addEventListener('play', () => { registerVideoFrameCallback(video); });
                 clone.isPlaying = item.isPlaying !== false;
                 clone.video = video;
+                configureVideoElement(video, clone);
             } else if (item.type === 'link') {
                 delete clone.iconImage;
                 delete clone.iconLoading;
@@ -3871,6 +4136,9 @@ export function deleteSelectedItems() {
         state.hoveredListControl = null;
         state.isPointerOnTextListOverlay = false;
     }
+    if (state.hoveredVideoPlayBtn && removedIds.has(state.hoveredVideoPlayBtn.id)) {
+        state.hoveredVideoPlayBtn = null;
+    }
     if (state.activeQuickAddList && removedIds.has(state.activeQuickAddList.id)) {
         state.activeQuickAddList = null;
         state.activeQuickAddMode = 'item';
@@ -3902,6 +4170,9 @@ export function deleteItem(itemOrId) {
         state.hoveredFlowNode = null;
         state.isPointerOnFlowOverlay = false;
         syncFlowNodeOverlay();
+    }
+    if (state.hoveredVideoPlayBtn && state.hoveredVideoPlayBtn.id === id) {
+        state.hoveredVideoPlayBtn = null;
     }
     const removedIds = new Set([id]);
     rejoinConnectorsAround(removedIds);
@@ -4288,7 +4559,9 @@ export function updateSelectionToolbar() {
         if (dom.itemColorToolContainer) dom.itemColorToolContainer.style.display = canHaveColor ? 'flex' : 'none';
 
         const isVideo = state.selectedItems.length === 1 && state.selectedItems[0].type === 'video';
+        const isAllVideos = state.selectedItems.length > 0 && state.selectedItems.every((item) => item && item.type === 'video');
         const isImage = state.selectedItems.length === 1 && state.selectedItems[0].type === 'image';
+        if (isAllVideos && state.activeGizmo === 'rotate') state.activeGizmo = null;
         if (dom.videoToolsContainer) dom.videoToolsContainer.style.display = isVideo ? 'flex' : 'none';
         if (dom.imageCaptionContainer) {
             dom.imageCaptionContainer.style.display = isImage ? 'flex' : 'none';
@@ -4297,11 +4570,7 @@ export function updateSelectionToolbar() {
             }
         }
         if (isVideo && state.selectedItems[0].video) {
-            const item = state.selectedItems[0];
-            const playPauseIcon = dom.videoPlayPauseBtn?.querySelector('iconify-icon');
-            const muteIcon = dom.videoMuteBtn?.querySelector('iconify-icon');
-            if (playPauseIcon) playPauseIcon.setAttribute('icon', item.video.paused ? 'lucide:play' : 'lucide:pause');
-            if (muteIcon) muteIcon.setAttribute('icon', item.video.muted ? 'lucide:volume-x' : 'lucide:volume-2');
+            syncVideoToolbarPlayback(state.selectedItems[0], { force: true });
         }
 
         if (isTextOrCommentOrList) {
@@ -4336,10 +4605,10 @@ export function updateSelectionToolbar() {
 
         if (dom.toggleBoxStyleBtn) dom.toggleBoxStyleBtn.style.display = isBoxOrCircle ? 'flex' : 'none';
         if (dom.scaleBtn) dom.scaleBtn.style.display = (state.selectedItems.length > 0 && !isComment && !isLink && !isTextList) ? 'flex' : 'none';
-        if (dom.rotateBtn) dom.rotateBtn.style.display = (state.selectedItems.length > 0 && !isTextList) ? 'flex' : 'none';
-        if (dom.resetTransformBtn) dom.resetTransformBtn.style.display = (state.selectedItems.length > 0 && !isTextList) ? 'flex' : 'none';
-        if (dom.flipHorizontalBtn) dom.flipHorizontalBtn.style.display = (state.selectedItems.length > 0 && !isComment && !isLink && !isTextList) ? 'flex' : 'none';
-        if (dom.flipVerticalBtn) dom.flipVerticalBtn.style.display = (state.selectedItems.length > 0 && !isComment && !isLink && !isTextList) ? 'flex' : 'none';
+        if (dom.rotateBtn) dom.rotateBtn.style.display = (state.selectedItems.length > 0 && !isTextList && !isAllVideos) ? 'flex' : 'none';
+        if (dom.resetTransformBtn) dom.resetTransformBtn.style.display = (state.selectedItems.length > 0 && !isTextList && !isAllVideos) ? 'flex' : 'none';
+        if (dom.flipHorizontalBtn) dom.flipHorizontalBtn.style.display = (state.selectedItems.length > 0 && !isComment && !isLink && !isTextList && !isAllVideos) ? 'flex' : 'none';
+        if (dom.flipVerticalBtn) dom.flipVerticalBtn.style.display = (state.selectedItems.length > 0 && !isComment && !isLink && !isTextList && !isAllVideos) ? 'flex' : 'none';
         if (dom.pinBtn) dom.pinBtn.style.display = (state.selectedItems.length > 0) ? 'flex' : 'none';
         if (dom.bringFrontBtn) dom.bringFrontBtn.style.display = (state.selectedItems.length > 0) ? 'flex' : 'none';
         if (dom.sendBackBtn) dom.sendBackBtn.style.display = (state.selectedItems.length > 0) ? 'flex' : 'none';
@@ -4358,7 +4627,7 @@ export function updateSelectionToolbar() {
             countBadge.textContent = String(state.selectedItems.length);
         }
         if (dom.duplicateSelectionBtn) dom.duplicateSelectionBtn.style.display = state.selectedItems.length > 0 ? 'flex' : 'none';
-        if (dom.exportSelectionPngBtn) dom.exportSelectionPngBtn.style.display = state.selectedItems.length > 0 ? 'flex' : 'none';
+        if (dom.exportSelectionPngBtn) dom.exportSelectionPngBtn.style.display = (state.selectedItems.length > 0 && !isVideo) ? 'flex' : 'none';
 
         const selRegenBtn = typeof document !== 'undefined' ? document.getElementById('sel-ai-regenerate-btn') : null;
         if (selRegenBtn) {
@@ -4405,9 +4674,15 @@ export function updateSelectionToolbar() {
 
         _syncGanttLinkToolbarButton();
         _syncProSelectionToolbarButtons();
+        _toolbarSizeDirty = true;
         updateToolbarPosition();
     } else {
         dom.selectionToolbar.style.display = 'none';
+        _toolbarSizeDirty = true;
+        _lastToolbarPos.left = '';
+        _lastToolbarPos.top = '';
+        state.isScrubbingVideoSlider = false;
+        state.wasPlayingBeforeScrub = false;
         const countBadge = typeof document !== 'undefined' ? document.getElementById('selection-count-badge') : null;
         if (countBadge) countBadge.style.display = 'none';
         if (dom.duplicateSelectionBtn) dom.duplicateSelectionBtn.style.display = 'none';
@@ -4645,10 +4920,11 @@ export function openSafeUrl(rawUrl) {
     }
 }
 
-export function updateToolbarPosition() {
+export function _realUpdateToolbarPosition() {
     if (!dom.selectionToolbar || state.selectedItems.length === 0) return;
     if (dom.selectionToolbar.style.display === 'none' && !state.activeQuickAddList && !state.activeInlineListEdit) {
         dom.selectionToolbar.style.display = 'flex';
+        _toolbarSizeDirty = true;
     }
     _syncGanttLinkToolbarButton();
     _syncProSelectionToolbarButtons();
@@ -4656,9 +4932,16 @@ export function updateToolbarPosition() {
     const t = worldToScreen({ x: e.x + e.width / 2, y: e.y + e.height });
 
     const margin = 12;
-    const rect = dom.selectionToolbar.getBoundingClientRect();
-    const tbWidth = rect.width || dom.selectionToolbar.offsetWidth || 300;
-    const tbHeight = rect.height || dom.selectionToolbar.offsetHeight || 44;
+    if (_toolbarSizeDirty || !_cachedToolbarSize.w || !_cachedToolbarSize.h) {
+        const rect = dom.selectionToolbar.getBoundingClientRect();
+        const w = rect.width || dom.selectionToolbar.offsetWidth;
+        const h = rect.height || dom.selectionToolbar.offsetHeight;
+        _cachedToolbarSize.w = w || 300;
+        _cachedToolbarSize.h = h || 44;
+        if (w > 0 && h > 0) _toolbarSizeDirty = false;
+    }
+    const tbWidth = _cachedToolbarSize.w;
+    const tbHeight = _cachedToolbarSize.h;
     const winW = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const winH = typeof window !== 'undefined' ? window.innerHeight : 800;
 
@@ -4694,8 +4977,30 @@ export function updateToolbarPosition() {
         posY = winH - margin - tbHeight - 10;
     }
 
-    dom.selectionToolbar.style.left = `${posX}px`;
-    dom.selectionToolbar.style.top = `${posY}px`;
+    const leftStr = `${posX}px`;
+    const topStr = `${posY}px`;
+    if (_lastToolbarPos.left !== leftStr) {
+        _lastToolbarPos.left = leftStr;
+        dom.selectionToolbar.style.left = leftStr;
+    }
+    if (_lastToolbarPos.top !== topStr) {
+        _lastToolbarPos.top = topStr;
+        dom.selectionToolbar.style.top = topStr;
+    }
+}
+
+let _updateToolbarPositionImpl = _realUpdateToolbarPosition;
+
+export function updateToolbarPosition(...args) {
+    return _updateToolbarPositionImpl.apply(this, args);
+}
+
+export function __getUpdateToolbarPosition() {
+    return _updateToolbarPositionImpl;
+}
+
+export function __setUpdateToolbarPosition(next) {
+    _updateToolbarPositionImpl = typeof next === 'function' ? next : _realUpdateToolbarPosition;
 }
 
 export function editText(e) {
@@ -5002,6 +5307,7 @@ export function onTouchStart(e) {
             if (typeof window !== 'undefined') window.__shareTouchStart = null;
             endCanvasPan();
             isPinching = true;
+            state.isPinching = true;
             initialPinchDistance = getPinchDistance(e);
             lastPinchCenter = getPinchCenter(e);
             initialCameraZoomOnPinch = state.cameraZoom;
@@ -5058,6 +5364,7 @@ export function onTouchStart(e) {
         state.isTransformingArrow = false;
         state.isSelectingBox = false;
         isPinching = true;
+        state.isPinching = true;
         initialPinchDistance = getPinchDistance(e);
         lastPinchCenter = getPinchCenter(e);
         initialCameraZoomOnPinch = state.cameraZoom;
@@ -5077,6 +5384,7 @@ export function onTouchMove(e) {
             return;
         }
         if (e.touches.length === 2 && isPinching) {
+            markCanvasNavigating();
             const center = getPinchCenter(e);
             const deltaX = center.x - lastPinchCenter.x;
             const deltaY = center.y - lastPinchCenter.y;
@@ -5109,6 +5417,7 @@ export function onTouchMove(e) {
         }
         onMouseMove(ne);
     } else if (e.touches.length === 2 && isPinching) {
+        markCanvasNavigating();
         const center = getPinchCenter(e);
         const deltaX = center.x - lastPinchCenter.x;
         const deltaY = center.y - lastPinchCenter.y;
@@ -5132,7 +5441,7 @@ export function onTouchEnd(e) {
     if (e.preventDefault) e.preventDefault();
     clearTimeout(longPressTimer);
     if (isShareReadOnly()) {
-        if (e.touches.length < 2) { isPinching = false; initialPinchDistance = null; lastPinchCenter = null; }
+        if (e.touches.length < 2) { isPinching = false; state.isPinching = false; initialPinchDistance = null; lastPinchCenter = null; }
         if (e.touches.length === 0) {
             const startInfo = typeof window !== 'undefined' ? window.__shareTouchStart : null;
             if (typeof window !== 'undefined') window.__shareTouchStart = null;
@@ -5144,21 +5453,13 @@ export function onTouchEnd(e) {
                 if (hit && hit.type === 'link' && hit.url) {
                     openSafeUrl(hit.url);
                 } else if (hit && hit.type === 'video' && hit.video) {
-                    if (hit.video.paused) {
-                        ensureVideoSrc(hit);
-                        hit.video.play().catch(() => {});
-                        hit.isPlaying = true;
-                    } else {
-                        hit.video.pause();
-                        hit.isPlaying = false;
-                    }
-                    requestUpdate();
+                    toggleVideoPlayPause(hit);
                 }
             }
         }
         return;
     }
-    if (e.touches.length < 2) { isPinching = false; initialPinchDistance = null; lastPinchCenter = null; }
+    if (e.touches.length < 2) { isPinching = false; state.isPinching = false; initialPinchDistance = null; lastPinchCenter = null; }
     if (e.touches.length === 0) {
         const ne = normalizeTouchEvent(e);
         const tapCandidate = state.touchGridTapCandidate;
@@ -5794,10 +6095,8 @@ export function setupCanvasInteractListeners() {
                 if (!Array.isArray(itemList)) return;
                 itemList.forEach((item) => {
                     if (!item || typeof item !== 'object') return;
-                    if (item.type === 'video' && item.video) {
-                        ensureVideoSrc(item);
-                        item.video.play().catch((err) => console.log('Autoplay prevented:', err));
-                        item.isPlaying = true;
+                    if (item.type === 'video') {
+                        playVideoItem(item);
                         changed = true;
                     } else if (item.type === 'group' && Array.isArray(item.items)) {
                         process(item.items);
@@ -5820,9 +6119,8 @@ export function setupCanvasInteractListeners() {
                 if (!Array.isArray(itemList)) return;
                 itemList.forEach((item) => {
                     if (!item || typeof item !== 'object') return;
-                    if (item.type === 'video' && item.video) {
-                        item.video.pause();
-                        item.isPlaying = false;
+                    if (item.type === 'video') {
+                        pauseVideoItem(item);
                         changed = true;
                     } else if (item.type === 'group' && Array.isArray(item.items)) {
                         process(item.items);
@@ -6014,37 +6312,97 @@ export function setupCanvasInteractListeners() {
         dom.itemOpacitySlider.addEventListener('change', () => { saveStateForUndo(); });
     }
 
+    if (dom.selectionToolbar && typeof ResizeObserver !== 'undefined' && !dom.selectionToolbar._sizeObserverBound) {
+        dom.selectionToolbar._sizeObserverBound = true;
+        new ResizeObserver(() => { _toolbarSizeDirty = true; }).observe(dom.selectionToolbar);
+    }
+
     if (dom.toggleBoxStyleBtn) dom.toggleBoxStyleBtn.addEventListener('click', toggleBoxStyle);
     if (dom.videoPlayPauseBtn) {
         dom.videoPlayPauseBtn.addEventListener('click', () => {
-            if (state.selectedItems.length === 1 && state.selectedItems[0].type === 'video') {
-                const item = state.selectedItems[0];
-                if (item.video) {
-                    if (item.video.paused) {
-                        ensureVideoSrc(item);
-                        item.video.play().catch((err) => console.log(err));
-                        item.isPlaying = true;
-                    } else {
-                        item.video.pause();
-                        item.isPlaying = false;
-                    }
-                    updateSelectionToolbar();
-                    requestUpdate();
-                }
-            }
+            const item = getSelectedVideoItem();
+            if (item) toggleVideoPlayPause(item);
         });
+    }
+    if (dom.videoPrevFrameBtn) {
+        dom.videoPrevFrameBtn.addEventListener('click', () => {
+            const item = getSelectedVideoItem();
+            if (item) stepVideoFrame(item, -1);
+        });
+    }
+    if (dom.videoNextFrameBtn) {
+        dom.videoNextFrameBtn.addEventListener('click', () => {
+            const item = getSelectedVideoItem();
+            if (item) stepVideoFrame(item, 1);
+        });
+    }
+    if (dom.videoExtractFrameBtn) {
+        dom.videoExtractFrameBtn.addEventListener('click', () => {
+            const item = getSelectedVideoItem();
+            if (item) extractVideoFrame(item);
+        });
+    }
+    if (dom.videoSeekSlider) {
+        const beginVideoScrub = () => {
+            if (state.isScrubbingVideoSlider) return;
+            state.isScrubbingVideoSlider = true;
+            const item = getSelectedVideoItem();
+            state.wasPlayingBeforeScrub = Boolean(item && item.video && (!item.video.paused || item.video._playPending));
+            if (item && item.video) {
+                if (!item.video.paused) item.video.pause();
+                item.video._playPending = false;
+                item.isPlaying = false;
+            }
+        };
+        const finishVideoScrub = (fromChange = false) => {
+            const wasScrubbing = state.isScrubbingVideoSlider;
+            if (!wasScrubbing && !fromChange) return;
+            state.isScrubbingVideoSlider = false;
+            const shouldResume = wasScrubbing && state.wasPlayingBeforeScrub;
+            state.wasPlayingBeforeScrub = false;
+            const item = getSelectedVideoItem();
+            if (!item || !item.video) return;
+            if (shouldResume) {
+                playVideoItem(item);
+            } else {
+                if (item.video.paused && item.video.readyState >= 2) captureVideoFrameCache(item);
+                syncVideoToolbarPlayback(item, { force: true });
+                requestUpdate();
+            }
+        };
+        dom.videoSeekSlider.addEventListener('pointerdown', beginVideoScrub);
+        dom.videoSeekSlider.addEventListener('mousedown', beginVideoScrub);
+        dom.videoSeekSlider.addEventListener('touchstart', beginVideoScrub, { passive: true });
+        dom.videoSeekSlider.addEventListener('input', () => {
+            const item = getSelectedVideoItem();
+            if (!item || !item.video) return;
+            ensureVideoSrc(item);
+            const dur = Number.isFinite(item.video.duration) && item.video.duration > 0 ? item.video.duration : 0;
+            const raw = parseFloat(dom.videoSeekSlider.value);
+            if (!Number.isFinite(raw)) return;
+            const clamped = Math.max(0, dur > 0 ? Math.min(dur, raw) : raw);
+            item._hasCachedFrame = false;
+            if (item.video.readyState >= 1) {
+                item.video.currentTime = clamped;
+            } else {
+                item._savedTime = clamped;
+            }
+            syncVideoToolbarPlayback(item, { overrideTime: clamped, force: true });
+            requestUpdate();
+        });
+        dom.videoSeekSlider.addEventListener('change', () => finishVideoScrub(true));
+        dom.videoSeekSlider.addEventListener('pointerup', () => finishVideoScrub(false));
+        dom.videoSeekSlider.addEventListener('blur', () => finishVideoScrub(false));
     }
     if (dom.videoMuteBtn) {
         dom.videoMuteBtn.addEventListener('click', () => {
-            if (state.selectedItems.length === 1 && state.selectedItems[0].type === 'video') {
-                const item = state.selectedItems[0];
-                if (item.video) {
-                    item.video.muted = !item.video.muted;
-                    item.isMuted = item.video.muted;
-                    updateSelectionToolbar();
-                    saveStateForUndo();
-                    requestUpdate();
-                }
+            const item = getSelectedVideoItem();
+            if (item && item.video) {
+                item.video.muted = !item.video.muted;
+                item.isMuted = item.video.muted;
+                syncVideoToolbarPlayback(item, { force: true });
+                saveStateForUndo();
+                requestUpdate();
             }
         });
     }

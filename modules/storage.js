@@ -5,6 +5,7 @@ import {
     state,
     dom,
     callHook,
+    hasHook,
     isShareReadOnly,
     _isSafeImportedImageRef,
     _isSafeInlineImageDataUrl,
@@ -439,7 +440,7 @@ export const DRAG_SCRATCH_KEYS = new Set([
 ]);
 
 export function storageReplacer(key, val) {
-    if (key === 'img' || key === 'video' || key === '_cachedBox' || key === 'iconImage' || key === '_offscreenCanvas' || key === 'isHidden' || key === '_runtime' || key === '_domElement' || key === 'route' || key === 'computedStartX' || key === 'computedStartY' || key === 'computedEndX' || key === 'computedEndY' || DRAG_SCRATCH_KEYS.has(key)) return undefined;
+    if (key === 'img' || key === 'video' || key === '_cachedBox' || key === 'iconImage' || key === '_offscreenCanvas' || key === '_offscreenCtx' || key === '_hasCachedFrame' || key === '_frameCacheTime' || key === '_cachedFrameSeq' || key === '_offscreenSince' || key === '_savedTime' || key === '_frameCount' || key === '_lastPlayBtnClickAt' || key === 'isHidden' || key === '_runtime' || key === '_domElement' || key === 'route' || key === 'computedStartX' || key === 'computedStartY' || key === 'computedEndX' || key === 'computedEndY' || DRAG_SCRATCH_KEYS.has(key)) return undefined;
     if (typeof Element !== 'undefined' && val instanceof Element) return undefined;
     if (typeof OffscreenCanvas !== 'undefined' && val instanceof OffscreenCanvas) return undefined;
     return val;
@@ -450,6 +451,12 @@ export const HISTORY_TRANSIENT_KEYS = new Set([
     '_isDirty',
     '_frameCount',
     '_hasCachedFrame',
+    '_offscreenCtx',
+    '_frameCacheTime',
+    '_cachedFrameSeq',
+    '_offscreenSince',
+    '_savedTime',
+    '_lastPlayBtnClickAt',
     'iconLoading',
     'iconError',
     'computedStartX',
@@ -476,7 +483,14 @@ export function serializeItems(itemArray) {
         delete e._runtime;
         delete e._domElement;
         delete e._offscreenCanvas;
+        delete e._offscreenCtx;
+        delete e._hasCachedFrame;
+        delete e._frameCacheTime;
+        delete e._cachedFrameSeq;
+        delete e._offscreenSince;
+        delete e._savedTime;
         delete e._frameCount;
+        delete e._lastPlayBtnClickAt;
         delete e.iconImage;
         delete e.iconLoading;
         delete e.iconError;
@@ -599,6 +613,96 @@ export function _normalizeHydratedNode(item) {
     return item;
 }
 
+export const DEFAULT_VIDEO_FRAME_STEP = 1 / 30;
+
+export function captureVideoFrameCache(item, maxDim = 960) {
+    if (!item || !item.video || item.video.readyState < 2 || typeof document === 'undefined') return false;
+    const natW = item.video.videoWidth || Math.abs(item.width) || 320;
+    const natH = item.video.videoHeight || Math.abs(item.height) || 180;
+    const maxSide = Math.max(natW, natH, 1);
+    const scale = maxSide > maxDim ? (maxDim / maxSide) : 1;
+    const targetW = Math.max(1, Math.round(natW * scale));
+    const targetH = Math.max(1, Math.round(natH * scale));
+    if (!item._offscreenCanvas) {
+        item._offscreenCanvas = document.createElement('canvas');
+    }
+    if (item._offscreenCanvas.width !== targetW || item._offscreenCanvas.height !== targetH) {
+        item._offscreenCanvas.width = targetW;
+        item._offscreenCanvas.height = targetH;
+        item._offscreenCtx = null;
+    }
+    if (!item._offscreenCtx) {
+        item._offscreenCtx = item._offscreenCanvas.getContext('2d');
+    }
+    if (!item._offscreenCtx) return false;
+    try {
+        item._offscreenCtx.drawImage(item.video, 0, 0, targetW, targetH);
+        item._hasCachedFrame = true;
+        item._frameCacheTime = item.video.currentTime || 0;
+        item._cachedFrameSeq = item.video._frameSeq || 0;
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+export function configureVideoElement(video, item) {
+    if (!video) return;
+    video.loop = true;
+    video.muted = item ? (item.isMuted !== false) : true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    if (video._moodConfigured) return;
+    video._moodConfigured = true;
+    const resolveSelected = () => (hasHook('getSelectedVideoItem') ? callHook('getSelectedVideoItem') : null);
+    const resolveOwner = () => {
+        const sel = resolveSelected();
+        return (sel && sel.video === video) ? sel : item;
+    };
+    const syncIfSelected = (owner, opts) => {
+        const sel = resolveSelected();
+        if (sel && sel.video === video && hasHook('syncVideoToolbarPlayback')) {
+            callHook('syncVideoToolbarPlayback', owner, opts);
+        }
+    };
+    video.addEventListener('play', () => {
+        video._playPending = false;
+        callHook('registerVideoFrameCallback', video);
+        syncIfSelected(resolveOwner(), { force: true });
+    });
+    video.addEventListener('pause', () => {
+        video._playPending = false;
+        const owner = resolveOwner();
+        if (owner && video.readyState >= 2) captureVideoFrameCache(owner);
+        syncIfSelected(owner, { force: true });
+        callHook('requestUpdate');
+    });
+    video.addEventListener('loadedmetadata', () => {
+        const owner = resolveOwner();
+        if (owner && owner._savedTime > 0 && Number.isFinite(video.duration) && video.duration > 0) {
+            video.currentTime = Math.min(owner._savedTime, Math.max(0, video.duration - 0.05));
+            owner._savedTime = 0;
+        }
+        syncIfSelected(owner, { force: true });
+    });
+    video.addEventListener('loadeddata', () => {
+        const owner = resolveOwner();
+        if (owner && video.paused && video.readyState >= 2) captureVideoFrameCache(owner);
+        syncIfSelected(owner, { force: true });
+        callHook('requestUpdate');
+    });
+    video.addEventListener('seeked', () => {
+        const owner = resolveOwner();
+        if (owner && video.readyState >= 2) captureVideoFrameCache(owner);
+        syncIfSelected(owner, { force: true });
+        callHook('requestUpdate');
+    });
+    video.addEventListener('timeupdate', () => {
+        if (state.isScrubbingVideoSlider) return;
+        syncIfSelected(resolveOwner());
+    });
+}
+
 export function restoreImages(itemArray) {
     if (!Array.isArray(itemArray)) return;
     itemArray.forEach((t) => {
@@ -616,14 +720,11 @@ export function restoreImages(itemArray) {
             sanitizeStoredGenMeta(t);
         } else if (t.type === 'video') {
             const video = document.createElement('video');
-            video.loop = true;
             const muted = t.isMuted !== false;
-            video.muted = muted;
             t.isMuted = muted;
-            video.playsInline = true;
-            video.addEventListener('play', () => { callHook('registerVideoFrameCallback', video); });
             t.isPlaying = t.isPlaying !== false;
             t.video = video;
+            configureVideoElement(video, t);
         } else if (t.type === 'grid' && t.cells) {
             restoreGridCells(t);
         } else if (t.type === 'moodtone' || t.type === 'genNode') {
@@ -646,11 +747,21 @@ export function _restoreProjectItemsAndAlignHistory(proj) {
     }
 }
 
-export function releaseVideoSrc(video) {
+export function releaseVideoSrc(video, item) {
     if (!video) return;
+    if (item && video.readyState >= 2) {
+        captureVideoFrameCache(item);
+        if (Number.isFinite(video.currentTime) && video.currentTime > 0) {
+            item._savedTime = video.currentTime;
+        }
+    }
+    video._playPending = false;
     if (video.src) {
         if (video.src.startsWith('blob:')) {
             try { URL.revokeObjectURL(video.src); } catch (_) {}
+            if (item && item.videoSrc === video.src && item.videoId && state.globalVideoCache[item.videoId]) {
+                item.videoSrc = '';
+            }
         }
         video.removeAttribute('src');
         video.load();
@@ -664,7 +775,7 @@ export function ensureVideoSrc(item) {
     if (item.video.muted !== desiredMuted) {
         item.video.muted = desiredMuted;
     }
-    if (item.video.src) return;
+    if (item.video.src || item.video.srcObject) return;
     if (item.videoId && typeof item.videoId === 'string' && Object.prototype.hasOwnProperty.call(state.globalVideoCache, item.videoId)) {
         const videoData = state.globalVideoCache[item.videoId];
         if (typeof Blob !== 'undefined' && videoData instanceof Blob) {
@@ -683,13 +794,31 @@ export function ensureVideoSrc(item) {
     }
 }
 
+export function pauseVideosInList(itemList) {
+    if (!Array.isArray(itemList)) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    itemList.forEach((item) => {
+        if (!item) return;
+        if (item.type === 'video' && item.video) {
+            if (!item.video.paused) {
+                captureVideoFrameCache(item);
+                item.video.pause();
+            }
+            item.video._playPending = false;
+            if (!item._offscreenSince) item._offscreenSince = now;
+        } else if (item.type === 'group' && Array.isArray(item.items)) {
+            pauseVideosInList(item.items);
+        }
+    });
+}
+
 export function pauseAndReleaseVideos(itemList) {
     if (!Array.isArray(itemList)) return;
     itemList.forEach((item) => {
         if (!item) return;
         if (item.type === 'video' && item.video) {
             if (!item.video.paused) item.video.pause();
-            releaseVideoSrc(item.video);
+            releaseVideoSrc(item.video, item);
         } else if (item.type === 'group' && Array.isArray(item.items)) {
             pauseAndReleaseVideos(item.items);
         }

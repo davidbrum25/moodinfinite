@@ -1,36 +1,48 @@
-# Moodinfinite v1.4.0
+# Moodinfinite
 
 ![Moodinfinite Logo](https://github.com/davidbrum25/moodinfinite/blob/main/_branding/_png/moodinfinite__Logotipo_alpha.png?raw=true)
 
-**All-in-one creative workspace in the browser: infinite-canvas moodboards, interactive on-canvas color palettes and checklists, animatic storyboards, AI prompts, and Gantt timelines (local-first with optional Google Drive sync).**
+**Local-first creative workspace in the browser: infinite-canvas moodboards, interactive on-canvas color palettes and checklists, animatic storyboards, AI prompt libraries, Gantt timelines, local ComfyUI generation nodes, and optional Google Drive sync & shareable client links.**
 
 ---
 
-## Demo
+## Live App & Overview
 
-Try it live: <https://moodinfinite.pages.dev/> (or <https://davidbrum25.github.io/moodinfinite/index.html>)
+* **Live App (Official Homepage):** <https://brusan.ar/moodinfinite>
+* **Product Showcase & Overview:** <https://brusan.ar/apps/moodinfinite>
+* **Cloudflare Pages Mirror:** <https://moodinfinite.pages.dev/>
+
+### At a Glance
+
+| | |
+| :--- | :--- |
+| **Format** | Local-first browser web app & installable PWA (free, no sign-up required) |
+| **Workspace Modes** | Infinite Canvas (+ on-canvas Moodtone palettes, Text Lists, Image Grids & ComfyUI nodes), Moodflow (Storyboard & Animatic), Moodprompt (AI Prompts), Moodgantt (Planning) |
+| **Persistence & Export** | Browser IndexedDB (`LocalForage`) auto-save, compressed `.mood` (ZIP + WebP) archives, PNG, Sheet, PDF, print, and optional Google Drive sync |
+| **Cloud & Sharing** | Read-only share links with PIN, copy mode, client approvals, edge caching, and persistent encrypted OAuth sessions via Cloudflare Pages Functions + D1 |
+| **License** | GNU General Public License v3.0 ([`LICENSE`](LICENSE)) |
 
 ---
 
-## Screenshots
+## Workspace Modes & Screenshots
 
 ### 01 · Moodinfinite Canvas
-Free-form infinite board with images, video, text, comments, links, interactive Text Lists, on-canvas Moodtone palettes, interactive Image Grids, drawing, shapes with flowchart quick-add handles, connectors, eyedropper, measurements, minimap, and a New Board template menu with 7 starter templates (`Moodboard`, `Flowchart`, `Image grid`, `Mind map`, `Creative brief`, `Kanban`, `Color palette`).
+Free-form infinite canvas with images, video (with playback controls & frame extraction), Markdown text notes, comments, links, interactive Text Lists, on-canvas Moodtone palettes, interactive Image Grids, local ComfyUI AI generation nodes, freehand drawing, flowchart shapes with quick-add handles, connectors, eyedropper, measurements, minimap, and 7 starter templates (`Moodboard`, `Flowchart`, `Image grid`, `Mind map`, `Creative brief`, `Kanban`, `Color palette`).
 
 ![Moodinfinite Canvas](https://github.com/davidbrum25/moodinfinite/blob/main/_screenshots/01-canvas-moodboard.webp?raw=true)
 
 ### 02 · Moodflow (Storyboard & Animatic)
-Horizontal story frames with artwork, action/dialogue, duration, camera, status, on-frame sketching, Script view, and timed animatic playback.
+Horizontal story frames with artwork, action/dialogue, duration, camera, status lights, on-frame sketching, Script view, batch worker assignment, full-field Sheet/PDF/print export, and timed animatic playback.
 
 ![Moodflow](https://github.com/davidbrum25/moodinfinite/blob/main/_screenshots/03-moodflow.webp?raw=true)
 
 ### 03 · Moodtone (On-Canvas Palette)
-Interactive color palette object running directly inside Moodinfinite boards (via the left toolbar button or the `Color palette` template) with harmonies, shades, tones, swatch locks, reordering, one-click HEX/CSS copy, canvas image extraction, swatch export to boxes, and PNG export.
+Interactive color palette object directly inside Moodinfinite boards (via the left toolbar button or the `Color palette` template) with harmonies, shades, tones, swatch locks, reordering, one-click HEX/CSS copy, canvas image color extraction, swatch export to boxes, and PNG export (with automatic migration of legacy standalone Moodtone tabs).
 
 ![Moodtone](https://github.com/davidbrum25/moodinfinite/blob/main/_screenshots/02-moodtone.webp?raw=true)
 
 ### 04 · Moodprompt (AI Prompts)
-Private prompt library organized by platform (Midjourney, Flux, Sora, etc.), media type, two reference slots, tags, variables, and version history.
+Private prompt library organized by platform (Midjourney, Flux, Sora, Kling, etc.), media type, two reference slots, tags, variables, copy confirmation, and version history.
 
 ![Moodprompt](https://github.com/davidbrum25/moodinfinite/blob/main/_screenshots/05-moodprompt.webp?raw=true)
 
@@ -49,6 +61,7 @@ Timeline with groups, dated task bars, progress tracking, assignees, task depend
 * **Core Tools & Hotkeys:**
   * **Select (A):** The default tool for selecting and moving items.
   * **Add Image (I):** Add images from your computer, by pasting, or by drag-and-drop.
+  * **Add Video:** Place video references directly on the canvas with inline playback controls and frame extraction.
   * **Add Text (T):** Create rich Post-it notes with Markdown, custom fonts, and colors.
   * **Add Comment (N):** Sticky-note style annotations with optional icons.
   * **Add Link (K):** Place interactive hyperlinks with favicon previews on the canvas.
@@ -56,7 +69,7 @@ Timeline with groups, dated task bars, progress tracking, assignees, task depend
   * **Draw (D):** Freehand drawing and sketching.
   * **Add Arrow (Shift+A):** Draw directional arrows. Hold Shift to snap to 45° angles.
   * **Add Box (B) & Circle (C):** Geometric shapes with Fill or Stroke toggle, flowchart shape presets (`rectangle`, `rounded`, `diamond`, `pill`), and 4-side hover `+` handles to spawn connected nodes.
-  * **Measure (M):** Draw a measurement line in px, cm, or inches.
+  * **Measure (M) & Counter (#):** Draw measurement lines in px, cm, or inches, or drop sequence counters.
   * **Add Grid (Alt+G):** Create structured grids with adjustable rows and columns, plus per-cell hover controls to upload an image, pick from the Asset Library, toggle `Cover`/`Contain` fit, or clear the cell.
   * **Add Moodtone Palette:** Place an interactive Moodtone color palette widget directly on the canvas with harmonies, base swatches, lock/reorder controls, canvas image extraction, one-click HEX/CSS copy, swatch export to boxes, and PNG export.
   * **Eyedropper (E):** Pick any color directly from the canvas.
@@ -65,6 +78,12 @@ Timeline with groups, dated task bars, progress tracking, assignees, task depend
 * **History:** `Ctrl+Z` (Undo), `Ctrl+Shift+Z` (Redo).
 * **Selection:** `Ctrl+A` (Select All), `Ctrl+I` (Invert Selection).
 * **Export:** `Shift+S` (PNG export) or `Shift+C` (Copy to Clipboard).
+
+### Video Elements & Frame Extraction
+
+* **Inline Video Controls:** Clickable play overlay with play/pause (`Space`), next/previous frame stepping, timeline scrubber with time readout, and mute/unmute controls directly in the selection bar.
+* **Frame Extraction:** Capture any video frame directly onto the canvas as an image element for moodboarding or storyboard reference.
+* **Off-Screen Optimization:** Deferred off-screen video resource release and streamlined tick rendering keep large boards with video smooth during pan and zoom.
 
 ### View Navigation
 
@@ -157,49 +176,136 @@ Each Moodprompt file consists of **Prompt Cards**, which feature:
 * **LocalForage Auto-Saving:** Your entire workspace (projects, tabs, images, history) is silently saved in the browser's database and restored automatically on reload.
 * **Compressed `.mood` Exports:** Save projects as `.mood` files — ZIP archives containing the raw state and images compressed as `.webp` binaries for minimal file sizes.
 
+### Shareable Board Links & Client Approvals
+
+* **Read-Only Share Links (`modules/share.js`, `lib/share-api.js`):** Publish snapshot links backed by Google Drive + Cloudflare D1 without requiring collaborators to sign in.
+* **Access Controls & Copy Mode:** Protect links with an optional PIN, toggle between read-only `view` mode and `copy` mode (cloning a shared board into a visitor's workspace), and export PNG or print/PDF directly from the viewer.
+* **Client Approval Rounds:** Reviewers can submit `approved` or `changes_requested` decisions with notes directly from the shared link.
+* **Edge Caching & Reverse Proxy Support:** 10-minute edge cache with manual cache reset in the share modal, automated D1 cleanup migrations, and configurable CORS/base URL support for subpath reverse proxies (powering `brusan.ar/moodinfinite`).
+
+### Google Drive Cloud Sync & Persistent OAuth Sessions
+
+* **Personal Drive Storage (`cloud.js`):** Save and open `.mood` project files in a dedicated `Moodinfinite` folder in Google Drive, complete with storage meters, smart sync suspension, and file management.
+* **Persistent Sessions (`lib/auth-api.js`):** Authorization code exchange stores encrypted OAuth refresh tokens in Cloudflare D1 and mints fresh short-lived access tokens so users stay signed in across browser restarts without hourly re-authentication prompts.
+
+### Progressive Web App (PWA) & Mobile Support
+
+* **Installable App (`manifest.webmanifest`, `sw.js`, `modules/pwa.js`):** Install Moodinfinite on desktop or Android with offline asset caching, `.mood` OS file-handler integration, URL launch shortcuts (`?new=moodinfinite`, `?new=storyflow`, `?new=moodprompt`, `?new=moodgantt`), and touch-friendly grid image upload.
+
+### Privacy-First Analytics (Optional)
+
+* **Cookie-Free Telemetry (`lib/metrics-api.js`, `modules/metrics.js`, [`analytics.html`](analytics.html)):** Disabled by default in forks (`METRICS_ENABLED`). Stores only aggregated daily event rollups and rotating-hash daily unique visitor counts in D1—never raw IP addresses or user-agent strings—alongside optional Cloudflare Web Analytics script injection and an admin-restricted internal dashboard.
+
 ---
 
-## Getting Started
+## Architecture & Tech Stack
+
+* **Frontend (Zero-Bundler):** Vanilla JavaScript and native ES modules with no build step required — core canvas/board engine (`script.js`), modular features (`modules/`), Google Drive client (`cloud.js`), extracted core state/storage/DOM utilities (`core/`), dark mineral UI (`style.css`), Service Worker (`sw.js`), `LocalForage`, `JSZip`, and `jsPDF`.
+* **Dual-Runtime Backend:** Web-standard Fetch API handlers in `lib/` (`share-api.js`, `auth-api.js`, `metrics-api.js`) execute identically on **Cloudflare Pages Functions + D1** (`functions/api/`, `migrations/0001`–`0004`) in production and on **Node.js + SQLite (`node:sqlite`)** via [`server.js`](server.js) + [`lib/local-d1.js`](lib/local-d1.js) in local development.
+* **Local AI Integration:** Direct local ComfyUI HTTP/WebSocket bridge (`modules/comfy-client.js`, `modules/comfy-gen-node.js`, `workflows/`).
+
+### Project Structure
+
+```text
+moodinfinite/
+├── index.html              # App shell, toolbars, modals, and module entrypoints
+├── style.css               # Dark mineral theme, responsive boards, and share viewer UI
+├── script.js               # Infinite canvas engine, tools, Moodflow, Moodprompt & Moodgantt
+├── cloud.js                # Google Drive CloudSync, conflict handling & file picker
+├── sw.js                   # Service worker for offline PWA caching
+├── manifest.webmanifest    # PWA manifest, shortcuts, and .mood file handler
+├── server.js               # Local Node.js dev server + API router & COOP headers
+├── core/                   # Extracted DOM, state, storage, and utility helpers
+├── modules/                # ES modules (ComfyUI nodes, Moodtone, share, auth/metrics, PWA)
+├── lib/                    # Shared Web-standard API handlers & local SQLite D1 adapter
+├── functions/api/          # Cloudflare Pages Functions catch-all routes (/api/auth, /metrics, /share)
+├── migrations/             # Cloudflare D1 SQL schema migrations (0001–0004)
+├── workflows/              # Built-in ComfyUI API & Moodinfinite node workflow definitions
+├── tests/                  # End-to-end Puppeteer, API, auth, share, metrics & hot-path tests
+├── SHARE_SETUP.md          # Production setup guide for Cloudflare Pages + D1 + OAuth
+└── wrangler.example.jsonc  # Template Wrangler config for Pages Functions + D1 bindings
+```
+
+---
+
+## Getting Started & Local Development
 
 ### Prerequisites
 
+* **Node.js 22+** (required for the built-in `node:sqlite` driver used by [`lib/local-d1.js`](lib/local-d1.js) and backend test suites).
 * A modern web browser (Chrome, Firefox, Safari, or Edge).
 
-### Installation
+### Run Locally (Full Stack)
 
-1. Clone the repository:
+1. Clone the repository and install dependencies:
 
    ```bash
    git clone https://github.com/davidbrum25/moodinfinite.git
+   cd moodinfinite
+   npm install
    ```
 
-2. Navigate to the project directory:
+2. Start the local development server:
 
    ```bash
-   cd moodinfinite
+   npm run dev
    ```
 
-3. Open `index.html` in your web browser.
+   [`server.js`](server.js) starts on `http://127.0.0.1:3000` (configurable via `PORT` and `HOST`), sets `Cross-Origin-Opener-Policy: same-origin-allow-popups` for Google OAuth popups, automatically initializes a local SQLite database (`.mood-share-local.sqlite`) with all `migrations/*.sql` files via [`lib/local-d1.js`](lib/local-d1.js), and mounts `/api/share/*`, `/api/auth/*`, and `/api/metrics/*` locally with parity to Cloudflare Pages Functions.
 
-No build tools or servers required — it's a fully static web app!
+   > **Note:** If you only want to run the client-side canvas without cloud sharing, persistent OAuth, or analytics endpoints, `index.html` also works when served from any static web server.
+
+### Cloudflare Pages + D1 Deployment
+
+See [`SHARE_SETUP.md`](SHARE_SETUP.md) and [`wrangler.example.jsonc`](wrangler.example.jsonc) for instructions on configuring the `DB` D1 binding, applying migrations (`0001`–`0004`), setting secrets (`GOOGLE_DRIVE_API_KEY`, `SHARE_TOKEN_SECRET`, `GOOGLE_CLIENT_SECRET`), and enabling optional analytics environment variables (`METRICS_ENABLED`, `METRICS_ADMIN_SUBS`, `CF_WEB_ANALYTICS_TOKEN`).
+
+### Testing
+
+Run the main end-to-end Puppeteer and canvas hot-path regression suite (compared against [`tests/fixtures/hotpath-baseline.json`](tests/fixtures/hotpath-baseline.json)):
+
+```bash
+npm test
+```
+
+Additional targeted test suites:
+
+* `node tests/share.test.mjs` — Share links, PIN protection, copy mode, client approvals, edge cache & D1 cleanup
+* `node tests/auth.test.mjs` — Persistent OAuth code exchange, token encryption & session refresh
+* `node tests/cloud.test.mjs` — Google Drive CloudSync optimization & smart suspension
+* `node tests/metrics.test.mjs` — Privacy-first analytics ingestion, rollups & admin authentication
+* `node tests/pwa.test.mjs` — Web app manifest, service worker & PWA shortcuts
+* `node --test tests/comfy.test.mjs` — ComfyUI workflow & node port logic
 
 ---
 
-## Credits
+## Ownership, Credits & License
 
-Made by H. David Brum
+**Created and maintained by H. David Brum** ([BRUSAN](https://brusan.ar/) — visual development)
 
+* **Website / Live App:** [brusan.ar/moodinfinite](https://brusan.ar/moodinfinite) ([Showcase](https://brusan.ar/apps/moodinfinite))
 * **Email:** [davidbrum@gmail.com](mailto:davidbrum@gmail.com)
 * **Links:** [linktr.ee/davidbrum](https://linktr.ee/davidbrum)
+* **Support on Patreon:** [patreon.com/cw/bdvd](https://www.patreon.com/cw/bdvd)
 
-## Support the Project
+> **Authorship Note:** Moodinfinite is independently created, owned, and maintained by H. David Brum. Automated or bot-authored commits appearing in the Git history reflect personal AI-assisted development and testing workflows operated directly by the author.
 
-If you find this tool useful and want to help me build more, consider supporting me on Patreon. Your contributions keep the vibes flowing!  
-[Support on Patreon](https://www.patreon.com/cw/bdvd)
+### License
+
+Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICENSE) for details.
 
 ---
 
 ## Update Log
+
+### ✨ Latest on `main` (Post-v1.4.0)
+
+* **🎬 Video Controls & Frame Extraction (`ea82b73`):** Added clickable play overlay, inline timeline scrubber/step/mute controls, on-canvas video frame extraction, and deferred off-screen video cleanup + hot-path canvas optimizations.
+* **📊 Privacy-First Analytics (`456e369`):** Added cookie-free aggregated D1 metrics, optional Cloudflare Web Analytics integration, and an admin-only internal analytics dashboard (`analytics.html`).
+* **🔗 Shareable Board Links & Edge Caching (`0a73512`, `1c7a130`, `ef90164`):** Added read-only share links backed by Google Drive + Cloudflare D1 with optional PIN, copy mode, client review approvals, 10-minute edge cache with manual reset, D1 auto-cleanup, and subpath reverse-proxy support.
+* **🔐 Persistent Google Drive OAuth Sessions (`7a44b34`, `ea70bcc`):** Encrypted OAuth refresh tokens stored in D1 with hardened code-exchange retry/fallback diagnostics.
+* **📱 PWA & Mobile Support (`2506558`):** Added installable Android/Desktop PWA manifest, service worker, `.mood` file handler, board URL shortcuts, and touch grid image upload.
+
+---
 
 ### ✨ v1.4.0 (Templates, On-Canvas Moodtone, List QoL & Flyout Polish)
 
@@ -218,7 +324,7 @@ If you find this tool useful and want to help me build more, consider supporting
 * **🔌 Dynamic Multi-Port Routing:**
   * **Reference Image Input (`ref-in`):** Connect an image to the left side of the generator for image-to-image or editing models.
   * **Interactive Prompt Port (`prompt-in`):** Connect external text notes or click the **`+`** button directly inside the port to spawn a linked prompt note on the canvas.
-  * **Interactive Seed Port (`seed-in`):** Connect seed notes or counters, or click the **`+`** button to spawn a linked seed note.
+  * **Interactive Seed Port (`seed-in`):** Connect seed notes or counters, or click the **`+`** button to spawn and connect a linked seed note.
   * **Image Output Port (`out`):** Generated images appear as separate canvas elements to the right of the node, connected via dynamic router lines.
 * **📦 Batch Generation Stepper:** Configure batch quantities with an arrow stepper control; each batch image cycles seeds automatically.
 * **⌨️ Fast Shortcut (`Ctrl + Enter`):** Press `Ctrl + Enter` while inside the prompt textarea to start generating immediately.
@@ -287,7 +393,7 @@ If you find this tool useful and want to help me build more, consider supporting
 * **🖱️ Moodflow Minimap:** Added a dedicated horizontal scroll minimap timeline for Moodflow tabs. It includes live visual previews of your frames, a draggable camera viewport, and a skip-to-start button for rapid navigation.
 * **↔️ Horizontal Mousewheel Panning:** Scrolling your mouse wheel vertically inside a Moodflow tab now intuitively translates to smooth horizontal panning across your frames.
 * **🎯 Drag-and-Drop Indicators:** When reordering Moodflow cards, the drop zone now dynamically illuminates with your accent color and a subtle scale animation to clearly indicate where the card will be inserted.
-* **🏷️ Creation Tab Refinements:** Reorganized and renamed the creation buttons (Moodinfinite, Moodpront, Moodtone, Moodflow). They now display their signature brand colors seamlessly upon hover.
+* **🏷️ Creation Tab Refinements:** Reorganized and renamed the creation buttons (Moodinfinite, Moodprompt, Moodtone, Moodflow). They now display their signature brand colors seamlessly upon hover.
 * **🎛️ Moodflow Controls:** The frame duration input is now an interactive slider (0s to 60s). The camera property is now a structured dropdown menu with predefined framing options.
 
 ---

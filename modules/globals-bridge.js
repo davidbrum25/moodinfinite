@@ -43,10 +43,16 @@ import {
     __getScheduleAutoSave,
     __setScheduleAutoSave,
     _stripSyncMetadata,
+    captureVideoFrameCache,
+    configureVideoElement,
+    ensureVideoSrc,
     historyReplacer,
     markMediaCacheDirty,
     markMetaDirty,
+    pauseAndReleaseVideos,
+    pauseVideosInList,
     pruneUnusedMediaCaches,
+    releaseVideoSrc,
     restoreImages,
     saveSettings,
     saveToBrowser,
@@ -130,6 +136,8 @@ import {
 import {
     __getGetItemBoundingBox,
     __setGetItemBoundingBox,
+    __getSyncCanvasMinimap,
+    __setSyncCanvasMinimap,
     _getItemSelectionFrame,
     _measureTextNoteLayout,
     addItemToLayeredItems,
@@ -145,10 +153,14 @@ import {
     getItemPorts,
     getTextListLayout,
     groupSelectedItems,
+    isCanvasNavigating,
+    markCanvasNavigating,
     normalizeTextNoteDimensions,
     requestUpdate,
     resetBoard,
     resizeCanvas,
+    runVideoMaintenance,
+    scheduleVideoMaintenance,
     screenToWorld,
     syncActiveMoodboard,
     syncCanvasChrome,
@@ -164,6 +176,9 @@ import {
     __setDrawBoxItem,
     draw,
     drawTextItem,
+    getVideoPlayButtonRadius,
+    isVideoPlayButtonHit,
+    isVideoShowingPlayOverlay,
 } from './canvas-render.js';
 import {
     clearGenMetaSearch,
@@ -225,6 +240,8 @@ import {
 } from './layers-frames.js';
 import {
     __getHoveredItem,
+    __getUpdateToolbarPosition,
+    __setUpdateToolbarPosition,
     _closeAllToolGroupFlyouts,
     applyTextListBulkAction,
     cancelNoteEditing,
@@ -233,15 +250,19 @@ import {
     deleteSelectedItems,
     duplicateItems,
     editText,
+    extractVideoFrame,
     finishEditingText,
     getCheckboxHitIndex,
     getGridCellScreenMetrics,
     getHandleHitIndex,
+    getSelectedVideoItem,
     loadFilesIntoGridCells,
     onContextMenu,
     onDoubleClick,
     openComfySettings,
     pasteItems,
+    pauseVideoItem,
+    playVideoItem,
     positionToolGroupFlyout,
     processFiles,
     rejoinConnectorsAround,
@@ -249,11 +270,13 @@ import {
     setCurrentTool,
     showLinkInputModal,
     startMovingGenNode,
+    stepVideoFrame,
     syncTextListProperty,
+    syncVideoToolbarPlayback,
+    toggleVideoPlayPause,
     updateNoteDimensions,
     updateSelectionToolbar,
     updateTextListDimensions,
-    updateToolbarPosition,
     validateAndNormalizeLinkUrl,
 } from './canvas-interact.js';
 
@@ -375,12 +398,14 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
     _defineRO(target, 'helpModalOverlay', () => dom.helpModalOverlay);
     _defineRO(target, 'MIN_ZOOM', () => MIN_ZOOM);
 
-    // ── Category C: 5 Spy-Wrappable / Reassignable Functions ──
+    // ── Category C: Spy-Wrappable / Reassignable Functions ──
     _defineRW(target, 'getItemBoundingBox', __getGetItemBoundingBox, __setGetItemBoundingBox);
     _defineRW(target, 'drawBoxItem', __getDrawBoxItem, __setDrawBoxItem);
     _defineRW(target, 'scheduleAutoSave', __getScheduleAutoSave, __setScheduleAutoSave);
     _defineRW(target, 'switchTab', __getSwitchTab, __setSwitchTab);
     _defineRW(target, 'reloadCurrentProjectFromBlob', __getReloadCurrentProjectFromBlob, __setReloadCurrentProjectFromBlob);
+    _defineRW(target, 'syncCanvasMinimap', __getSyncCanvasMinimap, __setSyncCanvasMinimap);
+    _defineRW(target, 'updateToolbarPosition', __getUpdateToolbarPosition, __setUpdateToolbarPosition);
 
     // ── Category D: Standard Bridged Functions & Namespaces ──
     Object.assign(target, {
@@ -417,12 +442,18 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         showAndPositionMenu,
         showToast,
 
-        // storage.js (10)
+        // storage.js (16)
         _stripSyncMetadata,
+        captureVideoFrameCache,
+        configureVideoElement,
+        ensureVideoSrc,
         historyReplacer,
         markMediaCacheDirty,
         markMetaDirty,
+        pauseAndReleaseVideos,
+        pauseVideosInList,
         pruneUnusedMediaCaches,
+        releaseVideoSrc,
         restoreImages,
         saveSettings,
         saveToBrowser,
@@ -492,7 +523,7 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         loadSharedProjectFromBlob,
         saveProject,
 
-        // canvas-core.js (27)
+        // canvas-core.js
         _getItemSelectionFrame,
         _measureTextNoteLayout,
         addItemToLayeredItems,
@@ -508,10 +539,14 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         getItemPorts,
         getTextListLayout,
         groupSelectedItems,
+        isCanvasNavigating,
+        markCanvasNavigating,
         normalizeTextNoteDimensions,
         requestUpdate,
         resetBoard,
         resizeCanvas,
+        runVideoMaintenance,
+        scheduleVideoMaintenance,
         screenToWorld,
         syncActiveMoodboard,
         syncCanvasChrome,
@@ -524,9 +559,12 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         wcagContrast,
         mixHex,
 
-        // canvas-render.js (2)
+        // canvas-render.js (5)
         draw,
         drawTextItem,
+        getVideoPlayButtonRadius,
+        isVideoPlayButtonHit,
+        isVideoShowingPlayOverlay,
 
         // gen-meta-ui.js (7)
         clearGenMetaSearch,
@@ -586,7 +624,7 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         // layers-frames.js
         LayersFramesManager,
 
-        // canvas-interact.js (31)
+        // canvas-interact.js
         __getHoveredItem,
         _closeAllToolGroupFlyouts,
         applyTextListBulkAction,
@@ -596,15 +634,19 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         deleteSelectedItems,
         duplicateItems,
         editText,
+        extractVideoFrame,
         finishEditingText,
         getCheckboxHitIndex,
         getGridCellScreenMetrics,
         getHandleHitIndex,
+        getSelectedVideoItem,
         loadFilesIntoGridCells,
         onContextMenu,
         onDoubleClick,
         openComfySettings,
         pasteItems,
+        pauseVideoItem,
+        playVideoItem,
         positionToolGroupFlyout,
         processFiles,
         rejoinConnectorsAround,
@@ -612,11 +654,13 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         setCurrentTool,
         showLinkInputModal,
         startMovingGenNode,
+        stepVideoFrame,
         syncTextListProperty,
+        syncVideoToolbarPlayback,
+        toggleVideoPlayPause,
         updateNoteDimensions,
         updateSelectionToolbar,
         updateTextListDimensions,
-        updateToolbarPosition,
         validateAndNormalizeLinkUrl,
     });
 

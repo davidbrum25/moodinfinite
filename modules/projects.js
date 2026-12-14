@@ -37,6 +37,7 @@ import {
     historyReplacer,
     restoreImages,
     _restoreProjectItemsAndAlignHistory,
+    captureVideoFrameCache,
     pauseAndReleaseVideos,
     pruneUnusedMediaCaches,
     scheduleOrphanMediaPrune,
@@ -1416,8 +1417,12 @@ function _realSwitchTab(projectId, options) {
                 if (!Array.isArray(itemList)) return;
                 itemList.forEach((item) => {
                     if (!item || typeof item !== 'object') return;
-                    if (item.type === 'video' && item.video && !item.video.paused) {
-                        item.video.pause();
+                    if (item.type === 'video' && item.video) {
+                        if (!item.video.paused) {
+                            captureVideoFrameCache(item);
+                            item.video.pause();
+                        }
+                        item.video._playPending = false;
                     } else if (item.type === 'group' && Array.isArray(item.items)) {
                         pauseAllVideos(item.items);
                     }

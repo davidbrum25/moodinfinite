@@ -295,6 +295,22 @@
                 padding: .5rem;
             }
 
+            .video-tools-container {
+                border-right: none;
+                border-bottom: 1px solid var(--border-color);
+                padding-right: 0;
+                margin-right: 0;
+                padding-bottom: 0.35rem;
+                margin-bottom: 0.2rem;
+                width: 100%;
+                justify-content: center;
+                flex-wrap: wrap;
+            }
+
+            .video-seek-slider {
+                inline-size: 110px;
+            }
+
             #help-modal {
                 padding: 1.5rem;
                 width: min(800px, 95vw);
