@@ -727,6 +727,159 @@ export function addStoryflowFrames(project, count) {
     return n;
 }
 
+export function createStoryflowFrame(options = {}) {
+    if (isShareReadOnly()) return { ok: false, error: 'Read-only mode' };
+    const {
+        title = '',
+        description = '',
+        scene = '',
+        duration = '3s',
+        camera = '',
+        audio = '',
+        artist = '',
+        status = '',
+        imageId = null,
+        imageSrc = null,
+        index = null,
+        projectId = null,
+        createBoardIfMissing = true,
+    } = (options && typeof options === 'object') ? options : {};
+
+    let project = null;
+    if (projectId != null && String(projectId).trim() !== '') {
+        project = state.projects.find((p) => p && String(p.id) === String(projectId)) || null;
+        if (!project || project.type !== 'storyflow') {
+            return { ok: false, error: 'Target Moodflow board not found' };
+        }
+    } else {
+        project = state.projects.find((p) => p && (p.id === state.activeProjectId || String(p.id) === String(state.activeProjectId))) || null;
+        if (!project || project.type !== 'storyflow') {
+            const activeGroupId = project?.groupId ? String(project.groupId) : '';
+            project = (activeGroupId
+                ? state.projects.find((p) => p && p.type === 'storyflow' && String(p.groupId || '') === activeGroupId)
+                : null)
+                || state.projects.find((p) => p && p.type === 'storyflow')
+                || null;
+            if (!project) {
+                if (createBoardIfMissing === false) {
+                    return { ok: false, error: 'No Moodflow storyboard tab available' };
+                }
+                createNewProject('storyflow');
+                project = state.projects.find((p) => p && (p.id === state.activeProjectId || String(p.id) === String(state.activeProjectId)))
+                    || state.projects.find((p) => p && p.type === 'storyflow')
+                    || null;
+            }
+        }
+    }
+
+    if (!project || project.type !== 'storyflow') {
+        return { ok: false, error: 'Target Moodflow board not found' };
+    }
+
+    if (String(project.id) !== String(state.activeProjectId)) {
+        switchTab(project.id);
+    }
+
+    if (!project.data || typeof project.data !== 'object') project.data = {};
+    if (!Array.isArray(project.data.frames)) project.data.frames = [];
+
+    _ensureStoryflowHistoryBaseline(project);
+
+    const cleanTitle = title == null ? '' : String(title).trim();
+    const cleanDesc = description == null ? '' : String(description).trim();
+    const cleanScene = scene == null ? '' : String(scene).trim();
+    const cleanCamera = camera == null ? '' : String(camera).trim();
+    const cleanAudio = audio == null ? '' : String(audio).trim();
+    const cleanArtist = artist == null ? '' : String(artist).trim();
+    const rawStatus = String(status || '').trim().toLowerCase();
+    const normalizedStatus = rawStatus === 'approved' ? 'approved' : (rawStatus === 'wip' ? 'wip' : null);
+    const durationStr = parseStoryflowDuration(duration, 3) + 's';
+
+    let resolvedImage = null;
+    if (imageId || imageSrc) {
+        const cache = state.globalImageCache || {};
+        if (typeof imageId === 'string' && imageId.trim()) {
+            const cleanId = imageId.trim();
+            if (Object.prototype.hasOwnProperty.call(cache, cleanId) && cache[cleanId]) {
+                resolvedImage = cleanId;
+            } else if (_isSafeInlineImageDataUrl(cleanId)) {
+                resolvedImage = cleanId;
+            }
+        }
+        if (!resolvedImage && typeof imageSrc === 'string' && imageSrc.trim()) {
+            const cleanSrc = imageSrc.trim();
+            if (Object.prototype.hasOwnProperty.call(cache, cleanSrc) && cache[cleanSrc]) {
+                resolvedImage = cleanSrc;
+            } else if (_isSafeInlineImageDataUrl(cleanSrc)) {
+                resolvedImage = cleanSrc;
+            }
+        }
+        if (!resolvedImage && typeof imageId === 'string' && /^[a-zA-Z0-9._-]+$/.test(imageId.trim())) {
+            resolvedImage = imageId.trim();
+        }
+    }
+
+    const frame = {
+        id: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        title: cleanTitle,
+        scene: cleanScene,
+        image: resolvedImage,
+        description: cleanDesc,
+        meta: {
+            duration: durationStr,
+            camera: cleanCamera,
+            audio: cleanAudio,
+            artist: cleanArtist,
+            scene: cleanScene,
+            status: normalizedStatus,
+        },
+    };
+
+    const parsedIdx = (index != null && index !== '' && typeof index !== 'boolean') ? Number(index) : NaN;
+    let frameIndex;
+    if (Number.isInteger(parsedIdx) && parsedIdx >= 0 && parsedIdx <= project.data.frames.length) {
+        project.data.frames.splice(parsedIdx, 0, frame);
+        frameIndex = parsedIdx;
+    } else {
+        project.data.frames.push(frame);
+        frameIndex = project.data.frames.length - 1;
+    }
+
+    state.storyflowSelectedFrameId = frame.id;
+    _recordStoryflowHistoryMutation(project);
+    renderStoryflowView(project);
+    saveToBrowser();
+
+    if (typeof document !== 'undefined') {
+        const targetIdStr = String(frame.id);
+        const cards = document.querySelectorAll('#storyflow-scroll-area .story-card, #storyflow-cards-grid .story-card, #storyflow-container .story-card');
+        for (const cardEl of cards) {
+            if (cardEl && cardEl.dataset && cardEl.dataset.frameId === targetIdStr) {
+                if (typeof cardEl.scrollIntoView === 'function') {
+                    cardEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+                }
+                break;
+            }
+        }
+    }
+
+    return {
+        ok: true,
+        projectId: String(project.id),
+        projectName: project.name || 'Story',
+        frameId: String(frame.id),
+        frameIndex,
+        totalFrames: project.data.frames.length,
+        frame: {
+            id: String(frame.id),
+            title: frame.title,
+            scene: frame.scene,
+            description: frame.description,
+            meta: { ...frame.meta },
+        },
+    };
+}
+
 export function sendPromptToMoodflowFrame({ title, text, imageId, imageSrc } = {}) {
     if (isShareReadOnly()) return { ok: false, reason: 'readonly' };
     let project = state.projects.find((p) => p && (p.id === state.activeProjectId || String(p.id) === String(state.activeProjectId)));
