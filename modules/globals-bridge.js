@@ -132,6 +132,7 @@ import {
     loadSharedProjectFromBlob,
     packImageEntryForZip,
     saveProject,
+    unpackMoodpromptsBlob,
 } from './bundle.js';
 import {
     __getGetItemBoundingBox,
@@ -522,6 +523,7 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         loadProject,
         loadSharedProjectFromBlob,
         saveProject,
+        unpackMoodpromptsBlob,
 
         // canvas-core.js
         _getItemSelectionFrame,

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.6.1-r3-merge';
+const CACHE_VERSION = 'v1.6.2-mp-sync';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 

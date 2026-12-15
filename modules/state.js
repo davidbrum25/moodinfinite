@@ -110,7 +110,10 @@ export function createDefaultMoodpromptsStore() {
         updatedAt: 0,
         prompts: [],
         variables: {},
+        variableMeta: {},
         customProviders: [],
+        deletedPrompts: {},
+        deletedCustomProviders: {},
         uiState: {
             desktopOpen: false,
             panelWidth: 400,
@@ -121,6 +124,46 @@ export function createDefaultMoodpromptsStore() {
             showPreview: false,
         },
     };
+}
+
+function _normalizeTimestampTombstoneMap(rawMap, maxEntries) {
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return {};
+    const entries = [];
+    for (const [rawKey, rawTs] of Object.entries(rawMap)) {
+        const key = String(rawKey || '').trim();
+        if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        const ts = Number(rawTs);
+        if (Number.isFinite(ts) && ts > 0) {
+            entries.push([key, Math.round(ts)]);
+        }
+    }
+    if (entries.length > maxEntries) {
+        entries.sort((a, b) => b[1] - a[1]);
+        entries.length = maxEntries;
+    }
+    const out = {};
+    for (const [key, ts] of entries) {
+        out[key] = ts;
+    }
+    return out;
+}
+
+function _normalizeVariableMetaMap(rawMeta, variablesObj) {
+    if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return {};
+    const out = {};
+    for (const [rawKey, entry] of Object.entries(rawMeta)) {
+        const key = String(rawKey || '').trim();
+        if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        if (!entry || typeof entry !== 'object') continue;
+        const rawTs = Number(entry.updatedAt);
+        const updatedAt = (Number.isFinite(rawTs) && rawTs > 0) ? Math.round(rawTs) : 0;
+        const deleted = Boolean(entry.deleted);
+        const isPresent = Boolean(variablesObj && Object.prototype.hasOwnProperty.call(variablesObj, key));
+        if (updatedAt > 0 || deleted || isPresent) {
+            out[key] = deleted ? { updatedAt, deleted: true } : { updatedAt };
+        }
+    }
+    return out;
 }
 
 export function normalizeMoodpromptsStore(raw) {
@@ -136,18 +179,22 @@ export function normalizeMoodpromptsStore(raw) {
         ? Math.round(parsedWidth)
         : def.uiState.panelWidth;
     const rawUpdatedAt = Number(raw.updatedAt);
+    const variables = (raw.variables && typeof raw.variables === 'object' && !Array.isArray(raw.variables))
+        ? { ...raw.variables }
+        : {};
     const out = {
         schemaVersion: 2,
         updatedAt: (Number.isFinite(rawUpdatedAt) && rawUpdatedAt > 0) ? rawUpdatedAt : 0,
         prompts: Array.isArray(raw.prompts)
             ? raw.prompts.filter((p) => p && typeof p === 'object')
             : [],
-        variables: (raw.variables && typeof raw.variables === 'object' && !Array.isArray(raw.variables))
-            ? { ...raw.variables }
-            : {},
+        variables,
+        variableMeta: _normalizeVariableMetaMap(raw.variableMeta, variables),
         customProviders: Array.isArray(raw.customProviders)
             ? raw.customProviders.filter((cp) => cp && typeof cp === 'object')
             : [],
+        deletedPrompts: _normalizeTimestampTombstoneMap(raw.deletedPrompts, 500),
+        deletedCustomProviders: _normalizeTimestampTombstoneMap(raw.deletedCustomProviders, 200),
         uiState: {
             desktopOpen: Boolean(rawUi.desktopOpen),
             panelWidth,
@@ -164,6 +211,13 @@ export function normalizeMoodpromptsStore(raw) {
     if (typeof raw._cloudFileName === 'string' && raw._cloudFileName) out._cloudFileName = raw._cloudFileName;
     if (typeof raw._cloudSaved === 'boolean') out._cloudSaved = raw._cloudSaved;
     if (typeof raw._cloudSynced === 'boolean') out._cloudSynced = raw._cloudSynced;
+    if (Number.isFinite(Number(raw._cloudSavedAt)) && Number(raw._cloudSavedAt) > 0) {
+        out._cloudSavedAt = Number(raw._cloudSavedAt);
+    }
+    if (typeof raw._cloudAccountEmail === 'string' && raw._cloudAccountEmail.trim()) {
+        out._cloudAccountEmail = raw._cloudAccountEmail.trim().toLowerCase();
+    }
+    if (typeof raw._cloudDirty === 'boolean') out._cloudDirty = raw._cloudDirty;
     return out;
 }
 

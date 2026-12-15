@@ -55,6 +55,7 @@ import {
 } from './projects.js';
 import {
     importLegacyMoodpromptData,
+    mergeCloudMoodpromptsData,
     migrateLegacyMoodpromptTabs,
     openMoodprompts,
 } from './moodprompts.js';
@@ -536,6 +537,33 @@ async function _extractMoodpromptZipImages(zip, rootDirName, data) {
         }
     }
     return extractedImages;
+}
+
+export async function unpackMoodpromptsBlob(blob) {
+    if (!blob || typeof window === 'undefined' || typeof window.JSZip?.loadAsync !== 'function') {
+        return null;
+    }
+    const zip = await window.JSZip.loadAsync(blob);
+    const rootKey = Object.keys(zip.files).find((k) => k.endsWith('data.json'));
+    if (!rootKey) return null;
+    const rootDirName = rootKey.split('data.json')[0];
+    const jsonStr = await zip.file(rootKey).async('string');
+    const data = JSON.parse(jsonStr);
+    if (!data || typeof data !== 'object' || !Array.isArray(data.prompts)) return null;
+
+    const imageMap = await _extractMoodpromptZipImages(zip, rootDirName, data);
+    if (data.globalImageCache && typeof data.globalImageCache === 'object') {
+        for (const [id, val] of Object.entries(data.globalImageCache)) {
+            if (_isSafeImportedCacheKey(id) && _isSafeInlineImageDataUrl(val) && !Object.prototype.hasOwnProperty.call(imageMap, id)) {
+                imageMap[id] = val.trim();
+            }
+        }
+    }
+    delete data.globalImageCache;
+    delete data.globalVideoCache;
+    _stripSyncMetadata(data);
+    _sanitizeImportedBoardData(data, { ...state.globalImageCache, ...imageMap }, state.globalVideoCache);
+    return { data, imageMap };
 }
 
 export function loadFileAsNewTab(fileContent, fileName, opts = null) {
@@ -1400,9 +1428,35 @@ export function loadFileFromObject(t, opts = null) {
 
             if (data && Array.isArray(data.prompts)) {
                 const extractedImages = await _extractMoodpromptZipImages(zip, rootDirName, data);
+                if (data.globalImageCache && typeof data.globalImageCache === 'object') {
+                    for (const [id, val] of Object.entries(data.globalImageCache)) {
+                        if (_isSafeImportedCacheKey(id) && _isSafeInlineImageDataUrl(val) && !Object.prototype.hasOwnProperty.call(extractedImages, id)) {
+                            extractedImages[id] = val.trim();
+                        }
+                    }
+                }
                 delete data.globalImageCache;
                 delete data.globalVideoCache;
                 _stripSyncMetadata(data);
+                if (opts && opts.mergeGlobalSync === true) {
+                    _sanitizeImportedBoardData(data, { ...state.globalImageCache, ...extractedImages }, state.globalVideoCache);
+                    const mergeRes = await mergeCloudMoodpromptsData(data, {
+                        imageMap: extractedImages,
+                        skipSave: true,
+                    });
+                    await saveMoodpromptsStore(true, { fromCloudSync: true });
+                    const isDesktop = typeof window === 'undefined' || !window.matchMedia || !window.matchMedia('(max-width: 768px)').matches;
+                    const activeProj = state.projects.find((p) => p && (p.id === state.activeProjectId || String(p.id) === String(state.activeProjectId)));
+                    if (!isShareReadOnly() && isDesktop && (!activeProj || activeProj.type === 'moodinfinite' || activeProj.type === 'storyflow')) {
+                        openMoodprompts({ focus: false });
+                    }
+                    return {
+                        importedToMoodprompts: true,
+                        mergedCloudSync: true,
+                        importedCount: (mergeRes.addedFromRemote || 0) + (mergeRes.updatedFromRemote || 0),
+                        mergeResult: mergeRes,
+                    };
+                }
                 const created = loadFileAsNewTab(data, t.name, {
                     imageMap: extractedImages,
                     deferSave: true,

@@ -1516,7 +1516,15 @@ export async function loadWorkspace({ applyToState = true } = {}) {
                     const moodpromptsIsFresh = hasValidSnapTs && snapSavedAt >= moodpromptsIdbUpdatedAt;
                     if (hasSnapMoodprompts && moodpromptsIsFresh) {
                         loadedMoodprompts = normalizeMoodpromptsStore(snapshot.moodprompts);
-                        if (!loadedMoodprompts.updatedAt && snapSavedAt > 0) {
+                        const hasRecoveredMpContent = Boolean(
+                            loadedMoodprompts.prompts.length > 0
+                            || Object.keys(loadedMoodprompts.variables || {}).length > 0
+                            || loadedMoodprompts.customProviders.length > 0
+                            || Object.keys(loadedMoodprompts.deletedPrompts || {}).length > 0
+                            || Object.keys(loadedMoodprompts.deletedCustomProviders || {}).length > 0
+                            || loadedMoodprompts._cloudDirty === true
+                        );
+                        if (!loadedMoodprompts.updatedAt && snapSavedAt > 0 && hasRecoveredMpContent) {
                             loadedMoodprompts.updatedAt = snapSavedAt;
                         }
                         markMetaDirty('moodprompts');
@@ -1957,28 +1965,39 @@ export function saveToBrowser(opts = {}) {
     });
 }
 
-export function saveMoodpromptsStore(immediate = false) {
+export function saveMoodpromptsStore(immediate = false, opts = {}) {
     if (isShareReadOnly()) return Promise.resolve();
     if (!state.moodpromptsStore || typeof state.moodpromptsStore !== 'object' || Array.isArray(state.moodpromptsStore)) {
         state.moodpromptsStore = createDefaultMoodpromptsStore();
     }
+    const { uiOnly = false, fromCloudSync = false } = (opts && typeof opts === 'object') ? opts : {};
     const now = Date.now();
     state.moodpromptsStore.schemaVersion = 2;
-    state.moodpromptsStore.updatedAt = now;
+    if (!uiOnly && !fromCloudSync) {
+        state.moodpromptsStore.updatedAt = now;
+        state.moodpromptsStore._cloudDirty = true;
+    }
     markMetaDirty('moodprompts');
     const workersList = getSharedWorkers();
     const snapSeq = ++_pendingAutosaveSeq;
     _hasPendingAutoSave = true;
-    if (immediate) {
-        clearTimeout(autoSaveTimeout);
-        autoSaveTimeout = null;
-        const flushMetaOnly = !_pendingBoardChanges;
-        _writePendingAutosaveSnapshot(snapSeq, workersList, now, { metaOnly: flushMetaOnly });
-        return saveToBrowser({ metaOnly: flushMetaOnly });
+    const persistPromise = immediate
+        ? (() => {
+            clearTimeout(autoSaveTimeout);
+            autoSaveTimeout = null;
+            const flushMetaOnly = !_pendingBoardChanges;
+            _writePendingAutosaveSnapshot(snapSeq, workersList, now, { metaOnly: flushMetaOnly });
+            return saveToBrowser({ metaOnly: flushMetaOnly });
+        })()
+        : (() => {
+            _writePendingAutosaveSnapshot(snapSeq, workersList, now, { metaOnly: true });
+            scheduleAutoSave({ metaOnly: true });
+            return Promise.resolve();
+        })();
+    if (!uiOnly && !fromCloudSync && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('moodprompts:content-changed', { detail: { updatedAt: now } }));
     }
-    _writePendingAutosaveSnapshot(snapSeq, workersList, now, { metaOnly: true });
-    scheduleAutoSave({ metaOnly: true });
-    return Promise.resolve();
+    return persistPromise;
 }
 
 export function getStats() {
@@ -2176,6 +2195,9 @@ export function _stripSyncMetadata(dataObj) {
     delete dataObj._cloudModifiedTime;
     delete dataObj._cloudVersion;
     delete dataObj._cloudSaved;
+    delete dataObj._cloudSavedAt;
+    delete dataObj._cloudAccountEmail;
+    delete dataObj._cloudDirty;
     delete dataObj._cloudSynced;
     delete dataObj._cloudBundleFileId;
     delete dataObj._cloudBundleFileName;

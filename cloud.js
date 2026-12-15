@@ -62,6 +62,9 @@ const CloudSync = (() => {
     const BACKOFF_MAX_MS = 1_800_000;
     const STORAGE_CACHE_TTL_MS = 300_000;
     const ACTIVITY_THROTTLE_MS = 10_000;
+    const MP_AUTOSYNC_DEBOUNCE_MS = 4000;
+    const MP_REMOTE_PRECHECK_TTL_MS = 30_000;
+    const MP_PANEL_OPEN_CHECK_COOLDOWN_MS = 60_000;
     const SESSION_STORAGE_KEY = 'moodinfinite_cloud_session'; // Legacy read-only key for automatic migration
     const SESSION_HINT_KEY = 'moodinfinite_cloud_session_hint'; // Non-sensitive boolean hint ('1')
     const TOKEN_CACHE_KEY = 'moodinfinite_cloud_token_cache';
@@ -95,6 +98,12 @@ const CloudSync = (() => {
     let _storageInFlight = null;
     let _lastActivityReport = 0;
     let _lifecycleWired = false;
+    let _mpSyncInFlight = null;
+    let _mpAutoSyncTimer = null;
+    let _mpSyncState = 'signed-out';
+    let _mpBootstrappedForEmail = null;
+    let _lastMpRemoteCheckAt = 0;
+    let _mpPendingResync = false;
     const _webpBlobCache = window._webpBlobCache || {};     // Share the in-memory cache with script.js
 
     // Pending callback queues after auth
@@ -255,7 +264,7 @@ const CloudSync = (() => {
     }
 
     function _hasSyncableContext() {
-        return Boolean(_userInfo && (_isTokenValid() || _hasSessionHint()) && _getActiveLinkedProject() && navigator.onLine !== false);
+        return Boolean(_userInfo && (_isTokenValid() || _hasSessionHint()) && (_getActiveLinkedProject() || _getLinkedMoodpromptsFileId()) && navigator.onLine !== false);
     }
 
     function _clearSyncTimer() {
@@ -356,6 +365,7 @@ const CloudSync = (() => {
                         _scheduleNextPoll();
                     }
                     window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: true } }));
+                    _bootstrapMoodpromptsSyncIfReady();
                     return _accessToken;
                 }
                 if (res.status === 401) {
@@ -363,6 +373,7 @@ const CloudSync = (() => {
                     _clearTokenCache();
                     _accessToken = null;
                     _tokenExpiry = 0;
+                    _refreshMoodpromptsSyncIndicator();
                     return null;
                 }
                 if (!silent) {
@@ -429,6 +440,7 @@ const CloudSync = (() => {
                 _scheduleNextPoll();
             }
             window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: true } }));
+            _bootstrapMoodpromptsSyncIfReady();
             _resolvePendingAuth(_accessToken);
         } catch (err) {
             console.error('[CloudSync] Failed to exchange OAuth code:', err?.message || err, {
@@ -496,6 +508,7 @@ const CloudSync = (() => {
                 if (_hasSyncableContext() && !_isSuspended) {
                     _scheduleNextPoll();
                 }
+                _bootstrapMoodpromptsSyncIfReady();
             } else {
                 void _refreshFromSession({ silent: true });
             }
@@ -532,6 +545,7 @@ const CloudSync = (() => {
                     _scheduleNextPoll();
                 }
                 window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: true } }));
+                _bootstrapMoodpromptsSyncIfReady();
                 _resolvePendingAuth(_accessToken);
             })
             .catch(err => {
@@ -998,6 +1012,10 @@ const CloudSync = (() => {
         _userInfo = null;
         _folderId = null;
         _clearSyncTimer();
+        _clearMpAutoSyncTimer();
+        _mpBootstrappedForEmail = null;
+        _lastMpRemoteCheckAt = 0;
+        _mpPendingResync = false;
         _invalidateStorageCache();
         _backoffAttempts = 0;
         _backoffUntil = 0;
@@ -1007,6 +1025,7 @@ const CloudSync = (() => {
         // Clear persisted session
         localStorage.removeItem('moodinfinite_cloud_user');
         _updateUI_loggedOut();
+        _setMoodpromptsSyncState('signed-out');
         window.dispatchEvent(new CustomEvent('cloudsync:auth-changed', { detail: { loggedIn: false } }));
         showCloudToast('Signed out from Google Drive.', 'success');
     }
@@ -1023,6 +1042,10 @@ const CloudSync = (() => {
         _userInfo = null;
         _folderId = null;
         _clearSyncTimer();
+        _clearMpAutoSyncTimer();
+        _mpBootstrappedForEmail = null;
+        _lastMpRemoteCheckAt = 0;
+        _mpPendingResync = false;
         _invalidateStorageCache();
         _backoffAttempts = 0;
         _backoffUntil = 0;
@@ -1032,6 +1055,7 @@ const CloudSync = (() => {
         // Clear persisted session so we show the account picker freshly
         localStorage.removeItem('moodinfinite_cloud_user');
         _updateUI_loggedOut();
+        _setMoodpromptsSyncState('signed-out');
         if (!_ready || !_tokenClient) {
             showCloudToast('Google sign-in is still loading. Try again in a moment.', 'error');
             return;
@@ -1248,24 +1272,41 @@ const CloudSync = (() => {
                 const blob = await downloadFile(fileId);
                 const file = new File([blob], meta.name || 'project.mood');
 
+                const isGlobalSyncFile = meta?.appProperties?.boardType === 'moodprompts_global'
+                    || /^moodprompts(?:_global)?\.mood$/i.test(String(meta?.name || ''));
+
                 // Reuse the existing loadFileFromObject function (returns Promise<project | importResult>)
-                const newProj = await window.loadFileFromObject(file, { silentToast: true });
+                const newProj = await window.loadFileFromObject(file, {
+                    silentToast: true,
+                    mergeGlobalSync: isGlobalSyncFile,
+                });
                 if (!newProj) {
                     throw new Error('Failed to unpack loaded project');
                 }
 
                 if (newProj.importedToMoodprompts) {
-                    const isGlobalSyncFile = meta?.appProperties?.boardType === 'moodprompts_global'
-                        || /^moodprompts(?:_global)?\.mood$/i.test(String(meta?.name || ''));
                     const mpStore = window.MoodpromptsManager?.getStore?.();
                     if (isGlobalSyncFile && mpStore && typeof mpStore === 'object') {
                         mpStore._cloudFileId = fileId;
                         if (meta.modifiedTime) mpStore._cloudModifiedTime = meta.modifiedTime;
                         if (meta.version) mpStore._cloudVersion = meta.version;
                         mpStore._cloudFileName = meta.name || 'moodprompts.mood';
+                        const acctEmail = _getCurrentAccountEmail();
+                        if (acctEmail) mpStore._cloudAccountEmail = acctEmail;
                         mpStore._cloudSaved = true;
-                        await window.MoodStorage?.saveMoodpromptsStore?.(true);
+                        if (newProj.mergeResult?.needsPush) {
+                            const mpBlob = await _buildMoodpromptsBlob();
+                            if (mpBlob) {
+                                const patchRes = await _patchFile(fileId, mpBlob);
+                                if (patchRes?.modifiedTime) mpStore._cloudModifiedTime = patchRes.modifiedTime;
+                                if (patchRes?.version) mpStore._cloudVersion = patchRes.version;
+                            }
+                        }
+                        mpStore._cloudDirty = false;
                         mpStore._cloudSavedAt = Number(mpStore.updatedAt) || Date.now();
+                        await window.MoodStorage?.saveMoodpromptsStore?.(true, { fromCloudSync: true });
+                        _lastMpRemoteCheckAt = Date.now();
+                        _setMoodpromptsSyncState('synced');
                     }
                     _pollStep = 0;
                     _backoffAttempts = 0;
@@ -1279,6 +1320,7 @@ const CloudSync = (() => {
                         'success'
                     );
                     updateBottomLeftIndicator();
+                    if (isGlobalSyncFile) _scheduleNextPoll();
                     setCloudStatus('synced');
                     return newProj;
                 }
@@ -1479,6 +1521,9 @@ const CloudSync = (() => {
         delete dataObj._cloudModifiedTime;
         delete dataObj._cloudVersion;
         delete dataObj._cloudSaved;
+        delete dataObj._cloudSavedAt;
+        delete dataObj._cloudAccountEmail;
+        delete dataObj._cloudDirty;
         delete dataObj._cloudSynced;
         delete dataObj._localModified;
         delete dataObj._isDirty;
@@ -1678,7 +1723,10 @@ const CloudSync = (() => {
             updatedAt: Number(store.updatedAt) || Date.now(),
             prompts: Array.isArray(store.prompts) ? store.prompts : [],
             variables: (store.variables && typeof store.variables === 'object') ? store.variables : {},
+            variableMeta: (store.variableMeta && typeof store.variableMeta === 'object') ? store.variableMeta : {},
             customProviders: Array.isArray(store.customProviders) ? store.customProviders : [],
+            deletedPrompts: (store.deletedPrompts && typeof store.deletedPrompts === 'object') ? store.deletedPrompts : {},
+            deletedCustomProviders: (store.deletedCustomProviders && typeof store.deletedCustomProviders === 'object') ? store.deletedCustomProviders : {},
         }));
         _stripCloudSyncKeys(payload);
 
@@ -1798,81 +1846,505 @@ const CloudSync = (() => {
         return zip.generateAsync({ type: 'blob' });
     }
 
-    async function syncMoodpromptsToDrive(isAutoSave = false) {
-        if (window.__moodShareViewerMode) return null;
-        const store = window.MoodpromptsManager?.getStore?.();
-        if (!store) return null;
+    const MP_SYNC_FALLBACK_LABELS = {
+        'signed-out': 'Sign in to sync Moodprompts with Google Drive',
+        'synced': 'Moodprompts synced with Google Drive',
+        'syncing': 'Syncing Moodprompts with Google Drive…',
+        'pending': 'Unsaved Moodprompts changes — syncing to Drive…',
+        'offline': 'Offline — Moodprompts changes saved locally and queued for Drive',
+        'error': 'Moodprompts Drive sync error — click to retry',
+    };
 
-        try {
-            if (!isAutoSave) {
-                setCloudStatus('syncing');
-                await _ensureAuth();
-                showCloudToast('Syncing Moodprompts to Google Drive…', 'info');
-            } else if (!_isTokenValid()) {
-                return null;
+    const MP_SYNC_I18N_KEYS = {
+        'signed-out': 'mpSyncSignedOut',
+        'synced': 'mpSyncSynced',
+        'syncing': 'mpSyncSyncing',
+        'pending': 'mpSyncPending',
+        'offline': 'mpSyncOffline',
+        'error': 'mpSyncError',
+    };
+
+    const MP_SYNC_ICONS = {
+        'signed-out': 'lucide:cloud-off',
+        'synced': 'lucide:cloud',
+        'syncing': 'lucide:cloud-sync',
+        'pending': 'lucide:cloud',
+        'offline': 'lucide:cloud-off',
+        'error': 'lucide:cloud-alert',
+    };
+
+    function _getCurrentAccountEmail() {
+        return String(_userInfo?.email || '').trim().toLowerCase();
+    }
+
+    function _hasLocalMoodpromptsContent(store) {
+        if (!store || typeof store !== 'object') return false;
+        if (Array.isArray(store.prompts) && store.prompts.length > 0) return true;
+        if (store.variables && typeof store.variables === 'object' && Object.keys(store.variables).length > 0) return true;
+        if (Array.isArray(store.customProviders) && store.customProviders.length > 0) return true;
+        if (store.deletedPrompts && typeof store.deletedPrompts === 'object' && Object.keys(store.deletedPrompts).length > 0) return true;
+        if (store.deletedCustomProviders && typeof store.deletedCustomProviders === 'object' && Object.keys(store.deletedCustomProviders).length > 0) return true;
+        return false;
+    }
+
+    function _reconcileMoodpromptsAccount(store) {
+        if (!store || typeof store !== 'object') return false;
+        const currentEmail = _getCurrentAccountEmail();
+        if (!currentEmail) return false;
+        const prevEmail = typeof store._cloudAccountEmail === 'string'
+            ? store._cloudAccountEmail.trim().toLowerCase()
+            : '';
+        if (prevEmail && prevEmail !== currentEmail) {
+            delete store._cloudFileId;
+            delete store._cloudModifiedTime;
+            delete store._cloudVersion;
+            delete store._cloudSavedAt;
+            store._cloudSaved = false;
+            store._cloudAccountEmail = currentEmail;
+            if (_hasLocalMoodpromptsContent(store)) {
+                store._cloudDirty = true;
             }
-
-            const blob = await _buildMoodpromptsBlob();
-            if (!blob) {
-                if (!isAutoSave) setCloudStatus('idle');
-                return null;
-            }
-
-            const existingFileId = store._cloudFileId || null;
-            const result = await uploadFile(
-                blob,
-                'moodprompts.mood',
-                'moodprompts_global',
-                isAutoSave,
-                existingFileId,
-                false,
-                store._cloudModifiedTime || null
-            );
-
-            if (result?.keptDrive && result.id) {
-                const driveBlob = await downloadFile(result.id);
-                const driveFile = new File([driveBlob], 'moodprompts.mood');
-                await window.loadFileFromObject?.(driveFile, { silentToast: true });
-                const latestStore = window.MoodpromptsManager?.getStore?.() || store;
-                latestStore._cloudFileId = result.id;
-                if (result.modifiedTime) latestStore._cloudModifiedTime = result.modifiedTime;
-                if (result.version) latestStore._cloudVersion = result.version;
-                latestStore._cloudFileName = 'moodprompts.mood';
-                latestStore._cloudSaved = true;
-                await window.MoodStorage?.saveMoodpromptsStore?.(true);
-                latestStore._cloudSavedAt = Number(latestStore.updatedAt) || Date.now();
-                setCloudStatus('synced');
-                if (!isAutoSave) showCloudToast('Loaded Moodprompts from Drive ✓', 'success');
-                return result;
-            }
-
-            if (result?.id) {
-                store._cloudFileId = result.id;
-                if (result.modifiedTime) store._cloudModifiedTime = result.modifiedTime;
-                if (result.version) store._cloudVersion = result.version;
-                store._cloudFileName = 'moodprompts.mood';
-                store._cloudSaved = true;
-                await window.MoodStorage?.saveMoodpromptsStore?.(true);
-                store._cloudSavedAt = Number(store.updatedAt) || Date.now();
-                _invalidateStorageCache();
-                setCloudStatus('synced');
-                if (!isAutoSave) {
-                    showCloudToast('Synced Moodprompts to Drive ✓', 'success');
-                    window.MoodMetrics?.track?.('drive_sync');
-                }
-                return result;
-            }
-
-            if (!isAutoSave) setCloudStatus('idle');
-            return null;
-        } catch (err) {
-            console.error('[CloudSync] Moodprompts sync error:', err);
-            if (!isAutoSave) {
-                showCloudToast('Failed to sync Moodprompts to Drive.', 'error');
-                setCloudStatus('error');
-            }
-            return null;
+            return true;
         }
+        if (!prevEmail) {
+            store._cloudAccountEmail = currentEmail;
+        }
+        return false;
+    }
+
+    function _getLinkedMoodpromptsFileId() {
+        const store = window.MoodpromptsManager?.getStore?.();
+        if (!store || typeof store._cloudFileId !== 'string' || !store._cloudFileId) return null;
+        const currentEmail = _getCurrentAccountEmail();
+        const linkedEmail = typeof store._cloudAccountEmail === 'string'
+            ? store._cloudAccountEmail.trim().toLowerCase()
+            : '';
+        if (linkedEmail && currentEmail && linkedEmail !== currentEmail) return null;
+        return store._cloudFileId;
+    }
+
+    function _isMoodpromptsDirty(store) {
+        if (!store || typeof store !== 'object') return false;
+        if (store._cloudDirty === true) return true;
+        const mpUpdated = Number(store.updatedAt) || 0;
+        if (store._cloudSavedAt == null && store._cloudSaved === true) {
+            store._cloudSavedAt = mpUpdated;
+        }
+        const mpSavedAt = Number(store._cloudSavedAt) || 0;
+        if (mpUpdated > mpSavedAt) return true;
+        if (!_getLinkedMoodpromptsFileId() && _hasLocalMoodpromptsContent(store)) return true;
+        return false;
+    }
+
+    function _clearMpAutoSyncTimer() {
+        if (_mpAutoSyncTimer) {
+            clearTimeout(_mpAutoSyncTimer);
+            _mpAutoSyncTimer = null;
+        }
+    }
+
+    function _setMoodpromptsSyncState(nextState) {
+        const validState = Object.prototype.hasOwnProperty.call(MP_SYNC_ICONS, nextState) ? nextState : 'signed-out';
+        _mpSyncState = validState;
+        const btn = document.getElementById('mp-drive-sync-btn');
+        if (!btn) return;
+        if (window.__moodShareViewerMode) {
+            btn.hidden = true;
+            return;
+        }
+        btn.hidden = false;
+        btn.dataset.syncState = validState;
+        btn.setAttribute('aria-busy', validState === 'syncing' ? 'true' : 'false');
+        const key = MP_SYNC_I18N_KEYS[validState];
+        const translated = window.MoodI18n?.t?.(key);
+        const label = (translated && translated !== key) ? translated : MP_SYNC_FALLBACK_LABELS[validState];
+        btn.title = label;
+        btn.setAttribute('aria-label', label);
+        const iconEl = document.getElementById('mp-drive-sync-icon');
+        if (iconEl) {
+            iconEl.setAttribute('icon', MP_SYNC_ICONS[validState]);
+        }
+    }
+
+    function _refreshMoodpromptsSyncIndicator() {
+        if (window.__moodShareViewerMode) {
+            const btn = document.getElementById('mp-drive-sync-btn');
+            if (btn) btn.hidden = true;
+            return;
+        }
+        if (_mpSyncInFlight) {
+            _setMoodpromptsSyncState('syncing');
+            return;
+        }
+        if (!_userInfo || (!_isTokenValid() && !_hasSessionHint())) {
+            _setMoodpromptsSyncState('signed-out');
+            return;
+        }
+        if (navigator.onLine === false) {
+            _setMoodpromptsSyncState('offline');
+            return;
+        }
+        const store = window.MoodpromptsManager?.getStore?.();
+        if (store && _isMoodpromptsDirty(store)) {
+            _setMoodpromptsSyncState('pending');
+            return;
+        }
+        _setMoodpromptsSyncState('synced');
+    }
+
+    function _scheduleMoodpromptsAutoSync(delayMs = MP_AUTOSYNC_DEBOUNCE_MS) {
+        _clearMpAutoSyncTimer();
+        if (window.__moodShareViewerMode) return;
+        _mpAutoSyncTimer = setTimeout(() => {
+            _mpAutoSyncTimer = null;
+            void reconcileMoodpromptsWithDrive({ reason: 'edit', interactive: false });
+        }, Math.max(250, delayMs));
+    }
+
+    async function _findDriveMoodpromptsFile() {
+        const q = encodeURIComponent("name='moodprompts.mood' and trashed=false");
+        const res = await _fetchJSON(
+            `${DRIVE_API}/files?q=${q}&fields=files(id,name,modifiedTime,version,appProperties)&orderBy=modifiedTime desc`,
+            { headers: _driveHeaders() }
+        );
+        const files = Array.isArray(res?.files) ? res.files : [];
+        if (!files.length) return null;
+        return files.find((f) => f && f.appProperties?.boardType === 'moodprompts_global') || files[0];
+    }
+
+    function _bootstrapMoodpromptsSyncIfReady() {
+        if (window.__moodShareViewerMode || window.__moodinfiniteBootReady !== true) return;
+        if (!_userInfo || (!_isTokenValid() && !_hasSessionHint())) {
+            _refreshMoodpromptsSyncIndicator();
+            return;
+        }
+        if (!_isTokenValid()) return;
+        const email = _getCurrentAccountEmail() || '__signed_in__';
+        if (_mpBootstrappedForEmail === email) return;
+        _mpBootstrappedForEmail = email;
+        void reconcileMoodpromptsWithDrive({ reason: 'bootstrap', interactive: false });
+    }
+
+    async function reconcileMoodpromptsWithDrive({ reason = 'auto', interactive = false, skipRemotePrecheck = false, prefetchedMeta = null } = {}) {
+        if (window.__moodShareViewerMode) return null;
+        if (_mpSyncInFlight) {
+            if (reason === 'edit' || reason === 'manual' || reason === 'resume') {
+                _mpPendingResync = true;
+            }
+            if (!interactive) {
+                return _mpSyncInFlight;
+            }
+            await _mpSyncInFlight.catch(() => null);
+        }
+
+        const run = (async () => {
+            try {
+                if (interactive) {
+                    setCloudStatus('syncing');
+                    await _ensureAuth();
+                    showCloudToast('Syncing Moodprompts to Google Drive…', 'info');
+                } else {
+                    if (!_userInfo) {
+                        _setMoodpromptsSyncState('signed-out');
+                        return null;
+                    }
+                    if (navigator.onLine === false) {
+                        _setMoodpromptsSyncState('offline');
+                        return null;
+                    }
+                    if (!_isTokenValid()) {
+                        if (_hasSessionHint()) {
+                            const refreshed = await _refreshFromSession({ silent: true });
+                            if (!refreshed) {
+                                _setMoodpromptsSyncState('signed-out');
+                                return null;
+                            }
+                        } else {
+                            const curStore = window.MoodpromptsManager?.getStore?.();
+                            _setMoodpromptsSyncState((curStore && _isMoodpromptsDirty(curStore)) ? 'pending' : 'signed-out');
+                            return null;
+                        }
+                    }
+                }
+
+                const store = window.MoodpromptsManager?.getStore?.();
+                if (!store) {
+                    if (interactive) setCloudStatus('idle');
+                    return null;
+                }
+
+                _reconcileMoodpromptsAccount(store);
+                const currentEmail = _getCurrentAccountEmail();
+                _setMoodpromptsSyncState('syncing');
+
+                const _applySavedMeta = (meta, syncStartUpdatedAt) => {
+                    store._cloudFileId = meta.id;
+                    if (meta.modifiedTime) store._cloudModifiedTime = meta.modifiedTime;
+                    if (meta.version) store._cloudVersion = meta.version;
+                    store._cloudFileName = meta.name || 'moodprompts.mood';
+                    if (currentEmail) store._cloudAccountEmail = currentEmail;
+                    store._cloudSaved = true;
+                    if ((Number(store.updatedAt) || 0) <= syncStartUpdatedAt) {
+                        store._cloudDirty = false;
+                        store._cloudSavedAt = Number(store.updatedAt) || Date.now();
+                    } else {
+                        store._cloudDirty = true;
+                        _mpPendingResync = true;
+                    }
+                };
+
+                // Fast 1-PATCH path for explicit autosave ticks when already linked
+                if (skipRemotePrecheck && store._cloudFileId) {
+                    const syncStartUpdatedAt = Number(store.updatedAt) || 0;
+                    const blob = await _buildMoodpromptsBlob();
+                    if (!blob) {
+                        _setMoodpromptsSyncState(_isMoodpromptsDirty(store) ? 'pending' : 'error');
+                        if (interactive) setCloudStatus('idle');
+                        return null;
+                    }
+                    try {
+                        const patchRes = await _patchFile(store._cloudFileId, blob);
+                        if (patchRes?.id) {
+                            _applySavedMeta(patchRes, syncStartUpdatedAt);
+                            await window.MoodStorage?.saveMoodpromptsStore?.(true, { fromCloudSync: true });
+                            _invalidateStorageCache();
+                            _lastMpRemoteCheckAt = Date.now();
+                            _setMoodpromptsSyncState(store._cloudDirty ? 'pending' : 'synced');
+                            if (interactive) {
+                                setCloudStatus('synced');
+                                showCloudToast('Synced Moodprompts to Drive ✓', 'success');
+                                window.MoodMetrics?.track?.('drive_sync');
+                            }
+                            return patchRes;
+                        }
+                    } catch (patchErr) {
+                        if (patchErr.status !== 404) throw patchErr;
+                        delete store._cloudFileId;
+                        delete store._cloudModifiedTime;
+                        delete store._cloudVersion;
+                    }
+                }
+
+                // Resolve remote metadata
+                let remoteMeta = null;
+                if (prefetchedMeta && prefetchedMeta.id && !prefetchedMeta.trashed) {
+                    remoteMeta = prefetchedMeta;
+                    _lastMpRemoteCheckAt = Date.now();
+                } else if (store._cloudFileId) {
+                    const canReuseRecentMeta = reason === 'edit'
+                        && Boolean(store._cloudModifiedTime)
+                        && (Date.now() - _lastMpRemoteCheckAt < MP_REMOTE_PRECHECK_TTL_MS);
+                    if (canReuseRecentMeta) {
+                        remoteMeta = {
+                            id: store._cloudFileId,
+                            name: store._cloudFileName || 'moodprompts.mood',
+                            modifiedTime: store._cloudModifiedTime,
+                            version: store._cloudVersion,
+                        };
+                    } else {
+                        try {
+                            remoteMeta = await _fetchJSON(
+                                `${DRIVE_API}/files/${encodeURIComponent(store._cloudFileId)}?fields=id,name,modifiedTime,version,trashed,appProperties`,
+                                { headers: _driveHeaders(), retry: false }
+                            );
+                        } catch (metaErr) {
+                            if (metaErr.status === 404) {
+                                remoteMeta = null;
+                            } else {
+                                throw metaErr;
+                            }
+                        }
+                        if (!remoteMeta || remoteMeta.trashed) {
+                            delete store._cloudFileId;
+                            delete store._cloudModifiedTime;
+                            delete store._cloudVersion;
+                            remoteMeta = await _findDriveMoodpromptsFile();
+                        }
+                        _lastMpRemoteCheckAt = Date.now();
+                    }
+                } else {
+                    remoteMeta = await _findDriveMoodpromptsFile();
+                    _lastMpRemoteCheckAt = Date.now();
+                }
+
+                if (remoteMeta && remoteMeta.id) {
+                    const needsRemoteMerge = !store._cloudFileId
+                        || remoteMeta.id !== store._cloudFileId
+                        || remoteMeta.modifiedTime !== store._cloudModifiedTime;
+
+                    if (needsRemoteMerge) {
+                        const driveBlob = await downloadFile(remoteMeta.id);
+                        const unpacked = await window.unpackMoodpromptsBlob?.(driveBlob);
+                        if (!unpacked || !unpacked.data) {
+                            throw new Error('Failed to unpack Moodprompts Drive file');
+                        }
+                        const mergeRes = await window.MoodpromptsManager?.mergeCloudMoodpromptsData?.(
+                            unpacked.data,
+                            { imageMap: unpacked.imageMap, skipSave: true }
+                        );
+
+                        store._cloudFileId = remoteMeta.id;
+                        if (remoteMeta.modifiedTime) store._cloudModifiedTime = remoteMeta.modifiedTime;
+                        if (remoteMeta.version) store._cloudVersion = remoteMeta.version;
+                        store._cloudFileName = remoteMeta.name || 'moodprompts.mood';
+                        if (currentEmail) store._cloudAccountEmail = currentEmail;
+                        store._cloudSaved = true;
+
+                        if (mergeRes?.needsPush) {
+                            const pushStartUpdatedAt = Number(store.updatedAt) || 0;
+                            const mergedBlob = await _buildMoodpromptsBlob();
+                            if (mergedBlob) {
+                                const patchRes = await _patchFile(remoteMeta.id, mergedBlob);
+                                if (patchRes?.id) {
+                                    _applySavedMeta(patchRes, pushStartUpdatedAt);
+                                    _invalidateStorageCache();
+                                    _lastMpRemoteCheckAt = Date.now();
+                                }
+                            }
+                        } else {
+                            store._cloudDirty = false;
+                            store._cloudSavedAt = Number(store.updatedAt) || Date.now();
+                        }
+
+                        await window.MoodStorage?.saveMoodpromptsStore?.(true, { fromCloudSync: true });
+                        _setMoodpromptsSyncState(store._cloudDirty ? 'pending' : 'synced');
+
+                        if (interactive) {
+                            setCloudStatus('synced');
+                            if (mergeRes?.needsPush) {
+                                showCloudToast('Synced Moodprompts to Drive ✓', 'success');
+                                window.MoodMetrics?.track?.('drive_sync');
+                            } else {
+                                showCloudToast('Loaded Moodprompts from Drive ✓', 'success');
+                            }
+                        } else if (mergeRes && (mergeRes.addedFromRemote > 0 || mergeRes.updatedFromRemote > 0 || mergeRes.deletedFromRemote > 0)) {
+                            const msg = window.MoodI18n?.t?.('mpSyncedFromDriveToast');
+                            showCloudToast((msg && msg !== 'mpSyncedFromDriveToast') ? msg : 'Moodprompts synced from Google Drive ✓', 'success');
+                        }
+
+                        return {
+                            id: store._cloudFileId,
+                            modifiedTime: store._cloudModifiedTime,
+                            version: store._cloudVersion,
+                            merged: mergeRes,
+                        };
+                    }
+
+                    // Drive file unchanged since last sync -> push if dirty or manual sync
+                    if (_isMoodpromptsDirty(store) || interactive) {
+                        const syncStartUpdatedAt = Number(store.updatedAt) || 0;
+                        const blob = await _buildMoodpromptsBlob();
+                        if (!blob) {
+                            _setMoodpromptsSyncState(_isMoodpromptsDirty(store) ? 'pending' : 'error');
+                            if (interactive) setCloudStatus('idle');
+                            return null;
+                        }
+                        const patchRes = await _patchFile(store._cloudFileId, blob);
+                        if (patchRes?.id) {
+                            _applySavedMeta(patchRes, syncStartUpdatedAt);
+                            await window.MoodStorage?.saveMoodpromptsStore?.(true, { fromCloudSync: true });
+                            _invalidateStorageCache();
+                            _lastMpRemoteCheckAt = Date.now();
+                            _setMoodpromptsSyncState(store._cloudDirty ? 'pending' : 'synced');
+                            if (interactive) {
+                                setCloudStatus('synced');
+                                showCloudToast('Synced Moodprompts to Drive ✓', 'success');
+                                window.MoodMetrics?.track?.('drive_sync');
+                            }
+                            return patchRes;
+                        }
+                    }
+
+                    _setMoodpromptsSyncState('synced');
+                    if (interactive) {
+                        setCloudStatus('synced');
+                        const upMsg = window.MoodI18n?.t?.('mpUpToDateToast');
+                        showCloudToast((upMsg && upMsg !== 'mpUpToDateToast') ? upMsg : 'Moodprompts is already up to date ✓', 'success');
+                    }
+                    return {
+                        id: store._cloudFileId,
+                        modifiedTime: store._cloudModifiedTime,
+                        version: store._cloudVersion,
+                        upToDate: true,
+                    };
+                }
+
+                // No moodprompts.mood exists on Drive yet
+                if (_hasLocalMoodpromptsContent(store) || interactive) {
+                    const syncStartUpdatedAt = Number(store.updatedAt) || 0;
+                    const fId = await _ensureFolder();
+                    const blob = await _buildMoodpromptsBlob();
+                    if (!blob) {
+                        _setMoodpromptsSyncState(_isMoodpromptsDirty(store) ? 'pending' : 'error');
+                        if (interactive) setCloudStatus('idle');
+                        return null;
+                    }
+                    const createRes = await _createFile(blob, 'moodprompts.mood', 'moodprompts_global', fId);
+                    if (createRes?.id) {
+                        _applySavedMeta(createRes, syncStartUpdatedAt);
+                        await window.MoodStorage?.saveMoodpromptsStore?.(true, { fromCloudSync: true });
+                        _invalidateStorageCache();
+                        _lastMpRemoteCheckAt = Date.now();
+                        _setMoodpromptsSyncState(store._cloudDirty ? 'pending' : 'synced');
+                        if (interactive) {
+                            setCloudStatus('synced');
+                            showCloudToast('Synced Moodprompts to Drive ✓', 'success');
+                            window.MoodMetrics?.track?.('drive_sync');
+                        }
+                        return createRes;
+                    }
+                } else {
+                    if (currentEmail && !store._cloudAccountEmail) store._cloudAccountEmail = currentEmail;
+                    store._cloudDirty = false;
+                    _setMoodpromptsSyncState('synced');
+                    return { empty: true };
+                }
+
+                if (interactive) setCloudStatus('idle');
+                return null;
+            } catch (err) {
+                console.error('[CloudSync] Moodprompts sync error:', err);
+                if (err.status === 401 && !interactive) {
+                    _accessToken = null;
+                    _tokenExpiry = 0;
+                    _clearTokenCache();
+                }
+                _setMoodpromptsSyncState(navigator.onLine === false ? 'offline' : 'error');
+                if (interactive) {
+                    showCloudToast('Failed to sync Moodprompts to Drive.', 'error');
+                    setCloudStatus('error');
+                }
+                return null;
+            }
+        })();
+
+        _mpSyncInFlight = run;
+        try {
+            return await run;
+        } finally {
+            if (_mpSyncInFlight === run) {
+                _mpSyncInFlight = null;
+            }
+            if (_mpPendingResync) {
+                _mpPendingResync = false;
+                if (_userInfo && navigator.onLine !== false) {
+                    _scheduleMoodpromptsAutoSync(1500);
+                }
+            }
+            if (_hasSyncableContext() && !_isSuspended && !_syncTimer) {
+                _scheduleNextPoll();
+            }
+        }
+    }
+
+    async function syncMoodpromptsToDrive(isAutoSave = false) {
+        _clearMpAutoSyncTimer();
+        const store = window.MoodpromptsManager?.getStore?.();
+        return reconcileMoodpromptsWithDrive({
+            reason: isAutoSave ? 'autosave' : 'manual',
+            interactive: !isAutoSave,
+            skipRemotePrecheck: Boolean(isAutoSave && store && store._cloudFileId),
+        });
     }
 
     // ─── TOAST HELPER ────────────────────────────────────────────────────────
@@ -2048,6 +2520,16 @@ const CloudSync = (() => {
                 runAutoSave();
             }
 
+            if (_userInfo && (_isTokenValid() || _hasSessionHint())) {
+                const mpStore = window.MoodpromptsManager?.getStore?.();
+                if (mpStore && _isMoodpromptsDirty(mpStore)) {
+                    _clearMpAutoSyncTimer();
+                    void reconcileMoodpromptsWithDrive({ reason: 'resume', interactive: false });
+                } else if (_mpSyncState === 'offline') {
+                    _refreshMoodpromptsSyncIndicator();
+                }
+            }
+
             if (triggerCheck && _hasSyncableContext()) {
                 const elapsed = Date.now() - _lastCheckTime;
                 if (elapsed >= WAKE_CHECK_COOLDOWN_MS) {
@@ -2111,14 +2593,60 @@ const CloudSync = (() => {
                 _hiddenTimer = null;
             }
             _suspendSync('offline');
+            if (_userInfo) _setMoodpromptsSyncState('offline');
         });
 
         window.addEventListener('online', () => {
             if (!document.hidden) _resumeSync(true);
         });
 
+        window.addEventListener('moodprompts:content-changed', () => {
+            if (window.__moodShareViewerMode) return;
+            if (!_userInfo || (!_isTokenValid() && !_hasSessionHint())) {
+                _setMoodpromptsSyncState('signed-out');
+                return;
+            }
+            if (navigator.onLine === false) {
+                _setMoodpromptsSyncState('offline');
+                return;
+            }
+            if (_mpSyncInFlight) {
+                _mpPendingResync = true;
+            }
+            _setMoodpromptsSyncState('pending');
+            _scheduleMoodpromptsAutoSync(MP_AUTOSYNC_DEBOUNCE_MS);
+        });
+
+        window.addEventListener('moodprompts:panel-opened', () => {
+            if (window.__moodShareViewerMode) return;
+            if (!_userInfo || (!_isTokenValid() && !_hasSessionHint())) {
+                _refreshMoodpromptsSyncIndicator();
+                return;
+            }
+            if (navigator.onLine === false) {
+                _setMoodpromptsSyncState('offline');
+                return;
+            }
+            if (_mpSyncInFlight) return;
+            const store = window.MoodpromptsManager?.getStore?.();
+            const stale = (Date.now() - _lastMpRemoteCheckAt) >= MP_PANEL_OPEN_CHECK_COOLDOWN_MS;
+            if (!_getLinkedMoodpromptsFileId() || stale || (store && _isMoodpromptsDirty(store))) {
+                void reconcileMoodpromptsWithDrive({ reason: 'panel-open', interactive: false });
+            }
+        });
+
+        window.addEventListener('moodinfinite:ready', () => {
+            _refreshMoodpromptsSyncIndicator();
+            _bootstrapMoodpromptsSyncIfReady();
+        });
+
+        window.addEventListener('moodinfinite:lang-change', () => {
+            _refreshMoodpromptsSyncIndicator();
+        });
+
         if (navigator.onLine === false) {
             _suspendSync('offline');
+            if (_userInfo) _setMoodpromptsSyncState('offline');
         } else if (document.hidden) {
             _hiddenTimer = setTimeout(() => {
                 _hiddenTimer = null;
@@ -2126,6 +2654,23 @@ const CloudSync = (() => {
             }, HIDDEN_SUSPEND_DELAY_MS);
         } else {
             _resetIdleTimer();
+        }
+    }
+
+    async function _fetchFileMetaWithAuthRetry(url) {
+        try {
+            return await _fetchJSON(url, { headers: _driveHeaders(), retry: false });
+        } catch (firstErr) {
+            if (firstErr.status === 401 && _hasSessionHint()) {
+                _accessToken = null;
+                _tokenExpiry = 0;
+                _clearTokenCache();
+                const refreshed = await _refreshFromSession({ silent: true });
+                if (refreshed) {
+                    return await _fetchJSON(url, { headers: _driveHeaders(), retry: false });
+                }
+            }
+            throw firstErr;
         }
     }
 
@@ -2137,60 +2682,85 @@ const CloudSync = (() => {
         }
 
         const activeProject = _getActiveLinkedProject();
-        if (!activeProject) return;
-
-        const fileId = activeProject.data._cloudFileId;
-        const localModifiedTime = activeProject.data._cloudModifiedTime;
+        const mpFileId = _getLinkedMoodpromptsFileId();
+        if (!activeProject && !mpFileId) return;
 
         _isCheckingRemote = true;
         _lastCheckTime = Date.now();
-
-        const fetchMeta = () => _fetchJSON(
-            `${DRIVE_API}/files/${fileId}?fields=modifiedTime,version`,
-            { headers: _driveHeaders(), retry: false }
-        );
+        let anyRemoteChange = false;
 
         try {
-            let meta;
-            try {
-                meta = await fetchMeta();
-            } catch (firstErr) {
-                if (firstErr.status === 401 && _hasSessionHint()) {
-                    _accessToken = null;
-                    _tokenExpiry = 0;
-                    _clearTokenCache();
-                    const refreshed = await _refreshFromSession({ silent: true });
-                    if (refreshed) {
-                        meta = await fetchMeta();
+            if (activeProject) {
+                const fileId = activeProject.data._cloudFileId;
+                const localModifiedTime = activeProject.data._cloudModifiedTime;
+                const meta = await _fetchFileMetaWithAuthRetry(
+                    `${DRIVE_API}/files/${fileId}?fields=modifiedTime,version`
+                );
+
+                _backoffAttempts = 0;
+                _backoffUntil = 0;
+
+                if (meta.modifiedTime !== localModifiedTime) {
+                    console.log(`[CloudSync] Remote change detected for ${fileId}. Local: ${localModifiedTime}, Remote: ${meta.modifiedTime}`);
+                    anyRemoteChange = true;
+                    _pollStep = 0;
+
+                    // If local is not dirty, we can auto-reload
+                    if (!activeProject.data._isDirty) {
+                        await _reloadActiveProject(fileId, meta, activeProject.id);
                     } else {
-                        throw firstErr;
+                        // Local is dirty, notify user
+                        activeProject.data._needsMergeOrReload = true;
+                        setCloudStatus('remote-change');
                     }
-                } else {
-                    throw firstErr;
-                }
-            }
-
-            _backoffAttempts = 0;
-            _backoffUntil = 0;
-
-            if (meta.modifiedTime !== localModifiedTime) {
-                console.log(`[CloudSync] Remote change detected for ${fileId}. Local: ${localModifiedTime}, Remote: ${meta.modifiedTime}`);
-                _pollStep = 0;
-
-                // If local is not dirty, we can auto-reload
-                if (!activeProject.data._isDirty) {
-                    await _reloadActiveProject(fileId, meta, activeProject.id);
-                } else {
-                    // Local is dirty, notify user
-                    activeProject.data._needsMergeOrReload = true;
-                    setCloudStatus('remote-change');
-                }
-            } else {
-                _pollStep = Math.min(_pollStep + 1, POLL_INTERVALS_MS.length - 1);
-                if (activeProject.data._needsMergeOrReload) {
+                } else if (activeProject.data._needsMergeOrReload) {
                     activeProject.data._needsMergeOrReload = false;
                     setCloudStatus('idle');
                 }
+            }
+
+            if (mpFileId && !_isSuspended && navigator.onLine !== false) {
+                const mpStore = window.MoodpromptsManager?.getStore?.();
+                try {
+                    const mpMeta = await _fetchFileMetaWithAuthRetry(
+                        `${DRIVE_API}/files/${encodeURIComponent(mpFileId)}?fields=id,name,modifiedTime,version,trashed,appProperties`
+                    );
+                    _backoffAttempts = 0;
+                    _backoffUntil = 0;
+                    _lastMpRemoteCheckAt = Date.now();
+
+                    if (mpMeta?.trashed) {
+                        if (mpStore) {
+                            delete mpStore._cloudFileId;
+                            delete mpStore._cloudModifiedTime;
+                            delete mpStore._cloudVersion;
+                        }
+                        anyRemoteChange = true;
+                        await reconcileMoodpromptsWithDrive({ reason: 'poll', interactive: false });
+                    } else if (mpMeta?.modifiedTime && mpMeta.modifiedTime !== mpStore?._cloudModifiedTime) {
+                        anyRemoteChange = true;
+                        _pollStep = 0;
+                        await reconcileMoodpromptsWithDrive({ reason: 'poll', interactive: false, prefetchedMeta: mpMeta });
+                    } else if (mpStore && _isMoodpromptsDirty(mpStore)) {
+                        await reconcileMoodpromptsWithDrive({ reason: 'poll-push', interactive: false });
+                    }
+                } catch (mpErr) {
+                    if (mpErr.status === 404) {
+                        if (mpStore) {
+                            delete mpStore._cloudFileId;
+                            delete mpStore._cloudModifiedTime;
+                            delete mpStore._cloudVersion;
+                        }
+                        anyRemoteChange = true;
+                        await reconcileMoodpromptsWithDrive({ reason: 'poll', interactive: false });
+                    } else {
+                        throw mpErr;
+                    }
+                }
+            }
+
+            if (!anyRemoteChange) {
+                _pollStep = Math.min(_pollStep + 1, POLL_INTERVALS_MS.length - 1);
             }
         } catch (err) {
             if (err.status === 401) {
@@ -2276,6 +2846,7 @@ const CloudSync = (() => {
         if (menuName) menuName.textContent = _userInfo.name;
         if (loginBtn) loginBtn.title = `Signed in as ${_userInfo.email}`;
         updateBottomLeftIndicator();
+        _refreshMoodpromptsSyncIndicator();
         window.MoodMetrics?.refreshAdminMenu?.(_accessToken);
     }
 
@@ -2344,6 +2915,7 @@ const CloudSync = (() => {
         if (storageMeter) { storageMeter.innerHTML = ''; storageMeter.style.display = 'none'; }
         window.MoodMetrics?.refreshAdminMenu?.(null);
         updateBottomLeftIndicator();
+        _refreshMoodpromptsSyncIndicator();
     }
 
     // ─── SIGN-IN (PUBLIC ENTRY POINT) ─────────────────────────────────────
@@ -2469,6 +3041,7 @@ const CloudSync = (() => {
         document.getElementById('mp-drive-sync-btn')?.addEventListener('click', async () => {
             await syncMoodpromptsToDrive(false);
         });
+        _refreshMoodpromptsSyncIndicator();
 
         // Menu item: ComfyUI Settings
         document.getElementById('cloud-menu-settings')?.addEventListener('click', () => {
@@ -2625,16 +3198,9 @@ const CloudSync = (() => {
             }
 
             const mpStore = window.MoodpromptsManager?.getStore?.();
-            if (mpStore && mpStore._cloudFileId) {
-                const mpUpdated = Number(mpStore.updatedAt) || 0;
-                if (mpStore._cloudSavedAt == null && mpStore._cloudSaved === true) {
-                    mpStore._cloudSavedAt = mpUpdated;
-                }
-                const mpSavedAt = Number(mpStore._cloudSavedAt) || 0;
-                if (mpUpdated > mpSavedAt) {
-                    const mpRes = await syncMoodpromptsToDrive(true);
-                    if (mpRes?.id) savedAny = true;
-                }
+            if (mpStore && _getLinkedMoodpromptsFileId() && _isMoodpromptsDirty(mpStore)) {
+                const mpRes = await syncMoodpromptsToDrive(true);
+                if (mpRes?.id) savedAny = true;
             }
 
             if (savedAny) {
@@ -2762,6 +3328,7 @@ const CloudSync = (() => {
         openFromDrive,
         syncMoodpromptsToDrive,
         syncGlobalMoodprompts: syncMoodpromptsToDrive,
+        reconcileMoodpromptsWithDrive,
         buildMoodpromptsBlob: _buildMoodpromptsBlob,
         runAutoSave,
         setCloudStatus,
@@ -2777,6 +3344,7 @@ const CloudSync = (() => {
         get isSuspended() { return _isSuspended; },
         get suspendReason() { return _suspendReason; },
         get lastCheckTime() { return _lastCheckTime; },
+        get moodpromptsSyncState() { return _mpSyncState; },
         buildProjectBlob: _buildProjectBlob,
     };
 

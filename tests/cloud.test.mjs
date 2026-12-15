@@ -46,19 +46,20 @@ async function runTests() {
             args: ['--no-sandbox', '--disable-dev-shm-usage'],
         });
 
-        const page = await browser.newPage();
-        await page.setRequestInterception(true);
-        page.on('request', (req) => {
-            if (req.url().startsWith('https://accounts.google.com/gsi/client')) {
-                req.respond({ status: 200, contentType: 'application/javascript', body: '' });
-                return;
-            }
-            req.continue();
-        });
         const pageErrors = [];
-        page.on('pageerror', (err) => pageErrors.push(err.message));
+        const setupCloudPage = async (targetCtx, errorsOut) => {
+            const targetPage = await targetCtx.newPage();
+            await targetPage.setRequestInterception(true);
+            targetPage.on('request', (req) => {
+                if (req.url().startsWith('https://accounts.google.com/gsi/client')) {
+                    req.respond({ status: 200, contentType: 'application/javascript', body: '' });
+                    return;
+                }
+                req.continue();
+            });
+            targetPage.on('pageerror', (err) => errorsOut.push(err.message));
 
-        await page.evaluateOnNewDocument(() => {
+            await targetPage.evaluateOnNewDocument(() => {
             // Deterministic clock & timer harness (activated after page boot)
             let fakeNow = 1_700_000_000_000;
             let nextTimerId = 100000;
@@ -252,7 +253,7 @@ async function runTests() {
                     if (u.includes('/oauth2/v3/userinfo')) {
                         return new Response(JSON.stringify({
                             name: 'David Test',
-                            email: 'david@example.com',
+                            email: window.__driveMock.userEmail || 'david@example.com',
                             picture: '',
                         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
                     }
@@ -267,6 +268,16 @@ async function runTests() {
                         const id = u.split('/files/')[1].split('?')[0];
                         window.__driveMock.remoteVersion = String(Number(window.__driveMock.remoteVersion) + 1);
                         window.__driveMock.remoteModifiedTime = new Date(Date.now()).toISOString();
+                        if (window.__driveMock.trackCreatedMoodprompts) {
+                            if (opts.body instanceof Blob) {
+                                if (!window.__driveMock.fileBlobs) window.__driveMock.fileBlobs = {};
+                                window.__driveMock.fileBlobs[id] = opts.body;
+                            }
+                            if (window.__driveMock.fileMeta && window.__driveMock.fileMeta[id]) {
+                                window.__driveMock.fileMeta[id].modifiedTime = window.__driveMock.remoteModifiedTime;
+                                window.__driveMock.fileMeta[id].version = window.__driveMock.remoteVersion;
+                            }
+                        }
                         return new Response(JSON.stringify({
                             id,
                             modifiedTime: window.__driveMock.remoteModifiedTime,
@@ -276,16 +287,36 @@ async function runTests() {
 
                     if (u.includes('/upload/drive/v3/files') && (opts.method || 'GET') === 'POST') {
                         let uploadMeta = null;
+                        let uploadFilePart = null;
                         if (opts.body instanceof FormData) {
                             const metaPart = opts.body.get('metadata');
                             if (metaPart && typeof metaPart.text === 'function') {
                                 try { uploadMeta = JSON.parse(await metaPart.text()); } catch (_) {}
                             }
+                            uploadFilePart = opts.body.get('file');
                         }
                         const createdId = `created-drive-file-${window.__driveRequests.length}`;
                         window.__driveMock.lastUploadedMeta = uploadMeta;
                         window.__driveMock.remoteVersion = String(Number(window.__driveMock.remoteVersion) + 1);
                         window.__driveMock.remoteModifiedTime = new Date(Date.now()).toISOString();
+                        if (window.__driveMock.trackCreatedMoodprompts) {
+                            if (uploadFilePart) {
+                                if (!window.__driveMock.fileBlobs) window.__driveMock.fileBlobs = {};
+                                window.__driveMock.fileBlobs[createdId] = uploadFilePart;
+                            }
+                            if (uploadMeta?.name === 'moodprompts.mood') {
+                                const entry = {
+                                    id: createdId,
+                                    name: 'moodprompts.mood',
+                                    modifiedTime: window.__driveMock.remoteModifiedTime,
+                                    version: window.__driveMock.remoteVersion,
+                                    appProperties: uploadMeta.appProperties || { boardType: 'moodprompts_global' },
+                                };
+                                if (!window.__driveMock.fileMeta) window.__driveMock.fileMeta = {};
+                                window.__driveMock.fileMeta[createdId] = entry;
+                                window.__driveMock.moodpromptsFiles = [entry];
+                            }
+                        }
                         return new Response(JSON.stringify({
                             id: createdId,
                             modifiedTime: window.__driveMock.remoteModifiedTime,
@@ -354,6 +385,10 @@ async function runTests() {
                 return origFetch(url, opts);
             };
         });
+        return targetPage;
+    };
+
+        const page = await setupCloudPage(browser, pageErrors);
 
         await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
         await page.waitForFunction(() => Boolean(window.CloudSync && window.projects && window.projects.length > 0), { timeout: 15000 });
@@ -899,6 +934,358 @@ async function runTests() {
         assert.equal(m4aC.importedLegacyTitlePresent, true);
         assert.equal(m4aC.driveVarPresent, true);
         assert.equal(m4aC.conflictNamespacedVar, true, 'Conflicting Drive variable must namespace cleanly without overwriting Atacama');
+
+        // 12. Automatic Bidirectional Moodprompts Drive Sync (auto-pull, debounced auto-push, UI-only no-op, smart merge, offline resume, account isolation)
+        const ctx2 = await browser.createBrowserContext();
+        try {
+            const page2 = await setupCloudPage(ctx2, pageErrors);
+            await page2.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+            await page2.waitForFunction(
+                () => Boolean(window.CloudSync && window.__moodinfiniteBootReady === true && window.MoodpromptsManager && window.MoodStorage),
+                { timeout: 15000 }
+            );
+
+            const autoSyncResult = await page2.evaluate(async () => {
+                const waitForSyncIdle = async () => {
+                    for (let i = 0; i < 80; i++) {
+                        await window.__flushMicrotasks(4);
+                        if (CloudSync.moodpromptsSyncState === 'synced' || CloudSync.moodpromptsSyncState === 'error') {
+                            break;
+                        }
+                        await window.__nativeSleep(10);
+                    }
+                    await window.__flushMicrotasks(6);
+                };
+
+                const buildRemoteMpZip = async (payloadObj, extraGifId = null) => {
+                    const zip = new window.JSZip();
+                    const root = zip.folder('moodprompts');
+                    if (extraGifId) {
+                        const gifB64 = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+                        root.folder('images').file(`${extraGifId}.gif`, gifB64, { base64: true });
+                        payloadObj.globalImageCache = { [extraGifId]: `images/${extraGifId}.gif` };
+                    } else {
+                        payloadObj.globalImageCache = {};
+                    }
+                    root.file('data.json', JSON.stringify(payloadObj));
+                    return zip.generateAsync({ type: 'blob' });
+                };
+
+                window.__activateFakeClock();
+                window.dispatchEvent(new Event('pointerdown'));
+
+                // 12A. Seed remote Drive moodprompts.mood BEFORE sign-in -> auto-pull on sign-in without clicking sync
+                const baseTs = Date.now() - 10_000;
+                const seedBlob = await buildRemoteMpZip({
+                    format: 'moodprompts_global',
+                    schemaVersion: 2,
+                    updatedAt: baseTs,
+                    prompts: [
+                        {
+                            id: 'remote_p_1',
+                            title: 'Remote Sunrise',
+                            platform: 'custom_aurora_1',
+                            platformLabel: 'AuroraGen',
+                            mediaType: 'image',
+                            text: 'sunrise over {{scene}}',
+                            image1Id: 'mp_img_remote1',
+                            updatedAt: baseTs,
+                        },
+                        {
+                            id: 'remote_p_2',
+                            title: 'Remote To Delete',
+                            platform: 'midjourney',
+                            mediaType: 'image',
+                            text: 'delete me remotely',
+                            updatedAt: baseTs,
+                        },
+                    ],
+                    variables: { scene: 'Patagonia' },
+                    variableMeta: { scene: { updatedAt: baseTs } },
+                    customProviders: [
+                        { id: 'custom_aurora_1', name: 'AuroraGen', category: 'custom', createdAt: baseTs - 5000 },
+                    ],
+                    deletedPrompts: {},
+                    deletedCustomProviders: {},
+                }, 'mp_img_remote1');
+
+                const syncBtnEl = document.getElementById('mp-drive-sync-btn');
+                const stateBeforeLogin = syncBtnEl?.dataset?.syncState || null;
+
+                window.__driveMock.userEmail = 'david@example.com';
+                window.__driveMock.trackCreatedMoodprompts = true;
+                window.__driveMock.fileBlobs = { 'mp-remote-1': seedBlob };
+                window.__driveMock.fileMeta = {
+                    'mp-remote-1': {
+                        id: 'mp-remote-1',
+                        name: 'moodprompts.mood',
+                        modifiedTime: '2026-12-10T10:00:00.000Z',
+                        version: '1',
+                        appProperties: { boardType: 'moodprompts_global' },
+                    },
+                };
+                window.__driveMock.moodpromptsFiles = [window.__driveMock.fileMeta['mp-remote-1']];
+
+                await CloudSync.signIn();
+                await waitForSyncIdle();
+
+                const store = window.MoodpromptsManager.getStore();
+                const idbAfterPull = await window.MoodStorage.getMeta('moodprompts');
+                const autoPullCheck = {
+                    stateBeforeLogin,
+                    stateAfterLogin: syncBtnEl?.dataset?.syncState || null,
+                    promptIds: store.prompts.map((p) => p.id),
+                    sceneVar: store.variables.scene,
+                    hasCustomProvider: store.customProviders.some((cp) => cp.id === 'custom_aurora_1' && cp.name === 'AuroraGen'),
+                    hasRemoteGifInCache: Boolean(window.globalImageCache['mp_img_remote1']),
+                    idbCloudFileId: idbAfterPull?._cloudFileId || null,
+                    idbAccountEmail: idbAfterPull?._cloudAccountEmail || null,
+                    idbDirty: Boolean(idbAfterPull?._cloudDirty),
+                };
+
+                // 12B. UI-only actions trigger 0 uploads; content edit triggers debounced auto-push WITHOUT Autosave toggle enabled
+                const autosaveToggleChecked = Boolean(document.getElementById('cloud-autosave-toggle')?.checked);
+                window.__driveRequests.length = 0;
+                window.MoodpromptsManager.open({ focus: false });
+                document.getElementById('mp-collapse-all-btn')?.click();
+                window.MoodpromptsManager.close({ restoreFocus: false });
+                await window.__advanceTime(10_000);
+                const uiOnlyDriveReqCount = window.__driveRequests.length;
+
+                window.__driveRequests.length = 0;
+                window.MoodpromptsManager.addPrompt({
+                    id: 'local_p_3',
+                    title: 'Local Unsynced',
+                    text: 'neon alley',
+                });
+                const stateWhilePending = syncBtnEl?.dataset?.syncState || null;
+                const dirtyWhilePending = Boolean(store._cloudDirty);
+
+                await window.__advanceTime(4500);
+                await waitForSyncIdle();
+
+                const autoPushPatchReqs = window.__driveRequests.filter((r) => r.method === 'PATCH' && r.url.includes('mp-remote-1'));
+                const idbAfterPush = await window.MoodStorage.getMeta('moodprompts');
+                const pushedUnpacked = await window.unpackMoodpromptsBlob(window.__driveMock.fileBlobs['mp-remote-1']);
+                const pushedIds = (pushedUnpacked?.data?.prompts || []).map((p) => p.id);
+
+                // 12C. Background poll updates existing prompt in-place (no duplicate!), deletes tombstoned prompt, adds new remote prompt
+                await window.__advanceTime(5000);
+                const pollRemoteTs = Date.now() + 20_000;
+                const pollRemoteBlob = await buildRemoteMpZip({
+                    format: 'moodprompts_global',
+                    schemaVersion: 2,
+                    updatedAt: pollRemoteTs,
+                    prompts: [
+                        {
+                            id: 'remote_p_1',
+                            title: 'Remote Sunrise',
+                            platform: 'custom_aurora_1',
+                            platformLabel: 'AuroraGen',
+                            mediaType: 'image',
+                            text: 'sunrise over Andes',
+                            image1Id: 'mp_img_remote1',
+                            updatedAt: pollRemoteTs,
+                        },
+                        {
+                            id: 'local_p_3',
+                            title: 'Local Unsynced',
+                            platform: 'midjourney',
+                            mediaType: 'image',
+                            text: 'neon alley',
+                            updatedAt: baseTs,
+                        },
+                        {
+                            id: 'remote_p_4',
+                            title: 'Remote Poll Prompt',
+                            platform: 'sora',
+                            mediaType: 'video',
+                            text: 'from another device',
+                            updatedAt: pollRemoteTs,
+                        },
+                    ],
+                    variables: { scene: 'Andes' },
+                    variableMeta: { scene: { updatedAt: pollRemoteTs } },
+                    customProviders: [
+                        { id: 'custom_aurora_1', name: 'AuroraGen', category: 'custom', createdAt: baseTs - 5000 },
+                    ],
+                    deletedPrompts: { remote_p_2: pollRemoteTs },
+                    deletedCustomProviders: {},
+                }, 'mp_img_remote1');
+                window.__driveMock.fileBlobs['mp-remote-1'] = pollRemoteBlob;
+                window.__driveMock.fileMeta['mp-remote-1'].modifiedTime = '2026-12-10T12:00:00.000Z';
+                window.__driveMock.fileMeta['mp-remote-1'].version = '9';
+
+                // Advance 120s poll interval (keep user active first so idle doesn't trigger before 120s)
+                window.dispatchEvent(new Event('pointerdown'));
+                await window.__advanceTime(120_000);
+                await waitForSyncIdle();
+
+                const pollCheck = {
+                    promptIds: store.prompts.map((p) => p.id),
+                    remoteP1Count: store.prompts.filter((p) => p.id === 'remote_p_1').length,
+                    remoteP1Text: store.prompts.find((p) => p.id === 'remote_p_1')?.text || '',
+                    hasDeletedP2: store.prompts.some((p) => p.id === 'remote_p_2'),
+                    hasRemoteP4: store.prompts.some((p) => p.id === 'remote_p_4'),
+                    sceneVar: store.variables.scene,
+                };
+
+                // 12D. Offline queue + concurrent edit version preservation + online resume flush
+                await window.__advanceTime(5000);
+                window.__setOnline(false);
+                await window.__flushMicrotasks();
+
+                window.__driveRequests.length = 0;
+                const localConflictTs = Date.now() + 5000;
+                const p4Local = store.prompts.find((p) => p.id === 'remote_p_4');
+                p4Local.text = 'local offline edit on p4';
+                p4Local.updatedAt = localConflictTs;
+                await window.MoodStorage.saveMoodpromptsStore(false);
+                window.MoodpromptsManager.addPrompt({
+                    id: 'offline_p_5',
+                    title: 'Offline Created Prompt',
+                    text: 'created without internet',
+                });
+                const stateWhileOffline = syncBtnEl?.dataset?.syncState || null;
+                const reqsWhileOffline = window.__driveRequests.length;
+
+                // Meanwhile remote edited remote_p_4 with a newer timestamp
+                const conflictRemoteTs = localConflictTs + 15_000;
+                const conflictRemoteBlob = await buildRemoteMpZip({
+                    format: 'moodprompts_global',
+                    schemaVersion: 2,
+                    updatedAt: conflictRemoteTs,
+                    prompts: [
+                        {
+                            id: 'remote_p_1',
+                            title: 'Remote Sunrise',
+                            platform: 'custom_aurora_1',
+                            platformLabel: 'AuroraGen',
+                            mediaType: 'image',
+                            text: 'sunrise over Andes',
+                            image1Id: 'mp_img_remote1',
+                            updatedAt: pollRemoteTs,
+                        },
+                        {
+                            id: 'local_p_3',
+                            title: 'Local Unsynced',
+                            platform: 'midjourney',
+                            mediaType: 'image',
+                            text: 'neon alley',
+                            updatedAt: baseTs,
+                        },
+                        {
+                            id: 'remote_p_4',
+                            title: 'Remote Poll Prompt',
+                            platform: 'sora',
+                            mediaType: 'video',
+                            text: 'remote winning edit on p4',
+                            updatedAt: conflictRemoteTs,
+                        },
+                    ],
+                    variables: { scene: 'Andes' },
+                    variableMeta: { scene: { updatedAt: pollRemoteTs } },
+                    customProviders: [
+                        { id: 'custom_aurora_1', name: 'AuroraGen', category: 'custom', createdAt: baseTs - 5000 },
+                    ],
+                    deletedPrompts: { remote_p_2: pollRemoteTs },
+                    deletedCustomProviders: {},
+                }, 'mp_img_remote1');
+                window.__driveMock.fileBlobs['mp-remote-1'] = conflictRemoteBlob;
+                window.__driveMock.fileMeta['mp-remote-1'].modifiedTime = '2026-12-10T13:00:00.000Z';
+                window.__driveMock.fileMeta['mp-remote-1'].version = '10';
+
+                // Come back online -> resume flushes offline queue & preserves concurrent losing text in versions
+                window.__setOnline(true);
+                await waitForSyncIdle();
+
+                const p4Merged = store.prompts.find((p) => p.id === 'remote_p_4');
+                const resumedUploaded = await window.unpackMoodpromptsBlob(window.__driveMock.fileBlobs['mp-remote-1']);
+                const resumeCheck = {
+                    stateWhileOffline,
+                    reqsWhileOffline,
+                    stateAfterOnline: syncBtnEl?.dataset?.syncState || null,
+                    p4WinningText: p4Merged?.text || '',
+                    p4ConflictVersionPreserved: Boolean(p4Merged?.versions?.some((v) => v.text === 'local offline edit on p4')),
+                    offlineP5Local: store.prompts.some((p) => p.id === 'offline_p_5'),
+                    offlineP5PushedToDrive: Boolean(resumedUploaded?.data?.prompts?.some((p) => p.id === 'offline_p_5')),
+                    dirtyAfterResume: Boolean(store._cloudDirty),
+                };
+
+                // 12E. Account switch isolation: switching to second@example.com clears stale mp-remote-1 and creates/syncs cleanly
+                CloudSync.signOut();
+                await window.__flushMicrotasks();
+                window.__driveMock.userEmail = 'second@example.com';
+                window.__driveMock.moodpromptsFiles = [];
+                window.__driveRequests.length = 0;
+
+                await CloudSync.signIn();
+                await waitForSyncIdle();
+
+                const idbSecondAccount = await window.MoodStorage.getMeta('moodprompts');
+                const accountIsolationCheck = {
+                    newEmail: idbSecondAccount?._cloudAccountEmail || null,
+                    newFileId: idbSecondAccount?._cloudFileId || null,
+                    notOldFileId: Boolean(idbSecondAccount?._cloudFileId && idbSecondAccount._cloudFileId !== 'mp-remote-1'),
+                    promptCountPreserved: store.prompts.length,
+                };
+
+                return {
+                    autoPullCheck,
+                    autosaveToggleChecked,
+                    uiOnlyDriveReqCount,
+                    stateWhilePending,
+                    dirtyWhilePending,
+                    autoPushPatchCount: autoPushPatchReqs.length,
+                    pushedIds,
+                    idbDirtyAfterPush: Boolean(idbAfterPush?._cloudDirty),
+                    idbSavedAtAfterPush: Number(idbAfterPush?._cloudSavedAt) || 0,
+                    pollCheck,
+                    resumeCheck,
+                    accountIsolationCheck,
+                };
+            });
+
+            assert.equal(autoSyncResult.autoPullCheck.stateBeforeLogin, 'signed-out');
+            assert.equal(autoSyncResult.autoPullCheck.stateAfterLogin, 'synced');
+            assert.deepEqual(autoSyncResult.autoPullCheck.promptIds, ['remote_p_1', 'remote_p_2']);
+            assert.equal(autoSyncResult.autoPullCheck.sceneVar, 'Patagonia');
+            assert.equal(autoSyncResult.autoPullCheck.hasCustomProvider, true);
+            assert.equal(autoSyncResult.autoPullCheck.hasRemoteGifInCache, true);
+            assert.equal(autoSyncResult.autoPullCheck.idbCloudFileId, 'mp-remote-1');
+            assert.equal(autoSyncResult.autoPullCheck.idbAccountEmail, 'david@example.com');
+            assert.equal(autoSyncResult.autoPullCheck.idbDirty, false);
+
+            assert.equal(autoSyncResult.autosaveToggleChecked, false, 'Global board autosave toggle starts disabled');
+            assert.equal(autoSyncResult.uiOnlyDriveReqCount, 0, 'UI-only actions must trigger 0 Drive requests');
+            assert.equal(autoSyncResult.stateWhilePending, 'pending');
+            assert.equal(autoSyncResult.dirtyWhilePending, true);
+            assert.equal(autoSyncResult.autoPushPatchCount, 1, 'Content edit must auto-push in 1 PATCH after debounce');
+            assert.deepEqual(autoSyncResult.pushedIds, ['remote_p_1', 'remote_p_2', 'local_p_3']);
+            assert.equal(autoSyncResult.idbDirtyAfterPush, false);
+            assert.ok(autoSyncResult.idbSavedAtAfterPush > 0);
+
+            assert.equal(autoSyncResult.pollCheck.remoteP1Count, 1, 'Existing prompt must update in-place without duplication');
+            assert.equal(autoSyncResult.pollCheck.remoteP1Text, 'sunrise over Andes');
+            assert.equal(autoSyncResult.pollCheck.hasDeletedP2, false, 'Remote tombstone must propagate deletion locally');
+            assert.equal(autoSyncResult.pollCheck.hasRemoteP4, true);
+            assert.equal(autoSyncResult.pollCheck.sceneVar, 'Andes');
+
+            assert.equal(autoSyncResult.resumeCheck.stateWhileOffline, 'offline');
+            assert.equal(autoSyncResult.resumeCheck.reqsWhileOffline, 0);
+            assert.equal(autoSyncResult.resumeCheck.stateAfterOnline, 'synced');
+            assert.equal(autoSyncResult.resumeCheck.p4WinningText, 'remote winning edit on p4');
+            assert.equal(autoSyncResult.resumeCheck.p4ConflictVersionPreserved, true, 'Concurrent offline edit must be preserved in prompt.versions');
+            assert.equal(autoSyncResult.resumeCheck.offlineP5Local, true);
+            assert.equal(autoSyncResult.resumeCheck.offlineP5PushedToDrive, true);
+            assert.equal(autoSyncResult.resumeCheck.dirtyAfterResume, false);
+
+            assert.equal(autoSyncResult.accountIsolationCheck.newEmail, 'second@example.com');
+            assert.equal(autoSyncResult.accountIsolationCheck.notOldFileId, true, 'Switching accounts must isolate Drive file ID per account');
+            assert.ok(autoSyncResult.accountIsolationCheck.promptCountPreserved >= 4);
+        } finally {
+            await ctx2.close();
+        }
 
         assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
         console.log('All CloudSync optimization & smart suspension tests passed.');

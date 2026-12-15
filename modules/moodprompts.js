@@ -338,10 +338,34 @@ function _normalizeVersions(rawVersions, legacyPrevious, fallbackTs) {
     return out;
 }
 
-function _storeInlineDataUrlInCache(dataUrl) {
+function _storeInlineDataUrlInCache(dataUrl, preferredKey = null) {
     if (!_isSafeInlineImageDataUrl(dataUrl)) return null;
     const clean = dataUrl.trim();
     const cache = state.globalImageCache || (state.globalImageCache = {});
+    const safePref = (
+        typeof preferredKey === 'string'
+        && /^[a-zA-Z0-9._-]+$/.test(preferredKey)
+        && preferredKey !== '__proto__'
+        && preferredKey !== 'constructor'
+        && preferredKey !== 'prototype'
+    ) ? preferredKey : null;
+    if (safePref) {
+        if (cache[safePref] === clean) {
+            ensureImageInCache(clean);
+            return safePref;
+        }
+        if (!Object.prototype.hasOwnProperty.call(cache, safePref)) {
+            const existing = Object.keys(cache).find((k) => cache[k] === clean);
+            if (existing) {
+                ensureImageInCache(clean);
+                return existing;
+            }
+            cache[safePref] = clean;
+            markMediaCacheDirty('image');
+            ensureImageInCache(clean);
+            return safePref;
+        }
+    }
     const existing = Object.keys(cache).find((k) => cache[k] === clean);
     if (existing) {
         ensureImageInCache(clean);
@@ -365,10 +389,19 @@ function _decoupleImageSlotRef(primaryId, legacyRef, imageMap = null, { requireC
             return _storeInlineDataUrlInCache(trimmed);
         }
 
+        if (
+            trimmed.startsWith('mp_img_')
+            && state.globalImageCache
+            && Object.prototype.hasOwnProperty.call(state.globalImageCache, trimmed)
+            && _isSafeInlineImageDataUrl(state.globalImageCache[trimmed])
+        ) {
+            return trimmed;
+        }
+
         if (imageMap && typeof imageMap === 'object' && Object.prototype.hasOwnProperty.call(imageMap, trimmed)) {
             const mapped = imageMap[trimmed];
             if (_isSafeInlineImageDataUrl(mapped)) {
-                return _storeInlineDataUrlInCache(mapped);
+                return _storeInlineDataUrlInCache(mapped, trimmed);
             }
         }
 
@@ -387,6 +420,62 @@ function _decoupleImageSlotRef(primaryId, legacyRef, imageMap = null, { requireC
         return trimmed;
     }
     return null;
+}
+
+function _pruneTombstoneMap(map, maxEntries) {
+    if (!map || typeof map !== 'object') return {};
+    const entries = Object.entries(map)
+        .filter(([k, v]) => k && k !== '__proto__' && k !== 'constructor' && k !== 'prototype' && Number.isFinite(Number(v)) && Number(v) > 0)
+        .map(([k, v]) => [k, Math.round(Number(v))]);
+    if (entries.length > maxEntries) {
+        entries.sort((a, b) => b[1] - a[1]);
+        entries.length = maxEntries;
+    }
+    const next = {};
+    for (const [k, v] of entries) next[k] = v;
+    return next;
+}
+
+function _recordDeletedPrompt(store, promptId, ts = Date.now()) {
+    if (!store || promptId == null) return;
+    const id = String(promptId).trim();
+    if (!id || id === '__proto__' || id === 'constructor' || id === 'prototype') return;
+    if (!store.deletedPrompts || typeof store.deletedPrompts !== 'object' || Array.isArray(store.deletedPrompts)) {
+        store.deletedPrompts = {};
+    }
+    store.deletedPrompts[id] = Math.round(Number(ts) || Date.now());
+    if (Object.keys(store.deletedPrompts).length > 500) {
+        store.deletedPrompts = _pruneTombstoneMap(store.deletedPrompts, 500);
+    }
+}
+
+function _clearDeletedPrompt(store, promptId) {
+    if (!store || promptId == null || !store.deletedPrompts || typeof store.deletedPrompts !== 'object') return;
+    delete store.deletedPrompts[String(promptId).trim()];
+}
+
+function _recordVariableChange(store, key, deleted = false, ts = Date.now()) {
+    if (!store || key == null) return;
+    const cleanKey = String(key).trim();
+    if (!cleanKey || cleanKey === '__proto__' || cleanKey === 'constructor' || cleanKey === 'prototype') return;
+    if (!store.variableMeta || typeof store.variableMeta !== 'object' || Array.isArray(store.variableMeta)) {
+        store.variableMeta = {};
+    }
+    const stamp = Math.round(Number(ts) || Date.now());
+    store.variableMeta[cleanKey] = deleted ? { updatedAt: stamp, deleted: true } : { updatedAt: stamp };
+}
+
+function _recordDeletedCustomProvider(store, providerId, ts = Date.now()) {
+    if (!store || providerId == null) return;
+    const id = String(providerId).trim();
+    if (!id || id === '__proto__' || id === 'constructor' || id === 'prototype') return;
+    if (!store.deletedCustomProviders || typeof store.deletedCustomProviders !== 'object' || Array.isArray(store.deletedCustomProviders)) {
+        store.deletedCustomProviders = {};
+    }
+    store.deletedCustomProviders[id] = Math.round(Number(ts) || Date.now());
+    if (Object.keys(store.deletedCustomProviders).length > 200) {
+        store.deletedCustomProviders = _pruneTombstoneMap(store.deletedCustomProviders, 200);
+    }
 }
 
 const _normalizedPromptsWeak = new WeakSet();
@@ -429,13 +518,25 @@ function _ensureStore() {
         current.updatedAt = normalized.updatedAt;
         current.prompts = normalized.prompts;
         current.variables = normalized.variables;
+        current.variableMeta = normalized.variableMeta;
         current.customProviders = normalized.customProviders;
+        current.deletedPrompts = normalized.deletedPrompts;
+        current.deletedCustomProviders = normalized.deletedCustomProviders;
         current.uiState = normalized.uiState;
     }
 
     const store = state.moodpromptsStore;
     if (!store.variables || typeof store.variables !== 'object' || Array.isArray(store.variables)) {
         store.variables = {};
+    }
+    if (!store.variableMeta || typeof store.variableMeta !== 'object' || Array.isArray(store.variableMeta)) {
+        store.variableMeta = {};
+    }
+    if (!store.deletedPrompts || typeof store.deletedPrompts !== 'object' || Array.isArray(store.deletedPrompts)) {
+        store.deletedPrompts = {};
+    }
+    if (!store.deletedCustomProviders || typeof store.deletedCustomProviders !== 'object' || Array.isArray(store.deletedCustomProviders)) {
+        store.deletedCustomProviders = {};
     }
     if (store.uiState.projectScope !== 'project') {
         store.uiState.projectScope = 'all';
@@ -651,6 +752,9 @@ function _alignMoodpromptsCurrentHistorySnapshot() {
 export function applyMoodpromptsSnapshot(snapStr) {
     moodpromptDraggedId = null;
     const store = _ensureStore();
+    const prevPromptIds = new Set((store.prompts || []).map((p) => p && p.id != null ? String(p.id) : '').filter(Boolean));
+    const prevVars = { ...(store.variables || {}) };
+    const prevCpIds = new Set((store.customProviders || []).map((cp) => cp && cp.id != null ? String(cp.id) : '').filter(Boolean));
     try {
         const parsed = JSON.parse(snapStr);
         const rawPrompts = Array.isArray(parsed?.prompts) ? parsed.prompts : [];
@@ -659,13 +763,52 @@ export function applyMoodpromptsSnapshot(snapStr) {
             : {};
         const rawCps = Array.isArray(parsed?.customProviders) ? parsed.customProviders : [];
 
+        const now = Date.now();
         store.customProviders = rawCps.map(_normalizeCustomProviderEntry).filter(Boolean);
         store.variables = { ...rawVars };
         const seenIds = new Set();
         store.prompts = rawPrompts
             .map((p) => _normalizePrompt(p, { store, seenIds, autoRegisterForeign: false }))
             .filter(Boolean);
-        store.updatedAt = Date.now();
+
+        const restoredPromptIds = new Set();
+        for (const p of store.prompts) {
+            const id = String(p.id);
+            restoredPromptIds.add(id);
+            _clearDeletedPrompt(store, id);
+            p.updatedAt = Math.max(Number(p.updatedAt) || 0, now);
+        }
+        for (const oldId of prevPromptIds) {
+            if (!restoredPromptIds.has(oldId)) {
+                _recordDeletedPrompt(store, oldId, now);
+            }
+        }
+
+        const allVarKeys = new Set([...Object.keys(prevVars), ...Object.keys(store.variables)]);
+        for (const k of allVarKeys) {
+            const hasNext = Object.prototype.hasOwnProperty.call(store.variables, k);
+            const hasPrev = Object.prototype.hasOwnProperty.call(prevVars, k);
+            if (hasNext) {
+                if (!hasPrev || prevVars[k] !== store.variables[k]) {
+                    _recordVariableChange(store, k, false, now);
+                }
+            } else if (hasPrev) {
+                _recordVariableChange(store, k, true, now);
+            }
+        }
+
+        const restoredCpIds = new Set();
+        for (const cp of store.customProviders) {
+            restoredCpIds.add(String(cp.id));
+            if (store.deletedCustomProviders) delete store.deletedCustomProviders[cp.id];
+        }
+        for (const oldCpId of prevCpIds) {
+            if (!restoredCpIds.has(oldCpId)) {
+                _recordDeletedCustomProvider(store, oldCpId, now);
+            }
+        }
+
+        store.updatedAt = now;
     } catch (err) {
         console.error('Failed to restore Moodprompts history snapshot', err);
         return false;
@@ -1092,6 +1235,7 @@ export function addCustomProvider(rawName, opts = {}) {
         _ensureMoodpromptsHistoryBaseline();
     }
     store.customProviders.push(entry);
+    if (store.deletedCustomProviders) delete store.deletedCustomProviders[entry.id];
     store.updatedAt = Date.now();
     if (!opts._deferHistory) {
         _recordMoodpromptsHistoryMutation();
@@ -1126,6 +1270,7 @@ export function removeCustomProvider(providerId) {
         }
     }
     store.customProviders.splice(idx, 1);
+    _recordDeletedCustomProvider(store, providerId, Date.now());
     if (store.uiState.filterPlatform === providerId) {
         store.uiState.filterPlatform = 'all';
         state.moodpromptFilterPlatform = 'all';
@@ -1220,6 +1365,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
         varsOwner.variables[preseedKey] = '';
         focusKeyOnRender = preseedKey;
         if (isGlobal) {
+            _recordVariableChange(store, preseedKey, false, Date.now());
             _recordMoodpromptsHistoryMutation();
             void saveMoodpromptsStore(false);
         }
@@ -1246,10 +1392,24 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
             const k = (kInput?.value || '').trim().replace(/[{}]/g, '');
             if (k) newVars[k] = vInput?.value ?? '';
         });
-        const prevJson = JSON.stringify(varsOwner.variables || {});
+        const prevVars = varsOwner.variables || {};
+        const prevJson = JSON.stringify(prevVars);
         const nextJson = JSON.stringify(newVars);
         if (prevJson !== nextJson) {
             if (isGlobal) _ensureMoodpromptsHistoryBaseline();
+            if (isGlobal) {
+                const varNow = Date.now();
+                for (const oldKey of Object.keys(prevVars)) {
+                    if (!Object.prototype.hasOwnProperty.call(newVars, oldKey)) {
+                        _recordVariableChange(store, oldKey, true, varNow);
+                    }
+                }
+                for (const [k, v] of Object.entries(newVars)) {
+                    if (!Object.prototype.hasOwnProperty.call(prevVars, k) || prevVars[k] !== v) {
+                        _recordVariableChange(store, k, false, varNow);
+                    }
+                }
+            }
             varsOwner.variables = newVars;
             if (isGlobal) {
                 _recordMoodpromptsHistoryMutation();
@@ -1345,6 +1505,9 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
                 delete varsOwner.variables[currentKey];
                 delete varsOwner.variables[key];
                 if (isGlobal) {
+                    const delNow = Date.now();
+                    if (currentKey) _recordVariableChange(store, currentKey, true, delNow);
+                    _recordVariableChange(store, key, true, delNow);
                     _recordMoodpromptsHistoryMutation();
                     void saveMoodpromptsStore(false);
                 }
@@ -1401,6 +1564,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
             focusKeyOnRender = null;
             if (isGlobal || _hasVar) {
                 if (isGlobal) {
+                    _recordVariableChange(store, k, false, Date.now());
                     _recordMoodpromptsHistoryMutation();
                     void saveMoodpromptsStore(false);
                 }
@@ -1437,6 +1601,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
             varsOwner.variables[newKey] = '';
             focusKeyOnRender = newKey;
             if (isGlobal) {
+                _recordVariableChange(store, newKey, false, Date.now());
                 _recordMoodpromptsHistoryMutation();
                 void saveMoodpromptsStore(false);
             }
@@ -2418,6 +2583,7 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
         if (idx < 0) return;
         _ensureMoodpromptsHistoryBaseline();
         store.prompts.splice(idx, 1);
+        _recordDeletedPrompt(store, prompt.id, Date.now());
         _openHistoryCardIds.delete(String(prompt.id));
         _recordMoodpromptsHistoryMutation();
         void saveMoodpromptsStore(false);
@@ -2967,7 +3133,7 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
         prompt.collapsed = !prompt.collapsed;
         applyCollapsedState();
         _syncCollapseAllButtonLabel();
-        void saveMoodpromptsStore(false);
+        void saveMoodpromptsStore(false, { uiOnly: true });
     };
 
     collapseBtn.addEventListener('click', (e) => {
@@ -3271,7 +3437,7 @@ export function openMoodprompts(opts = {}) {
         if (!opts.preservePreference && !opts.transient) {
             if (!store.uiState.desktopOpen) {
                 store.uiState.desktopOpen = true;
-                void saveMoodpromptsStore(false);
+                void saveMoodpromptsStore(false, { uiOnly: true });
             }
         }
     }
@@ -3289,6 +3455,9 @@ export function openMoodprompts(opts = {}) {
         if (focusTarget && typeof focusTarget.focus === 'function') {
             try { focusTarget.focus({ preventScroll: true }); } catch (_) {}
         }
+    }
+    if (!isShareReadOnly() && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('moodprompts:panel-opened'));
     }
     return true;
 }
@@ -3313,7 +3482,7 @@ export function closeMoodprompts(opts = {}) {
         const store = _ensureStore();
         if (store.uiState.desktopOpen) {
             store.uiState.desktopOpen = false;
-            void saveMoodpromptsStore(false);
+            void saveMoodpromptsStore(false, { uiOnly: true });
         }
     }
 
@@ -3431,6 +3600,7 @@ export function addPrompt(partial = {}) {
     if (!normalized) return null;
 
     store.prompts.push(normalized);
+    _clearDeletedPrompt(store, normalized.id);
     store.updatedAt = Date.now();
     _recordMoodpromptsHistoryMutation();
     void saveMoodpromptsStore(false);
@@ -3564,6 +3734,7 @@ export function importLegacyMoodpromptData(data, opts = {}) {
                 if (rawCp.id) providerIdRemap.set(String(rawCp.id), targetId);
             }
             store.customProviders.push({ ...cp, id: targetId });
+            if (store.deletedCustomProviders) delete store.deletedCustomProviders[targetId];
             customProvidersAdded += 1;
         }
     }
@@ -3575,6 +3746,7 @@ export function importLegacyMoodpromptData(data, opts = {}) {
     const varRewriteMap = new Map();
     const sourceSlug = _slugify(sourceName, 24) || 'imported';
     let variableCount = 0;
+    const importNow = Date.now();
 
     for (const [rawKey, rawVal] of Object.entries(incomingVars)) {
         const key = String(rawKey || '').trim().replace(/[{}]/g, '');
@@ -3582,6 +3754,7 @@ export function importLegacyMoodpromptData(data, opts = {}) {
         const val = rawVal == null ? '' : String(rawVal);
         if (!Object.prototype.hasOwnProperty.call(store.variables, key)) {
             store.variables[key] = val;
+            _recordVariableChange(store, key, false, importNow);
             variableCount += 1;
         } else {
             const existingVal = store.variables[key] == null ? '' : String(store.variables[key]);
@@ -3591,6 +3764,7 @@ export function importLegacyMoodpromptData(data, opts = {}) {
             }
             if (existingVal === '' && val !== '') {
                 store.variables[key] = val;
+                _recordVariableChange(store, key, false, importNow);
                 variableCount += 1;
                 continue;
             }
@@ -3609,6 +3783,7 @@ export function importLegacyMoodpromptData(data, opts = {}) {
             }
             if (!Object.prototype.hasOwnProperty.call(store.variables, candidateKey)) {
                 store.variables[candidateKey] = val;
+                _recordVariableChange(store, candidateKey, false, importNow);
                 variableCount += 1;
             }
             varRewriteMap.set(key, candidateKey);
@@ -3672,6 +3847,7 @@ export function importLegacyMoodpromptData(data, opts = {}) {
         }
 
         store.prompts.push(normalized);
+        _clearDeletedPrompt(store, normalized.id);
         existingIds.add(String(normalized.id));
         existingSignatures.add(`${String(normalized.id)}\0${String(normalized.title || '')}\0${String(normalized.text || '')}`);
         importedCount += 1;
@@ -3710,6 +3886,552 @@ export function importLegacyMoodpromptData(data, opts = {}) {
         importedCount,
         variableCount,
         sourceName,
+    };
+}
+
+let _pendingBlurRenderBound = false;
+
+function _scheduleRenderAfterPanelBlur() {
+    if (typeof document === 'undefined' || _pendingBlurRenderBound) return;
+    const panel = _getPanelEl();
+    if (!panel) return;
+    _pendingBlurRenderBound = true;
+    const onFocusOut = () => {
+        setTimeout(() => {
+            const activeEl = document.activeElement;
+            const stillTyping = Boolean(
+                panel && !panel.hidden && activeEl && panel.contains(activeEl)
+                && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')
+            );
+            if (!stillTyping) {
+                _pendingBlurRenderBound = false;
+                panel.removeEventListener('focusout', onFocusOut);
+                if (isMoodpromptsOpen()) {
+                    renderMoodpromptsPanel();
+                }
+            }
+        }, 0);
+    };
+    panel.addEventListener('focusout', onFocusOut);
+}
+
+function _promptImagesEqual(idA, idB, combinedImageMap) {
+    const a = idA ? String(idA) : '';
+    const b = idB ? String(idB) : '';
+    if (a === b) return true;
+    if (!a || !b) return false;
+    const cache = state.globalImageCache || {};
+    const valA = cache[a] || (combinedImageMap && combinedImageMap[a]) || '';
+    const valB = cache[b] || (combinedImageMap && combinedImageMap[b]) || '';
+    return Boolean(valA && valB && valA === valB);
+}
+
+function _arePromptsSemanticallyEqual(local, remote, combinedImageMap) {
+    if (!local || !remote) return false;
+    if (String(local.title || '') !== String(remote.title || '')) return false;
+    if (String(local.platform || '') !== String(remote.platform || '')) return false;
+    if (String(local.platformLabel || '') !== String(remote.platformLabel || '')) return false;
+    if (String(local.mediaType || 'image') !== String(remote.mediaType || 'image')) return false;
+    if (String(local.text || '') !== String(remote.text || '')) return false;
+    if (String(local.negativePrompt || '') !== String(remote.negativePrompt || '')) return false;
+    if (Boolean(local.favorite) !== Boolean(remote.favorite)) return false;
+    if (String(local.status || 'draft') !== String(remote.status || 'draft')) return false;
+    if ((local.sourceBoard || null) !== (remote.sourceBoard || null)) return false;
+    if ((local.projectGroupId || null) !== (remote.projectGroupId || null)) return false;
+    if (!_promptImagesEqual(local.image1Id, remote.image1Id, combinedImageMap)) return false;
+    if (!_promptImagesEqual(local.image2Id, remote.image2Id, combinedImageMap)) return false;
+    const localTags = Array.isArray(local.tags) ? local.tags : [];
+    const remoteTags = Array.isArray(remote.tags) ? remote.tags : [];
+    if (JSON.stringify(localTags) !== JSON.stringify(remoteTags)) return false;
+    if (JSON.stringify(_normalizeParams(local.params)) !== JSON.stringify(_normalizeParams(remote.params))) return false;
+    const localVers = Array.isArray(local.versions) ? local.versions : [];
+    const remoteVers = Array.isArray(remote.versions) ? remote.versions : [];
+    if (JSON.stringify(localVers) !== JSON.stringify(remoteVers)) return false;
+    return true;
+}
+
+function _appendConflictVersion(winner, loserText, loserNeg, loserSavedAt) {
+    const lt = loserText == null ? '' : String(loserText);
+    const ln = loserNeg == null ? '' : String(loserNeg);
+    if (!lt && !ln) return false;
+    if (lt === (winner.text || '') && ln === (winner.negativePrompt || '')) return false;
+    if (!Array.isArray(winner.versions)) winner.versions = [];
+    const alreadyPresent = winner.versions.some(
+        (v) => v && String(v.text || '') === lt && String(v.negativePrompt || '') === ln
+    );
+    if (alreadyPresent) return false;
+    winner.versions.push({
+        text: lt,
+        negativePrompt: ln,
+        savedAt: (Number.isFinite(Number(loserSavedAt)) && Number(loserSavedAt) > 0)
+            ? Math.round(Number(loserSavedAt))
+            : Date.now(),
+    });
+    if (winner.versions.length > MAX_PROMPT_VERSIONS) {
+        winner.versions.splice(0, winner.versions.length - MAX_PROMPT_VERSIONS);
+    }
+    return true;
+}
+
+function _mergeTombstoneMaps(localMap, remoteMap, maxEntries) {
+    const cleanLocal = _pruneTombstoneMap(localMap, maxEntries);
+    const cleanRemote = _pruneTombstoneMap(remoteMap, maxEntries);
+    const merged = { ...cleanLocal };
+    for (const [k, rTs] of Object.entries(cleanRemote)) {
+        const lTs = merged[k] || 0;
+        if (rTs > lTs) merged[k] = rTs;
+    }
+    return {
+        cleanLocal,
+        cleanRemote,
+        merged: _pruneTombstoneMap(merged, maxEntries),
+    };
+}
+
+export async function mergeCloudMoodpromptsData(remoteData, opts = {}) {
+    if (isShareReadOnly() || !remoteData || typeof remoteData !== 'object') {
+        return {
+            changedLocal: false,
+            needsPush: false,
+            promptCount: _ensureStore().prompts.length,
+            addedFromRemote: 0,
+            updatedFromRemote: 0,
+            deletedFromRemote: 0,
+        };
+    }
+
+    const payload = (remoteData.data && Array.isArray(remoteData.data.prompts)) ? remoteData.data : remoteData;
+    const store = _ensureStore();
+    const combinedImageMap = {
+        ...(payload.globalImageCache && typeof payload.globalImageCache === 'object' ? payload.globalImageCache : {}),
+        ...(remoteData.globalImageCache && typeof remoteData.globalImageCache === 'object' ? remoteData.globalImageCache : {}),
+        ...(opts.imageMap && typeof opts.imageMap === 'object' ? opts.imageMap : {}),
+    };
+
+    const localFallbackTs = Number(store.updatedAt) || 0;
+    const remoteFallbackTs = Number(payload.updatedAt) || Number(remoteData.updatedAt) || 0;
+    const lastSyncTs = Number(store._cloudSavedAt) || 0;
+
+    let changedLocal = false;
+    let metaChangedLocal = false;
+    let needsPush = false;
+    let customProvidersChanged = false;
+    let addedFromRemote = 0;
+    let updatedFromRemote = 0;
+    let deletedFromRemote = 0;
+
+    // 1. Merge Custom Providers + deletedCustomProviders
+    const {
+        cleanLocal: localDelCps,
+        cleanRemote: remoteDelCps,
+        merged: mergedDeletedCps,
+    } = _mergeTombstoneMaps(store.deletedCustomProviders, payload.deletedCustomProviders, 200);
+
+    const localCps = (Array.isArray(store.customProviders) ? store.customProviders : [])
+        .map(_normalizeCustomProviderEntry)
+        .filter(Boolean);
+    const remoteCps = (Array.isArray(payload.customProviders) ? payload.customProviders : [])
+        .map(_normalizeCustomProviderEntry)
+        .filter(Boolean);
+
+    const providerIdRemap = new Map();
+    const mergedCustomProviders = [];
+    const cpByLowerName = new Map();
+    const cpById = new Map();
+
+    for (const cp of localCps) {
+        const delTs = mergedDeletedCps[cp.id] || 0;
+        if (delTs >= (cp.createdAt || 0)) {
+            changedLocal = true;
+            customProvidersChanged = true;
+            continue;
+        }
+        if (delTs > 0) {
+            delete mergedDeletedCps[cp.id];
+            metaChangedLocal = true;
+        }
+        const lowerName = cp.name.toLowerCase();
+        if (!cpByLowerName.has(lowerName) && !cpById.has(cp.id)) {
+            mergedCustomProviders.push(cp);
+            cpByLowerName.set(lowerName, cp);
+            cpById.set(cp.id, cp);
+        }
+        if (!remoteCps.some((rcp) => rcp.id === cp.id || rcp.name.toLowerCase() === lowerName)) {
+            needsPush = true;
+        }
+    }
+
+    for (const rcp of remoteCps) {
+        const delTs = mergedDeletedCps[rcp.id] || 0;
+        if (delTs >= (rcp.createdAt || 0)) {
+            if (!remoteDelCps[rcp.id] || remoteDelCps[rcp.id] < delTs) {
+                needsPush = true;
+            }
+            continue;
+        }
+        if (delTs > 0) {
+            delete mergedDeletedCps[rcp.id];
+            metaChangedLocal = true;
+            needsPush = true;
+        }
+        const lowerName = rcp.name.toLowerCase();
+        const existingByName = cpByLowerName.get(lowerName);
+        if (existingByName) {
+            if (rcp.id !== existingByName.id) {
+                providerIdRemap.set(rcp.id, existingByName.id);
+                needsPush = true;
+            }
+            continue;
+        }
+        if (cpById.has(rcp.id)) continue;
+        mergedCustomProviders.push(rcp);
+        cpByLowerName.set(lowerName, rcp);
+        cpById.set(rcp.id, rcp);
+        changedLocal = true;
+        customProvidersChanged = true;
+    }
+
+    // 2. Merge Variables + variableMeta
+    const localVars = (store.variables && typeof store.variables === 'object' && !Array.isArray(store.variables))
+        ? store.variables
+        : {};
+    const remoteVars = (payload.variables && typeof payload.variables === 'object' && !Array.isArray(payload.variables))
+        ? payload.variables
+        : {};
+    const localVarMeta = (store.variableMeta && typeof store.variableMeta === 'object' && !Array.isArray(store.variableMeta))
+        ? store.variableMeta
+        : {};
+    const remoteVarMeta = (payload.variableMeta && typeof payload.variableMeta === 'object' && !Array.isArray(payload.variableMeta))
+        ? payload.variableMeta
+        : {};
+
+    const allVarKeys = new Set([
+        ...Object.keys(localVars),
+        ...Object.keys(remoteVars),
+        ...Object.keys(localVarMeta),
+        ...Object.keys(remoteVarMeta),
+    ]);
+
+    const mergedVars = {};
+    const mergedVarMeta = {};
+
+    for (const rawKey of allVarKeys) {
+        const key = String(rawKey || '').trim();
+        if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+
+        const hasLocalVal = Object.prototype.hasOwnProperty.call(localVars, key);
+        const hasRemoteVal = Object.prototype.hasOwnProperty.call(remoteVars, key);
+        const lMeta = localVarMeta[key];
+        const rMeta = remoteVarMeta[key];
+        const lDeleted = Boolean(lMeta?.deleted) && !hasLocalVal;
+        const rDeleted = Boolean(rMeta?.deleted) && !hasRemoteVal;
+        const lValTs = hasLocalVal
+            ? ((Number(lMeta?.updatedAt) > 0 && !lMeta?.deleted) ? Number(lMeta.updatedAt) : localFallbackTs)
+            : 0;
+        const rValTs = hasRemoteVal
+            ? ((Number(rMeta?.updatedAt) > 0 && !rMeta?.deleted) ? Number(rMeta.updatedAt) : remoteFallbackTs)
+            : 0;
+        const lDelTs = lDeleted ? (Number(lMeta?.updatedAt) || localFallbackTs) : 0;
+        const rDelTs = rDeleted ? (Number(rMeta?.updatedAt) || remoteFallbackTs) : 0;
+
+        if (!hasLocalVal && !hasRemoteVal) {
+            const delTs = Math.max(lDelTs, rDelTs);
+            if (delTs > 0) {
+                mergedVarMeta[key] = { updatedAt: delTs, deleted: true };
+                if (delTs > lDelTs) metaChangedLocal = true;
+                if (delTs > rDelTs) needsPush = true;
+            }
+            continue;
+        }
+
+        if (hasLocalVal && !hasRemoteVal) {
+            if (rDeleted && rDelTs >= lValTs) {
+                mergedVarMeta[key] = { updatedAt: rDelTs, deleted: true };
+                changedLocal = true;
+            } else {
+                mergedVars[key] = localVars[key];
+                const ts = lValTs || Date.now();
+                mergedVarMeta[key] = { updatedAt: ts };
+                if (rDeleted && ts > rDelTs) needsPush = true;
+                else needsPush = true;
+            }
+            continue;
+        }
+
+        if (!hasLocalVal && hasRemoteVal) {
+            if (lDeleted && lDelTs >= rValTs) {
+                mergedVarMeta[key] = { updatedAt: lDelTs, deleted: true };
+                needsPush = true;
+            } else {
+                mergedVars[key] = remoteVars[key];
+                const ts = rValTs || Date.now();
+                mergedVarMeta[key] = { updatedAt: ts };
+                changedLocal = true;
+            }
+            continue;
+        }
+
+        // Both sides have a value
+        const maxDelTs = Math.max(lDelTs, rDelTs);
+        const maxValTs = Math.max(lValTs, rValTs);
+        if (maxDelTs > maxValTs) {
+            mergedVarMeta[key] = { updatedAt: maxDelTs, deleted: true };
+            changedLocal = true;
+            needsPush = true;
+            continue;
+        }
+
+        const lStr = localVars[key] == null ? '' : String(localVars[key]);
+        const rStr = remoteVars[key] == null ? '' : String(remoteVars[key]);
+        if (lStr === rStr) {
+            mergedVars[key] = localVars[key];
+            if (maxValTs > 0) mergedVarMeta[key] = { updatedAt: maxValTs };
+            continue;
+        }
+
+        let pickRemote = false;
+        if (rValTs !== lValTs) {
+            pickRemote = rValTs > lValTs;
+        } else if ((lStr === '') !== (rStr === '')) {
+            pickRemote = rStr !== '';
+        } else {
+            pickRemote = remoteFallbackTs >= localFallbackTs;
+        }
+
+        if (pickRemote) {
+            mergedVars[key] = remoteVars[key];
+            mergedVarMeta[key] = { updatedAt: rValTs || Date.now() };
+            changedLocal = true;
+        } else {
+            mergedVars[key] = localVars[key];
+            mergedVarMeta[key] = { updatedAt: lValTs || Date.now() };
+            needsPush = true;
+        }
+    }
+
+    // 3. Merge Prompts + deletedPrompts
+    const {
+        cleanLocal: localDelPrompts,
+        cleanRemote: remoteDelPrompts,
+        merged: mergedDeletedPrompts,
+    } = _mergeTombstoneMaps(store.deletedPrompts, payload.deletedPrompts, 500);
+
+    const tempProviderStore = { customProviders: mergedCustomProviders };
+    const remoteSeenIds = new Set();
+    const rawRemotePrompts = Array.isArray(payload.prompts) ? payload.prompts : [];
+    const remoteOrder = [];
+    const remoteById = new Map();
+
+    for (const rawP of rawRemotePrompts) {
+        const normalized = _normalizePrompt(rawP, {
+            store: tempProviderStore,
+            seenIds: remoteSeenIds,
+            imageMap: combinedImageMap,
+            autoRegisterForeign: true,
+            providerIdRemap,
+            requireCachedKey: false,
+        });
+        if (!normalized) continue;
+        const id = String(normalized.id);
+        remoteSeenIds.add(id);
+        remoteOrder.push(normalized);
+        remoteById.set(id, normalized);
+    }
+
+    // Include any foreign custom providers auto-registered while normalizing remote prompts
+    for (const extraCp of tempProviderStore.customProviders) {
+        if (!extraCp || cpById.has(extraCp.id)) continue;
+        const delTs = mergedDeletedCps[extraCp.id] || 0;
+        if (delTs >= (extraCp.createdAt || 0)) continue;
+        const lowerName = extraCp.name.toLowerCase();
+        if (cpByLowerName.has(lowerName)) continue;
+        mergedCustomProviders.push(extraCp);
+        cpById.set(extraCp.id, extraCp);
+        cpByLowerName.set(lowerName, extraCp);
+        changedLocal = true;
+        customProvidersChanged = true;
+    }
+
+    const localOrder = Array.isArray(store.prompts) ? store.prompts : [];
+    const localById = new Map();
+    for (const lp of localOrder) {
+        if (lp && lp.id != null) localById.set(String(lp.id), lp);
+    }
+
+    const mergedPrompts = [];
+    const mergedIds = new Set();
+
+    // Remote order first (updates existing prompts in-place without duplication, adds remote-only prompts)
+    for (const remote of remoteOrder) {
+        const id = String(remote.id);
+        const local = localById.get(id);
+        const delTs = mergedDeletedPrompts[id] || 0;
+
+        if (!local) {
+            if (delTs >= (Number(remote.updatedAt) || 0)) {
+                // Deleted locally after remote's update -> keep deleted and push tombstone
+                needsPush = true;
+                continue;
+            }
+            if (delTs > 0) {
+                delete mergedDeletedPrompts[id];
+                metaChangedLocal = true;
+                if (remoteDelPrompts[id]) needsPush = true;
+            }
+            mergedPrompts.push(remote);
+            mergedIds.add(id);
+            changedLocal = true;
+            addedFromRemote += 1;
+            continue;
+        }
+
+        const localTs = Number(local.updatedAt) || 0;
+        const remoteTs = Number(remote.updatedAt) || 0;
+        const maxPromptTs = Math.max(localTs, remoteTs);
+
+        if (delTs >= maxPromptTs) {
+            changedLocal = true;
+            deletedFromRemote += 1;
+            if (!remoteDelPrompts[id] || remoteDelPrompts[id] < delTs) {
+                needsPush = true;
+            }
+            continue;
+        }
+
+        if (delTs > 0) {
+            delete mergedDeletedPrompts[id];
+            metaChangedLocal = true;
+            if (remoteDelPrompts[id]) needsPush = true;
+        }
+
+        if (_arePromptsSemanticallyEqual(local, remote, combinedImageMap)) {
+            local.updatedAt = maxPromptTs;
+            mergedPrompts.push(local);
+            mergedIds.add(id);
+            continue;
+        }
+
+        const remoteWins = remoteTs !== localTs
+            ? (remoteTs > localTs)
+            : (remoteFallbackTs >= localFallbackTs);
+
+        if (remoteWins) {
+            const winner = { ...remote, collapsed: Boolean(local.collapsed) };
+            const textDiffers = String(local.text || '') !== String(remote.text || '')
+                || String(local.negativePrompt || '') !== String(remote.negativePrompt || '');
+            if (textDiffers && (localTs > lastSyncTs || store._cloudDirty === true)) {
+                if (_appendConflictVersion(winner, local.text, local.negativePrompt, localTs || Date.now())) {
+                    needsPush = true;
+                }
+            }
+            mergedPrompts.push(winner);
+            mergedIds.add(id);
+            changedLocal = true;
+            updatedFromRemote += 1;
+        } else {
+            const winner = { ...local };
+            const textDiffers = String(local.text || '') !== String(remote.text || '')
+                || String(local.negativePrompt || '') !== String(remote.negativePrompt || '');
+            if (textDiffers && remoteTs > lastSyncTs) {
+                _appendConflictVersion(winner, remote.text, remote.negativePrompt, remoteTs || Date.now());
+            }
+            mergedPrompts.push(winner);
+            mergedIds.add(id);
+            needsPush = true;
+        }
+    }
+
+    // Preserve local-only unsynced prompts (or apply remote deletions)
+    for (const local of localOrder) {
+        if (!local || local.id == null) continue;
+        const id = String(local.id);
+        if (mergedIds.has(id) || remoteById.has(id)) continue;
+        const localTs = Number(local.updatedAt) || 0;
+        const delTs = mergedDeletedPrompts[id] || 0;
+        if (delTs >= localTs) {
+            changedLocal = true;
+            deletedFromRemote += 1;
+            continue;
+        }
+        if (delTs > 0) {
+            delete mergedDeletedPrompts[id];
+            metaChangedLocal = true;
+        }
+        mergedPrompts.push(local);
+        mergedIds.add(id);
+        needsPush = true;
+    }
+
+    // Detect if local has tombstones or deletion updates remote lacks, or remote gave us new tombstones
+    for (const [k, ts] of Object.entries(mergedDeletedPrompts)) {
+        if ((localDelPrompts[k] || 0) !== ts) metaChangedLocal = true;
+        if ((remoteDelPrompts[k] || 0) < ts) needsPush = true;
+    }
+    for (const [k, ts] of Object.entries(mergedDeletedCps)) {
+        if ((localDelCps[k] || 0) !== ts) metaChangedLocal = true;
+        if ((remoteDelCps[k] || 0) < ts) needsPush = true;
+    }
+
+    // Detect order difference if no additions/deletions happened
+    if (!changedLocal) {
+        const prevIds = localOrder.map((p) => (p && p.id != null ? String(p.id) : ''));
+        const nextIds = mergedPrompts.map((p) => String(p.id));
+        if (prevIds.length !== nextIds.length || prevIds.some((id, idx) => id !== nextIds[idx])) {
+            changedLocal = true;
+        }
+    }
+
+    store.customProviders = mergedCustomProviders;
+    store.deletedCustomProviders = _pruneTombstoneMap(mergedDeletedCps, 200);
+    store.variables = mergedVars;
+    store.variableMeta = mergedVarMeta;
+    store.prompts = mergedPrompts;
+    store.deletedPrompts = _pruneTombstoneMap(mergedDeletedPrompts, 500);
+
+    if (changedLocal || needsPush) {
+        store.updatedAt = Math.max(Number(store.updatedAt) || 0, remoteFallbackTs, Date.now());
+    } else if (remoteFallbackTs > (Number(store.updatedAt) || 0)) {
+        store.updatedAt = remoteFallbackTs;
+        metaChangedLocal = true;
+    }
+
+    if (changedLocal) {
+        HistoryManager.resetScope(MOODPROMPTS_HISTORY_SCOPE, _serializeMoodpromptsStore(store));
+        updateMoodpromptsUndoRedoButtonState();
+        _syncProviderFilterOptions();
+        _syncTagFilterOptions();
+        updateTagsDatalist(store);
+        _syncToggleBadge();
+
+        if (!opts.skipRender && isMoodpromptsOpen()) {
+            const panel = _getPanelEl();
+            const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+            const isTypingInPanel = Boolean(
+                panel && activeEl && panel.contains(activeEl)
+                && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')
+            );
+            if (isTypingInPanel) {
+                _scheduleRenderAfterPanelBlur();
+            } else {
+                renderMoodpromptsPanel();
+            }
+        }
+        if (customProvidersChanged && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('moodprompts:providers-changed', { detail: { action: 'sync' } }));
+        }
+    }
+
+    if ((changedLocal || metaChangedLocal) && !opts.skipSave) {
+        await saveMoodpromptsStore(true, { fromCloudSync: true });
+    }
+
+    return {
+        changedLocal,
+        needsPush,
+        promptCount: store.prompts.length,
+        addedFromRemote,
+        updatedFromRemote,
+        deletedFromRemote,
     };
 }
 
@@ -4416,7 +5138,7 @@ export function setupMoodpromptsListeners() {
             if (!resizing) return;
             resizing = false;
             resizeHandle.classList.remove('is-resizing');
-            void saveMoodpromptsStore(false);
+            void saveMoodpromptsStore(false, { uiOnly: true });
         };
 
         resizeHandle.addEventListener('pointermove', (e) => {
@@ -4438,7 +5160,7 @@ export function setupMoodpromptsListeners() {
             if (next !== null) {
                 e.preventDefault();
                 st.panelWidth = _applyPanelWidthCss(next);
-                void saveMoodpromptsStore(false);
+                void saveMoodpromptsStore(false, { uiOnly: true });
             }
         });
     }
@@ -4532,7 +5254,7 @@ export function setupMoodpromptsListeners() {
             const st = _ensureStore().uiState;
             st.filterPlatform = e.target.value || 'all';
             state.moodpromptFilterPlatform = st.filterPlatform;
-            void saveMoodpromptsStore(false);
+            void saveMoodpromptsStore(false, { uiOnly: true });
             renderMoodpromptsPanel();
         });
     }
@@ -4542,7 +5264,7 @@ export function setupMoodpromptsListeners() {
         filterTagSelect.addEventListener('change', (e) => {
             const st = _ensureStore().uiState;
             st.filterTag = e.target.value || 'all';
-            void saveMoodpromptsStore(false);
+            void saveMoodpromptsStore(false, { uiOnly: true });
             renderMoodpromptsPanel();
         });
     }
@@ -4550,7 +5272,7 @@ export function setupMoodpromptsListeners() {
     const setScope = (scopeVal) => {
         const st = _ensureStore().uiState;
         st.projectScope = scopeVal === 'project' ? 'project' : 'all';
-        void saveMoodpromptsStore(false);
+        void saveMoodpromptsStore(false, { uiOnly: true });
         renderMoodpromptsPanel();
     };
     document.getElementById('mp-scope-all-btn')?.addEventListener('click', () => setScope('all'));
@@ -4566,7 +5288,7 @@ export function setupMoodpromptsListeners() {
         if (!st.prompts.length) return;
         const shouldCollapse = st.prompts.some((p) => p && !p.collapsed);
         st.prompts.forEach((p) => { if (p) p.collapsed = shouldCollapse; });
-        void saveMoodpromptsStore(false);
+        void saveMoodpromptsStore(false, { uiOnly: true });
         renderMoodpromptsPanel({ focusSelector: '#mp-collapse-all-btn' });
     });
 
@@ -4575,7 +5297,7 @@ export function setupMoodpromptsListeners() {
         previewCb.addEventListener('change', (e) => {
             const st = _ensureStore().uiState;
             st.showPreview = Boolean(e.target.checked);
-            void saveMoodpromptsStore(false);
+            void saveMoodpromptsStore(false, { uiOnly: true });
             _refreshLivePreviewsAndWarningsInPanel();
         });
     }
@@ -4787,6 +5509,7 @@ export const MoodpromptsManager = {
     addPrompt: (partial) => addPrompt(partial),
     addPromptFromGenMeta: (genMeta, imageId, item) => addPromptFromGenMeta(genMeta, imageId, item),
     importLegacyMoodpromptData: (data, opts) => importLegacyMoodpromptData(data, opts),
+    mergeCloudMoodpromptsData: (remoteData, opts) => mergeCloudMoodpromptsData(remoteData, opts),
     migrateLegacyMoodpromptTabs: (savedProjects, opts) => migrateLegacyMoodpromptTabs(savedProjects, opts),
     getReferencedImageIds,
     focusPromptById,
