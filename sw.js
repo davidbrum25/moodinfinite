@@ -60,6 +60,7 @@ const PRECACHE_PATHS = [
     './modules/pwa.js',
     './modules/share.js',
     './modules/metrics.js',
+    './modules/webmcp.js',
     './workflows/index.json',
     './workflows/moss-image-t2i.api.json',
     './workflows/moss-image-t2i.moodinfinite.json',

@@ -5469,6 +5469,7 @@ async function assertBaseStyle(page) {
         'modules/storage-shim.js',
         'modules/storage.js',
         'modules/ui-modals.js',
+        'modules/webmcp.js',
         'analytics.html',
         'sw.js',
         'cloud.js',
