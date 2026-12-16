@@ -3019,18 +3019,176 @@ dialog.share-dialog::backdrop {
     border-color: #E8A0A0;
 }
 
-.voice-rec-controls {
+.voice-recorder-dialog {
+    width: min(490px, 94vw);
+}
+
+.voice-rec-title-group {
     display: flex;
     align-items: center;
-    gap: 0.65rem;
-    flex-wrap: wrap;
+    gap: 0.6rem;
+    min-width: 0;
+}
+
+.voice-rec-state-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.16rem 0.45rem;
+    border: 1px solid #7A6E60;
+    background: #121110;
+    color: #B8AFA0;
+    font: 700 0.68rem/1 var(--font-body);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.voice-rec-state-badge.is-recording {
+    border-color: #C94040;
+    color: #F4F1EA;
+    background: rgba(201, 64, 64, 0.18);
+}
+
+.voice-rec-state-dot {
+    width: 6px;
+    height: 6px;
+    background: #7A6E60;
+    display: inline-block;
+}
+
+.voice-rec-state-badge.is-recording .voice-rec-state-dot {
+    background: #E05252;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .voice-rec-state-badge.is-recording .voice-rec-state-dot {
+        animation: voiceRecPulse 1.3s ease-in-out infinite;
+    }
+}
+
+@keyframes voiceRecPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(1.25); }
+}
+
+.voice-visualizer-stage {
+    position: relative;
+    width: 100%;
+    height: 210px;
+    background:
+        linear-gradient(180deg, rgba(212, 163, 89, 0.05) 0%, rgba(18, 17, 16, 0) 45%),
+        radial-gradient(circle at 50% 50%, rgba(212, 163, 89, 0.08) 0%, #0E0D0C 72%);
+    border: 1px solid #4A4238;
+    overflow: hidden;
+    transition: border-color 160ms ease-out;
+}
+
+.voice-visualizer-stage.is-recording {
+    border-color: #D4A359;
+}
+
+.voice-visualizer-stage::before,
+.voice-visualizer-stage::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    z-index: 2;
+}
+
+.voice-visualizer-stage::before {
+    inset: 8px;
+    border-top: 1px solid rgba(244, 241, 234, 0.07);
+    border-bottom: 1px solid rgba(244, 241, 234, 0.07);
+}
+
+.voice-visualizer-stage::after {
+    left: 50%;
+    top: 8px;
+    bottom: 8px;
+    width: 1px;
+    background: rgba(244, 241, 234, 0.04);
+}
+
+.voice-visualizer-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.voice-hud-top-left {
+    position: absolute;
+    top: 0.5rem;
+    left: 0.6rem;
+    z-index: 3;
+    pointer-events: none;
+}
+
+.voice-rec-level-readout {
+    display: inline-block;
+    padding: 0.14rem 0.4rem;
+    background: rgba(18, 17, 16, 0.85);
+    border: 1px solid #4A4238;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: #B8AFA0;
+}
+
+.voice-hud-bottom {
+    position: absolute;
+    left: 0.6rem;
+    right: 0.6rem;
+    bottom: 0.5rem;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    pointer-events: none;
+}
+
+.voice-rec-hint {
+    font-size: 0.72rem;
+    color: #B8AFA0;
+    background: rgba(18, 17, 16, 0.78);
+    padding: 0.14rem 0.4rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .voice-rec-timer {
     font-family: 'JetBrains Mono', monospace;
-    font-size: 0.9rem;
+    font-size: 1rem;
     font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.06em;
     color: #D4A359;
+    background: rgba(18, 17, 16, 0.85);
+    border: 1px solid #4A4238;
+    padding: 0.15rem 0.45rem;
+    flex-shrink: 0;
+}
+
+.voice-visualizer-stage.is-recording .voice-rec-timer {
+    border-color: #C94040;
+    color: #F4F1EA;
+}
+
+.voice-rec-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding-top: 0.15rem;
+}
+
+.voice-rec-btn,
+.voice-rec-import-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
 }
 
 .voice-rec-btn.is-recording {
@@ -3039,9 +3197,13 @@ dialog.share-dialog::backdrop {
     color: #FFFFFF !important;
 }
 
+.voice-rec-cancel-btn {
+    margin-left: auto;
+}
+
 .voice-rec-status {
     margin: 0;
-    min-height: 1.1rem;
-    font-size: 0.78rem;
+    min-height: 1.05rem;
+    font-size: 0.76rem;
     color: #B8AFA0;
 }

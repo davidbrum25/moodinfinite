@@ -15029,10 +15029,19 @@ async function assertFase3And4Features(page) {
     assert.ok(Math.hypot(panAfter.x - panBefore.x, panAfter.y - panBefore.y) > 40, 'Hand tool left-drag must pan camera');
     await page.keyboard.press('Escape');
 
-    // 5. Fase 4: Portal Card (W) + Breadcrumb Back
+    // 5. Fase 4: Portal Card (W) via real off-center canvas click + Breadcrumb Back
     const parentId = await page.evaluate(() => window.__moodinfinite.activeProjectId);
-    await page.evaluate(() => window.MoodProductivity.openPortalPickerAt({ x: 220, y: 120 }));
+    await page.keyboard.press('w');
+    assert.equal(await page.evaluate(() => window.getCurrentTool?.()), 'portal');
+    // Off-center click well outside the centered 440px dialog bounds (verifies no mouseup light-dismiss)
+    await page.mouse.click(120, 130, { delay: 60 });
     await page.waitForSelector('#portal-picker-dialog[open]');
+    await new Promise((r) => setTimeout(r, 180));
+    assert.equal(
+        await page.evaluate(() => Boolean(document.getElementById('portal-picker-dialog')?.open)),
+        true,
+        'Portal picker dialog must stay open after releasing an off-center canvas click'
+    );
     await page.select('#portal-picker-board-select', '__create_new_board__');
     await page.$eval('#portal-picker-new-name', (el) => { el.value = 'Sub-Canvas Destino'; });
     await page.type('#portal-picker-title-input', 'Ir a Sub-Canvas');
@@ -15159,6 +15168,50 @@ async function assertFase3And4Features(page) {
     assert.ok(pdfSrc.startsWith('blob:'), `PDF viewer iframe src must use blob: URL, got ${pdfSrc}`);
     await page.click('#pdf-viewer-close-btn');
     await page.waitForFunction(() => !document.getElementById('pdf-viewer-dialog')?.open);
+
+    // 9b. Fase 4: Audio-reactive Moodinfinite logo particle cloud in Voice Recorder (Shift+R)
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('R');
+    await page.keyboard.up('Shift');
+    await page.waitForSelector('#voice-recorder-dialog[open]');
+    const voiceIdleState = await page.evaluate(async () => {
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const cvs = document.getElementById('voice-visualizer-canvas');
+        const rect = cvs ? cvs.getBoundingClientRect() : null;
+        return {
+            hasCanvas: Boolean(cvs),
+            w: rect?.width || 0,
+            h: rect?.height || 0,
+            viz: window.MoodProductivity.getVoiceVisualizerState(),
+        };
+    });
+    assert.equal(voiceIdleState.hasCanvas, true, 'Missing #voice-visualizer-canvas');
+    assert.ok(voiceIdleState.w > 200 && voiceIdleState.h > 100, `Invalid visualizer size: ${voiceIdleState.w}x${voiceIdleState.h}`);
+    assert.equal(voiceIdleState.viz.running, true, 'Voice particle visualizer must start animating when modal opens');
+    assert.ok(voiceIdleState.viz.particleCount >= 250, `Expected particle cloud >= 250 particles, got ${voiceIdleState.viz.particleCount}`);
+
+    await page.evaluate(() => window.MoodProductivity.setVoiceVisualizerTestEnergy(0.85));
+    await page.waitForFunction(() => (window.MoodProductivity.getVoiceVisualizerState()?.scale || 1) > 1.15, { timeout: 3000 });
+    const voiceActivePixels = await page.evaluate(() => {
+        const cvs = document.getElementById('voice-visualizer-canvas');
+        const ctx = cvs.getContext('2d');
+        const data = ctx.getImageData(0, 0, cvs.width, cvs.height).data;
+        let nonZero = 0;
+        for (let i = 3; i < data.length; i += 4) {
+            if (data[i] > 10) nonZero++;
+        }
+        return {
+            nonZero,
+            viz: window.MoodProductivity.getVoiceVisualizerState(),
+        };
+    });
+    assert.ok(voiceActivePixels.nonZero > 100, `Voice particle canvas must draw visible pixels, got ${voiceActivePixels.nonZero}`);
+    assert.ok(voiceActivePixels.viz.scale > 1.15, `Voice cloud must scale up on voice energy, got ${voiceActivePixels.viz.scale}`);
+
+    await page.click('#voice-rec-close-x');
+    await page.waitForFunction(() => !document.getElementById('voice-recorder-dialog')?.open);
+    const voiceClosedViz = await page.evaluate(() => window.MoodProductivity.getVoiceVisualizerState());
+    assert.equal(voiceClosedViz.running, false, 'Closing voice modal must stop visualizer animation loop');
 
     // 10. Responsive non-overlap between #legal-links-pill and #canvas-nav-panel
     for (const vp of [

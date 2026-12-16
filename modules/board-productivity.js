@@ -71,6 +71,7 @@ let _recordingStream = null;
 let _recordingChunks = [];
 let _recordingTimer = null;
 let _recordingStartedAt = 0;
+let _recordingAborted = false;
 
 function _uid(prefix = 'id') {
     return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -1011,11 +1012,338 @@ export function toggleAudioPlayback(item) {
     return true;
 }
 
+class VoiceLogoParticleVisualizer {
+    constructor() {
+        this._particles = this._buildParticles();
+        this._rafId = 0;
+        this._running = false;
+        this._recording = false;
+        this._audioCtx = null;
+        this._source = null;
+        this._analyser = null;
+        this._timeData = null;
+        this._freqData = null;
+        this._energy = 0;
+        this._smoothEnergy = 0;
+        this._scale = 1;
+        this._testEnergyOverride = null;
+        this._lastHudUpdateAt = 0;
+        this._startAt = 0;
+    }
+
+    _buildParticles() {
+        const particles = [];
+        const total = 360;
+        const coreCount = 270;
+        const tilt = -0.17;
+        const cosTilt = Math.cos(tilt);
+        const sinTilt = Math.sin(tilt);
+        const dt = 0.0025;
+
+        const lemniscate = (t) => {
+            const s = Math.sin(t);
+            const c = Math.cos(t);
+            const d = 1 + s * s;
+            return { x: c / d, y: (1.16 * s * c) / d };
+        };
+
+        // Deterministic PRNG so cloud shape is balanced across renders
+        let seed = 133742;
+        const rand = () => {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            return seed / 4294967296;
+        };
+
+        for (let i = 0; i < total; i++) {
+            const isHalo = i >= coreCount;
+            const uIdx = isHalo ? (i - coreCount) / (total - coreCount) : i / coreCount;
+            const t = (uIdx * Math.PI * 2) + (rand() - 0.5) * 0.04;
+            const p0 = lemniscate(t);
+            const p1 = lemniscate(t + dt);
+            const dx = p1.x - p0.x;
+            const dy = p1.y - p0.y;
+            const len = Math.hypot(dx, dy) || 1;
+            const tx = dx / len;
+            const ty = dy / len;
+            const nx0 = -ty;
+            const ny0 = tx;
+
+            // Subtle crossover gap matching the Moodinfinite ∞ ribbon under-pass
+            const isUnderCross = Math.abs(p0.x) < 0.14 && Math.sin(t) < 0;
+            let ribbonOffset;
+            if (!isHalo) {
+                const bell = ((rand() + rand()) * 0.5 - 0.5) * 2;
+                ribbonOffset = bell * 0.145;
+            } else {
+                const side = rand() < 0.5 ? -1 : 1;
+                ribbonOffset = side * (0.16 + rand() * 0.24);
+            }
+
+            const jitterT = (rand() - 0.5) * 0.035;
+            const rawX = p0.x + nx0 * ribbonOffset + tx * jitterT;
+            const rawY = p0.y + ny0 * ribbonOffset + ty * jitterT;
+
+            const bx = rawX * cosTilt - rawY * sinTilt;
+            const by = rawX * sinTilt + rawY * cosTilt;
+            const nx = nx0 * cosTilt - ny0 * sinTilt;
+            const ny = nx0 * sinTilt + ny0 * cosTilt;
+            const rLen = Math.hypot(bx, by) || 1;
+
+            particles.push({
+                bx,
+                by,
+                nx,
+                ny,
+                rx: bx / rLen,
+                ry: by / rLen,
+                isHalo,
+                underAlpha: isUnderCross ? 0.26 : 1,
+                phase: rand() * Math.PI * 2,
+                speed: 0.7 + rand() * 1.15,
+                baseRadius: isHalo ? (1.05 + rand() * 1.15) : (1.55 + rand() * 1.65),
+                freqBin: 2 + Math.floor((Math.abs(Math.cos(t)) * 0.65 + rand() * 0.35) * 44),
+            });
+        }
+        return particles;
+    }
+
+    attachStream(stream) {
+        this.detachStream();
+        if (typeof window === 'undefined' || !stream) return;
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        try {
+            const ctx = new AudioCtx();
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            analyser.smoothingTimeConstant = 0.72;
+            const source = ctx.createMediaStreamSource(stream);
+            source.connect(analyser);
+            this._audioCtx = ctx;
+            this._analyser = analyser;
+            this._source = source;
+            this._timeData = new Uint8Array(analyser.fftSize);
+            this._freqData = new Uint8Array(analyser.frequencyBinCount);
+            if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+                ctx.resume().catch(() => {});
+            }
+        } catch (_) {
+            this.detachStream();
+        }
+    }
+
+    detachStream() {
+        if (this._source) {
+            try { this._source.disconnect(); } catch (_) {}
+        }
+        if (this._analyser) {
+            try { this._analyser.disconnect(); } catch (_) {}
+        }
+        if (this._audioCtx && typeof this._audioCtx.close === 'function') {
+            try { this._audioCtx.close(); } catch (_) {}
+        }
+        this._source = null;
+        this._analyser = null;
+        this._audioCtx = null;
+        this._timeData = null;
+        this._freqData = null;
+        this._recording = false;
+    }
+
+    setRecording(active) {
+        this._recording = Boolean(active);
+    }
+
+    setTestEnergy(val) {
+        if (val == null || !Number.isFinite(Number(val))) {
+            this._testEnergyOverride = null;
+        } else {
+            this._testEnergyOverride = Math.max(0, Math.min(1, Number(val)));
+        }
+    }
+
+    start() {
+        if (this._running) {
+            this.renderFrame();
+            return;
+        }
+        this._running = true;
+        this._startAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this.renderFrame();
+        const tick = () => {
+            if (!this._running) return;
+            this.renderFrame();
+            if (typeof requestAnimationFrame === 'function') {
+                this._rafId = requestAnimationFrame(tick);
+            }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+            this._rafId = requestAnimationFrame(tick);
+        }
+    }
+
+    stop() {
+        this._running = false;
+        if (this._rafId && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(this._rafId);
+        }
+        this._rafId = 0;
+        this._energy = 0;
+        this._smoothEnergy = 0;
+        this._scale = 1;
+        this._testEnergyOverride = null;
+    }
+
+    _sampleEnergy() {
+        if (this._testEnergyOverride != null) {
+            return this._testEnergyOverride;
+        }
+        if (this._analyser && this._timeData && this._freqData) {
+            this._analyser.getByteTimeDomainData(this._timeData);
+            this._analyser.getByteFrequencyData(this._freqData);
+            let sumSq = 0;
+            const n = this._timeData.length || 1;
+            for (let i = 0; i < n; i++) {
+                const norm = (this._timeData[i] - 128) / 128;
+                sumSq += norm * norm;
+            }
+            const rms = Math.sqrt(sumSq / n);
+            return Math.max(0, Math.min(1, (rms - 0.012) * 5.8));
+        }
+        return 0;
+    }
+
+    _getBandEnergy(p, smoothEnergy, nowSec) {
+        if (this._testEnergyOverride != null) {
+            return Math.max(0, Math.min(1, smoothEnergy * (0.65 + 0.35 * Math.sin(nowSec * 9 + p.freqBin * 0.4))));
+        }
+        if (this._freqData && p.freqBin < this._freqData.length) {
+            return this._freqData[p.freqBin] / 255;
+        }
+        return 0;
+    }
+
+    renderFrame() {
+        if (typeof document === 'undefined') return;
+        const canvas = document.getElementById('voice-visualizer-canvas');
+        if (!canvas || typeof canvas.getContext !== 'function') return;
+
+        const w = canvas.clientWidth || Number(canvas.getAttribute('width')) || 440;
+        const h = canvas.clientHeight || Number(canvas.getAttribute('height')) || 210;
+        const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+        const targetW = Math.max(1, Math.round(w * dpr));
+        const targetH = Math.max(1, Math.round(h * dpr));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+        }
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const nowSec = (nowMs - this._startAt) / 1000;
+        const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+            && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        const targetEnergy = this._sampleEnergy();
+        this._energy = targetEnergy;
+        const rate = targetEnergy > this._smoothEnergy ? 0.42 : 0.14;
+        this._smoothEnergy += (targetEnergy - this._smoothEnergy) * rate;
+        const energy = this._smoothEnergy;
+
+        const breathe = reducedMotion ? 1 : (1 + Math.sin(nowSec * 1.45) * 0.025);
+        const scale = breathe + energy * (reducedMotion ? 0.18 : 0.34);
+        this._scale = scale;
+
+        const cx = w * 0.5;
+        const cy = h * 0.45;
+        const baseSpan = Math.min(w * 0.31, h * 0.43);
+
+        // Ambient center glow reacting to voice loudness
+        const glowRadius = baseSpan * (1.1 + scale * 0.45);
+        const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, glowRadius);
+        const glowAlpha = Math.min(0.32, (this._recording ? 0.1 : 0.05) + energy * 0.24);
+        grad.addColorStop(0, `rgba(212, 163, 89, ${glowAlpha.toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(201, 90, 64, ${(glowAlpha * 0.35).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(14, 13, 12, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        const particles = this._particles;
+        for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            const band = this._getBandEnergy(p, energy, nowSec);
+            let ox = 0;
+            let oy = 0;
+            if (!reducedMotion) {
+                const driftAmp = p.isHalo ? 2.4 : 1.1;
+                const driftX = Math.sin(nowSec * (0.9 * p.speed) + p.phase) * driftAmp;
+                const driftY = Math.cos(nowSec * (0.8 * p.speed) + p.phase * 1.3) * driftAmp;
+                const tremorAmp = (p.isHalo ? 10 : 6) * energy + band * (p.isHalo ? 13 : 7);
+                const radialBurst = band * energy * (p.isHalo ? 20 : 8);
+                ox = driftX
+                    + p.nx * Math.sin(nowSec * (12 + p.speed * 7) + p.phase) * tremorAmp
+                    + p.rx * radialBurst;
+                oy = driftY
+                    + p.ny * Math.cos(nowSec * (11 + p.speed * 6.5) + p.phase * 1.41) * tremorAmp
+                    + p.ry * radialBurst;
+            }
+
+            const px = cx + p.bx * baseSpan * scale + ox;
+            const py = cy + p.by * baseSpan * scale + oy;
+            const radius = p.baseRadius * (1 + energy * 0.55 + band * 0.45);
+
+            // Mineral palette shift: #D4A359 gold -> #F4F1EA cream -> ember coral accent on loud speech
+            const hot = Math.min(1, energy * 0.75 + band * 0.55);
+            const r = Math.round(212 + (this._recording ? 36 : 32) * hot);
+            const g = Math.round(163 + (this._recording && band > 0.55 ? -28 * (band - 0.55) : 78 * hot));
+            const b = Math.round(89 + (this._recording && band > 0.55 ? 25 : 145 * hot));
+            const baseAlpha = p.isHalo ? (0.28 + hot * 0.52) : (0.52 + hot * 0.46);
+            const alpha = Math.max(0.08, Math.min(0.98, baseAlpha * p.underAlpha));
+
+            ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(px, py, radius, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        if (nowMs - this._lastHudUpdateAt >= 120) {
+            this._lastHudUpdateAt = nowMs;
+            const lvlEl = document.getElementById('voice-rec-level-readout');
+            if (lvlEl) {
+                if (this._recording || this._testEnergyOverride != null || energy > 0.015) {
+                    const db = Math.round(Math.max(-54, Math.min(0, 20 * Math.log10(Math.max(0.002, energy)))));
+                    lvlEl.textContent = `${db} dB`;
+                } else {
+                    lvlEl.textContent = '-∞ dB';
+                }
+            }
+        }
+    }
+
+    getState() {
+        return {
+            running: this._running,
+            particleCount: this._particles.length,
+            recording: this._recording,
+            energy: this._energy,
+            smoothEnergy: this._smoothEnergy,
+            scale: this._scale,
+        };
+    }
+}
+
+const _voiceVisualizer = new VoiceLogoParticleVisualizer();
+
 function _stopVoiceRecorderTracks() {
     if (_recordingTimer) {
         clearInterval(_recordingTimer);
         _recordingTimer = null;
     }
+    _voiceVisualizer.detachStream();
     if (_recordingStream) {
         try {
             _recordingStream.getTracks().forEach((tr) => tr.stop());
@@ -1026,13 +1354,38 @@ function _stopVoiceRecorderTracks() {
 }
 
 function _syncVoiceRecorderUi(recording, statusText = '') {
+    _voiceVisualizer.setRecording(recording);
     const recBtn = document.getElementById('voice-rec-toggle-btn');
+    const recLabel = document.getElementById('voice-rec-toggle-label');
+    const recIcon = document.getElementById('voice-rec-toggle-icon');
     const timerEl = document.getElementById('voice-rec-timer');
     const statusEl = document.getElementById('voice-rec-status');
+    const badge = document.getElementById('voice-rec-state-badge');
+    const badgeLabel = document.getElementById('voice-rec-state-label');
+    const stage = document.getElementById('voice-visualizer-stage');
+    const hintEl = document.getElementById('voice-rec-hint');
+
     if (recBtn) {
         recBtn.classList.toggle('is-recording', recording);
         recBtn.setAttribute('aria-pressed', recording ? 'true' : 'false');
+    }
+    if (recLabel) {
+        recLabel.textContent = recording ? (t('voiceStopRecord') || 'Stop & Save') : (t('voiceStartRecord') || 'Start Recording');
+    } else if (recBtn) {
         recBtn.textContent = recording ? (t('voiceStopRecord') || 'Stop & Save') : (t('voiceStartRecord') || 'Start Recording');
+    }
+    if (recIcon) {
+        recIcon.setAttribute('icon', recording ? 'lucide:square' : 'lucide:mic');
+    }
+    if (badge) badge.classList.toggle('is-recording', recording);
+    if (badgeLabel) {
+        badgeLabel.textContent = recording ? (t('voiceListening') || 'Listening') : (t('voiceStandby') || 'Ready');
+    }
+    if (stage) stage.classList.toggle('is-recording', recording);
+    if (hintEl) {
+        hintEl.textContent = recording
+            ? (t('voiceHintRecording') || 'Speak into your microphone — click stop when finished')
+            : (t('voiceHintIdle') || 'Press record to capture a local voice note');
     }
     if (timerEl && !recording) timerEl.textContent = '00:00';
     if (statusEl && statusText !== undefined) {
@@ -1045,18 +1398,25 @@ export function openVoiceRecorderDialog(worldPos = null) {
     const dialog = document.getElementById('voice-recorder-dialog');
     const titleInp = document.getElementById('voice-note-title-input');
     if (!dialog) return;
+    _recordingAborted = false;
     _pendingVoicePos = worldPos && Number.isFinite(worldPos.x) ? { x: worldPos.x, y: worldPos.y } : null;
     if (titleInp) titleInp.value = '';
     _syncVoiceRecorderUi(false, '');
+    const cleanupSession = () => {
+        _recordingAborted = true;
+        if (_mediaRecorder && _mediaRecorder.state !== 'inactive') {
+            try { _mediaRecorder.stop(); } catch (_) {}
+        }
+        _stopVoiceRecorderTracks();
+        _voiceVisualizer.stop();
+        _syncVoiceRecorderUi(false, '');
+    };
     openModal(dialog, {
         initialFocus: document.getElementById('voice-rec-toggle-btn') || titleInp,
-        onCancel: () => {
-            if (_mediaRecorder && _mediaRecorder.state !== 'inactive') {
-                try { _mediaRecorder.stop(); } catch (_) {}
-            }
-            _stopVoiceRecorderTracks();
-        },
+        onCancel: cleanupSession,
+        onClose: cleanupSession,
     });
+    _voiceVisualizer.start();
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -1523,18 +1883,23 @@ export function setupBoardProductivityListeners() {
         audioInput.value = '';
     });
     const voiceDialog = document.getElementById('voice-recorder-dialog');
-    document.getElementById('voice-rec-import-btn')?.addEventListener('click', () => {
-        audioInput?.click();
-    });
-    document.getElementById('voice-rec-cancel-btn')?.addEventListener('click', () => {
+    const abortAndCloseVoiceDialog = () => {
+        _recordingAborted = true;
         if (_mediaRecorder && _mediaRecorder.state !== 'inactive') {
             try { _mediaRecorder.stop(); } catch (_) {}
         }
         _stopVoiceRecorderTracks();
+        _voiceVisualizer.stop();
         closeModal(voiceDialog, 'cancel');
+    };
+    document.getElementById('voice-rec-import-btn')?.addEventListener('click', () => {
+        audioInput?.click();
     });
+    document.getElementById('voice-rec-close-x')?.addEventListener('click', abortAndCloseVoiceDialog);
+    document.getElementById('voice-rec-cancel-btn')?.addEventListener('click', abortAndCloseVoiceDialog);
     document.getElementById('voice-rec-toggle-btn')?.addEventListener('click', async () => {
         if (_mediaRecorder && _mediaRecorder.state === 'recording') {
+            _recordingAborted = false;
             try { _mediaRecorder.stop(); } catch (_) {}
             return;
         }
@@ -1543,7 +1908,10 @@ export function setupBoardProductivityListeners() {
             return;
         }
         try {
+            _recordingAborted = false;
             _recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            _voiceVisualizer.attachStream(_recordingStream);
+            _voiceVisualizer.start();
             _recordingChunks = [];
             const recorder = new MediaRecorder(_recordingStream);
             _mediaRecorder = recorder;
@@ -1552,11 +1920,13 @@ export function setupBoardProductivityListeners() {
                 if (ev.data && ev.data.size > 0) _recordingChunks.push(ev.data);
             };
             recorder.onstop = async () => {
+                const aborted = _recordingAborted;
                 const dur = Math.max(1, Math.round((Date.now() - _recordingStartedAt) / 1000));
-                const blob = new Blob(_recordingChunks, { type: recorder.mimeType || 'audio/webm' });
+                const blob = aborted ? null : new Blob(_recordingChunks, { type: recorder.mimeType || 'audio/webm' });
+                _recordingChunks = [];
                 _stopVoiceRecorderTracks();
                 _syncVoiceRecorderUi(false, '');
-                if (blob.size > 0) {
+                if (!aborted && blob && blob.size > 0) {
                     const title = String(document.getElementById('voice-note-title-input')?.value || '').trim() || 'Voice Note';
                     const named = new File([blob], `${title}.webm`, { type: blob.type || 'audio/webm' });
                     await importAudioFiles([named], _pendingVoicePos, dur);
@@ -1654,6 +2024,8 @@ export function setupBoardProductivityListeners() {
             refreshShareComments,
             closeShareCommentPopovers,
             onProductivityBoardChanged,
+            getVoiceVisualizerState: () => _voiceVisualizer.getState(),
+            setVoiceVisualizerTestEnergy: (val) => { _voiceVisualizer.setTestEnergy(val); },
         };
     }
 }

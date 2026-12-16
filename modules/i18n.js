@@ -388,6 +388,10 @@ const DICTIONARIES = Object.freeze({
         voiceMicUnavailable: 'Microphone recording is unavailable in this browser. Import an audio file instead.',
         voiceRecordingNow: 'Recording…',
         voiceMicDenied: 'Microphone permission denied. Import an audio file instead.',
+        voiceStandby: 'Ready',
+        voiceListening: 'Listening',
+        voiceHintIdle: 'Press record to capture a local voice note',
+        voiceHintRecording: 'Speak into your microphone — click stop when finished',
     }),
 
     es: Object.freeze({
@@ -774,6 +778,10 @@ const DICTIONARIES = Object.freeze({
         voiceMicUnavailable: 'El micrófono no está disponible en este navegador. Importa un archivo de audio.',
         voiceRecordingNow: 'Grabando…',
         voiceMicDenied: 'Permiso de micrófono denegado. Importa un archivo de audio.',
+        voiceStandby: 'Listo',
+        voiceListening: 'Escuchando',
+        voiceHintIdle: 'Pulsa grabar para capturar una nota de voz local',
+        voiceHintRecording: 'Habla al micrófono — pulsa detener al finalizar',
     }),
 });
 

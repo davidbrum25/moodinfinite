@@ -2499,6 +2499,25 @@ function _beginCropEdgeDrag(item, handle, worldPos) {
     requestUpdate();
 }
 
+function _deferOpenCanvasModal(fn) {
+    if (typeof window === 'undefined') {
+        fn();
+        return;
+    }
+    let fired = false;
+    const events = ['pointerup', 'mouseup', 'touchend', 'pointercancel', 'touchcancel'];
+    const cleanup = () => {
+        events.forEach((ev) => window.removeEventListener(ev, onRelease, true));
+    };
+    const onRelease = () => {
+        if (fired) return;
+        fired = true;
+        cleanup();
+        setTimeout(() => fn(), 0);
+    };
+    events.forEach((ev) => window.addEventListener(ev, onRelease, { capture: true }));
+}
+
 export function onMouseDown(e) {
     stopCameraMotion();
     state.pointerHeld = true;
@@ -2730,9 +2749,12 @@ export function onMouseDown(e) {
 
         if (state.currentTool) {
             if (state.currentTool === 'portal') {
-                if (e.preventDefault) e.preventDefault();
-                callHook('openPortalPickerAt', o);
+                state.isDrawing = false;
+                const pos = { x: o.x, y: o.y };
+                if (e && e.preventDefault) e.preventDefault();
+                if (e && e.stopPropagation) e.stopPropagation();
                 setCurrentTool(null);
+                _deferOpenCanvasModal(() => callHook('openPortalPickerAt', pos));
                 return;
             }
             if (state.currentTool === 'table') {
@@ -2746,19 +2768,8 @@ export function onMouseDown(e) {
                 const lx = o.x;
                 const ly = o.y;
                 if (e && e.preventDefault) e.preventDefault();
-                if (typeof window !== 'undefined') {
-                    let opened = false;
-                    const openLinkModal = () => {
-                        if (opened) return;
-                        opened = true;
-                        setTimeout(() => showLinkInputModal(lx, ly), 0);
-                    };
-                    window.addEventListener('pointerup', openLinkModal, { once: true, capture: true });
-                    window.addEventListener('mouseup', openLinkModal, { once: true, capture: true });
-                    setTimeout(openLinkModal, 80);
-                } else {
-                    showLinkInputModal(lx, ly);
-                }
+                if (e && e.stopPropagation) e.stopPropagation();
+                _deferOpenCanvasModal(() => showLinkInputModal(lx, ly));
                 return;
             }
 
@@ -2881,7 +2892,10 @@ export function onMouseDown(e) {
                 }
             }
             if (itemUnderMouse && itemUnderMouse.type === 'pdf' && getPdfActionHit(itemUnderMouse, o) === 'open') {
-                callHook('openPdfViewer', itemUnderMouse);
+                if (e && e.preventDefault) e.preventDefault();
+                if (e && e.stopPropagation) e.stopPropagation();
+                const targetPdf = itemUnderMouse;
+                _deferOpenCanvasModal(() => callHook('openPdfViewer', targetPdf));
                 return;
             }
             if (itemUnderMouse && itemUnderMouse.type === 'audio' && getAudioPlayBtnHit(itemUnderMouse, o)) {

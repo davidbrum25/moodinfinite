@@ -58,11 +58,11 @@ Documento de seguimiento por fases para controlar avance, porcentaje de completa
   - [x] Opción opt-in `optimizeForShare` al compartir para comprimir imágenes a WebP máx. 2048 px sin `genMeta`
 
 ### Fase 4 — Productividad de Equipo y Oficina (Inspiración Nolënor) (100% núcleo; 1 ítem opcional diferido)
-- [x] **Nodos Portal / Sub-canvases (`W`)**: creación/apertura de portales entre boards de un proyecto con barra breadcrumb (`#portal-breadcrumb-bar`) y preservación al clonar `.moodbundle`
+- [x] **Nodos Portal / Sub-canvases (`W`)**: creación/apertura de portales entre boards de un proyecto con barra breadcrumb (`#portal-breadcrumb-bar`), preservación al clonar `.moodbundle` y apertura diferida al soltar clic para evitar *light-dismiss* fuera de centro
 - [x] **Marcadores de cámara (`Shift+B`, salto `1–9`)**: creación, listado, salto suave y persistencia en Editor y Share Viewer (`#bookmarks-panel`)
 - [x] **Comentarios anclados por coordenada `(x, y)` (`Shift+K`)**: tabla D1 `migrations/0005_share_comments.sql`, endpoints CRUD + rate-limit `/api/share/:id/comments` (con soporte local SQLite en `lib/local-d1.js`), pines escalados por `--cam-zoom` y popover de hilo en vivo
 - [x] **Tarjeta Tabla ligera (`Shift+T`)**: `modules/canvas-widgets.js` + `modules/board-productivity.js` con columnas tipadas (`text`, `status`, `owner`, `date`, `number`), ciclo inline de estado al hacer clic, pie con auto-suma y modal editor `#table-editor-dialog`
-- [x] **PDFs, Notas de voz locales y Snapshots nombrados**: tarjetas PDF (`U`) con visor `blob:` iframe (`#pdf-viewer-dialog`), notas de voz (`Shift+R`) con `MediaRecorder` / importación de audio persistidos en IndexedDB `globalFileCache` + `.mood`/`.moodbundle`, y snapshots locales nombrados (`Y`, `#snapshots-panel`) con restauración deshacible via Undo (`Ctrl+Z`); SW actualizado a `v1.9.0-fase4-collab` y i18n completo EN/ES sin voseo
+- [x] **PDFs, Notas de voz locales y Snapshots nombrados**: tarjetas PDF (`U`) con visor `blob:` iframe (`#pdf-viewer-dialog`), modal moderno de notas de voz (`Shift+R`) con visualizador reactivo al micrófono en nube de partículas formando el logo `∞` de Moodinfinite (`AudioContext` + `AnalyserNode`, respeto a `prefers-reduced-motion`, descarte al cancelar), persistencia en IndexedDB `globalFileCache` + `.mood`/`.moodbundle`, y snapshots locales nombrados (`Y`, `#snapshots-panel`) con restauración deshacible via Undo (`Ctrl+Z`); SW actualizado a `v1.9.1-fase4-voice` e i18n completo EN/ES sin voseo
 - [ ] *(Opcional, diferido para seguimiento)* **Láser y presencia en vivo en Share Links** vía Cloudflare Durable Objects
 
 > [!IMPORTANT]
@@ -82,21 +82,21 @@ Escena de estrés medida con `node tests/perf-stress.mjs` (327 ítems totales, 4
 
 | Métrica | Antes (Baseline Fase 0) | Después (Fin Fase 1) | Después (Fin Fase 2) | Después (Fin Fase 3 & 4) |
 | :--- | :---: | :---: | :---: | :---: |
-| **Setup inicial de escena** | 5659 ms | 2267 ms | 2364 ms | 2324 ms |
-| **Pan / Zoom — Promedio** | 94.64 ms (10.57 FPS) | 31.22 ms (32.03 FPS) | 33.49 ms (29.86 FPS) | 32.71 ms (30.57 FPS) |
-| **Pan / Zoom — p50 / p95 / max** | 79.7 / 183.1 / 202.3 ms | 30 / 49.1 / 55.6 ms | 30.9 / 51.8 / 58.6 ms | 31.7 / 45.6 / 51 ms |
-| **Hover Move — Promedio** | 54.56 ms (18.33 FPS) | 16.3 ms (61.35 FPS) | 16.39 ms (61.02 FPS) | 16.35 ms (61.15 FPS) |
-| **Hover Move — p50 / p95 / max** | 52.1 / 95.8 / 127.1 ms | 16.7 / 19 / 20.3 ms | 16.6 / 17.3 / 19.7 ms | 16.7 / 18.8 / 19.2 ms |
-| **Drag de ítem — Promedio** | 54.46 ms (18.36 FPS) | 16.63 ms (60.14 FPS) | 16.55 ms (60.44 FPS) | 16.49 ms (60.64 FPS) |
-| **Drag de ítem — p50 / p95 / max** | 49.7 / 82.3 / 135.3 ms | 16.8 / 20.3 / 23.1 ms | 16.4 / 20.2 / 21.8 ms | 17.1 / 20.6 / 21 ms |
-| **Undo / Redo** | 34.2 ms / 35.1 ms | 28.6 ms / 30.9 ms | 18 ms / 35.2 ms | 20.8 ms / 31.2 ms |
+| **Setup inicial de escena** | 5659 ms | 2267 ms | 2364 ms | 2156 ms |
+| **Pan / Zoom — Promedio** | 94.64 ms (10.57 FPS) | 31.22 ms (32.03 FPS) | 33.49 ms (29.86 FPS) | 30.13 ms (33.2 FPS) |
+| **Pan / Zoom — p50 / p95 / max** | 79.7 / 183.1 / 202.3 ms | 30 / 49.1 / 55.6 ms | 30.9 / 51.8 / 58.6 ms | 27.9 / 51.2 / 58.6 ms |
+| **Hover Move — Promedio** | 54.56 ms (18.33 FPS) | 16.3 ms (61.35 FPS) | 16.39 ms (61.02 FPS) | 16.43 ms (60.87 FPS) |
+| **Hover Move — p50 / p95 / max** | 52.1 / 95.8 / 127.1 ms | 16.7 / 19 / 20.3 ms | 16.6 / 17.3 / 19.7 ms | 16.6 / 19.3 / 19.9 ms |
+| **Drag de ítem — Promedio** | 54.46 ms (18.36 FPS) | 16.63 ms (60.14 FPS) | 16.55 ms (60.44 FPS) | 16.63 ms (60.12 FPS) |
+| **Drag de ítem — p50 / p95 / max** | 49.7 / 82.3 / 135.3 ms | 16.8 / 20.3 / 23.1 ms | 16.4 / 20.2 / 21.8 ms | 16.9 / 20.2 / 20.9 ms |
+| **Undo / Redo** | 34.2 ms / 35.1 ms | 28.6 ms / 30.9 ms | 18 ms / 35.2 ms | 17.6 ms / 37.9 ms |
 | **Re-creación de `<img>` en Undo** | `true` | `false` | `false` | `false` |
 | **Strings base64 en caché (`imgCacheStringMB`)** | 2.72 MB | 0 MB | 0 MB | 0 MB |
-| **JS Heap usado (`jsHeapMB`)** | 12.71 MB | 15.63 MB | 14.54 MB | 14.02 MB |
+| **JS Heap usado (`jsHeapMB`)** | 12.71 MB | 15.63 MB | 14.54 MB | 15.08 MB |
 | **Hotpath `bboxCalls` (200 ítems, 100 visibles)** | 0 | 0 | 0 | 0 |
 | **Errores de página (`pageErrorsCount`)** | 0 | 0 | 0 | 0 |
 
-### Verificación Final de Calidad (Fin Fase 3 & 4)
+### Verificación Final de Calidad (Fin Fase 3 & 4 — Release `main`)
 - **`node --check modules/*.js lib/*.js sw.js cloud.js tests/*.mjs`**: `exit 0`.
 - **`npm run build`**: `exit 0` (`Built dist/ cleanly (206 Lucide icons + 15 aliases bundled).`).
-- **`npm test`**: **8/8 suites PASS** (`143.77s`: `comfy` 192 ms, `backend-unit` 2.30 s, `auth` 3.22 s, `share` 17.74 s, `metrics` 8.78 s, `cloud` 3.53 s, `pwa` 7.90 s, `app` 100.11 s incluyendo `assertFase3And4Features`; pruebas de Firefox en `app` omitidas al no estar `/usr/bin/firefox` instalado en el entorno).
+- **`npm test`**: **8/8 suites PASS** (`146.72s`: `comfy` 200 ms, `backend-unit` 2.42 s, `auth` 3.23 s, `share` 18.64 s, `metrics` 8.93 s, `cloud` 3.78 s, `pwa` 6.93 s, `app` 102.58 s incluyendo regresión de portal fuera del centro y visualizador de partículas de voz; pruebas de Firefox en `app` omitidas al no estar `/usr/bin/firefox` instalado en el entorno).

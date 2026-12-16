@@ -2167,24 +2167,44 @@
         </div>
     </dialog>
 
-    <dialog id="voice-recorder-dialog" class="app-modal productivity-dialog" closedby="any" aria-labelledby="voice-recorder-title">
+    <dialog id="voice-recorder-dialog" class="app-modal productivity-dialog voice-recorder-dialog" closedby="any" aria-labelledby="voice-recorder-title">
         <div class="productivity-dialog-inner">
             <div class="productivity-dialog-header">
-                <h2 id="voice-recorder-title" data-i18n="voiceRecorderTitle">Local Voice Note</h2>
+                <div class="voice-rec-title-group">
+                    <h2 id="voice-recorder-title" data-i18n="voiceRecorderTitle">Local Voice Note</h2>
+                    <span id="voice-rec-state-badge" class="voice-rec-state-badge">
+                        <span class="voice-rec-state-dot" aria-hidden="true"></span>
+                        <span id="voice-rec-state-label" data-i18n="voiceStandby">Ready</span>
+                    </span>
+                </div>
+                <button type="button" id="voice-rec-close-x" class="share-dialog-close" aria-label="Close">&times;</button>
+            </div>
+            <div id="voice-visualizer-stage" class="voice-visualizer-stage">
+                <canvas id="voice-visualizer-canvas" class="voice-visualizer-canvas" width="440" height="210" aria-hidden="true"></canvas>
+                <div class="voice-hud-top-left">
+                    <span id="voice-rec-level-readout" class="voice-rec-level-readout">-&#8734; dB</span>
+                </div>
+                <div class="voice-hud-bottom">
+                    <span id="voice-rec-hint" class="voice-rec-hint" data-i18n="voiceHintIdle">Press record to capture a local voice note</span>
+                    <span id="voice-rec-timer" class="voice-rec-timer">00:00</span>
+                </div>
             </div>
             <div class="productivity-field">
                 <label for="voice-note-title-input" data-i18n="title">Title</label>
                 <input id="voice-note-title-input" type="text" maxlength="80" placeholder="Voice note…" data-i18n-placeholder="voiceTitlePlaceholder" autocomplete="off">
             </div>
             <div class="voice-rec-controls">
-                <button type="button" id="voice-rec-toggle-btn" class="modal-button confirm voice-rec-btn" aria-pressed="false" data-i18n="voiceStartRecord">Start Recording</button>
-                <span id="voice-rec-timer" class="voice-rec-timer">00:00</span>
-                <button type="button" id="voice-rec-import-btn" class="modal-button" data-i18n="voiceImportAudio">Import audio file</button>
+                <button type="button" id="voice-rec-toggle-btn" class="modal-button confirm voice-rec-btn" aria-pressed="false">
+                    <iconify-icon id="voice-rec-toggle-icon" icon="lucide:mic" width="16" height="16" aria-hidden="true"></iconify-icon>
+                    <span id="voice-rec-toggle-label" data-i18n="voiceStartRecord">Start Recording</span>
+                </button>
+                <button type="button" id="voice-rec-import-btn" class="modal-button voice-rec-import-btn">
+                    <iconify-icon icon="lucide:upload" width="15" height="15" aria-hidden="true"></iconify-icon>
+                    <span data-i18n="voiceImportAudio">Import audio file</span>
+                </button>
+                <button type="button" id="voice-rec-cancel-btn" class="modal-button cancel voice-rec-cancel-btn" data-i18n="close">Close</button>
             </div>
             <p id="voice-rec-status" class="voice-rec-status" role="status" aria-live="polite"></p>
-            <div class="productivity-dialog-actions">
-                <button type="button" id="voice-rec-cancel-btn" class="modal-button cancel" data-i18n="close">Close</button>
-            </div>
         </div>
     </dialog>
 
