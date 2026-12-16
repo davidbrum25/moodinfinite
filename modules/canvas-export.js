@@ -40,6 +40,12 @@ import {
     drawConnectorItem,
     drawFrameItem,
 } from './canvas-render.js';
+import {
+    drawPortalItem,
+    drawTableItem,
+    drawPdfItem,
+    drawAudioItem,
+} from './canvas-widgets.js';
 
 let _exportListenersBound = false;
 
@@ -144,6 +150,10 @@ export function drawItemToExportCtx(e, exportCtx) {
         else if (e.type === 'reroute') { drawRerouteItem(exportCtx, e); }
         else if (e.type === 'connector') { drawConnectorItem(e, exportCtx); }
         else if (e.type === 'frame') { drawFrameItem(exportCtx, e); }
+        else if (e.type === 'portal') { drawPortalItem(exportCtx, e); }
+        else if (e.type === 'table') { drawTableItem(exportCtx, e); }
+        else if (e.type === 'pdf') { drawPdfItem(exportCtx, e); }
+        else if (e.type === 'audio') { drawAudioItem(exportCtx, e); }
         else if (e.type === 'genNode') {
             if (typeof window !== 'undefined' && window.ComfyGenNodeManager) {
                 window.ComfyGenNodeManager.drawGenNodeOnCanvas(exportCtx, e);

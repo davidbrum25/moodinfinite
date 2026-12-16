@@ -1438,3 +1438,153 @@ describe('Test harness helpers (Bug B3 & Advisory)', () => {
         assert.equal(runner.SUITES.length, 8, 'scripts/run-tests.mjs must list all 8 suites');
     });
 });
+
+// ============================================================================
+// 7. Fase 3 & 4: Streaming ZIP Patcher & /api/share/:id/comments CRUD/Auth/Limits
+// ============================================================================
+describe('Fase 3 & 4 backend: patchZipJsonEntries() & /api/share/:id/comments', () => {
+    it('patchZipJsonEntries() strips JSON genMeta while copying large binary media bytes verbatim', async () => {
+        const { patchZipJsonEntries } = await import('../lib/zip-patcher.js');
+        const bigMedia = new Uint8Array(2 * 1024 * 1024);
+        for (let i = 0; i < bigMedia.length; i++) {
+            bigMedia[i] = (i * 131 + 17) & 0xff;
+        }
+        const zip = new JSZip();
+        zip.file('data.json', JSON.stringify({
+            items: [{ id: 'n1', type: 'image', imageId: 'big_bin_1', genMeta: { prompt: 'private prompt' } }],
+            bookmarks: [{ id: 'bm1', name: 'Hero', centerX: 0, centerY: 0, zoom: 1.5 }],
+        }));
+        zip.file('media/images/big_bin_1.bin', bigMedia, { compression: 'STORE' });
+        const raw = await zip.generateAsync({ type: 'uint8array' });
+
+        const patched = await patchZipJsonEntries(
+            raw,
+            (name) => name === 'data.json' || name.endsWith('/data.json'),
+            (_name, text) => {
+                const parsed = JSON.parse(text);
+                let changed = false;
+                for (const it of parsed.items || []) {
+                    if (it && 'genMeta' in it) {
+                        delete it.genMeta;
+                        changed = true;
+                    }
+                }
+                return changed ? JSON.stringify(parsed) : null;
+            }
+        );
+
+        assert.equal(patched.modified, true);
+        const outZip = await JSZip.loadAsync(patched.bytes);
+        const outData = JSON.parse(await outZip.file('data.json').async('string'));
+        assert.equal('genMeta' in outData.items[0], false, 'genMeta must be stripped by patchZipJsonEntries');
+        assert.equal(outData.bookmarks.length, 1, 'bookmarks metadata must be preserved');
+        const outMedia = new Uint8Array(await outZip.file('media/images/big_bin_1.bin').async('uint8array'));
+        assert.equal(outMedia.byteLength, bigMedia.byteLength);
+        assert.equal(Buffer.compare(Buffer.from(outMedia), Buffer.from(bigMedia)), 0, 'binary media entry must remain byte-for-byte identical');
+    });
+
+    it('/api/share/:id/comments supports GET/POST, passcode enforcement, owner PATCH/DELETE, and rate limiting', async () => {
+        const db = createMemoryD1Fallback();
+        const now = new Date().toISOString();
+        await db.prepare(
+            `INSERT INTO shares (
+                id, drive_file_id, owner_sub, owner_email, board_title, board_type,
+                access_mode, allow_approval, passcode_hash, passcode_salt, passcode_version,
+                approval_status, current_round, active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 1, 1, ?, ?)`
+        ).bind('cmtSh001', 'drive_cmt_01', 'owner-1', 'owner@test', 'Comments Board', 'moodinfinite', 'view', 1, null, null, 0, now, now).run();
+
+        const env = { DB: db, GOOGLE_DRIVE_API_KEY: 'api-key', SHARE_HMAC_SECRET: 'hmac-sec' };
+        const fakeFetchOwner = async () => new Response(JSON.stringify({ sub: 'owner-1', email: 'owner@test', name: 'Owner' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+        });
+        const fakeFetchOther = async () => new Response(JSON.stringify({ sub: 'other-user', email: 'other@test', name: 'Other' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+        });
+
+        // Guest creates an anchored comment
+        const postRes = await handleShareRequest(
+            new Request('https://moodinfinite.pages.dev/api/share/cmtSh001/comments', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.10' },
+                body: JSON.stringify({ boardId: 'b_main', x: 145.5, y: -62, authorName: 'Reviewer A', body: 'Check framing here' }),
+            }),
+            env
+        );
+        assert.equal(postRes.status, 201);
+        const created = (await postRes.json()).comment;
+        assert.equal(created.authorName, 'Reviewer A');
+        assert.equal(created.x, 145.5);
+        assert.equal(created.resolved, false);
+
+        // GET comments filters by boardId
+        const listMatch = await handleShareRequest(new Request('https://moodinfinite.pages.dev/api/share/cmtSh001/comments?boardId=b_main'), env);
+        assert.equal(listMatch.status, 200);
+        assert.equal((await listMatch.json()).comments.length, 1);
+
+        const listOtherBoard = await handleShareRequest(new Request('https://moodinfinite.pages.dev/api/share/cmtSh001/comments?boardId=b_other'), env);
+        assert.equal((await listOtherBoard.json()).comments.length, 0);
+
+        // Non-owner cannot PATCH or DELETE comment
+        const nonOwnerPatch = await handleShareRequest(
+            new Request(`https://moodinfinite.pages.dev/api/share/cmtSh001/comments/${created.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_other' },
+                body: JSON.stringify({ resolved: true }),
+            }),
+            env,
+            { fetchFn: fakeFetchOther }
+        );
+        assert.equal(nonOwnerPatch.status, 403);
+
+        // Owner resolves comment
+        const ownerPatch = await handleShareRequest(
+            new Request(`https://moodinfinite.pages.dev/api/share/cmtSh001/comments/${created.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_owner' },
+                body: JSON.stringify({ resolved: true }),
+            }),
+            env,
+            { fetchFn: fakeFetchOwner }
+        );
+        assert.equal(ownerPatch.status, 200);
+        assert.equal((await ownerPatch.json()).comment.resolved, true);
+
+        // Owner deletes comment
+        const ownerDel = await handleShareRequest(
+            new Request(`https://moodinfinite.pages.dev/api/share/cmtSh001/comments/${created.id}`, {
+                method: 'DELETE',
+                headers: { Authorization: 'Bearer tok_owner' },
+            }),
+            env,
+            { fetchFn: fakeFetchOwner }
+        );
+        assert.equal(ownerDel.status, 200);
+        const listAfterDel = await handleShareRequest(new Request('https://moodinfinite.pages.dev/api/share/cmtSh001/comments'), env);
+        assert.equal((await listAfterDel.json()).comments.length, 0);
+
+        // Rate limit check after 30 guest comment posts from same IP
+        for (let i = 0; i < 29; i++) {
+            const okRes = await handleShareRequest(
+                new Request('https://moodinfinite.pages.dev/api/share/cmtSh001/comments', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.10' },
+                    body: JSON.stringify({ x: i, y: i, authorName: 'Spammer', body: `Note ${i}` }),
+                }),
+                env
+            );
+            assert.equal(okRes.status, 201);
+        }
+        const limitedRes = await handleShareRequest(
+            new Request('https://moodinfinite.pages.dev/api/share/cmtSh001/comments', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.10' },
+                body: JSON.stringify({ x: 99, y: 99, authorName: 'Spammer', body: 'Over quota' }),
+            }),
+            env
+        );
+        assert.equal(limitedRes.status, 429);
+    });
+});

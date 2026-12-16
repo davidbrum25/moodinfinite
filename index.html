@@ -139,7 +139,7 @@
             <button id="save-png-btn" title="Export as PNG (Shift+S)" aria-label="Export as PNG (Shift+S)" data-i18n-title="exportPng" data-i18n-aria-label="exportPng" class="tab-add-btn">
                 <iconify-icon icon="lucide:download" width="20" height="20"></iconify-icon>
             </button>
-            <button id="export-svg-btn" type="button" data-action="export-svg" title="Export as SVG" aria-label="Export as SVG" class="tab-add-btn">
+            <button id="export-svg-btn" type="button" data-action="export-svg" title="Export as SVG (Shift+E)" aria-label="Export as SVG (Shift+E)" class="tab-add-btn">
                 <iconify-icon icon="lucide:file-code-2" width="18" height="18" aria-hidden="true"></iconify-icon>
             </button>
             <button id="export-sheet-btn" title="Export as Sheet" aria-label="Export as Sheet" data-i18n-title="exportSheet" data-i18n-aria-label="exportSheet" class="tab-add-btn" style="display:none;">
@@ -155,7 +155,7 @@
                 <iconify-icon icon="lucide:search" width="16" height="16" aria-hidden="true"></iconify-icon>
                 <kbd id="command-palette-kbd" class="cmd-shortcut-badge" aria-hidden="true">F3 / Ctrl+K</kbd>
             </button>
-            <button id="moodprompts-toggle-btn" type="button" class="tab-add-btn mp-toggle-btn" title="Moodprompts" aria-label="Moodprompts" data-i18n-title="toggleMoodprompts" data-i18n-aria-label="toggleMoodprompts" aria-expanded="false" aria-controls="moodprompts-panel">
+            <button id="moodprompts-toggle-btn" type="button" class="tab-add-btn mp-toggle-btn" title="Moodprompts (Shift+L)" aria-label="Moodprompts (Shift+L)" data-i18n-title="toggleMoodprompts" data-i18n-aria-label="toggleMoodprompts" aria-expanded="false" aria-controls="moodprompts-panel">
                 <iconify-icon icon="lucide:sparkles" width="16" height="16" aria-hidden="true"></iconify-icon>
                 <span id="moodprompts-toggle-count" class="mp-toggle-badge" hidden>0</span>
             </button>
@@ -197,9 +197,10 @@
     <div id="content-area">
         <div id="moodinfinite-container" class="tab-content">
             <canvas id="moodboard-canvas"></canvas>
-            <div id="canvas-world-dom" aria-hidden="true">
+            <div id="canvas-world-dom">
                 <div id="canvas-world-camera">
-                    <div id="canvas-video-layer"></div>
+                    <div id="canvas-video-layer" aria-hidden="true"></div>
+                    <div id="canvas-comment-pins-layer" class="canvas-comment-pins-layer"></div>
                 </div>
             </div>
             <canvas id="moodboard-overlay-canvas"></canvas>
@@ -221,10 +222,38 @@
                 <span class="legal-links-pill-sep" aria-hidden="true">·</span>
                 <a href="terms.html" data-i18n="terms">Terms</a>
             </div>
-            <button id="canvas-fit-view-btn" type="button" title="Fit items into view" aria-label="Fit items into view">
-                <iconify-icon icon="lucide:maximize" width="14" height="14"></iconify-icon>
+            <button id="canvas-return-to-content-btn" type="button" class="canvas-return-content-btn" hidden>
+                <iconify-icon icon="lucide:compass" width="14" height="14" aria-hidden="true"></iconify-icon>
+                <span data-i18n="backToContent">Back to content</span>
             </button>
-            <button id="canvas-zoom-readout" type="button" title="Reset zoom to 100%" aria-label="Reset zoom to 100%">100%</button>
+            <div id="canvas-nav-panel" class="canvas-nav-panel" role="toolbar" aria-label="Canvas navigation">
+                <button id="canvas-zoom-out-btn" type="button" class="canvas-nav-btn" title="Zoom out (-)" aria-label="Zoom out (-)">
+                    <iconify-icon icon="lucide:minus" width="14" height="14" aria-hidden="true"></iconify-icon>
+                </button>
+                <button id="canvas-zoom-readout" type="button" title="Reset zoom to 100% (0)" aria-label="Reset zoom to 100% (0)">100%</button>
+                <button id="canvas-zoom-menu-btn" type="button" class="canvas-nav-btn canvas-nav-menu-trigger" title="Zoom presets" aria-label="Zoom presets" aria-haspopup="menu" aria-expanded="false" aria-controls="canvas-zoom-menu" data-i18n-title="zoomPresets" data-i18n-aria-label="zoomPresets">
+                    <iconify-icon icon="lucide:chevron-down" width="12" height="12" aria-hidden="true"></iconify-icon>
+                </button>
+                <button id="canvas-zoom-in-btn" type="button" class="canvas-nav-btn" title="Zoom in (+)" aria-label="Zoom in (+)">
+                    <iconify-icon icon="lucide:plus" width="14" height="14" aria-hidden="true"></iconify-icon>
+                </button>
+                <span role="separator" aria-orientation="vertical" class="canvas-nav-sep"></span>
+                <button id="canvas-fit-view-btn" type="button" class="canvas-nav-btn" title="Fit items into view (.)" aria-label="Fit items into view (.)">
+                    <iconify-icon icon="lucide:maximize" width="14" height="14" aria-hidden="true"></iconify-icon>
+                </button>
+                <button id="canvas-minimap-toggle-btn" type="button" class="canvas-nav-btn" title="Toggle Minimap (Shift+O)" aria-label="Toggle Minimap (Shift+O)" data-i18n-title="toggleMinimap" data-i18n-aria-label="toggleMinimap" aria-pressed="true">
+                    <iconify-icon icon="lucide:map" width="14" height="14" aria-hidden="true"></iconify-icon>
+                </button>
+            </div>
+            <div id="canvas-zoom-menu" class="canvas-zoom-menu" role="menu" aria-label="Zoom presets" hidden>
+                <button type="button" role="menuitem" data-zoom-preset="0.25">25%</button>
+                <button type="button" role="menuitem" data-zoom-preset="0.5">50%</button>
+                <button type="button" role="menuitem" data-zoom-preset="1">100%</button>
+                <button type="button" role="menuitem" data-zoom-preset="2">200%</button>
+                <hr class="canvas-zoom-menu-sep" aria-hidden="true">
+                <button type="button" role="menuitem" data-zoom-preset="fit" data-i18n="fitToView">Fit to view (.)</button>
+                <button type="button" role="menuitem" data-zoom-preset="reset" data-i18n="resetZoom100">Reset 100% (0)</button>
+            </div>
             <div id="canvas-minimap" hidden title="Board overview">
                 <canvas id="canvas-minimap-map" width="160" height="96"></canvas>
                 <div id="canvas-minimap-viewport"></div>
@@ -331,6 +360,49 @@
                 </div>
                 <div id="layers-list" class="layers-list"></div>
             </aside>
+            <nav id="portal-breadcrumb-bar" class="portal-breadcrumb-bar" aria-label="Portal navigation" hidden></nav>
+            <aside id="bookmarks-panel" class="productivity-panel" aria-label="Camera Bookmarks" data-i18n-aria-label="cameraBookmarks" hidden>
+                <div class="productivity-panel-header">
+                    <span data-i18n="cameraBookmarks">Camera Bookmarks (Shift+B)</span>
+                    <button id="bookmarks-close-btn" type="button" class="layers-close-btn" title="Close Bookmarks" aria-label="Close Bookmarks">
+                        <iconify-icon icon="lucide:x" width="14" height="14"></iconify-icon>
+                    </button>
+                </div>
+                <form id="bookmark-add-form" class="productivity-add-form">
+                    <label for="bookmark-name-input" class="gen-meta-visually-hidden">Bookmark name</label>
+                    <input id="bookmark-name-input" type="text" maxlength="60" placeholder="Bookmark name…" data-i18n-placeholder="bookmarkNamePlaceholder" autocomplete="off">
+                    <button id="bookmark-save-btn" type="submit" data-i18n="save">Save</button>
+                </form>
+                <div id="bookmarks-list" class="productivity-panel-list"></div>
+            </aside>
+            <aside id="snapshots-panel" class="productivity-panel" aria-label="Board Snapshots" data-i18n-aria-label="boardSnapshots" hidden>
+                <div class="productivity-panel-header">
+                    <span data-i18n="boardSnapshots">Snapshots (Y)</span>
+                    <button id="snapshots-close-btn" type="button" class="layers-close-btn" title="Close Snapshots" aria-label="Close Snapshots">
+                        <iconify-icon icon="lucide:x" width="14" height="14"></iconify-icon>
+                    </button>
+                </div>
+                <form id="snapshot-add-form" class="productivity-add-form">
+                    <label for="snapshot-name-input" class="gen-meta-visually-hidden">Snapshot name</label>
+                    <input id="snapshot-name-input" type="text" maxlength="60" placeholder="Snapshot name…" data-i18n-placeholder="snapshotNamePlaceholder" autocomplete="off">
+                    <button id="snapshot-save-btn" type="submit" data-i18n="save">Save</button>
+                </form>
+                <div id="snapshots-list" class="productivity-panel-list"></div>
+            </aside>
+            <form id="share-comment-composer" class="share-comment-popover" hidden>
+                <div class="productivity-panel-header" style="padding: 0 0 0.35rem 0;">
+                    <span data-i18n="addAnchoredComment">Add Comment</span>
+                    <button id="share-comment-cancel-btn" type="button" class="share-comment-close-x" aria-label="Cancel">&times;</button>
+                </div>
+                <label for="share-comment-author-input" class="gen-meta-visually-hidden">Author name</label>
+                <input id="share-comment-author-input" type="text" maxlength="80" placeholder="Your name…" data-i18n-placeholder="commentAuthorPlaceholder" autocomplete="name">
+                <label for="share-comment-body-input" class="gen-meta-visually-hidden">Comment</label>
+                <textarea id="share-comment-body-input" rows="3" maxlength="1500" placeholder="Write anchored comment…" data-i18n-placeholder="commentBodyPlaceholder" required></textarea>
+                <div class="productivity-dialog-actions">
+                    <button id="share-comment-submit-btn" type="submit" class="modal-button confirm" data-i18n="postComment">Post</button>
+                </div>
+            </form>
+            <div id="share-comment-thread" class="share-comment-popover" role="dialog" aria-label="Comment thread" hidden></div>
             <div id="left-bar">
                 <div class="h-scroll-track">
                 <div id="toolbar-color-picker-container"><input type="color" id="toolbar-accent-color-picker"
@@ -338,23 +410,29 @@
                 <button id="eyedropper-btn" title="Eyedropper (E)" aria-label="Eyedropper (E)" class="tool-button">
                     <iconify-icon icon="lucide:pipette" width="18" height="18"></iconify-icon>
                 </button>
-                <button id="add-moodtone-btn" title="Add Moodtone Palette" aria-label="Add Moodtone Palette" class="tool-button">
+                <button id="add-moodtone-btn" title="Add Moodtone Palette (Shift+M)" aria-label="Add Moodtone Palette (Shift+M)" class="tool-button">
                     <iconify-icon icon="lucide:swatch-book" width="20" height="20"></iconify-icon>
                 </button>
                 <button id="select-tool-btn" title="Select (A)" aria-label="Select (A)" class="tool-button active">
                     <iconify-icon icon="lucide:mouse-pointer-2" width="20" height="20"></iconify-icon>
+                </button>
+                <button id="hand-tool-btn" title="Hand / Pan (Shift+H)" aria-label="Hand / Pan (Shift+H)" data-i18n-title="handTool" data-i18n-aria-label="handTool" aria-pressed="false" class="tool-button">
+                    <iconify-icon icon="lucide:hand" width="20" height="20"></iconify-icon>
+                </button>
+                <button id="laser-tool-btn" title="Laser Pointer (Z)" aria-label="Laser Pointer (Z)" data-i18n-title="laserPointer" data-i18n-aria-label="laserPointer" aria-pressed="false" class="tool-button">
+                    <iconify-icon icon="lucide:flame" width="20" height="20"></iconify-icon>
                 </button>
 
                 <div class="separator"></div>
                 <button id="add-image-btn" title="Add Image (I)" aria-label="Add Image (I)" class="tool-button">
                     <iconify-icon icon="lucide:image" width="20" height="20"></iconify-icon>
                 </button>
-                <button id="ai-generate-btn" title="Generate with AI (Shift+G)" aria-label="Generate with AI (Shift+G)" data-i18n-title="aiEdit" data-i18n-aria-label="aiEdit" class="tool-button">
+                <button id="ai-generate-btn" title="Generate with AI (Shift+G)" aria-label="Generate with AI (Shift+G)" data-i18n-title="aiGenerate" data-i18n-aria-label="aiGenerate" class="tool-button">
                     <iconify-icon icon="lucide:sparkles" width="20" height="20"></iconify-icon>
                 </button>
                 <!-- Video Tools Group -->
                 <div class="tool-group">
-                    <button id="add-video-btn" title="Add Video" aria-label="Add Video" class="tool-button">
+                    <button id="add-video-btn" title="Add Video (Shift+V)" aria-label="Add Video (Shift+V)" class="tool-button">
                         <iconify-icon icon="lucide:video" width="20" height="20"></iconify-icon>
                         <div class="group-indicator"></div>
                     </button>
@@ -424,7 +502,7 @@
                         <div class="group-indicator"></div>
                     </button>
                     <div class="tool-group-flyout">
-                        <button id="add-counter-btn" title="Add Counter" aria-label="Add Counter" class="tool-button">
+                        <button id="add-counter-btn" title="Add Counter (#)" aria-label="Add Counter (#)" class="tool-button">
                             <iconify-icon icon="lucide:hash" width="20" height="20"></iconify-icon>
                         </button>
                         <button id="add-measure-btn" title="Measure (M)" aria-label="Measure (M)" class="tool-button">
@@ -516,18 +594,48 @@
                     </div>
                 </div>
 
-                <button id="add-frame-btn" title="Frame / Artboard" aria-label="Frame / Artboard" data-tool="frame" class="tool-button">
+                <button id="add-frame-btn" title="Frame / Artboard (F)" aria-label="Frame / Artboard (F)" data-tool="frame" class="tool-button">
                     <iconify-icon icon="lucide:frame" width="20" height="20"></iconify-icon>
                 </button>
-                <button id="layers-toggle-btn" title="Layers / Outliner" aria-label="Layers / Outliner" data-action="toggle-layers" class="tool-button">
+                <button id="layers-toggle-btn" title="Layers / Outliner (O)" aria-label="Layers / Outliner (O)" data-action="toggle-layers" class="tool-button">
                     <iconify-icon icon="lucide:layers" width="20" height="20"></iconify-icon>
                 </button>
-                <button id="presentation-mode-btn" title="Presentation Mode" aria-label="Presentation Mode" data-action="presentation-mode" class="tool-button">
+                <button id="presentation-mode-btn" title="Presentation Mode (Shift+P)" aria-label="Presentation Mode (Shift+P)" data-action="presentation-mode" class="tool-button">
                     <iconify-icon icon="lucide:presentation" width="20" height="20"></iconify-icon>
                 </button>
+                <!-- Productivity & Team Group -->
+                <div class="tool-group">
+                    <button id="productivity-tools-btn" title="Productivity Tools (W, Shift+T, U, Shift+R, Shift+B, Y, Shift+K)" aria-label="Productivity Tools (W, Shift+T, U, Shift+R, Shift+B, Y, Shift+K)" class="tool-button">
+                        <iconify-icon icon="lucide:blocks" width="20" height="20"></iconify-icon>
+                        <div class="group-indicator"></div>
+                    </button>
+                    <div class="tool-group-flyout">
+                        <button id="add-portal-btn" title="Add Portal (W)" aria-label="Add Portal (W)" class="tool-button">
+                            <iconify-icon icon="lucide:external-link" width="20" height="20"></iconify-icon>
+                        </button>
+                        <button id="add-table-btn" title="Add Table (Shift+T)" aria-label="Add Table (Shift+T)" class="tool-button">
+                            <iconify-icon icon="lucide:table-2" width="20" height="20"></iconify-icon>
+                        </button>
+                        <button id="add-pdf-btn" title="Add PDF (U)" aria-label="Add PDF (U)" class="tool-button">
+                            <iconify-icon icon="lucide:file-text" width="20" height="20"></iconify-icon>
+                        </button>
+                        <button id="add-audio-btn" title="Add Voice Note (Shift+R)" aria-label="Add Voice Note (Shift+R)" class="tool-button">
+                            <iconify-icon icon="lucide:mic" width="20" height="20"></iconify-icon>
+                        </button>
+                        <button id="bookmarks-toggle-btn" title="Camera Bookmarks (Shift+B)" aria-label="Camera Bookmarks (Shift+B)" class="tool-button">
+                            <iconify-icon icon="lucide:bookmark" width="20" height="20"></iconify-icon>
+                        </button>
+                        <button id="snapshots-toggle-btn" title="Snapshots (Y)" aria-label="Snapshots (Y)" class="tool-button">
+                            <iconify-icon icon="lucide:history" width="20" height="20"></iconify-icon>
+                        </button>
+                        <button id="share-comments-toggle-btn" title="Anchored Comments (Shift+K)" aria-label="Anchored Comments (Shift+K)" aria-pressed="false" class="tool-button">
+                            <iconify-icon icon="lucide:message-circle-plus" width="20" height="20"></iconify-icon>
+                        </button>
+                    </div>
+                </div>
                 <div class="separator"></div>
 
-                <button id="open-help-btn" title="Help" aria-label="Help" class="tool-button">
+                <button id="open-help-btn" title="Help &amp; Shortcuts (?)" aria-label="Help &amp; Shortcuts (?)" class="tool-button">
                     <iconify-icon icon="lucide:info" width="20" height="20"></iconify-icon>
                 </button>
                 </div>
@@ -679,8 +787,8 @@
                     title="Scale (S)" aria-label="Scale (S)"><iconify-icon icon="lucide:maximize-2" width="18"
                         height="18"></iconify-icon></button><button id="rotate-btn" class="selection-tool-btn"
                     title="Rotate (R)" aria-label="Rotate (R)"><iconify-icon icon="lucide:rotate-cw" width="18"
-                        height="18"></iconify-icon></button><button id="crop-image-btn" class="selection-tool-btn" data-action="crop" title="Crop Image" aria-label="Crop Image" style="display: none;"><iconify-icon icon="lucide:crop" width="18" height="18"></iconify-icon></button><button id="export-frame-png-btn" class="selection-tool-btn" data-action="export-frame" title="Export Frame PNG" aria-label="Export Frame PNG" style="display: none;"><iconify-icon icon="lucide:image-down" width="18" height="18"></iconify-icon></button><button id="export-frame-svg-btn" class="selection-tool-btn" data-action="export-frame-svg" title="Export Frame SVG" aria-label="Export Frame SVG" style="display: none;"><iconify-icon icon="lucide:file-code-2" width="18" height="18"></iconify-icon></button><button id="reset-transform-btn" class="selection-tool-btn"
-                    title="Reset State (scale and rotation)" aria-label="Reset State (scale and rotation)"><iconify-icon icon="lucide:refresh-cw" width="18"
+                        height="18"></iconify-icon></button><button id="crop-image-btn" class="selection-tool-btn" data-action="crop" title="Crop Image (X)" aria-label="Crop Image (X)" style="display: none;"><iconify-icon icon="lucide:crop" width="18" height="18"></iconify-icon></button><button id="export-frame-png-btn" class="selection-tool-btn" data-action="export-frame" title="Export Frame PNG" aria-label="Export Frame PNG" style="display: none;"><iconify-icon icon="lucide:image-down" width="18" height="18"></iconify-icon></button><button id="export-frame-svg-btn" class="selection-tool-btn" data-action="export-frame-svg" title="Export Frame SVG" aria-label="Export Frame SVG" style="display: none;"><iconify-icon icon="lucide:file-code-2" width="18" height="18"></iconify-icon></button><button id="reset-transform-btn" class="selection-tool-btn"
+                    title="Reset State (Shift+X)" aria-label="Reset State (Shift+X)"><iconify-icon icon="lucide:refresh-cw" width="18"
                         height="18"></iconify-icon></button><button id="flip-horizontal-btn" class="selection-tool-btn"
                     title="Flip Horizontal (H)" aria-label="Flip Horizontal (H)"><iconify-icon icon="lucide:flip-horizontal-2" width="18"
                         height="18"></iconify-icon></button><button id="flip-vertical-btn" class="selection-tool-btn"
@@ -710,9 +818,8 @@
                 <button id="storyflow-play-btn" type="button" class="storyflow-icon-btn" title="Play frames for their durations" aria-label="Play frames for their durations"><iconify-icon icon="lucide:play" width="16" height="16"></iconify-icon></button>
                 <button id="storyflow-fullscreen-btn" type="button" class="storyflow-icon-btn" title="Play the story fullscreen" aria-label="Play the story fullscreen"><iconify-icon icon="lucide:maximize-2" width="16" height="16"></iconify-icon></button>
                 <button id="storyflow-script-btn" type="button" class="storyflow-icon-btn" title="Show the script beside the frames" aria-label="Show the script beside the frames"><iconify-icon icon="lucide:scroll-text" width="16" height="16"></iconify-icon></button>
-                <button id="storyflow-send-gantt-btn" type="button" class="storyflow-icon-btn storyflow-bridge-btn" data-action="send-gantt" title="Send to Moodgantt" aria-label="Send to Moodgantt">
+                <button id="storyflow-send-gantt-btn" type="button" class="storyflow-icon-btn" data-action="send-gantt" title="Send to Moodgantt" aria-label="Send to Moodgantt" data-i18n-title="sendToMoodgantt" data-i18n-aria-label="sendToMoodgantt">
                     <iconify-icon icon="lucide:gantt-chart" width="16" height="16" aria-hidden="true"></iconify-icon>
-                    <span data-i18n="sendToMoodgantt">Send to Moodgantt</span>
                 </button>
                 <div class="stats-item">
                     <iconify-icon icon="lucide:clock" width="16" height="16"></iconify-icon>
@@ -1020,6 +1127,8 @@
     <input type="file" id="project-input" accept=".json, .mood, .moodbundle" style="display: none;">
     <input type="file" id="prompt-image-input" accept="image/png, image/jpeg, image/gif, image/svg+xml, image/webp" style="display: none;">
     <input type="file" id="grid-cell-image-input" accept="image/*" multiple style="display: none;">
+    <input type="file" id="pdf-input" accept="application/pdf,.pdf" multiple style="display: none;">
+    <input type="file" id="audio-input" accept="audio/*" multiple style="display: none;">
 
     <!-- User account dropdown menu -->
     <div id="cloud-user-menu" class="cloud-user-menu">
@@ -1374,69 +1483,37 @@
                 <h3>Tools & Hotkeys</h3>
                 <ul>
                     <li><strong>Select (A):</strong> Default tool for interacting with the canvas.</li>
-                    <li><strong>Add Image (I):</strong> Upload images from your device. You can also <strong>Paste
-                            (Ctrl+V)</strong> or <strong>Drag & Drop</strong> files directly.</li>
-                    <li><strong>Add Text (T):</strong> Create text boxes for titles and descriptions.
-                        <strong>Double-click</strong> to edit.
-                    </li>
-                    <li><strong>Add Comment (N):</strong> Create sticky-note style comments for annotations.</li>
-                    <li><strong>Add Link (K):</strong> Add hyperlinks to your board. Click the <strong>external link
-                            icon</strong> on the item or toolbar to open the URL.</li>
-                    <li><strong>Add Text List (L):</strong> Create interactive checklists. <strong>Click
-                            checkboxes</strong> to toggle items and <strong>double-click</strong> to edit the list.</li>
-                    <li><strong>Draw (D):</strong> Freehand drawing and sketching.</li>
-                    <li><strong>Add Arrow (Shift+A):</strong> Draw directional arrows. Hold <strong>Shift</strong> to
-                        snap to 45° angles.</li>
-                    <li><strong>Add Box (B) & Circle (C):</strong> Create geometric shapes. Toggle between
-                        <strong>Fill</strong> and <strong>Stroke</strong> in the toolbar.
-                    </li>
-                    <li><strong>Measure (M):</strong> Draw a line to measure distances. Switch units (<strong>px, cm,
-                            in</strong>) from the selection toolbar.</li>
-                    <li><strong>Add Grid (Alt+G):</strong> Create customizable grids. Adjust rows and columns in the
-                        toolbar.</li>
-                    <li><strong>Eyedropper (E):</strong> Pick any color from the canvas to use as your current accent
-                        color.</li>
-                    <li><strong>Add Moodtone Palette:</strong> Insert an interactive Moodtone color palette widget on
-                        the canvas (harmonies, base swatches, image palette extraction, locks, CSS/HEX copy, and PNG export).</li>
+                    <li><strong>Hand / Pan (Shift+H):</strong> Drag anywhere to pan the board.</li>
+                    <li><strong>Laser Pointer (Z):</strong> Draw a temporary glowing highlight trail (works in Editor, Presentation & Share links).</li>
+                    <li><strong>Add Image (I):</strong> Upload images from your device. You can also <strong>Paste (Ctrl+V)</strong> or <strong>Drag &amp; Drop</strong> files directly.</li>
+                    <li><strong>Add Video (Shift+V) &amp; Generate AI (Shift+G):</strong> Import video clips or spawn a ComfyUI Gen node.</li>
+                    <li><strong>Add Text (T), Comment (N), Link (K), Checklist (L):</strong> Structured notes, sticky comments, clickable URLs, and drag-reorderable checklists.</li>
+                    <li><strong>Draw (D):</strong> Velocity-sensitive calligraphic brush (hold <strong>Shift</strong> for straight lines).</li>
+                    <li><strong>Add Arrow (Shift+A), Box (B), Circle (C), Grid (Alt+G):</strong> Stylized vector arrows &amp; diagram shapes.</li>
+                    <li><strong>Measure (M) &amp; Counter (#):</strong> Ruler measurements and interactive tally counters.</li>
+                    <li><strong>Eyedropper (E) &amp; Moodtone (Shift+M):</strong> Color picker &amp; interactive color palette cards.</li>
+                    <li><strong>Frame / Artboard (F) &amp; Presentation (Shift+P):</strong> Organize presentation slides and present fullscreen.</li>
+                    <li><strong>Portal (W), Table (Shift+T), PDF (U), Voice Note (Shift+R):</strong> Cross-board sub-canvas portals, typed tables with auto sums, offline PDFs, and local audio notes.</li>
                 </ul>
 
                 <h3>Item Manipulation</h3>
                 <p>When an item is selected, a context-aware toolbar appears with specific actions:</p>
                 <ul>
-                    <li><strong>Layering:</strong> Use <strong>Home/End</strong> to move items to the very front/back.
-                        Use <strong>Page Up/Down</strong> to move one layer at a time.</li>
-                    <li><strong>Grouping (Ctrl+G):</strong> Combine items to move and transform them together.
-                        <strong>Ctrl+Shift+G</strong> to ungroup.
-                    </li>
-                    <li><strong>Group Ordered (Ctrl+Shift+O):</strong> Select multiple images and use this to neatly
-                        align and group them horizontally.</li>
-                    <li><strong>Transform:</strong> Press <strong>S</strong> for Scale or <strong>R</strong> for Rotate.
-                        Drag the handles to modify. Hold <strong>Shift</strong> to maintain aspect ratio or snap
-                        rotation.</li>
-                    <li><strong>Flipping:</strong> Press <strong>H</strong> to flip horizontally or <strong>V</strong>
-                        to flip vertically.</li>
-                    <li><strong>Pin (P):</strong> Lock an item to prevent accidental movement or changes.</li>
-                    <li><strong>Auto Align (Ctrl+Shift+A):</strong> Neatly arrange multiple selected items into a grid.
-                    </li>
-                    <li><strong>Delete (Del / Backspace):</strong> Remove selected items. Use <strong>Ctrl +
-                            Click</strong> to delete connectors or reroute nodes.</li>
+                    <li><strong>Layering &amp; Outliner (O):</strong> Toggle Layers panel with <strong>O</strong>, use <strong>Home/End</strong> for front/back and <strong>Page Up/Down</strong> to step one layer.</li>
+                    <li><strong>Grouping (Ctrl+G / Ctrl+Shift+G / Ctrl+Shift+O):</strong> Combine items, ungroup, or order images horizontally.</li>
+                    <li><strong>Transform &amp; Crop:</strong> Press <strong>S</strong> for Scale, <strong>R</strong> for Rotate, <strong>X</strong> to Crop an image (clip mask + zoom), or <strong>Shift+X</strong> to Reset transform. Hold <strong>Ctrl</strong> to Smart Snap, <strong>Shift</strong> to Lock Axis.</li>
+                    <li><strong>Flipping &amp; Pin:</strong> <strong>H</strong> flip horizontal, <strong>V</strong> flip vertical, <strong>P</strong> lock/pin item.</li>
+                    <li><strong>Auto Align (Ctrl+Shift+A) &amp; Delete (Del / Backspace):</strong> Auto grid arrange or delete selected (<strong>Ctrl + Click</strong> deletes connectors/reroutes).</li>
                 </ul>
 
-                <h3>General Hotkeys</h3>
+                <h3>General &amp; Navigation Hotkeys</h3>
                 <ul>
-                    <li><strong>New Board:</strong> Shift+N</li>
-                    <li><strong>Open / Save Project:</strong> Ctrl+O / Ctrl+S (Local), Ctrl+Alt+O / Ctrl+Alt+S (Cloud)</li>
-                    <li><strong>Export PNG:</strong> Shift+S (Download) or <strong>Shift+C</strong> (Copy to Clipboard)
-                    </li>
-                    <li><strong>Edit Operations:</strong> Ctrl+C (Copy), Ctrl+X (Cut), Ctrl+V (Paste), Ctrl+D
-                        (Duplicate)</li>
-                    <li><strong>Undo / Redo:</strong> Ctrl+Z / Ctrl+Shift+Z</li>
-                    <li><strong>Select All / Invert:</strong> Ctrl+A / Ctrl+I</li>
-                    <li><strong>Toggle Grid:</strong> G (Toggle visibility), Alt+G (Grid Tool)</li>
-                    <li><strong>Center View (Home):</strong> Reset camera to origin at 1:1 zoom.</li>
-                    <li><strong>Focus on Selection (.):</strong> Zoom &amp; pan to fit all selected items (or all items
-                        if none selected) into view.</li>
-                    <li><strong>Deselect / Cancel:</strong> Escape</li>
+                    <li><strong>Global Search &amp; Commands:</strong> <strong>F3</strong> or <strong>Ctrl+K</strong> (shows all hotkeys Blender-style).</li>
+                    <li><strong>Zoom &amp; Camera:</strong> <strong>+</strong> / <strong>-</strong> Zoom, <strong>0</strong> Reset 100%, <strong>Home</strong> Center view, <strong>.</strong> Fit view, <strong>Shift+O</strong> Toggle Minimap, <strong>Shift+B</strong> &amp; <strong>1–9</strong> Camera Bookmarks.</li>
+                    <li><strong>Snapshots &amp; Review:</strong> <strong>Y</strong> Named Board Snapshots, <strong>Shift+K</strong> Anchored Comment Pin, <strong>Shift+L</strong> Moodprompts sidepanel.</li>
+                    <li><strong>Grid &amp; Snap:</strong> <strong>G</strong> Toggle Grid, <strong>;</strong> Toggle Snap to Grid.</li>
+                    <li><strong>Files &amp; Export:</strong> <strong>Shift+N</strong> New Board, <strong>Ctrl+O / Ctrl+S</strong> Local Open/Save, <strong>Ctrl+Alt+O / Ctrl+Alt+S</strong> Drive Open/Save, <strong>Shift+S</strong> PNG, <strong>Shift+E</strong> SVG, <strong>Shift+C</strong> Copy PNG.</li>
+                    <li><strong>Edit Operations:</strong> <strong>Ctrl+C/X/V/D</strong> Copy/Cut/Paste/Duplicate, <strong>Ctrl+Z / Ctrl+Shift+Z</strong> Undo/Redo, <strong>Ctrl+A / Ctrl+I</strong> Select All / Invert, <strong>?</strong> Help, <strong>Esc</strong> Cancel.</li>
                 </ul>
                 <h3>Global Moodprompts Sidepanel</h3>
                 <ul>
@@ -1787,6 +1864,10 @@
                 <input type="checkbox" id="gen-share-include">
                 <span data-i18n="genShareInclude">Include generation metadata (.mood)</span>
             </label>
+            <label class="gen-share-check">
+                <input type="checkbox" id="gen-share-optimize">
+                <span data-i18n="optimizeForShare">Optimize images for sharing (WebP max 2048px)</span>
+            </label>
             <div class="modal-buttons">
                 <button type="button" id="gen-share-cancel" class="modal-button cancel" autofocus data-i18n="cancel">Cancel</button>
                 <button type="button" id="gen-share-confirm" class="modal-button confirm" data-i18n="export">Export</button>
@@ -1910,6 +1991,22 @@
                 <iconify-icon icon="lucide:scan" width="15" height="15"></iconify-icon>
                 <span>Encuadrar</span>
             </button>
+            <button id="share-viewer-present-btn" type="button" class="share-bar-btn" title="Presentar (Shift+P)" aria-label="Presentar (Shift+P)" hidden>
+                <iconify-icon icon="lucide:presentation" width="15" height="15"></iconify-icon>
+                <span data-i18n="presentationShort">Presentar</span>
+            </button>
+            <button id="share-viewer-laser-btn" type="button" class="share-bar-btn" title="Puntero Láser (Z)" aria-label="Puntero Láser (Z)" aria-pressed="false" hidden>
+                <iconify-icon icon="lucide:flame" width="15" height="15"></iconify-icon>
+                <span data-i18n="laserShort">Láser</span>
+            </button>
+            <button id="share-viewer-bookmarks-btn" type="button" class="share-bar-btn" title="Marcadores de cámara (Shift+B)" aria-label="Marcadores de cámara (Shift+B)" hidden>
+                <iconify-icon icon="lucide:bookmark" width="15" height="15"></iconify-icon>
+                <span data-i18n="bookmarksShort">Vistas</span>
+            </button>
+            <button id="share-viewer-comment-pin-btn" type="button" class="share-bar-btn" title="Agregar comentario en lienzo (Shift+K)" aria-label="Agregar comentario en lienzo (Shift+K)" aria-pressed="false" hidden>
+                <iconify-icon icon="lucide:message-circle-plus" width="15" height="15"></iconify-icon>
+                <span data-i18n="commentPinShort">Comentar pin</span>
+            </button>
             <button id="share-viewer-png-btn" type="button" class="share-bar-btn" title="Exportar PNG">
                 <iconify-icon icon="lucide:image-down" width="15" height="15"></iconify-icon>
                 <span>PNG</span>
@@ -2004,8 +2101,96 @@
         </div>
     </dialog>
 
+    <dialog id="portal-picker-dialog" class="app-modal productivity-dialog" closedby="any" aria-labelledby="portal-picker-title">
+        <div class="productivity-dialog-inner">
+            <div class="productivity-dialog-header">
+                <h2 id="portal-picker-title" data-i18n="portalPickerTitle">Create Board Portal</h2>
+            </div>
+            <form id="portal-picker-form" class="share-form">
+                <div class="productivity-field">
+                    <label for="portal-picker-board-select" data-i18n="portalTargetBoard">Target Board</label>
+                    <select id="portal-picker-board-select"></select>
+                </div>
+                <div id="portal-picker-new-row" class="productivity-field" hidden>
+                    <label for="portal-picker-new-name" data-i18n="portalNewBoardName">New Sub-board Name</label>
+                    <input id="portal-picker-new-name" type="text" maxlength="80" autocomplete="off">
+                </div>
+                <div class="productivity-field">
+                    <label for="portal-picker-title-input" data-i18n="portalCardLabel">Portal Label (optional)</label>
+                    <input id="portal-picker-title-input" type="text" maxlength="80" placeholder="Custom label…" data-i18n-placeholder="portalLabelPlaceholder" autocomplete="off">
+                </div>
+                <div class="productivity-dialog-actions">
+                    <button type="button" id="portal-picker-cancel-btn" class="modal-button cancel" data-i18n="cancel">Cancel</button>
+                    <button type="submit" id="portal-picker-confirm-btn" class="modal-button confirm" data-i18n="createPortal">Create Portal</button>
+                </div>
+            </form>
+        </div>
+    </dialog>
+
+    <dialog id="table-editor-dialog" class="app-modal productivity-dialog productivity-dialog--wide" closedby="any" aria-labelledby="table-editor-dialog-title">
+        <div class="productivity-dialog-inner">
+            <div class="productivity-dialog-header">
+                <h2 id="table-editor-dialog-title" data-i18n="tableEditorTitle">Edit Table Card</h2>
+            </div>
+            <form id="table-editor-form" class="share-form">
+                <div class="productivity-field">
+                    <label for="table-editor-title" data-i18n="title">Title</label>
+                    <input id="table-editor-title" type="text" maxlength="80" autocomplete="off">
+                </div>
+                <div class="table-editor-toolbar">
+                    <button type="button" id="table-editor-add-col-btn" class="modal-button" data-i18n="tableAddColumn">+ Column</button>
+                    <button type="button" id="table-editor-add-row-btn" class="modal-button" data-i18n="tableAddRow">+ Row</button>
+                    <label class="share-checkbox-row" style="margin-left: auto;">
+                        <input type="checkbox" id="table-editor-show-sum" checked>
+                        <span data-i18n="tableShowSum">Auto-sum numeric columns</span>
+                    </label>
+                </div>
+                <div id="table-editor-grid-wrap" class="table-editor-grid-wrap"></div>
+                <div class="productivity-dialog-actions">
+                    <button type="button" id="table-editor-cancel-btn" class="modal-button cancel" data-i18n="cancel">Cancel</button>
+                    <button type="submit" id="table-editor-save-btn" class="modal-button confirm" data-i18n="save">Save</button>
+                </div>
+            </form>
+        </div>
+    </dialog>
+
+    <dialog id="pdf-viewer-dialog" class="app-modal productivity-dialog productivity-dialog--wide" closedby="any" aria-labelledby="pdf-viewer-title">
+        <div class="productivity-dialog-inner">
+            <div class="productivity-dialog-header">
+                <h2 id="pdf-viewer-title">PDF Document</h2>
+                <div style="display: flex; align-items: center; gap: 0.45rem;">
+                    <a id="pdf-viewer-download" class="modal-button" href="#" download="document.pdf" data-i18n="download">Download</a>
+                    <button type="button" id="pdf-viewer-close-btn" class="share-dialog-close" aria-label="Close">&times;</button>
+                </div>
+            </div>
+            <iframe id="pdf-viewer-frame" class="pdf-viewer-frame" title="PDF preview"></iframe>
+        </div>
+    </dialog>
+
+    <dialog id="voice-recorder-dialog" class="app-modal productivity-dialog" closedby="any" aria-labelledby="voice-recorder-title">
+        <div class="productivity-dialog-inner">
+            <div class="productivity-dialog-header">
+                <h2 id="voice-recorder-title" data-i18n="voiceRecorderTitle">Local Voice Note</h2>
+            </div>
+            <div class="productivity-field">
+                <label for="voice-note-title-input" data-i18n="title">Title</label>
+                <input id="voice-note-title-input" type="text" maxlength="80" placeholder="Voice note…" data-i18n-placeholder="voiceTitlePlaceholder" autocomplete="off">
+            </div>
+            <div class="voice-rec-controls">
+                <button type="button" id="voice-rec-toggle-btn" class="modal-button confirm voice-rec-btn" aria-pressed="false" data-i18n="voiceStartRecord">Start Recording</button>
+                <span id="voice-rec-timer" class="voice-rec-timer">00:00</span>
+                <button type="button" id="voice-rec-import-btn" class="modal-button" data-i18n="voiceImportAudio">Import audio file</button>
+            </div>
+            <p id="voice-rec-status" class="voice-rec-status" role="status" aria-live="polite"></p>
+            <div class="productivity-dialog-actions">
+                <button type="button" id="voice-rec-cancel-btn" class="modal-button cancel" data-i18n="close">Close</button>
+            </div>
+        </div>
+    </dialog>
+
     <div id="presentation-overlay" class="presentation-overlay" role="dialog" aria-modal="true" aria-label="Presentation Mode" hidden>
         <canvas id="presentation-canvas" class="presentation-canvas"></canvas>
+        <canvas id="presentation-laser-canvas" class="presentation-laser-canvas" aria-hidden="true"></canvas>
         <div class="presentation-hud">
             <button id="presentation-prev-btn" type="button" class="presentation-hud-btn" title="Previous Frame (Left Arrow)" aria-label="Previous Frame">
                 <iconify-icon icon="lucide:chevron-left" width="16" height="16"></iconify-icon>
@@ -2014,6 +2199,9 @@
             <span id="presentation-slide-counter">1 / 1</span>
             <button id="presentation-next-btn" type="button" class="presentation-hud-btn" title="Next Frame (Right Arrow)" aria-label="Next Frame">
                 <iconify-icon icon="lucide:chevron-right" width="16" height="16"></iconify-icon>
+            </button>
+            <button id="presentation-laser-btn" type="button" class="presentation-hud-btn" title="Laser Pointer (Z)" aria-label="Laser Pointer (Z)" data-i18n-title="laserPointer" data-i18n-aria-label="laserPointer" aria-pressed="false">
+                <iconify-icon icon="lucide:flame" width="16" height="16"></iconify-icon>
             </button>
             <button id="presentation-exit-btn" type="button" class="presentation-hud-btn" title="Exit Presentation (Esc)" aria-label="Exit Presentation">
                 <iconify-icon icon="lucide:x" width="16" height="16"></iconify-icon>

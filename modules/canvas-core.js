@@ -45,6 +45,7 @@ import {
     pauseAndReleaseVideos,
     pruneUnusedMediaCaches,
     markBoardDirty,
+    saveSettings,
 } from './storage.js';
 import {
     HistoryManager,
@@ -58,6 +59,7 @@ import {
     switchTab,
     positionNewBoardPanel,
 } from './projects.js';
+import { computeTableDimensions } from './canvas-widgets.js';
 
 export const spatialIndex = new SpatialHashGrid(512);
 let minimapFrame = null;
@@ -648,10 +650,56 @@ export function syncToolActiveOverlays() {
 export function syncCanvasChrome() {
     if (typeof document === 'undefined') return;
     const zoomEl = document.getElementById('canvas-zoom-readout');
+    const curZoom = state.cameraZoom || 1;
     if (zoomEl) {
-        const label = Math.round((state.cameraZoom || 1) * 100) + '%';
+        const label = Math.round(curZoom * 100) + '%';
         if (zoomEl.textContent !== label) zoomEl.textContent = label;
     }
+    const zoomOutBtn = document.getElementById('canvas-zoom-out-btn');
+    if (zoomOutBtn) zoomOutBtn.disabled = curZoom <= MIN_ZOOM + 1e-4;
+    const zoomInBtn = document.getElementById('canvas-zoom-in-btn');
+    if (zoomInBtn) zoomInBtn.disabled = curZoom >= MAX_ZOOM - 1e-4;
+
+    const minimapToggleBtn = document.getElementById('canvas-minimap-toggle-btn');
+    if (minimapToggleBtn) {
+        const isVisible = !state.minimapCollapsed && state.items.length > 0;
+        minimapToggleBtn.setAttribute('aria-pressed', state.minimapCollapsed ? 'false' : 'true');
+        minimapToggleBtn.classList.toggle('active', !state.minimapCollapsed);
+        minimapToggleBtn.setAttribute('data-minimap-open', isVisible ? '1' : '0');
+    }
+
+    const returnBtn = document.getElementById('canvas-return-to-content-btn');
+    if (returnBtn) {
+        const hasVisibleItems = Array.isArray(state.items) && state.items.some((it) => it && !isItemHidden(it));
+        if (!hasVisibleItems) {
+            if (!returnBtn.hidden) returnBtn.hidden = true;
+        } else {
+            const canvas = _canvasEl();
+            const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
+            const tl = screenToWorld({ x: 0, y: 0 });
+            const br = screenToWorld({ x: viewW || 1280, y: viewH || 720 });
+            const minX = Math.min(tl.x, br.x);
+            const maxX = Math.max(tl.x, br.x);
+            const minY = Math.min(tl.y, br.y);
+            const maxY = Math.max(tl.y, br.y);
+            const hits = spatialIndex.queryRect(minX, minY, maxX, maxY);
+            let anyInView = hits.some((it) => it && !isItemHidden(it));
+            if (!anyInView && hits.length === 0) {
+                for (let i = 0; i < state.items.length; i++) {
+                    const it = state.items[i];
+                    if (!it || isItemHidden(it)) continue;
+                    const bx = it._cachedBox || getItemBoundingBox(it);
+                    if (bx && bx.x <= maxX && (bx.x + bx.width) >= minX && bx.y <= maxY && (bx.y + bx.height) >= minY) {
+                        anyInView = true;
+                        break;
+                    }
+                }
+            }
+            const shouldShow = !anyInView;
+            if (returnBtn.hidden !== !shouldShow) returnBtn.hidden = !shouldShow;
+        }
+    }
+
     const guide = document.getElementById('canvas-empty-guide');
     if (guide) {
         const show = state.items.length === 0;
@@ -782,7 +830,7 @@ export function _realSyncCanvasMinimap() {
     const view = document.getElementById('canvas-minimap-viewport');
     const canvas = _canvasEl();
     if (!root || !map || !view || !canvas) return;
-    if (!state.items.length) {
+    if (state.minimapCollapsed || !state.items.length) {
         minimapFrame = null;
         _lastMinimapCache.key = '';
         if (!root.hidden) root.hidden = true;
@@ -909,6 +957,27 @@ export function resetCanvasZoom({ animate = false, duration = 220 } = {}) {
         y: viewH / 2 - (Number(state.cameraOffset?.y) || 0),
     };
     animateCameraTo(centerWorld, 1, { duration, animate });
+}
+
+export function setZoomPreset(targetZoom, { animate = true, duration = 220 } = {}) {
+    const canvas = _canvasEl();
+    if (!canvas) return;
+    const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
+    const centerWorld = {
+        x: viewW / 2 - (Number(state.cameraOffset?.x) || 0),
+        y: viewH / 2 - (Number(state.cameraOffset?.y) || 0),
+    };
+    const nextZoom = clampCameraZoom(Number(targetZoom) || 1);
+    animateCameraTo(centerWorld, nextZoom, { duration, animate });
+    syncCanvasChrome();
+}
+
+export function toggleMinimapCollapsed(forceVal) {
+    state.minimapCollapsed = typeof forceVal === 'boolean' ? forceVal : !Boolean(state.minimapCollapsed);
+    saveSettings();
+    syncCanvasChrome();
+    requestUpdate();
+    return state.minimapCollapsed;
 }
 
 // ── Templates & Board Creation ──────────────────────────────────────────────
@@ -2951,6 +3020,19 @@ function _realGetItemBoundingBox(item) {
     } else if (item.type === 'genNode') {
         itemW = (Number.isFinite(item.width) && item.width > 0) ? item.width : 340;
         itemH = (Number.isFinite(item.height) && item.height > 0) ? item.height : 420;
+    } else if (item.type === 'table') {
+        const td = computeTableDimensions(item);
+        itemW = td.width;
+        itemH = td.height;
+    } else if (item.type === 'portal') {
+        itemW = (Number.isFinite(item.width) && item.width > 0) ? item.width : 240;
+        itemH = (Number.isFinite(item.height) && item.height > 0) ? item.height : 84;
+    } else if (item.type === 'pdf') {
+        itemW = (Number.isFinite(item.width) && item.width > 0) ? item.width : 260;
+        itemH = (Number.isFinite(item.height) && item.height > 0) ? item.height : 110;
+    } else if (item.type === 'audio') {
+        itemW = (Number.isFinite(item.width) && item.width > 0) ? item.width : 270;
+        itemH = (Number.isFinite(item.height) && item.height > 0) ? item.height : 92;
     }
 
     if (item.type === 'reroute') {
@@ -3189,9 +3271,9 @@ export function computeFitSafeRect() {
     const GAP = 20;
     const MIN = 32;
     const minimap = typeof document !== 'undefined' ? document.getElementById('canvas-minimap') : null;
-    const minimapWasHidden = !!(minimap && minimap.hidden && state.items.length);
+    const minimapWasHidden = !!(minimap && minimap.hidden && state.items.length && !state.minimapCollapsed);
     if (minimapWasHidden) minimap.hidden = false;
-    const ids = ['tabs-bar', 'left-bar', 'share-viewer-bar', 'canvas-minimap', 'canvas-fit-view-btn', 'canvas-zoom-readout'];
+    const ids = ['tabs-bar', 'left-bar', 'share-viewer-bar', 'canvas-nav-panel', 'canvas-minimap', 'canvas-fit-view-btn', 'canvas-zoom-readout'];
     const rects = [];
     if (typeof document !== 'undefined') {
         ids.forEach((id) => {
@@ -3385,9 +3467,104 @@ export function setupCanvasCoreListeners() {
         canvasZoomReadout.addEventListener('click', (ev) => resetCanvasZoom({ animate: Boolean(ev && ev.isTrusted) }));
     }
 
+    const _centerZoomEvent = (ev) => {
+        const rect = getCachedCanvasRect();
+        return {
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2,
+            isTrusted: Boolean(ev && ev.isTrusted),
+        };
+    };
+
+    const canvasZoomOutBtn = document.getElementById('canvas-zoom-out-btn');
+    if (canvasZoomOutBtn) {
+        canvasZoomOutBtn.addEventListener('click', (ev) => {
+            adjustZoom(_centerZoomEvent(ev), -0.15);
+            syncCanvasChrome();
+        });
+    }
+
+    const canvasZoomInBtn = document.getElementById('canvas-zoom-in-btn');
+    if (canvasZoomInBtn) {
+        canvasZoomInBtn.addEventListener('click', (ev) => {
+            adjustZoom(_centerZoomEvent(ev), 0.15);
+            syncCanvasChrome();
+        });
+    }
+
+    const zoomMenuBtn = document.getElementById('canvas-zoom-menu-btn');
+    const zoomMenu = document.getElementById('canvas-zoom-menu');
+    const closeZoomMenu = ({ returnFocus = false } = {}) => {
+        if (!zoomMenu || zoomMenu.hidden) return;
+        zoomMenu.hidden = true;
+        if (zoomMenuBtn) {
+            zoomMenuBtn.setAttribute('aria-expanded', 'false');
+            if (returnFocus && typeof zoomMenuBtn.focus === 'function') {
+                zoomMenuBtn.focus({ preventScroll: true });
+            }
+        }
+    };
+    if (zoomMenuBtn && zoomMenu) {
+        zoomMenuBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const willOpen = Boolean(zoomMenu.hidden);
+            zoomMenu.hidden = !willOpen;
+            zoomMenuBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+            if (willOpen) {
+                const firstItem = zoomMenu.querySelector('[role="menuitem"]');
+                if (firstItem && typeof firstItem.focus === 'function') {
+                    firstItem.focus({ preventScroll: true });
+                }
+            }
+        });
+        zoomMenu.addEventListener('click', (ev) => {
+            const btn = ev.target.closest('[data-zoom-preset]');
+            if (!btn) return;
+            const val = btn.dataset.zoomPreset;
+            closeZoomMenu();
+            if (val === 'fit') {
+                focusOnSelection({ animate: Boolean(ev && ev.isTrusted) });
+            } else if (val === 'reset') {
+                resetCanvasZoom({ animate: Boolean(ev && ev.isTrusted) });
+            } else {
+                const num = Number(val);
+                if (Number.isFinite(num) && num > 0) {
+                    setZoomPreset(num, { animate: Boolean(ev && ev.isTrusted) });
+                }
+            }
+            syncCanvasChrome();
+        });
+        document.addEventListener('click', (ev) => {
+            if (!zoomMenu.hidden && !zoomMenu.contains(ev.target) && ev.target !== zoomMenuBtn && !zoomMenuBtn.contains(ev.target)) {
+                closeZoomMenu();
+            }
+        });
+        document.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape' && !zoomMenu.hidden) {
+                ev.preventDefault();
+                closeZoomMenu({ returnFocus: true });
+            }
+        });
+    }
+
     const canvasFitViewBtn = document.getElementById('canvas-fit-view-btn');
     if (canvasFitViewBtn) {
         canvasFitViewBtn.addEventListener('click', (ev) => {
+            focusOnSelection({ animate: Boolean(ev && ev.isTrusted) });
+            syncCanvasChrome();
+        });
+    }
+
+    const minimapToggleBtn = document.getElementById('canvas-minimap-toggle-btn');
+    if (minimapToggleBtn) {
+        minimapToggleBtn.addEventListener('click', () => {
+            toggleMinimapCollapsed();
+        });
+    }
+
+    const returnContentBtn = document.getElementById('canvas-return-to-content-btn');
+    if (returnContentBtn) {
+        returnContentBtn.addEventListener('click', (ev) => {
             focusOnSelection({ animate: Boolean(ev && ev.isTrusted) });
             syncCanvasChrome();
         });

@@ -64,15 +64,19 @@ import {
     importProjectBundle,
 } from './bundle.js';
 import {
+    autoAlignSelection,
     centerView,
     createNewMoodinfiniteBoard,
     focusOnSelection,
     gameLoop,
+    groupOrderedItems,
+    groupSelectedItems,
     initHScrollOverflowHints,
     normalizeTextNoteDimensions,
     registerVideoFrameCallback,
     requestUpdate,
     resetBoard,
+    resetCanvasZoom,
     resizeCanvas,
     screenToWorld,
     setupCanvasCoreListeners,
@@ -80,6 +84,9 @@ import {
     syncActiveMoodboard,
     syncCanvasChrome,
     syncToolActiveOverlays,
+    toggleMinimapCollapsed,
+    setZoomPreset,
+    ungroupSelectedItems,
     updateLeftBarState,
     updateUIColors,
 } from './canvas-core.js';
@@ -93,6 +100,8 @@ import {
     setupLayersFramesListeners,
     syncLayersPanelIfOpen,
     closeLayersPanel,
+    toggleLayersPanel,
+    enterPresentationMode,
 } from './layers-frames.js';
 import {
     applyImageCrop,
@@ -102,6 +111,7 @@ import {
     clearHoverStates,
     closeTextListQuickAdd,
     createPromptNoteOnCanvas,
+    cropSelectedImage,
     finishEditingText,
     finishTextListInlineEdit,
     getSelectedVideoItem,
@@ -109,12 +119,15 @@ import {
     isTextEntryTarget,
     markToolbarSizeDirty,
     openComfySettings,
+    setCurrentTool,
     setupCanvasInteractListeners,
     syncCropToolbarPosition,
     syncFlowNodeOverlay,
     syncGridCellOverlay,
     syncTextListOverlay,
     syncVideoToolbarPlayback,
+    toggleGridVisibility,
+    toggleSnapToGrid,
     updateSelectionToolbar,
     updateToolbarPosition,
 } from './canvas-interact.js';
@@ -159,6 +172,26 @@ import {
     openCommandPalette,
     toggleCommandPalette,
 } from './search-palette.js';
+import {
+    setupBoardProductivityListeners,
+    openPortalPickerAt,
+    openPortalItem,
+    toggleBookmarksPanel,
+    jumpToCameraBookmark,
+    toggleSnapshotsPanel,
+    openTableEditor,
+    createDefaultTableAt,
+    cycleTableStatusCell,
+    importPdfFiles,
+    openPdfViewer,
+    importAudioFiles,
+    openVoiceRecorderDialog,
+    toggleAudioPlayback,
+    toggleShareCommentTool,
+    openShareCommentComposerAt,
+    closeShareCommentPopovers,
+    onProductivityBoardChanged,
+} from './board-productivity.js';
 
 const METRICS_OPTOUT_KEY = 'moodinfinite_metrics_optout';
 const ALLOWED_SHORTCUT_BOARDS = new Set(['moodinfinite', 'storyflow', 'moodgantt']);
@@ -383,6 +416,36 @@ function registerAppHooks() {
         toggleCommandPalette,
         syncLayersPanelIfOpen,
         closeLayersPanel,
+        toggleLayersPanel,
+        enterPresentationMode,
+        setCurrentTool,
+        resetCanvasZoom,
+        toggleMinimapCollapsed,
+        setZoomPreset,
+        toggleGridVisibility,
+        toggleSnapToGrid,
+        cropSelectedImage,
+        autoAlignSelection,
+        groupSelectedItems,
+        groupOrderedItems,
+        ungroupSelectedItems,
+        openPortalPickerAt,
+        openPortalItem,
+        toggleBookmarksPanel,
+        jumpToCameraBookmark,
+        toggleSnapshotsPanel,
+        openTableEditor,
+        createDefaultTableAt,
+        cycleTableStatusCell,
+        importPdfFiles,
+        openPdfViewer,
+        importAudioFiles,
+        openVoiceRecorderDialog,
+        toggleAudioPlayback,
+        toggleShareCommentTool,
+        openShareCommentComposerAt,
+        closeShareCommentPopovers,
+        onProductivityBoardChanged,
     });
 }
 
@@ -523,6 +586,7 @@ function initSyncStage() {
     setupMoodpromptsListeners();
     setupSearchPaletteListeners();
     setupLayersFramesListeners();
+    setupBoardProductivityListeners();
 
     buildPaletteMenu();
     buildNewBoardMenu();
@@ -539,6 +603,7 @@ function initSyncStage() {
         state.items = [];
         state.globalImageCache = {};
         state.globalVideoCache = {};
+        state.globalFileCache = {};
         state.sharedWorkers = [];
         state.activeProjectId = null;
         onActiveBoardChanged(null);
@@ -627,6 +692,7 @@ async function bootLocalWorkspace() {
             state.snapToGrid = s.snapToGrid ?? state.snapToGrid;
             state.showDropShadow = s.showDropShadow ?? state.showDropShadow;
             state.showNotifications = s.showNotifications ?? state.showNotifications;
+            state.minimapCollapsed = Boolean(s.minimapCollapsed ?? state.minimapCollapsed);
             state.gridSize = s.gridSize ?? state.gridSize;
             state.gridOpacity = s.gridOpacity ?? state.gridOpacity;
         }

@@ -1093,7 +1093,7 @@ const CloudSync = (() => {
      * Called when the user triggers "Save to Drive".
      * Serialises the current active project into a .mood blob and uploads it.
      */
-    async function saveCurrentProject(isAutoSave = false) {
+    async function saveCurrentProject(isAutoSave = false, blobOptions = null) {
         try {
             setCloudStatus('syncing');
 
@@ -1107,7 +1107,7 @@ const CloudSync = (() => {
             showCloudToast('Saving to Google Drive…', 'info');
 
             const activeProject = window.projects?.find(p => p.id === window.activeProjectId);
-            const blob = await _buildProjectBlob(activeProject);
+            const blob = await _buildProjectBlob(activeProject, blobOptions);
             if (!blob) { setCloudStatus('idle'); return; }
 
             const fileName = `${(activeProject?.name || 'moodboard').replace(/[^a-z0-9 _-]/gi, '_')}.mood`;
@@ -1160,7 +1160,7 @@ const CloudSync = (() => {
         }
     }
 
-    async function saveProjectBundle(groupId, isAutoSave = false) {
+    async function saveProjectBundle(groupId, isAutoSave = false, options = {}) {
         try {
             setCloudStatus('syncing');
             if (!isAutoSave) {
@@ -1181,7 +1181,11 @@ const CloudSync = (() => {
                 showCloudToast('Saving project bundle to Google Drive…', 'info');
             }
 
-            const blob = await window.buildProjectBundleBlob(group.id, { includeGenMeta: true, includeMoodprompts: true });
+            const blob = await window.buildProjectBundleBlob(group.id, {
+                includeGenMeta: true,
+                includeMoodprompts: true,
+                optimizeForShare: Boolean(options && options.optimizeForShare),
+            });
             if (!blob) {
                 setCloudStatus('idle');
                 return null;
@@ -1233,11 +1237,11 @@ const CloudSync = (() => {
         }
     }
 
-    async function ensureBundleSyncedForShare(groupId) {
+    async function ensureBundleSyncedForShare(groupId, options = {}) {
         const group = window.getProjectGroup?.(groupId)
             || (Array.isArray(window.projectGroups) ? window.projectGroups.find((g) => g && String(g.id) === String(groupId)) : null);
         if (!group) throw new Error('Project group not found for Share');
-        const synced = await saveProjectBundle(group.id, false);
+        const synced = await saveProjectBundle(group.id, false, options);
         const fileId = synced?.fileId || group._cloudBundleFileId;
         if (!fileId) throw new Error('No se pudo sincronizar el paquete .moodbundle con Drive.');
         return { fileId, name: group.name, type: 'moodbundle', driveFileId: fileId, boardTitle: group.name, boardType: 'moodbundle' };
@@ -1557,9 +1561,11 @@ const CloudSync = (() => {
      * Replicates the zip-building logic from saveProject() but returns a Blob
      * instead of triggering a download.
      */
-    function _buildProjectBlob(t) {
+    function _buildProjectBlob(t, options = null) {
         return new Promise((resolve, reject) => {
             if (!t) { resolve(null); return; }
+            const maxDim = (options && options.optimizeForShare) ? 2048 : 0;
+            const webpQuality = maxDim > 0 ? 0.84 : 0.9;
 
             if (t.type === 'moodinfinite' && t.id === window.activeProjectId && typeof window.syncActiveMoodboard === 'function') {
                 window.syncActiveMoodboard();
@@ -1575,6 +1581,8 @@ const CloudSync = (() => {
                 const canvasSettings = (typeof window.getCanvasSettings === 'function' ? window.getCanvasSettings() : {}) || {};
                 const eJSON = {
                     items: window.serializeItems(items),
+                    bookmarks: Array.isArray(t.data.bookmarks) ? t.data.bookmarks : [],
+                    snapshots: Array.isArray(t.data.snapshots) ? t.data.snapshots : [],
                     cameraOffset: t.data.cameraOffset,
                     cameraZoom: t.data.cameraZoom,
                     canvasBackgroundColor: t.data.canvasBackgroundColor,
@@ -1591,9 +1599,12 @@ const CloudSync = (() => {
                 const videoCache = window.globalVideoCache || {};
                 const usedIds = new Set();
                 const usedVideoIds = new Set();
+                const usedFileIds = new Set();
                 const extractIds = arr => arr?.forEach(i => {
+                    if (!i || typeof i !== 'object') return;
                     if (i.type === 'image' && i.imageId) usedIds.add(i.imageId);
                     if (i.type === 'video' && i.videoId) usedVideoIds.add(i.videoId);
+                    if ((i.type === 'pdf' || i.type === 'audio') && i.fileId) usedFileIds.add(i.fileId);
                     if (i.type === 'grid' && i.cells && typeof i.cells === 'object') {
                         Object.values(i.cells).forEach(cell => {
                             if (cell && cell.imageId) usedIds.add(cell.imageId);
@@ -1602,9 +1613,13 @@ const CloudSync = (() => {
                     if (i.type === 'group' && i.items) extractIds(i.items);
                 });
                 extractIds(items);
+                if (Array.isArray(t.data.snapshots)) {
+                    t.data.snapshots.forEach((snap) => extractIds(snap?.items));
+                }
 
                 const localCache = {};
                 const localVideoCache = {};
+                const localFileCache = {};
                 const promises = Array.from(usedIds).map(id => new Promise(res => {
                     const b64 = cache[id];
                     const cachedBlob = (typeof window !== 'undefined' && window.MoodStorage && typeof window.MoodStorage.getMediaBlob === 'function')
@@ -1629,8 +1644,8 @@ const CloudSync = (() => {
                         return res();
                     }
 
-                    // Check WebP Blob cache first
-                    if (_webpBlobCache[id]) {
+                    // Check WebP Blob cache first when full resolution
+                    if (!maxDim && _webpBlobCache[id]) {
                         imgFolder.file(`${id}.webp`, _webpBlobCache[id]);
                         localCache[id] = `images/${id}.webp`;
                         return res();
@@ -1665,20 +1680,26 @@ const CloudSync = (() => {
 
                     const img = new Image();
                     img.onload = () => {
+                        const rawW = img.width || 1;
+                        const rawH = img.height || 1;
+                        const scale = (maxDim > 0 && Math.max(rawW, rawH) > maxDim)
+                            ? (maxDim / Math.max(rawW, rawH))
+                            : 1;
                         const c = document.createElement('canvas');
-                        c.width = img.width; c.height = img.height;
-                        c.getContext('2d').drawImage(img, 0, 0);
+                        c.width = Math.max(1, Math.round(rawW * scale));
+                        c.height = Math.max(1, Math.round(rawH * scale));
+                        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
                         c.toBlob(blob => {
                             cleanup();
                             if (blob) {
-                                _webpBlobCache[id] = blob; // Cache the compressed blob
+                                if (!maxDim) _webpBlobCache[id] = blob; // Cache full-res compressed blob
                                 imgFolder.file(`${id}.webp`, blob);
                                 localCache[id] = `images/${id}.webp`;
                                 res();
                             } else {
                                 fallbackToDataUrl();
                             }
-                        }, 'image/webp', 0.9);
+                        }, 'image/webp', webpQuality);
                     };
                     img.onerror = () => {
                         cleanup();
@@ -1701,10 +1722,32 @@ const CloudSync = (() => {
                     }
                 }));
 
+                const fileFolder = rootDir.folder('files');
+                const fileMetaGetter = typeof window !== 'undefined' ? window.MoodStorage?.getFileMeta : null;
+                Array.from(usedFileIds).forEach((fid) => {
+                    const fEntry = (typeof fileMetaGetter === 'function' ? fileMetaGetter(fid) : null) || window.globalFileCache?.[fid];
+                    const fBlob = fEntry?.blob || (fEntry instanceof Blob ? fEntry : null);
+                    if (!fBlob) return;
+                    const mime = String(fEntry?.mime || fBlob.type || 'application/octet-stream');
+                    const ext = mime.includes('pdf') ? 'pdf'
+                        : (mime.includes('webm') ? 'webm'
+                            : (mime.includes('ogg') ? 'ogg'
+                                : (mime.includes('mpeg') ? 'mp3'
+                                    : (mime.includes('wav') ? 'wav' : 'bin'))));
+                    fileFolder.file(`${fid}.${ext}`, fBlob);
+                    localFileCache[fid] = {
+                        path: `files/${fid}.${ext}`,
+                        name: fEntry?.name || `${fid}.${ext}`,
+                        mime,
+                        size: Number(fEntry?.size) || fBlob.size || 0,
+                    };
+                });
+
                 Promise.all([...promises, ...videoPromises]).then(() => {
                     _stripCloudSyncKeys(eJSON);
                     eJSON.globalImageCache = localCache;
                     eJSON.globalVideoCache = localVideoCache;
+                    eJSON.globalFileCache = localFileCache;
                     rootDir.file('data.json', JSON.stringify(eJSON, null, 2));
                     zip.generateAsync({ type: 'blob' }).then(resolve).catch(reject);
                 }).catch(reject);
@@ -3292,23 +3335,24 @@ const CloudSync = (() => {
         return _ensureAuth();
     }
 
-    async function ensureSyncedForShare(project) {
+    async function ensureSyncedForShare(project, options = {}) {
         await _ensureAuth();
         if (!project) throw new Error('No hay ningún tablero activo para compartir.');
         if (!project.data) project.data = {};
 
+        const optShare = Boolean(options && options.optimizeForShare);
         const localMod = project.data._localModified || 0;
         const cloudSave = project.data._cloudSaved || 0;
-        const needsSave = !project.data._cloudFileId || Boolean(project.data._isDirty) || localMod > cloudSave;
+        const needsSave = optShare || !project.data._cloudFileId || Boolean(project.data._isDirty) || localMod > cloudSave;
 
         if (needsSave) {
             if (typeof window.saveToBrowser === 'function') {
                 await window.saveToBrowser();
             }
             if (project.id === window.activeProjectId) {
-                await saveCurrentProject(false);
+                await saveCurrentProject(false, optShare ? { optimizeForShare: true } : null);
             } else {
-                const blob = await _buildProjectBlob(project);
+                const blob = await _buildProjectBlob(project, optShare ? { optimizeForShare: true } : null);
                 if (!blob) throw new Error('No se pudo empaquetar el tablero para subir a Drive.');
                 const fileName = `${(project.name || 'moodboard').replace(/[^a-z0-9 _-]/gi, '_')}.mood`;
                 const result = await uploadFile(

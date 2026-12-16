@@ -1593,6 +1593,7 @@ function _realSwitchTab(projectId, options) {
     } else if (typeof window !== 'undefined' && window.MoodpromptsManager && typeof window.MoodpromptsManager.onActiveBoardChanged === 'function') {
         window.MoodpromptsManager.onActiveBoardChanged(newActiveProject);
     }
+    callHook('onProductivityBoardChanged', newActiveProject);
 
     if (typeof window !== 'undefined') {
         if (window.CloudSync && typeof window.CloudSync.updateIndicator === 'function') {

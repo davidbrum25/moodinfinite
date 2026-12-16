@@ -22,10 +22,13 @@ import {
     _computeExportCanvasMetrics,
     exportBoardAsSvg,
 } from './canvas-export.js';
+import { LaserManager } from './laser.js';
 
 let _layersListenersBound = false;
 let _lastLayersSig = '';
 let _presentationActive = false;
+let _presentationLaserActive = false;
+let _presentationLaserDrawing = false;
 let _presentationSlides = [];
 let _presentationIndex = 0;
 let _presentationKeyHandler = null;
@@ -39,7 +42,7 @@ function _invokeHookOrWindow(name, ...args) {
 
 function _getItemDisplayLabel(item) {
     if (!item || typeof item !== 'object') return 'Item';
-    const candidate = item.title || item.text || item.caption || item.url || '';
+    const candidate = item.title || item.fileName || item.text || item.caption || item.url || '';
     const trimmed = String(candidate).replace(/\s+/g, ' ').trim();
     if (trimmed) return trimmed.length > 36 ? trimmed.slice(0, 35) + '…' : trimmed;
     const typeMap = {
@@ -60,6 +63,10 @@ function _getItemDisplayLabel(item) {
         connector: 'Connector',
         reroute: 'Reroute',
         counter: 'Counter',
+        portal: 'Portal',
+        table: 'Table',
+        pdf: 'PDF',
+        audio: 'Voice Note',
         moodtone: 'Moodtone',
         genNode: 'AI Gen',
     };
@@ -84,6 +91,10 @@ function _getItemIconName(item) {
         case 'group': return 'lucide:group';
         case 'connector': return 'lucide:share-2';
         case 'counter': return 'lucide:hash';
+        case 'portal': return 'lucide:external-link';
+        case 'table': return 'lucide:table-2';
+        case 'pdf': return 'lucide:file-text';
+        case 'audio': return 'lucide:mic';
         case 'moodtone': return 'lucide:swatch-book';
         case 'genNode': return 'lucide:sparkles';
         default: return 'lucide:layers';
@@ -423,6 +434,14 @@ function _renderPresentationSlide() {
     canvas.style.width = `${vw}px`;
     canvas.style.height = `${vh}px`;
 
+    const laserCanvas = document.getElementById('presentation-laser-canvas');
+    if (laserCanvas) {
+        laserCanvas.width = Math.floor(vw * dpr);
+        laserCanvas.height = Math.floor(vh * dpr);
+        laserCanvas.style.width = `${vw}px`;
+        laserCanvas.style.height = `${vh}px`;
+    }
+
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -469,6 +488,41 @@ function _renderPresentationSlide() {
         ctx.restore();
         state.isExportingPng = prevExport;
     }
+    _drawPresentationLaserOverlay();
+}
+
+function _drawPresentationLaserOverlay() {
+    if (typeof document === 'undefined' || !_presentationActive) return;
+    const laserCanvas = document.getElementById('presentation-laser-canvas');
+    if (!laserCanvas) return;
+    const lctx = laserCanvas.getContext('2d');
+    if (!lctx) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    lctx.save();
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+    lctx.clearRect(0, 0, laserCanvas.width, laserCanvas.height);
+    lctx.scale(dpr, dpr);
+    LaserManager.draw(lctx, 'presentation', 1);
+    lctx.restore();
+}
+
+function _setPresentationLaserActive(active) {
+    _presentationLaserActive = Boolean(active);
+    if (!_presentationLaserActive) {
+        _presentationLaserDrawing = false;
+        LaserManager.endStroke('presentation');
+    }
+    if (typeof document !== 'undefined') {
+        const laserCanvas = document.getElementById('presentation-laser-canvas');
+        if (laserCanvas) {
+            laserCanvas.classList.toggle('active', _presentationLaserActive);
+        }
+        const btn = document.getElementById('presentation-laser-btn');
+        if (btn) {
+            btn.classList.toggle('active', _presentationLaserActive);
+            btn.setAttribute('aria-pressed', _presentationLaserActive ? 'true' : 'false');
+        }
+    }
 }
 
 export function enterPresentationMode(startIndex = 0) {
@@ -497,6 +551,8 @@ export function enterPresentationMode(startIndex = 0) {
 
     _presentationIndex = Math.max(0, Math.min(_presentationSlides.length - 1, Number(startIndex) || 0));
     _presentationActive = true;
+    _setPresentationLaserActive(false);
+    LaserManager.clear('presentation');
     overlay.hidden = false;
     overlay.style.display = 'flex';
     _renderPresentationSlide();
@@ -508,11 +564,16 @@ export function enterPresentationMode(startIndex = 0) {
                 e.preventDefault();
                 e.stopPropagation();
                 exitPresentationMode();
+            } else if (e.key && e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                _setPresentationLaserActive(!_presentationLaserActive);
             } else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
                 e.preventDefault();
                 e.stopPropagation();
                 if (_presentationIndex < _presentationSlides.length - 1) {
                     _presentationIndex += 1;
+                    LaserManager.clear('presentation');
                     _renderPresentationSlide();
                 }
             } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
@@ -520,6 +581,7 @@ export function enterPresentationMode(startIndex = 0) {
                 e.stopPropagation();
                 if (_presentationIndex > 0) {
                     _presentationIndex -= 1;
+                    LaserManager.clear('presentation');
                     _renderPresentationSlide();
                 }
             }
@@ -548,6 +610,8 @@ export function enterPresentationMode(startIndex = 0) {
 export function exitPresentationMode() {
     if (typeof document === 'undefined') return;
     _presentationActive = false;
+    _setPresentationLaserActive(false);
+    LaserManager.clear('presentation');
     const overlay = document.getElementById('presentation-overlay');
     if (overlay) {
         overlay.hidden = true;
@@ -572,6 +636,8 @@ export function setupLayersFramesListeners() {
     if (_layersListenersBound || typeof document === 'undefined') return;
     _layersListenersBound = true;
 
+    LaserManager.setDirtyCallback('presentation', _drawPresentationLaserOverlay);
+
     const layersBtn = dom.layersToggleBtn || document.getElementById('layers-toggle-btn');
     if (layersBtn) layersBtn.addEventListener('click', toggleLayersPanel);
 
@@ -588,6 +654,43 @@ export function setupLayersFramesListeners() {
     const presBtn = dom.presentationModeBtn || document.getElementById('presentation-mode-btn');
     if (presBtn) presBtn.addEventListener('click', () => enterPresentationMode(0));
 
+    const presLaserBtn = document.getElementById('presentation-laser-btn');
+    if (presLaserBtn) {
+        presLaserBtn.addEventListener('click', () => {
+            _setPresentationLaserActive(!_presentationLaserActive);
+        });
+    }
+
+    const laserCanvas = document.getElementById('presentation-laser-canvas');
+    if (laserCanvas) {
+        const toCanvasPt = (ev) => ({ x: ev.clientX || 0, y: ev.clientY || 0 });
+        laserCanvas.addEventListener('pointerdown', (ev) => {
+            if (!_presentationActive || !_presentationLaserActive || ev.button !== 0) return;
+            ev.preventDefault();
+            _presentationLaserDrawing = true;
+            try { laserCanvas.setPointerCapture(ev.pointerId); } catch (_) {}
+            LaserManager.beginStroke('presentation', toCanvasPt(ev), 1);
+            _drawPresentationLaserOverlay();
+        });
+        laserCanvas.addEventListener('pointermove', (ev) => {
+            if (!_presentationActive || !_presentationLaserActive || !_presentationLaserDrawing) return;
+            const coalesced = (typeof ev.getCoalescedEvents === 'function') ? ev.getCoalescedEvents() : null;
+            const events = (coalesced && coalesced.length > 0) ? coalesced : [ev];
+            for (let i = 0; i < events.length; i++) {
+                LaserManager.appendPoint('presentation', toCanvasPt(events[i]), 1);
+            }
+            _drawPresentationLaserOverlay();
+        });
+        const stopLaser = () => {
+            if (!_presentationLaserDrawing) return;
+            _presentationLaserDrawing = false;
+            LaserManager.endStroke('presentation');
+            _drawPresentationLaserOverlay();
+        };
+        laserCanvas.addEventListener('pointerup', stopLaser);
+        laserCanvas.addEventListener('pointercancel', stopLaser);
+    }
+
     const prevBtn = document.getElementById('presentation-prev-btn');
     const nextBtn = document.getElementById('presentation-next-btn');
     const exitBtn = document.getElementById('presentation-exit-btn');
@@ -595,6 +698,7 @@ export function setupLayersFramesListeners() {
         prevBtn.addEventListener('click', () => {
             if (_presentationIndex > 0) {
                 _presentationIndex -= 1;
+                LaserManager.clear('presentation');
                 _renderPresentationSlide();
             }
         });
@@ -603,6 +707,7 @@ export function setupLayersFramesListeners() {
         nextBtn.addEventListener('click', () => {
             if (_presentationIndex < _presentationSlides.length - 1) {
                 _presentationIndex += 1;
+                LaserManager.clear('presentation');
                 _renderPresentationSlide();
             }
         });

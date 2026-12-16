@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.8.0-fase2-tactile';
+const CACHE_VERSION = 'v1.9.0-fase4-collab';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
@@ -32,6 +32,8 @@ const PRECACHE_PATHS = [
     './styles/print.css',
     './modules/storage-shim.js',
     './modules/color-utils.js',
+    './modules/hotkeys.js',
+    './modules/laser.js',
     './modules/i18n.js',
     './modules/state.js',
     './modules/spatial-index.js',
@@ -42,12 +44,14 @@ const PRECACHE_PATHS = [
     './modules/storage.js',
     './modules/history.js',
     './modules/projects.js',
+    './modules/canvas-widgets.js',
     './modules/moodprompts.js',
     './modules/bundle.js',
     './modules/canvas-core.js',
     './modules/canvas-render.js',
     './modules/canvas-export.js',
     './modules/canvas-interact.js',
+    './modules/board-productivity.js',
     './modules/layers-frames.js',
     './modules/moodflow.js',
     './modules/moodgantt.js',

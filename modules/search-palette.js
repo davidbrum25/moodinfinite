@@ -1,7 +1,12 @@
 // Layer 3 (Rank R35) — Global Search & Command Palette (F3 / Ctrl+K / Cmd+K)
 // Imports strictly <= R21 (i18n, state, ui-modals, projects, moodprompts). Zero sibling canvas-*/flow/gantt imports.
 
-import { t } from './i18n.js';
+import { getLanguage, t } from './i18n.js';
+import {
+    formatShortcutForPlatform,
+    MOODINFINITE_SHORTCUTS,
+    PALETTE_TOOL_COMMANDS,
+} from './hotkeys.js';
 import {
     state,
     dom,
@@ -141,7 +146,7 @@ function _scoreCandidate(item, parsed) {
         return (item.basePriority || 0) + _recentBoost(item.id);
     }
     const titleNorm = _normalizeText(item.title);
-    const hayNorm = _normalizeText(item.searchText || `${item.title || ''} ${item.subtitle || ''}`);
+    const hayNorm = _normalizeText(`${item.searchText || `${item.title || ''} ${item.subtitle || ''}`} ${item.shortcut || ''}`);
     for (const tok of parsed.tokens) {
         if (!hayNorm.includes(tok)) return -1;
     }
@@ -247,6 +252,63 @@ function _collectCanvasResults() {
                     basePriority: 35,
                     run: () => _jumpToCanvasItem(board, item.id),
                 });
+            } else if (item.type === 'portal') {
+                const targetBoard = boards.find((x) => x && String(x.id) === String(item.targetBoardId));
+                const title = item.label || targetBoard?.name || 'Portal';
+                results.push({
+                    id: `canvas:${board.id}:${itemId}`,
+                    scope: 'canvas',
+                    scopeLabel: t('scopeCanvas') || 'Canvas',
+                    icon: 'lucide:folder-symlink',
+                    title: String(title).slice(0, 120),
+                    subtitle: `${board.name} · Portal${targetBoard ? ' → ' + targetBoard.name : ''}`.slice(0, 140),
+                    searchText: [item.label, targetBoard?.name, board.name, 'portal subcanvas'].filter(Boolean).join(' '),
+                    basePriority: 36,
+                    run: () => _jumpToCanvasItem(board, item.id),
+                });
+            } else if (item.type === 'table') {
+                const title = item.title || 'Table';
+                const cellWords = Array.isArray(item.rows)
+                    ? item.rows.flatMap((r) => (r && Array.isArray(r.cells) ? r.cells : [])).filter(Boolean)
+                    : [];
+                const colWords = Array.isArray(item.columns) ? item.columns.map((c) => c?.title).filter(Boolean) : [];
+                results.push({
+                    id: `canvas:${board.id}:${itemId}`,
+                    scope: 'canvas',
+                    scopeLabel: t('scopeCanvas') || 'Canvas',
+                    icon: 'lucide:table-2',
+                    title: String(title).slice(0, 120),
+                    subtitle: `${board.name} · Table (${Array.isArray(item.rows) ? item.rows.length : 0} rows)`.slice(0, 140),
+                    searchText: [item.title, ...colWords, ...cellWords, board.name, 'table tabla'].filter(Boolean).join(' '),
+                    basePriority: 36,
+                    run: () => _jumpToCanvasItem(board, item.id),
+                });
+            } else if (item.type === 'pdf') {
+                const title = item.name || item.title || 'PDF Document';
+                results.push({
+                    id: `canvas:${board.id}:${itemId}`,
+                    scope: 'canvas',
+                    scopeLabel: t('scopeCanvas') || 'Canvas',
+                    icon: 'lucide:file-text',
+                    title: String(title).slice(0, 120),
+                    subtitle: `${board.name} · PDF Document`.slice(0, 140),
+                    searchText: [item.name, item.title, board.name, 'pdf document'].filter(Boolean).join(' '),
+                    basePriority: 34,
+                    run: () => _jumpToCanvasItem(board, item.id),
+                });
+            } else if (item.type === 'audio') {
+                const title = item.title || 'Voice Note';
+                results.push({
+                    id: `canvas:${board.id}:${itemId}`,
+                    scope: 'canvas',
+                    scopeLabel: t('scopeCanvas') || 'Canvas',
+                    icon: 'lucide:mic',
+                    title: String(title).slice(0, 120),
+                    subtitle: `${board.name} · Voice Note`.slice(0, 140),
+                    searchText: [item.title, board.name, 'audio voice note nota voz'].filter(Boolean).join(' '),
+                    basePriority: 34,
+                    run: () => _jumpToCanvasItem(board, item.id),
+                });
             } else if (item.type === 'image') {
                 const gm = (item.genMeta && typeof item.genMeta === 'object') ? item.genMeta : null;
                 const lorasText = gm && Array.isArray(gm.loras) ? gm.loras.join(' ') : (gm?.loras || '');
@@ -278,6 +340,27 @@ function _collectCanvasResults() {
         const isActive = String(b.id) === String(state.activeProjectId);
         const list = isActive ? state.items : (b.data?.items || []);
         visitItems(b, list, isActive);
+        const bookmarks = Array.isArray(b.data?.bookmarks) ? b.data.bookmarks : [];
+        bookmarks.forEach((bm, idx) => {
+            if (!bm) return;
+            const bmName = bm.name || `Bookmark ${idx + 1}`;
+            results.push({
+                id: `bookmark:${b.id}:${bm.id || idx}`,
+                scope: 'canvas',
+                scopeLabel: t('bookmarkLabel') || 'Bookmark',
+                icon: 'lucide:bookmark',
+                shortcut: idx < 9 ? String(idx + 1) : '',
+                title: String(bmName).slice(0, 120),
+                subtitle: `${b.name} · Camera Bookmark (${Math.round((Number(bm.zoom) || 1) * 100)}%)`,
+                searchText: `${bmName} ${b.name} bookmark marcador camara`,
+                basePriority: 37,
+                run: () => {
+                    if (b.groupId) toggleProjectGroupCollapsed(b.groupId, false);
+                    if (String(state.activeProjectId) !== String(b.id)) switchTab(b.id, { force: true });
+                    callHook('jumpToCameraBookmark', idx);
+                },
+            });
+        });
     });
     return results;
 }
@@ -453,31 +536,168 @@ function _collectBoardAndProjectResults() {
     return results;
 }
 
+function _ensureMoodinfiniteBoardActive() {
+    const cur = (state.projects || []).find((p) => p && String(p.id) === String(state.activeProjectId));
+    if (cur && cur.type === 'moodinfinite') return true;
+    const firstCanvas = (state.projects || []).find((p) => p && p.type === 'moodinfinite');
+    if (firstCanvas) {
+        if (firstCanvas.groupId) toggleProjectGroupCollapsed(firstCanvas.groupId, false);
+        switchTab(firstCanvas.id, { force: true });
+        return true;
+    }
+    showToast(getLanguage() === 'es' ? 'Abrí un tablero Moodinfinite primero.' : 'Open a Moodinfinite board first.', 'info');
+    return false;
+}
+
+function _runPaletteToolCommand(cmd) {
+    if (!cmd) return false;
+    if (cmd.boardType === 'moodinfinite' && !_ensureMoodinfiniteBoardActive()) return false;
+    if (cmd.tool !== undefined) {
+        callHook('setCurrentTool', cmd.tool);
+        return true;
+    }
+    switch (cmd.action) {
+        case 'action:add-image':
+            dom.imageInput?.click();
+            return true;
+        case 'action:add-video':
+            dom.videoInput?.click();
+            return true;
+        case 'action:add-pdf':
+            document.getElementById('pdf-input')?.click();
+            return true;
+        case 'action:add-audio':
+            callHook('openVoiceRecorderDialog');
+            return true;
+        case 'action:ai-generate':
+            window.ComfyGenNodeManager?.createGenNodeAtCenter?.();
+            return true;
+        case 'action:add-moodtone':
+            document.getElementById('add-moodtone-btn')?.click();
+            return true;
+        case 'action:crop-image':
+            callHook('cropSelectedImage');
+            return true;
+        case 'action:toggle-layers':
+            callHook('toggleLayersPanel');
+            return true;
+        case 'action:toggle-bookmarks':
+            callHook('toggleBookmarksPanel');
+            return true;
+        case 'action:toggle-snapshots':
+            callHook('toggleSnapshotsPanel');
+            return true;
+        case 'action:presentation-mode':
+            callHook('enterPresentationMode', 0);
+            return true;
+        case 'action:toggle-minimap':
+            callHook('toggleMinimapCollapsed');
+            return true;
+        case 'action:toggle-grid':
+            callHook('toggleGridVisibility');
+            return true;
+        case 'action:toggle-snap':
+            callHook('toggleSnapToGrid');
+            return true;
+        case 'action:share-comment-pin':
+            callHook('setCurrentTool', 'shareComment');
+            return true;
+        case 'action:zoom-in':
+            document.getElementById('canvas-zoom-in-btn')?.click();
+            return true;
+        case 'action:zoom-out':
+            document.getElementById('canvas-zoom-out-btn')?.click();
+            return true;
+        case 'action:zoom-100':
+            callHook('resetCanvasZoom', { animate: true });
+            return true;
+        case 'action:export-png':
+            document.getElementById('save-png-btn')?.click();
+            return true;
+        case 'action:export-svg':
+            document.getElementById('export-svg-btn')?.click();
+            return true;
+        case 'action:copy-clipboard':
+            document.getElementById('copy-to-clipboard-btn')?.click();
+            return true;
+        case 'action:auto-arrange':
+            callHook('autoAlignSelection');
+            return true;
+        case 'action:group-items':
+            callHook('groupSelectedItems');
+            return true;
+        case 'action:group-ordered':
+            callHook('groupOrderedItems');
+            return true;
+        case 'action:ungroup-items':
+            callHook('ungroupSelectedItems');
+            return true;
+        case 'action:flip-h':
+            document.getElementById('flip-horizontal-btn')?.click();
+            return true;
+        case 'action:flip-v':
+            document.getElementById('flip-vertical-btn')?.click();
+            return true;
+        case 'action:rotate':
+            document.getElementById('rotate-btn')?.click();
+            return true;
+        case 'action:scale':
+            document.getElementById('scale-btn')?.click();
+            return true;
+        case 'action:reset-transform':
+            document.getElementById('reset-transform-btn')?.click();
+            return true;
+        case 'action:pin-item':
+            document.getElementById('pin-btn')?.click();
+            return true;
+        case 'action:undo':
+            document.getElementById('undo-btn')?.click();
+            return true;
+        case 'action:redo':
+            document.getElementById('redo-btn')?.click();
+            return true;
+        case 'action:save-local':
+            document.getElementById('save-project-btn')?.click();
+            return true;
+        case 'action:open-local':
+            document.getElementById('load-project-btn')?.click();
+            return true;
+        case 'action:open-help':
+            document.getElementById('open-help-btn')?.click();
+            return true;
+        default:
+            return false;
+    }
+}
+
 function _collectCommandResults() {
     const ro = isShareReadOnly();
+    const isEs = getLanguage() === 'es';
     const builtInCommands = [
         {
             id: 'cmd:toggle-moodprompts',
-            title: 'Toggle Moodprompts Sidepanel',
-            subtitle: 'Open or close global Moodprompts drawer',
+            title: isEs ? 'Alternar panel Moodprompts' : 'Toggle Moodprompts Sidepanel',
+            subtitle: isEs ? 'Abrir o cerrar el cajón global de Moodprompts' : 'Open or close global Moodprompts drawer',
             keywords: 'moodprompts prompts sidepanel panel',
+            shortcut: MOODINFINITE_SHORTCUTS.moodprompts,
             icon: 'lucide:sparkles',
             readOnlySafe: false,
             run: () => toggleMoodprompts(),
         },
         {
             id: 'cmd:new-moodinfinite',
-            title: 'New Moodboard',
-            subtitle: 'Create a new Moodinfinite canvas board',
+            title: isEs ? 'Nuevo Moodboard' : 'New Moodboard',
+            subtitle: isEs ? 'Crear un nuevo tablero lienzo Moodinfinite' : 'Create a new Moodinfinite canvas board',
             keywords: 'new moodboard canvas board crear tablero',
+            shortcut: MOODINFINITE_SHORTCUTS.newBoard,
             icon: 'lucide:layout-grid',
             readOnlySafe: false,
             run: () => createNewProject('moodinfinite'),
         },
         {
             id: 'cmd:new-storyflow',
-            title: 'New Moodflow',
-            subtitle: 'Create a new Moodflow storyboard tab',
+            title: isEs ? 'Nuevo Moodflow' : 'New Moodflow',
+            subtitle: isEs ? 'Crear una nueva pestaña de storyboard Moodflow' : 'Create a new Moodflow storyboard tab',
             keywords: 'new moodflow storyflow storyboard crear',
             icon: 'lucide:clapperboard',
             readOnlySafe: false,
@@ -485,8 +705,8 @@ function _collectCommandResults() {
         },
         {
             id: 'cmd:new-moodgantt',
-            title: 'New Moodgantt',
-            subtitle: 'Create a new Moodgantt production schedule tab',
+            title: isEs ? 'Nuevo Moodgantt' : 'New Moodgantt',
+            subtitle: isEs ? 'Crear un nuevo cronograma Moodgantt' : 'Create a new Moodgantt production schedule tab',
             keywords: 'new moodgantt timeline schedule gantt',
             icon: 'lucide:gantt-chart',
             readOnlySafe: false,
@@ -494,8 +714,8 @@ function _collectCommandResults() {
         },
         {
             id: 'cmd:new-project-group',
-            title: 'New Project Group',
-            subtitle: 'Group boards into a colored tab project',
+            title: isEs ? 'Nuevo Grupo de Proyecto' : 'New Project Group',
+            subtitle: isEs ? 'Agrupar tableros en un proyecto con color' : 'Group boards into a colored tab project',
             keywords: 'new project group folder tab group proyecto',
             icon: 'lucide:folder-plus',
             readOnlySafe: false,
@@ -503,8 +723,8 @@ function _collectCommandResults() {
         },
         {
             id: 'cmd:export-bundle',
-            title: 'Export Project (.moodbundle)',
-            subtitle: 'Export active project group as a .moodbundle archive',
+            title: isEs ? 'Exportar Proyecto (.moodbundle)' : 'Export Project (.moodbundle)',
+            subtitle: isEs ? 'Exportar el proyecto activo como paquete .moodbundle' : 'Export active project group as a .moodbundle archive',
             keywords: 'export moodbundle bundle zip project',
             icon: 'lucide:archive',
             readOnlySafe: false,
@@ -519,9 +739,10 @@ function _collectCommandResults() {
         },
         {
             id: 'cmd:save-drive',
-            title: 'Save to Drive',
-            subtitle: 'Upload active board or project bundle to Google Drive',
+            title: isEs ? 'Guardar en Google Drive' : 'Save to Drive',
+            subtitle: isEs ? 'Subir tablero o paquete activo a Google Drive' : 'Upload active board or project bundle to Google Drive',
             keywords: 'save to drive cloud sync google drive',
+            shortcut: MOODINFINITE_SHORTCUTS.saveDrive,
             icon: 'lucide:cloud-upload',
             readOnlySafe: false,
             run: () => {
@@ -533,8 +754,8 @@ function _collectCommandResults() {
         },
         {
             id: 'cmd:delete-board',
-            title: 'Delete / Close Active Board',
-            subtitle: 'Close the active tab',
+            title: isEs ? 'Eliminar / Cerrar Tablero Activo' : 'Delete / Close Active Board',
+            subtitle: isEs ? 'Cerrar la pestaña activa' : 'Close the active tab',
             keywords: 'delete close board tab remove eliminar',
             icon: 'lucide:trash-2',
             readOnlySafe: false,
@@ -542,9 +763,10 @@ function _collectCommandResults() {
         },
         {
             id: 'cmd:fit-view',
-            title: 'Fit / Center Canvas View',
-            subtitle: 'Center or fit items in the active viewport',
-            keywords: 'fit center zoom reset view canvas',
+            title: isEs ? 'Encuadrar / Centrar Vista' : 'Fit / Center Canvas View',
+            subtitle: isEs ? 'Ajustar todos los elementos a la pantalla' : 'Center or fit items in the active viewport',
+            keywords: 'fit center zoom reset view canvas encuadrar',
+            shortcut: MOODINFINITE_SHORTCUTS.focusSelection,
             icon: 'lucide:maximize-2',
             readOnlySafe: true,
             run: () => {
@@ -554,23 +776,35 @@ function _collectCommandResults() {
         },
         {
             id: 'cmd:toggle-lang',
-            title: 'Toggle Language (EN / ES)',
-            subtitle: 'Switch interface language between English and Spanish',
-            keywords: 'language idiom english spanish es en',
+            title: isEs ? 'Cambiar Idioma (EN / ES)' : 'Toggle Language (EN / ES)',
+            subtitle: isEs ? 'Alternar idioma entre inglés y español' : 'Switch interface language between English and Spanish',
+            keywords: 'language idiom english spanish es en idioma',
             icon: 'lucide:languages',
             readOnlySafe: true,
             run: () => {
                 if (typeof window !== 'undefined' && window.MoodI18n?.toggleLanguage) {
                     window.MoodI18n.toggleLanguage();
                 } else if (typeof window !== 'undefined' && window.MoodI18n?.setLanguage) {
-                    const next = state.language === 'es' ? 'en' : 'es';
+                    const next = isEs ? 'en' : 'es';
                     window.MoodI18n.setLanguage(next);
                 }
             },
         },
     ];
 
-    const allCmds = [...builtInCommands, ..._customCommands];
+    const toolCmds = PALETTE_TOOL_COMMANDS.map((cmd) => ({
+        id: cmd.id,
+        title: isEs && cmd.titleEs ? cmd.titleEs : cmd.title,
+        subtitle: isEs && cmd.subtitleEs ? cmd.subtitleEs : cmd.subtitle,
+        keywords: `${cmd.title} ${cmd.titleEs || ''} ${cmd.keywords || ''}`,
+        shortcut: cmd.shortcut || '',
+        icon: cmd.icon,
+        readOnlySafe: cmd.readOnlySafe === true,
+        basePriority: 22,
+        run: () => _runPaletteToolCommand(cmd),
+    }));
+
+    const allCmds = [...toolCmds, ...builtInCommands, ..._customCommands];
     return allCmds
         .filter((cmd) => !ro || cmd.readOnlySafe === true)
         .map((cmd) => ({
@@ -580,8 +814,9 @@ function _collectCommandResults() {
             icon: cmd.icon || 'lucide:terminal',
             title: cmd.title,
             subtitle: cmd.subtitle || '',
-            searchText: `${cmd.title} ${cmd.subtitle || ''} ${cmd.keywords || ''}`,
-            basePriority: 20,
+            shortcut: cmd.shortcut || '',
+            searchText: `${cmd.title} ${cmd.subtitle || ''} ${cmd.keywords || ''} ${cmd.shortcut || ''}`,
+            basePriority: cmd.basePriority || 20,
             run: cmd.run,
         }));
 }
@@ -683,6 +918,12 @@ function _renderResults() {
 
         const metaDiv = document.createElement('div');
         metaDiv.className = 'cmd-result-meta';
+        if (item.shortcut) {
+            const kbdEl = document.createElement('kbd');
+            kbdEl.className = 'cmd-result-shortcut';
+            kbdEl.textContent = formatShortcutForPlatform(item.shortcut);
+            metaDiv.appendChild(kbdEl);
+        }
         if (item.scopeLabel) {
             const badge = document.createElement('span');
             badge.className = 'cmd-result-scope';

@@ -355,6 +355,8 @@ export function openGenShareDialog(opener) {
     state.genShareReturnFocus = returnFocusEl;
     const box = document.getElementById('gen-share-include');
     if (box) box.checked = false;
+    const optBox = document.getElementById('gen-share-optimize');
+    if (optBox) optBox.checked = false;
     const ctxMenu = dom.contextMenu || document.getElementById('context-menu');
     if (ctxMenu) ctxMenu.style.display = 'none';
     const fallbackEl = document.getElementById('save-project-btn');
@@ -385,8 +387,12 @@ export function closeGenShareDialog(returnValue = 'cancel') {
     }
 }
 
-export function exportProjectForShare(includeGenMeta) {
-    saveProject({ genMetaExport: true, includeGenMeta: includeGenMeta === true });
+export function exportProjectForShare(includeGenMeta, optimizeForShare = false) {
+    saveProject({
+        genMetaExport: true,
+        includeGenMeta: includeGenMeta === true,
+        optimizeForShare: optimizeForShare === true,
+    });
 }
 
 export function setupGenMetaUi() {
@@ -486,8 +492,10 @@ export function setupGenMetaUi() {
         shareConfirm.addEventListener('click', () => {
             const box = document.getElementById('gen-share-include');
             const include = !!(box && box.checked);
+            const optBox = document.getElementById('gen-share-optimize');
+            const optimize = !!(optBox && optBox.checked);
             closeGenShareDialog('confirm');
-            exportProjectForShare(include);
+            exportProjectForShare(include, optimize);
         });
     }
     if (shareOverlay && !isDialogElement(shareOverlay)) {

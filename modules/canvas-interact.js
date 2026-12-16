@@ -133,6 +133,7 @@ import {
     getNormalizedSelectionBox,
     rectsIntersect,
     adjustZoom,
+    resetCanvasZoom,
     centerView,
     focusOnSelection,
     syncSnapIndicator,
@@ -146,6 +147,14 @@ import {
     _nowMs,
 } from './canvas-core.js';
 import { collectSnapTargets, computeMoveSnap, computeScaleSnap } from './snap-engine.js';
+import { LaserManager } from './laser.js';
+import {
+    computeTableDimensions,
+    getPortalOpenBtnHit,
+    getTableCellHit,
+    getPdfActionHit,
+    getAudioPlayBtnHit,
+} from './canvas-widgets.js';
 import { isVideoPlayButtonHit } from './canvas-render.js';
 import {
     copyToClipboard,
@@ -1807,6 +1816,34 @@ function _triggerMoodpromptsHistory(kind) {
     return undefined;
 }
 
+export function toggleGridVisibility() {
+    state.showGrid = !state.showGrid;
+    if (dom.showGridToggle) dom.showGridToggle.checked = state.showGrid;
+    saveSettings();
+    callHook('syncActiveMoodboard');
+    requestUpdate();
+    return state.showGrid;
+}
+
+export function toggleSnapToGrid() {
+    state.snapToGrid = !state.snapToGrid;
+    if (dom.snapGridToggle) dom.snapGridToggle.checked = state.snapToGrid;
+    saveSettings();
+    callHook('syncActiveMoodboard');
+    showToast(state.snapToGrid ? 'Snap to grid enabled' : 'Snap to grid disabled');
+    requestUpdate();
+    return state.snapToGrid;
+}
+
+export function cropSelectedImage() {
+    if (state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' && !state.selectedItems[0]?.isPinned) {
+        openImageCropMode(state.selectedItems[0]);
+        return true;
+    }
+    showToast('Select an unpinned image first to crop.', 'info');
+    return false;
+}
+
 export function handleKeyDown(e) {
     if (e.defaultPrevented) return;
     if (hasOpenModalDialog()) return;
@@ -1827,9 +1864,16 @@ export function handleKeyDown(e) {
             const imgLightbox = document.getElementById('image-lightbox-overlay');
             if (imgLightbox && isModalOpen(imgLightbox)) { closeModal(imgLightbox, 'cancel'); return; }
             if (dom.helpModalOverlay && isModalOpen(dom.helpModalOverlay)) { closeModal(dom.helpModalOverlay, 'cancel'); return; }
+            if (callHook('closeShareCommentPopovers')) return;
+            if (state.currentTool) { setCurrentTool(null); clearHoverStates(); }
             return;
         }
         const noMod = !e.ctrlKey && !e.metaKey && !e.altKey;
+        if (noMod && e.key === '?') {
+            e.preventDefault();
+            if (dom.helpModalOverlay) openModal(dom.helpModalOverlay, { initialFocus: dom.closeHelpBtn || null });
+            return;
+        }
         if (activeProject && activeProject.type === 'moodgantt') {
             if (key === 'home') { e.preventDefault(); _invokeHookOrWindow('ganttJumpToToday', activeProject); return; }
             if (noMod && (key === '+' || key === '=')) { e.preventDefault(); document.getElementById('gantt-zoom-in-btn')?.click(); return; }
@@ -1855,8 +1899,49 @@ export function handleKeyDown(e) {
                 }
                 return;
             }
-            if ((noMod && key === '0') || key === 'home') { e.preventDefault(); centerView(); return; }
-            if (noMod && key === '.') { e.preventDefault(); focusOnSelection(); return; }
+            if ((noMod && !e.shiftKey && key === '0') || key === 'home') {
+                e.preventDefault();
+                if (key === '0') resetCanvasZoom({ animate: true });
+                else centerView();
+                return;
+            }
+            if (noMod && key === '.') { e.preventDefault(); focusOnSelection({ animate: true }); return; }
+            if (noMod && !e.shiftKey && key === 'z') {
+                e.preventDefault();
+                setCurrentTool(state.currentTool === 'laser' ? null : 'laser');
+                return;
+            }
+            if (noMod && e.shiftKey && key === 'h') {
+                e.preventDefault();
+                setCurrentTool(state.currentTool === 'hand' ? null : 'hand');
+                return;
+            }
+            if (noMod && e.shiftKey && key === 'p') {
+                e.preventDefault();
+                callHook('enterPresentationMode', 0);
+                return;
+            }
+            if (noMod && e.shiftKey && key === 'o') {
+                e.preventDefault();
+                callHook('toggleMinimapCollapsed');
+                return;
+            }
+            if (noMod && e.shiftKey && key === 'b') {
+                e.preventDefault();
+                callHook('toggleBookmarksPanel');
+                return;
+            }
+            if (noMod && e.shiftKey && key === 'k') {
+                e.preventDefault();
+                callHook('toggleShareCommentTool');
+                return;
+            }
+            if (noMod && !e.shiftKey && e.key >= '1' && e.key <= '9') {
+                if (callHook('jumpToCameraBookmark', Number(e.key) - 1)) {
+                    e.preventDefault();
+                }
+                return;
+            }
         }
         return;
     }
@@ -1959,6 +2044,7 @@ export function handleKeyDown(e) {
         clearHoverStates();
         if (_activeCropState || state.editingCropItem) { cancelImageCrop(); return; }
         if (dom.helpModalOverlay && isModalOpen(dom.helpModalOverlay)) { closeModal(dom.helpModalOverlay, 'cancel'); return; }
+        if (callHook('closeShareCommentPopovers')) return;
         const sfLightbox = document.getElementById('storyflow-lightbox');
         if (sfLightbox && sfLightbox.classList.contains('open')) { return; }
         const openFlyouts = document.querySelectorAll(
@@ -2003,6 +2089,20 @@ export function handleKeyDown(e) {
             return;
         }
     }
+
+    if (!mod && !e.altKey) {
+        if (e.key === '?') {
+            e.preventDefault();
+            if (dom.helpModalOverlay) openModal(dom.helpModalOverlay, { initialFocus: dom.closeHelpBtn || null });
+            return;
+        }
+        if (e.shiftKey && key === 'l') {
+            e.preventDefault();
+            callHook('toggleMoodprompts');
+            return;
+        }
+    }
+
     if (!activeProject || activeProject.type !== 'moodinfinite') return;
 
     if (state.selectedItems.length === 1 && state.selectedItems[0] && state.selectedItems[0].type === 'moodtone' && !mod && !e.altKey && typeof window !== 'undefined' && window.MoodtoneNodeManager) {
@@ -2077,8 +2177,20 @@ export function handleKeyDown(e) {
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === '#') { e.preventDefault(); setCurrentTool('counter'); return; }
+    if (e.key === ';' && !e.shiftKey) { e.preventDefault(); toggleSnapToGrid(); return; }
     if (e.shiftKey && key === 's') { e.preventDefault(); saveAsPng(); return; }
+    if (e.shiftKey && key === 'e') { e.preventDefault(); exportBoardAsSvg(); return; }
     if (e.shiftKey && key === 'a') { e.preventDefault(); setCurrentTool('arrow'); return; }
+    if (e.shiftKey && key === 'h') { e.preventDefault(); setCurrentTool(state.currentTool === 'hand' ? null : 'hand'); return; }
+    if (e.shiftKey && key === 'v') { e.preventDefault(); dom.videoInput?.click(); return; }
+    if (e.shiftKey && key === 'm') { e.preventDefault(); document.getElementById('add-moodtone-btn')?.click(); return; }
+    if (e.shiftKey && key === 'p') { e.preventDefault(); callHook('enterPresentationMode', 0); return; }
+    if (e.shiftKey && key === 'o') { e.preventDefault(); callHook('toggleMinimapCollapsed'); return; }
+    if (e.shiftKey && key === 'b') { e.preventDefault(); callHook('toggleBookmarksPanel'); return; }
+    if (e.shiftKey && key === 't') { e.preventDefault(); setCurrentTool('table'); return; }
+    if (e.shiftKey && key === 'r') { e.preventDefault(); callHook('openVoiceRecorderDialog'); return; }
+    if (e.shiftKey && key === 'k') { e.preventDefault(); callHook('toggleShareCommentTool'); return; }
+    if (e.shiftKey && key === 'x') { e.preventDefault(); resetItemTransform(); return; }
     if (e.shiftKey && key === 'g') {
         e.preventDefault();
         if (typeof window !== 'undefined' && window.ComfyGenNodeManager) {
@@ -2087,28 +2199,56 @@ export function handleKeyDown(e) {
         return;
     }
     if (key === 'a' && !e.shiftKey) { e.preventDefault(); setCurrentTool(null); return; }
-    if (key === 'g' && !e.shiftKey) {
+    if (key === 'g' && !e.shiftKey) { e.preventDefault(); toggleGridVisibility(); return; }
+    if (key === 'z' && !e.shiftKey) { e.preventDefault(); setCurrentTool(state.currentTool === 'laser' ? null : 'laser'); return; }
+    if (key === 'f' && !e.shiftKey) { e.preventDefault(); setCurrentTool('frame'); return; }
+    if (key === 'o' && !e.shiftKey) { e.preventDefault(); callHook('toggleLayersPanel'); return; }
+    if (key === 'w' && !e.shiftKey) { e.preventDefault(); setCurrentTool('portal'); return; }
+    if (key === 'u' && !e.shiftKey) { e.preventDefault(); document.getElementById('pdf-input')?.click(); return; }
+    if (key === 'y' && !e.shiftKey) { e.preventDefault(); callHook('toggleSnapshotsPanel'); return; }
+    if (key === 't' && !e.shiftKey) { e.preventDefault(); setCurrentTool('text'); return; }
+    if (key === 'n' && !e.shiftKey) { e.preventDefault(); setCurrentTool('comment'); return; }
+    if (key === 'k' && !e.shiftKey) { e.preventDefault(); setCurrentTool('link'); return; }
+    if (key === 'l' && !e.shiftKey) { e.preventDefault(); setCurrentTool('textList'); return; }
+    if (key === 'i' && !e.shiftKey) { e.preventDefault(); dom.imageInput?.click(); return; }
+    if (key === 'b' && !e.shiftKey) { e.preventDefault(); setCurrentTool('box'); return; }
+    if (key === 'c' && !e.shiftKey) { e.preventDefault(); setCurrentTool('circle'); return; }
+    if (key === 'm' && !e.shiftKey) { e.preventDefault(); setCurrentTool('measure'); return; }
+    if (key === 'd' && !e.shiftKey) { e.preventDefault(); setCurrentTool('draw'); return; }
+    if (key === 'e' && !e.shiftKey) { e.preventDefault(); setCurrentTool('eyedropper'); return; }
+    if (key === '0' && !e.shiftKey) { e.preventDefault(); resetCanvasZoom({ animate: true }); return; }
+    if (key === '+' || key === '=') {
         e.preventDefault();
-        state.showGrid = !state.showGrid;
-        if (dom.showGridToggle) dom.showGridToggle.checked = state.showGrid;
-        saveSettings();
-        syncActiveMoodboard();
-        requestUpdate();
+        const canvas = _canvasEl();
+        if (canvas) {
+            const rect = getCachedCanvasRect();
+            adjustZoom({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }, 0.15);
+        }
         return;
     }
-    if (key === 't') { e.preventDefault(); setCurrentTool('text'); return; }
-    if (key === 'n') { e.preventDefault(); setCurrentTool('comment'); return; }
-    if (key === 'k') { e.preventDefault(); setCurrentTool('link'); return; }
-    if (key === 'l') { e.preventDefault(); setCurrentTool('textList'); return; }
-    if (key === 'i') { e.preventDefault(); dom.imageInput?.click(); return; }
-    if (key === 'b') { e.preventDefault(); setCurrentTool('box'); return; }
-    if (key === 'c') { e.preventDefault(); setCurrentTool('circle'); return; }
-    if (key === 'm') { e.preventDefault(); setCurrentTool('measure'); return; }
-    if (key === 'd') { e.preventDefault(); setCurrentTool('draw'); return; }
-    if (key === 'e') { e.preventDefault(); setCurrentTool('eyedropper'); return; }
+    if (key === '-' || key === '_') {
+        e.preventDefault();
+        const canvas = _canvasEl();
+        if (canvas) {
+            const rect = getCachedCanvasRect();
+            adjustZoom({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }, -0.15);
+        }
+        return;
+    }
+    if (!e.shiftKey && e.key >= '1' && e.key <= '9') {
+        if (callHook('jumpToCameraBookmark', Number(e.key) - 1)) {
+            e.preventDefault();
+        }
+        return;
+    }
     if (key === 'home') { e.preventDefault(); if (state.selectedItems.length === 0) { centerView(); } else { bringSelectedToFront(); } return; }
     if (key === '.') { e.preventDefault(); focusOnSelection(); return; }
     if (state.selectedItems.length === 0) return;
+    if (key === 'x' && !e.shiftKey && state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' && !state.selectedItems[0]?.isPinned) {
+        e.preventDefault();
+        openImageCropMode(state.selectedItems[0]);
+        return;
+    }
     if (key === 'h') { e.preventDefault(); flipHorizontal(); return; }
     if (key === 'v') { e.preventDefault(); flipVertical(); return; }
     if (key === 'end') { e.preventDefault(); sendSelectedToBack(); return; }
@@ -2202,6 +2342,22 @@ export function onDoubleClick(e) {
         updateSelectionToolbar();
         updateLeftBarState();
         openImageCropMode(o);
+        return;
+    }
+    if (o && o.type === 'table' && !o.isPinned) {
+        callHook('openTableEditor', o);
+        return;
+    }
+    if (o && o.type === 'portal') {
+        callHook('openPortalItem', o);
+        return;
+    }
+    if (o && o.type === 'pdf') {
+        callHook('openPdfViewer', o);
+        return;
+    }
+    if (o && o.type === 'audio') {
+        callHook('toggleAudioPlayback', o);
         return;
     }
     if (o && o.type === 'counter' && !o.isPinned) {
@@ -2366,6 +2522,22 @@ export function onMouseDown(e) {
     if (dom.newBoardPanel && dom.newBoardPanel.classList.contains('open')) closeNewBoardPanel(false);
 
     if (isShareReadOnly()) {
+        if (e.button === 0 && state.currentTool === 'shareComment') {
+            if (e.preventDefault) e.preventDefault();
+            const loc = getEventLocation(e);
+            if (loc) callHook('openShareCommentComposerAt', screenToWorld(loc));
+            return;
+        }
+        if (e.button === 0 && state.currentTool === 'laser') {
+            if (e.preventDefault) e.preventDefault();
+            const loc = getEventLocation(e);
+            if (loc) {
+                state.isLaserDrawing = true;
+                LaserManager.beginStroke('canvas', screenToWorld(loc), state.cameraZoom || 1);
+                requestOverlayUpdate();
+            }
+            return;
+        }
         if (e.button === 0 || e.button === 1) {
             if (typeof window !== 'undefined') {
                 window.__shareClickStart = e.button === 0 ? { x: e.clientX || 0, y: e.clientY || 0 } : null;
@@ -2376,6 +2548,11 @@ export function onMouseDown(e) {
     }
 
     if (e.button === 1 || (e.button === 0 && state.isSpacePressed)) {
+        beginCanvasPan(e);
+        return;
+    }
+
+    if (e.button === 0 && state.currentTool === 'hand') {
         beginCanvasPan(e);
         return;
     }
@@ -2405,6 +2582,20 @@ export function onMouseDown(e) {
     const t = getEventLocation(e);
     if (!t) return;
     const o = screenToWorld(t);
+
+    if (e.button === 0 && state.currentTool === 'laser') {
+        if (e.preventDefault) e.preventDefault();
+        state.isLaserDrawing = true;
+        LaserManager.beginStroke('canvas', o, state.cameraZoom || 1);
+        requestOverlayUpdate();
+        return;
+    }
+
+    if (e.button === 0 && state.currentTool === 'shareComment') {
+        if (e.preventDefault) e.preventDefault();
+        callHook('openShareCommentComposerAt', o);
+        return;
+    }
 
     if (state.currentTool === 'eyedropper') {
         const ctx = _ctx2d();
@@ -2538,6 +2729,18 @@ export function onMouseDown(e) {
         }
 
         if (state.currentTool) {
+            if (state.currentTool === 'portal') {
+                if (e.preventDefault) e.preventDefault();
+                callHook('openPortalPickerAt', o);
+                setCurrentTool(null);
+                return;
+            }
+            if (state.currentTool === 'table') {
+                if (e.preventDefault) e.preventDefault();
+                callHook('createDefaultTableAt', o);
+                setCurrentTool(null);
+                return;
+            }
             if (state.currentTool === 'link') {
                 state.isDrawing = false;
                 const lx = o.x;
@@ -2665,6 +2868,25 @@ export function onMouseDown(e) {
                     openSafeUrl(itemUnderMouse.url);
                     return;
                 }
+            }
+            if (itemUnderMouse && itemUnderMouse.type === 'portal' && getPortalOpenBtnHit(itemUnderMouse, o)) {
+                callHook('openPortalItem', itemUnderMouse);
+                return;
+            }
+            if (itemUnderMouse && itemUnderMouse.type === 'table' && !itemUnderMouse.isPinned) {
+                const cellHit = getTableCellHit(itemUnderMouse, o);
+                if (cellHit && cellHit.column?.type === 'status') {
+                    callHook('cycleTableStatusCell', itemUnderMouse, cellHit.rowIndex, cellHit.colIndex);
+                    return;
+                }
+            }
+            if (itemUnderMouse && itemUnderMouse.type === 'pdf' && getPdfActionHit(itemUnderMouse, o) === 'open') {
+                callHook('openPdfViewer', itemUnderMouse);
+                return;
+            }
+            if (itemUnderMouse && itemUnderMouse.type === 'audio' && getAudioPlayBtnHit(itemUnderMouse, o)) {
+                callHook('toggleAudioPlayback', itemUnderMouse);
+                return;
             }
             if (itemUnderMouse && itemUnderMouse.type === 'video' && isVideoPlayButtonHit(itemUnderMouse, o)) {
                 if (e.shiftKey) {
@@ -2796,6 +3018,12 @@ export function onMouseUp(e) {
     const isPointerCancel = !!(e && e.type === 'pointercancel');
     setPointerHeldFromEvent(isPointerCancel ? { buttons: 0 } : e);
     if (isShareReadOnly()) {
+        if (state.isLaserDrawing) {
+            state.isLaserDrawing = false;
+            LaserManager.endStroke('canvas');
+            requestOverlayUpdate();
+            return;
+        }
         if (e && e.button === 1 && e.preventDefault) e.preventDefault();
         endCanvasPan();
         const clickStart = typeof window !== 'undefined' ? window.__shareClickStart : null;
@@ -2809,9 +3037,21 @@ export function onMouseUp(e) {
                     openSafeUrl(hit.url);
                 } else if (hit && hit.type === 'video' && hit.video) {
                     toggleVideoPlayPause(hit);
+                } else if (hit && hit.type === 'portal') {
+                    callHook('openPortalItem', hit);
+                } else if (hit && hit.type === 'pdf') {
+                    callHook('openPdfViewer', hit);
+                } else if (hit && hit.type === 'audio') {
+                    callHook('toggleAudioPlayback', hit);
                 }
             }
         }
+        return;
+    }
+    if (state.isLaserDrawing) {
+        state.isLaserDrawing = false;
+        LaserManager.endStroke('canvas');
+        requestOverlayUpdate();
         return;
     }
     if ((e && e.button === 1) || (state.isDragging && !state.isMovingItems && !state.isDrawing && !state.isSelectingBox && !state.isTransforming && !state.isTransformingArrow && !state.isCroppingEdge)) {
@@ -3175,6 +3415,14 @@ function _appendCalligraphicStrokePoint(item, worldPt, timeMs, pressure, shiftKe
 export function onMouseMove(e) {
     const canvas = _canvasEl();
     if (isShareReadOnly()) {
+        if (state.isLaserDrawing) {
+            const wp = screenToWorld(getEventLocation(e));
+            if (wp && LaserManager.appendPoint('canvas', wp, state.cameraZoom || 1)) {
+                requestOverlayUpdate();
+            }
+            if (canvas) canvas.style.cursor = 'crosshair';
+            return;
+        }
         if (state.isDragging) {
             applyCanvasPan(e);
             return;
@@ -3182,7 +3430,8 @@ export function onMouseMove(e) {
         const worldPos = screenToWorld(getEventLocation(e));
         const hit = getItemAtPosition(worldPos);
         if (canvas) {
-            canvas.style.cursor = (hit && (hit.type === 'link' || hit.type === 'video')) ? 'pointer' : 'grab';
+            if (state.currentTool === 'laser' || state.currentTool === 'shareComment') canvas.style.cursor = 'crosshair';
+            else canvas.style.cursor = (hit && (hit.type === 'link' || hit.type === 'video' || hit.type === 'portal' || hit.type === 'pdf' || hit.type === 'audio')) ? 'pointer' : 'grab';
         }
         return;
     }
@@ -3200,6 +3449,12 @@ export function onMouseMove(e) {
     const prevHoveredLink = (_hoveredLinkItem && _hoveredLinkItem.isHovered) ? _hoveredLinkItem : null;
 
     const worldPos = screenToWorld(getEventLocation(e));
+    if (state.isLaserDrawing) {
+        if (worldPos && LaserManager.appendPoint('canvas', worldPos, state.cameraZoom || 1)) {
+            requestOverlayUpdate();
+        }
+        return;
+    }
     const isTouchSource = !!(e && (e.isTouch || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)));
     if (!isTouchSource && state.isTouchGridCellActive) {
         state.isTouchGridCellActive = false;
@@ -3875,8 +4130,12 @@ export function updateCursor(e, precomputedWorldPos) {
         canvas.style.cursor = 'grabbing';
         return;
     }
-    if (state.isSpacePressed) {
+    if (state.isSpacePressed || state.currentTool === 'hand') {
         canvas.style.cursor = 'grab';
+        return;
+    }
+    if (state.currentTool === 'laser' || state.currentTool === 'shareComment') {
+        canvas.style.cursor = 'crosshair';
         return;
     }
     const cropHandle = state.isCroppingEdge ? state.croppingHandle : state.hoveredCropHandle;
@@ -4269,12 +4528,14 @@ export function handleDrop(e) {
     if (hadDragCell) requestUpdate();
     if (!e.dataTransfer || !e.dataTransfer.files) return;
     const t = e.dataTransfer.files[0];
-    if (t && (t.name.endsWith('.json') || t.name.endsWith('.zip') || t.name.endsWith('.mood'))) {
+    if (t && (t.name.endsWith('.json') || t.name.endsWith('.zip') || t.name.endsWith('.mood') || t.name.endsWith('.moodbundle'))) {
         loadFileFromObject(t);
     } else {
         const files = Array.from(e.dataTransfer.files);
         const imageFiles = files.filter((f) => f.type.startsWith('image/'));
         const videoFiles = files.filter((f) => f.type.startsWith('video/'));
+        const pdfFiles = files.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
+        const audioFiles = files.filter((f) => f.type.startsWith('audio/'));
         const worldPos = screenToWorld(getEventLocation(e));
         if (imageFiles.length > 0) {
             const dropTarget = getItemAtPosition(worldPos);
@@ -4286,6 +4547,8 @@ export function handleDrop(e) {
             }
         }
         if (videoFiles.length > 0) processVideoFiles(videoFiles, worldPos);
+        if (pdfFiles.length > 0) callHook('importPdfFiles', pdfFiles, worldPos);
+        if (audioFiles.length > 0) callHook('importAudioFiles', audioFiles, worldPos);
     }
 }
 
@@ -4835,6 +5098,10 @@ export function setCurrentTool(e) {
         _invokeHookOrWindow('syncToolActiveOverlays');
         return;
     }
+    if (state.currentTool !== 'laser' && state.isLaserDrawing) {
+        state.isLaserDrawing = false;
+        LaserManager.endStroke('canvas');
+    }
     state.currentTool = e;
     _invokeHookOrWindow('syncToolActiveOverlays');
     _invokeHookOrWindow('syncCanvasChrome');
@@ -4850,6 +5117,12 @@ export function setCurrentTool(e) {
     if (state.currentTool === null) {
         const selectBtn = document.getElementById('select-tool-btn');
         if (selectBtn) selectBtn.classList.add('active');
+    } else if (state.currentTool === 'hand') {
+        const handBtn = document.getElementById('hand-tool-btn');
+        if (handBtn) handBtn.classList.add('active');
+    } else if (state.currentTool === 'laser') {
+        const laserBtn = document.getElementById('laser-tool-btn');
+        if (laserBtn) laserBtn.classList.add('active');
     } else if (state.currentTool === 'arrow') {
         const arrowBtn = document.getElementById('add-arrow-btn');
         if (arrowBtn) arrowBtn.classList.add('active');
@@ -4886,12 +5159,40 @@ export function setCurrentTool(e) {
     } else if (state.currentTool === 'frame') {
         const frameBtn = dom.addFrameBtn || document.getElementById('add-frame-btn');
         if (frameBtn) frameBtn.classList.add('active');
+    } else if (state.currentTool === 'portal') {
+        const portalBtn = document.getElementById('add-portal-btn');
+        if (portalBtn) portalBtn.classList.add('active');
+    } else if (state.currentTool === 'table') {
+        const tableBtn = document.getElementById('add-table-btn');
+        if (tableBtn) tableBtn.classList.add('active');
+    } else if (state.currentTool === 'shareComment') {
+        const commentToggleBtn = document.getElementById('share-comments-toggle-btn');
+        if (commentToggleBtn) commentToggleBtn.classList.add('active');
     } else if (state.currentTool === 'eyedropper') {
         const eyedropBtn = document.getElementById('eyedropper-btn');
         if (eyedropBtn) {
             eyedropBtn.classList.add('active');
             if (activeCanvas) activeCanvas.classList.add('eyedropper-active');
         }
+    }
+
+    const laserBarBtn = document.getElementById('laser-tool-btn');
+    if (laserBarBtn) laserBarBtn.setAttribute('aria-pressed', state.currentTool === 'laser' ? 'true' : 'false');
+    const handBarBtn = document.getElementById('hand-tool-btn');
+    if (handBarBtn) handBarBtn.setAttribute('aria-pressed', state.currentTool === 'hand' ? 'true' : 'false');
+    const commentBarBtn = document.getElementById('share-comments-toggle-btn');
+    if (commentBarBtn) commentBarBtn.setAttribute('aria-pressed', state.currentTool === 'shareComment' ? 'true' : 'false');
+    const shareLaserBtn = document.getElementById('share-viewer-laser-btn');
+    if (shareLaserBtn) {
+        const isLaser = state.currentTool === 'laser';
+        shareLaserBtn.classList.toggle('active', isLaser);
+        shareLaserBtn.setAttribute('aria-pressed', isLaser ? 'true' : 'false');
+    }
+    const shareCommentPinBtn = document.getElementById('share-viewer-comment-pin-btn');
+    if (shareCommentPinBtn) {
+        const isCommentPin = state.currentTool === 'shareComment';
+        shareCommentPinBtn.classList.toggle('active', isCommentPin);
+        shareCommentPinBtn.setAttribute('aria-pressed', isCommentPin ? 'true' : 'false');
     }
 
     document.querySelectorAll('.tool-group').forEach((group) => {
@@ -4901,6 +5202,7 @@ export function setCurrentTool(e) {
             if (groupBtn) groupBtn.classList.add('active');
         }
     });
+    updateCursor({});
 }
 
 export function setActiveGizmo(e) {
@@ -6711,6 +7013,11 @@ export function setupCanvasInteractListeners() {
         });
     }
 
+    if (typeof window !== 'undefined') {
+        window.getCurrentTool = () => state.currentTool;
+    }
+    LaserManager.setDirtyCallback('canvas', requestOverlayUpdate);
+
     if (canvas) {
         canvas.addEventListener('mousedown', onMouseDown);
         canvas.addEventListener('mouseup', onMouseUp);
@@ -6725,6 +7032,20 @@ export function setupCanvasInteractListeners() {
             beginCanvasPan(e);
         }, true);
         canvas.addEventListener('pointermove', (e) => {
+            if (state.isLaserDrawing) {
+                const coalesced = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null;
+                const events = (coalesced && coalesced.length > 0) ? coalesced : [e];
+                const zoom = state.cameraZoom || 1;
+                let added = false;
+                for (let i = 0; i < events.length; i++) {
+                    const loc = getEventLocation(events[i]);
+                    if (!loc) continue;
+                    const wp = screenToWorld(loc);
+                    if (LaserManager.appendPoint('canvas', wp, zoom)) added = true;
+                }
+                if (added) requestOverlayUpdate();
+                return;
+            }
             if (state.isDrawing && state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'stroke') {
                 const item = state.selectedItems[0];
                 const coalesced = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null;
@@ -6757,6 +7078,11 @@ export function setupCanvasInteractListeners() {
         const handleGlobalPointerCancel = (e) => {
             endCanvasPan();
             state.pointerHeld = false;
+            if (state.isLaserDrawing) {
+                state.isLaserDrawing = false;
+                LaserManager.endStroke('canvas');
+                requestOverlayUpdate();
+            }
             if (state.isMovingItems || state.isTransforming || state.isTransformingArrow || state.isDrawing || state.isSelectingBox || state.isDraggingConnector || state.isRearrangingList || state.isCroppingEdge) {
                 onMouseUp({
                     button: 0,
@@ -7018,6 +7344,15 @@ export function setupCanvasInteractListeners() {
         else if (btn.id === 'add-counter-btn') setCurrentTool('counter');
         else if (btn.id === 'draw-btn') setCurrentTool('draw');
         else if (btn.id === 'eyedropper-btn') setCurrentTool('eyedropper');
+        else if (btn.id === 'hand-tool-btn') setCurrentTool('hand');
+        else if (btn.id === 'laser-tool-btn') setCurrentTool('laser');
+        else if (btn.id === 'add-portal-btn') setCurrentTool('portal');
+        else if (btn.id === 'add-table-btn') setCurrentTool('table');
+        else if (btn.id === 'add-pdf-btn') document.getElementById('pdf-input')?.click();
+        else if (btn.id === 'add-audio-btn') callHook('openVoiceRecorderDialog');
+        else if (btn.id === 'bookmarks-toggle-btn') callHook('toggleBookmarksPanel');
+        else if (btn.id === 'snapshots-toggle-btn') callHook('toggleSnapshotsPanel');
+        else if (btn.id === 'share-comments-toggle-btn') callHook('toggleShareCommentTool');
         else if (btn.id === 'select-tool-btn') setCurrentTool(null);
         if (flyout && document.activeElement && flyout.contains(document.activeElement) && document.activeElement.blur) {
             document.activeElement.blur();

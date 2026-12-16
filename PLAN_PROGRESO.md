@@ -2,7 +2,7 @@
 
 Documento de seguimiento por fases para controlar avance, porcentaje de completación y peso estimado de consumo antes de iniciar cada bloque.
 
-**Progreso global del plan:** `50%` (3 de 6 fases completadas: **Fase 0**, **Fase 1** y **Fase 2** al 100%; **Fases 3–5** al 0% pendientes de inicio según disponibilidad de cuota).
+**Progreso global del plan:** `83%` (5 de 6 fases completadas: **Fase 0**, **Fase 1**, **Fase 2**, **Fase 3** y **Fase 4** al 100%; **Fase 5** al 0% pendiente de inicio según disponibilidad de cuota).
 
 ## Resumen por Fases
 
@@ -11,8 +11,8 @@ Documento de seguimiento por fases para controlar avance, porcentaje de completa
 | **Fase 0** | Instrumentación y Benchmark de Estrés Real | Completado | 100% | Bajo |
 | **Fase 1** | Motor de Alto Rendimiento (Core Engine) | Completado | 100% | Alto |
 | **Fase 2** | Interacción Táctil estilo tldraw (Snap, Crop, Draw, Flechas) | Completado | 100% | Medio-Alto |
-| **Fase 3** | Presentación, Láser, Navegación y Sharing Robusto | Pendiente | 0% | Medio |
-| **Fase 4** | Productividad de Equipo y Oficina (Inspiración Nolënor) | Pendiente | 0% | Alto |
+| **Fase 3** | Presentación, Láser, Navegación y Sharing Robusto | Completado | 100% | Medio |
+| **Fase 4** | Productividad de Equipo y Oficina (Inspiración Nolënor) | Completado | 100% | Alto |
 | **Fase 5** | Página de Venta y Showcase Comercial (`nolenor.com` ref) | Pendiente | 0% | Medio |
 
 ---
@@ -43,21 +43,30 @@ Documento de seguimiento por fases para controlar avance, porcentaje de completa
 - [x] **Flechas estilizadas e invariantes en zoom**: trazo fino, punta estilizada/definida, escala controlada frente al zoom (`effZoom`), manija `'bend'` para curvatura cuadrática con snap al centro y exportación SVG con `<path>` + `<polygon>`
 - [x] **Estética plana (`chrome-overrides.css`)**: geometría recta (`border-radius: 0`, sin `box-shadow`, paleta mineral oscura `#24201B` + `#7A6E60` + `#D4A359`) en `#image-crop-toolbar` y botones nuevos, además de actualización SW a `v1.8.0-fase2-tactile`
 
-### Fase 3 — Presentación, Láser, Navegación y Sharing Robusto (0%)
-- [ ] **Herramienta Láser (Scribble Sessions)**: trazo rojo con halo limpio sobre overlay canvas y fade grupal tras pausa (~1.1s); disponible en Editor, Modo Presentación y Links Compartidos (`isShareReadOnly()`)
-- [ ] **Modo Presentación en Links Compartidos**: exponer Presentación y Láser directamente en `#share-viewer-bar`
-- [ ] **Navigation Panel derecho estilo tldraw**: barra compacta `[ − ] [ 100% ▾ ] [ + ] [ Minimapa ]` abajo a la derecha (estética plana `chrome-overrides.css`), menú de presets zoom, minimapa colapsable, botón *Volver al contenido* y botón opcional **Hand/Pan** en `#left-bar`
-- [ ] **Límite de memoria en Cloudflare Workers (`lib/share-api.js` + `modules/share.js`)**:
-  - [ ] Reemplazar `JSZip.loadAsync` en `sanitizeShareArchiveBytes()` por parser/patcher de Central Directory ZIP (`Uint8Array` + `DecompressionStream`/`CompressionStream`) que solo descomprime `data.json`/`bundle.json` y copia bytes de media verbatim (< 1 MB RAM extra en Worker)
-  - [ ] Opción en `modules/share.js` / `modules/bundle.js` para optimizar snapshots grandes al compartir (WebP máx. 2048px sin `genMeta`, activando fast-path zero-copy en Worker)
+### Pre-Fase 3 — Pulido UI y Atajos Estilo Blender (100%)
+- [x] **Storyflow icon-only `#storyflow-send-gantt-btn`**: botón compacto solo con icono y texto en `title` / `aria-label` tooltip sin desbordar en `#storyflow-stats-bar`
+- [x] **Mapa centralizado de hotkeys sin conflictos (`modules/hotkeys.js`)**: cobertura completa de herramientas nuevas y existentes sin colisión con atajos de navegador (`Z` láser, `Shift+H` mano, `Shift+O` minimapa, `W` portal, `Shift+T` tabla, `U` PDF, `Shift+R` nota de voz, `Shift+B` marcadores, `Y` snapshots, `Shift+K` comentarios anclados, `Shift+P` presentación, `Shift+M` Moodtone, etc.) + modal de ayuda actualizado
+- [x] **Paleta de comandos estilo Blender (`modules/search-palette.js`)**: badges `<kbd class="cmd-result-shortcut">` junto a cada herramienta/comando y ejecución rápida por nombre o tecla
+- [x] **Clamping responsive de `#left-bar` y píldoras superiores (`styles/canvas.css`, `styles/mobile.css`)**: fijar `#left-bar` debajo de `#tabs-bar` sin desborde en pantallas de altura media/baja (`1280×800`, `1280×720`) y posicionar `#canvas-return-to-content-btn` / `.portal-breadcrumb-bar` debajo de `--tabs-bar-height`
 
-### Fase 4 — Productividad de Equipo y Oficina (Inspiración Nolënor) (0%)
-- [ ] **Nodos Portal / Sub-canvases**: enlazar boards dentro de un `Project Group` con breadcrumb de navegación
-- [ ] **Bookmarks de cámara**: marcadores rápidos para saltar a zonas clave del tablero en reuniones/presentaciones
-- [ ] **Comentarios anclados por coordenada `(x, y)`** en links compartidos (persistidos en Cloudflare D1)
-- [ ] **Tarjeta Tabla ligera**: columnas tipadas (Texto, Estado, Responsable, Fecha, Número) y totales automáticos
-- [ ] **PDFs, Notas de voz locales y Snapshots nombrados** dentro de `.mood`
-- [ ] *(Opcional)* **Láser y presencia en vivo en Share Links** vía Cloudflare Durable Objects
+### Fase 3 — Presentación, Láser, Navegación y Sharing Robusto (100%)
+- [x] **Herramienta Láser (`modules/laser.js`, `Z`)**: trazo rojo caligráfico efímero con halo limpio sobre overlay canvas y desvanecimiento grupal tras pausa; disponible en Editor, Modo Presentación y Links Compartidos (`isShareReadOnly()`) sin ensuciar historial ni persistencia
+- [x] **Modo Presentación y Láser en Links Compartidos (`modules/share.js`)**: controles directos de Presentación, Láser (`Z`), Marcadores (`1–9`) y Pin de comentarios en `#share-viewer-bar`
+- [x] **Navigation Panel derecho estilo tldraw**: barra plana unificada `#canvas-nav-panel` abajo a la derecha (`[ − ] [ 100% ▾ ] [ + ] [ ⊡ ] [ Minimapa ]`), menú de presets zoom (`#canvas-zoom-menu`), minimapa colapsable persistido con `Shift+O`, píldora *Volver al contenido* (`#canvas-return-to-content-btn`) y herramienta **Hand/Pan (`Shift+H`)** en `#left-bar`
+- [x] **Límite de memoria en Cloudflare Workers (`lib/zip-patcher.js`, `lib/share-api.js`, `modules/share.js`)**:
+  - [x] Reemplazo de `JSZip.loadAsync` en `sanitizeShareArchiveBytes()` por parser/patcher streaming del Central Directory ZIP (`patchZipJsonEntries()`) que solo parcha entradas JSON (`data.json` / `bundle.json`) y copia media binaria verbatim (con pruebas unitarias multi-MB en `tests/backend-unit.test.mjs`)
+  - [x] Opción opt-in `optimizeForShare` al compartir para comprimir imágenes a WebP máx. 2048 px sin `genMeta`
+
+### Fase 4 — Productividad de Equipo y Oficina (Inspiración Nolënor) (100% núcleo; 1 ítem opcional diferido)
+- [x] **Nodos Portal / Sub-canvases (`W`)**: creación/apertura de portales entre boards de un proyecto con barra breadcrumb (`#portal-breadcrumb-bar`) y preservación al clonar `.moodbundle`
+- [x] **Marcadores de cámara (`Shift+B`, salto `1–9`)**: creación, listado, salto suave y persistencia en Editor y Share Viewer (`#bookmarks-panel`)
+- [x] **Comentarios anclados por coordenada `(x, y)` (`Shift+K`)**: tabla D1 `migrations/0005_share_comments.sql`, endpoints CRUD + rate-limit `/api/share/:id/comments` (con soporte local SQLite en `lib/local-d1.js`), pines escalados por `--cam-zoom` y popover de hilo en vivo
+- [x] **Tarjeta Tabla ligera (`Shift+T`)**: `modules/canvas-widgets.js` + `modules/board-productivity.js` con columnas tipadas (`text`, `status`, `owner`, `date`, `number`), ciclo inline de estado al hacer clic, pie con auto-suma y modal editor `#table-editor-dialog`
+- [x] **PDFs, Notas de voz locales y Snapshots nombrados**: tarjetas PDF (`U`) con visor `blob:` iframe (`#pdf-viewer-dialog`), notas de voz (`Shift+R`) con `MediaRecorder` / importación de audio persistidos en IndexedDB `globalFileCache` + `.mood`/`.moodbundle`, y snapshots locales nombrados (`Y`, `#snapshots-panel`) con restauración deshacible via Undo (`Ctrl+Z`); SW actualizado a `v1.9.0-fase4-collab` y i18n completo EN/ES sin voseo
+- [ ] *(Opcional, diferido para seguimiento)* **Láser y presencia en vivo en Share Links** vía Cloudflare Durable Objects
+
+> [!IMPORTANT]
+> Para habilitar la persistencia de comentarios anclados `(x, y)` en links compartidos remotos, falta aplicar la migración [0005_share_comments.sql](file:///home/antigravity/davidbrum25/moodinfinite/migrations/0005_share_comments.sql) sobre la base de datos Cloudflare D1 remota (no alterada automáticamente desde este entorno).
 
 ### Fase 5 — Página de Venta y Showcase Comercial (`nolenor.com` ref) (0%)
 - [ ] Hero interactivo comparativo (*Apps fragmentadas vs. Todo en MoodInfinite*) con CTA directo sin registro + link a board demo real
@@ -67,26 +76,27 @@ Documento de seguimiento por fases para controlar avance, porcentaje de completa
 
 ---
 
-## Métricas Benchmark (Antes vs. Fin Fase 1 vs. Fin Fase 2)
+## Métricas Benchmark (Antes vs. Fin Fase 1 vs. Fin Fase 2 vs. Fin Fase 3 & 4)
 
 Escena de estrés medida con `node tests/perf-stress.mjs` (327 ítems totales, 40 imágenes de 2048×1536 px, 3 videos activos, viewport 1440×900):
 
-| Métrica | Antes (Baseline Fase 0) | Después (Fin Fase 1) | Después (Fin Fase 2) |
-| :--- | :---: | :---: | :---: |
-| **Setup inicial de escena** | 5659 ms | 2267 ms | 2364 ms |
-| **Pan / Zoom — Promedio** | 94.64 ms (10.57 FPS) | 31.22 ms (32.03 FPS) | 33.49 ms (29.86 FPS) |
-| **Pan / Zoom — p50 / p95 / max** | 79.7 / 183.1 / 202.3 ms | 30 / 49.1 / 55.6 ms | 30.9 / 51.8 / 58.6 ms |
-| **Hover Move — Promedio** | 54.56 ms (18.33 FPS) | 16.3 ms (61.35 FPS) | 16.39 ms (61.02 FPS) |
-| **Hover Move — p50 / p95 / max** | 52.1 / 95.8 / 127.1 ms | 16.7 / 19 / 20.3 ms | 16.6 / 17.3 / 19.7 ms |
-| **Drag de ítem — Promedio** | 54.46 ms (18.36 FPS) | 16.63 ms (60.14 FPS) | 16.55 ms (60.44 FPS) |
-| **Drag de ítem — p50 / p95 / max** | 49.7 / 82.3 / 135.3 ms | 16.8 / 20.3 / 23.1 ms | 16.4 / 20.2 / 21.8 ms |
-| **Undo / Redo** | 34.2 ms / 35.1 ms | 28.6 ms / 30.9 ms | 18 ms / 35.2 ms |
-| **Re-creación de `<img>` en Undo** | `true` | `false` | `false` |
-| **Strings base64 en caché (`imgCacheStringMB`)** | 2.72 MB | 0 MB | 0 MB |
-| **JS Heap usado (`jsHeapMB`)** | 12.71 MB | 15.63 MB | 14.54 MB |
-| **Hotpath `bboxCalls` (200 ítems, 100 visibles)** | 0 | 0 | 0 |
-| **Errores de página (`pageErrorsCount`)** | 0 | 0 | 0 |
+| Métrica | Antes (Baseline Fase 0) | Después (Fin Fase 1) | Después (Fin Fase 2) | Después (Fin Fase 3 & 4) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Setup inicial de escena** | 5659 ms | 2267 ms | 2364 ms | 2324 ms |
+| **Pan / Zoom — Promedio** | 94.64 ms (10.57 FPS) | 31.22 ms (32.03 FPS) | 33.49 ms (29.86 FPS) | 32.71 ms (30.57 FPS) |
+| **Pan / Zoom — p50 / p95 / max** | 79.7 / 183.1 / 202.3 ms | 30 / 49.1 / 55.6 ms | 30.9 / 51.8 / 58.6 ms | 31.7 / 45.6 / 51 ms |
+| **Hover Move — Promedio** | 54.56 ms (18.33 FPS) | 16.3 ms (61.35 FPS) | 16.39 ms (61.02 FPS) | 16.35 ms (61.15 FPS) |
+| **Hover Move — p50 / p95 / max** | 52.1 / 95.8 / 127.1 ms | 16.7 / 19 / 20.3 ms | 16.6 / 17.3 / 19.7 ms | 16.7 / 18.8 / 19.2 ms |
+| **Drag de ítem — Promedio** | 54.46 ms (18.36 FPS) | 16.63 ms (60.14 FPS) | 16.55 ms (60.44 FPS) | 16.49 ms (60.64 FPS) |
+| **Drag de ítem — p50 / p95 / max** | 49.7 / 82.3 / 135.3 ms | 16.8 / 20.3 / 23.1 ms | 16.4 / 20.2 / 21.8 ms | 17.1 / 20.6 / 21 ms |
+| **Undo / Redo** | 34.2 ms / 35.1 ms | 28.6 ms / 30.9 ms | 18 ms / 35.2 ms | 20.8 ms / 31.2 ms |
+| **Re-creación de `<img>` en Undo** | `true` | `false` | `false` | `false` |
+| **Strings base64 en caché (`imgCacheStringMB`)** | 2.72 MB | 0 MB | 0 MB | 0 MB |
+| **JS Heap usado (`jsHeapMB`)** | 12.71 MB | 15.63 MB | 14.54 MB | 14.02 MB |
+| **Hotpath `bboxCalls` (200 ítems, 100 visibles)** | 0 | 0 | 0 | 0 |
+| **Errores de página (`pageErrorsCount`)** | 0 | 0 | 0 | 0 |
 
-### Verificación Final de Calidad (Fin Fase 2)
-- **`npm run build`**: `exit 0` (`Built dist/ cleanly (194 Lucide icons + 15 aliases bundled)`).
-- **`npm test`**: **8/8 suites PASS** (`132.78s`: `comfy`, `backend-unit`, `auth`, `share`, `metrics`, `cloud`, `pwa`, `app` incluyendo `assertFase2TactileInteractions`; pruebas de Firefox omitidas al no estar `/usr/bin/firefox` instalado en el entorno).
+### Verificación Final de Calidad (Fin Fase 3 & 4)
+- **`node --check modules/*.js lib/*.js sw.js cloud.js tests/*.mjs`**: `exit 0`.
+- **`npm run build`**: `exit 0` (`Built dist/ cleanly (206 Lucide icons + 15 aliases bundled).`).
+- **`npm test`**: **8/8 suites PASS** (`143.77s`: `comfy` 192 ms, `backend-unit` 2.30 s, `auth` 3.22 s, `share` 17.74 s, `metrics` 8.78 s, `cloud` 3.53 s, `pwa` 7.90 s, `app` 100.11 s incluyendo `assertFase3And4Features`; pruebas de Firefox en `app` omitidas al no estar `/usr/bin/firefox` instalado en el entorno).

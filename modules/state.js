@@ -21,6 +21,10 @@ export const COLORABLE_ITEM_TYPES = [
     'arrow',
     'stroke',
     'counter',
+    'portal',
+    'table',
+    'pdf',
+    'audio',
 ];
 
 export const CANVAS_TEMPLATES = [
@@ -245,7 +249,13 @@ export const state = {
 
     globalImageCache: {},
     globalVideoCache: {},
+    globalFileCache: {},
     _webpBlobCache: {},
+
+    portalTrail: [],
+    shareComments: [],
+    activeCommentPinId: null,
+    showOwnerShareComments: false,
 
     clipboard: [],
     internalClipboardTimestamp: 0,
@@ -259,6 +269,7 @@ export const state = {
 
     currentTool: null,
     isDrawing: false,
+    isLaserDrawing: false,
     _pickingForElement: null,
 
     defaultCanvasBg,
@@ -306,6 +317,7 @@ export const state = {
     snapToGrid: true,
     showDropShadow: true,
     showNotifications: true,
+    minimapCollapsed: false,
     gridSize: 50,
     gridOpacity: 0.05,
     currentProjectName: 'moodinfinite',

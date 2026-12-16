@@ -20,6 +20,13 @@ import {
 } from './state.js';
 import { getBestImageDrawable } from './media-lod.js';
 import { getStrokePathData } from './freehand.js';
+import { LaserManager } from './laser.js';
+import {
+    drawPortalItem,
+    drawTableItem,
+    drawPdfItem,
+    drawAudioItem,
+} from './canvas-widgets.js';
 import {
     captureVideoFrameCache,
     ensureVideoSrc,
@@ -145,6 +152,10 @@ function syncWorldDomCamera(viewW, viewH, zoom) {
     if (cameraEl._lastTransform !== transformStr) {
         cameraEl._lastTransform = transformStr;
         cameraEl.style.transform = transformStr;
+    }
+    if (cameraEl._lastZoom !== zoom) {
+        cameraEl._lastZoom = zoom;
+        cameraEl.style.setProperty('--cam-zoom', String(zoom));
     }
 }
 
@@ -316,6 +327,10 @@ function _drawSingleItem(targetCtx, e, viewport, selectedSet, exporting, zoom, n
         else if (e.type === 'reroute') drawRerouteItem(targetCtx, e);
         else if (e.type === 'connector') drawConnectorItem(e, targetCtx, viewport);
         else if (e.type === 'frame') drawFrameItem(targetCtx, e);
+        else if (e.type === 'portal') drawPortalItem(targetCtx, e);
+        else if (e.type === 'table') drawTableItem(targetCtx, e);
+        else if (e.type === 'pdf') drawPdfItem(targetCtx, e);
+        else if (e.type === 'audio') drawAudioItem(targetCtx, e);
         else if (e.type === 'genNode') {
             if (exporting || !isLiveCanvasCtx(targetCtx) || zoom < 0.25) {
                 if (typeof window !== 'undefined' && window.ComfyGenNodeManager) {
@@ -737,6 +752,7 @@ export function drawOverlay(precomputed = null) {
         }
 
         _drawHoveredPortsAndSelection(octx, zoom);
+        LaserManager.draw(octx, 'canvas', zoom);
     } finally {
         octx.restore();
     }
@@ -2919,6 +2935,10 @@ export function drawGroupItem(e, t) {
             else if (child.type === 'link') drawLinkItem(e, child);
             else if (child.type === 'textList') drawTextListItem(e, child);
             else if (child.type === 'counter') drawCounterItem(e, child);
+            else if (child.type === 'portal') drawPortalItem(e, child);
+            else if (child.type === 'table') drawTableItem(e, child);
+            else if (child.type === 'pdf') drawPdfItem(e, child);
+            else if (child.type === 'audio') drawAudioItem(e, child);
             else if (child.type === 'group') drawGroupItem(e, child);
             else if (child.type === 'moodtone') {
                 if (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.drawMoodtoneOnCanvas === 'function') {

@@ -2817,6 +2817,19 @@ dialog.share-dialog::backdrop {
     flex-shrink: 0;
 }
 
+.cmd-result-shortcut {
+    font-family: 'Source Code Pro', monospace;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1.2;
+    padding: 2px 6px;
+    background: #121110;
+    border: 1px solid #D4A359;
+    color: #D4A359;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+}
+
 .cmd-result-scope {
     font-size: 0.68rem;
     font-weight: 700;
@@ -2861,4 +2874,174 @@ dialog.share-dialog::backdrop {
     font-size: 0.72rem;
     color: #B8AFA0;
     flex-shrink: 0;
+}
+
+/* --- FASE 4 PRODUCTIVITY DIALOGS --- */
+.productivity-dialog {
+    padding: 0;
+    border: 1px solid #7A6E60;
+    background: #24201B;
+    color: #F4F1EA;
+    width: min(440px, 92vw);
+    max-height: 88vh;
+}
+
+.productivity-dialog--wide {
+    width: min(760px, 94vw);
+}
+
+.productivity-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.72);
+}
+
+.productivity-dialog-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem 1.1rem;
+    max-height: 88vh;
+    box-sizing: border-box;
+}
+
+.productivity-dialog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    border-bottom: 1px solid #7A6E60;
+    padding-bottom: 0.55rem;
+}
+
+.productivity-dialog-header h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-family: var(--font-display);
+}
+
+.productivity-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding-top: 0.35rem;
+}
+
+.productivity-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+
+.productivity-field[hidden] {
+    display: none !important;
+}
+
+.productivity-field label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #B8AFA0;
+}
+
+.productivity-field input,
+.productivity-field select {
+    padding: 0.45rem 0.6rem;
+    background: #121110;
+    border: 1px solid #7A6E60;
+    color: #F4F1EA;
+    font: 500 0.84rem/1.2 var(--font-body);
+}
+
+.pdf-viewer-frame {
+    width: 100%;
+    height: min(68vh, 620px);
+    border: 1px solid #7A6E60;
+    background: #121110;
+}
+
+.table-editor-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.table-editor-grid-wrap {
+    overflow: auto;
+    max-height: 46vh;
+    border: 1px solid #7A6E60;
+    background: #121110;
+}
+
+.table-editor-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.table-editor-table th,
+.table-editor-table td {
+    border: 1px solid #4A4238;
+    padding: 4px;
+    vertical-align: top;
+}
+
+.table-editor-col-hdr {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+}
+
+.table-editor-col-name,
+.table-editor-col-type,
+.table-editor-cell-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 4px 6px;
+    background: #1F1B17;
+    border: 1px solid #4A4238;
+    color: #F4F1EA;
+    font: 500 0.78rem/1.2 var(--font-body);
+}
+
+.table-editor-col-type {
+    width: auto;
+    flex-shrink: 0;
+}
+
+.table-editor-mini-del {
+    padding: 2px 6px;
+    background: transparent;
+    border: 1px solid #4A4238;
+    color: #B8AFA0;
+    cursor: pointer;
+}
+
+.table-editor-mini-del:hover {
+    color: #E8A0A0;
+    border-color: #E8A0A0;
+}
+
+.voice-rec-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.voice-rec-timer {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: #D4A359;
+}
+
+.voice-rec-btn.is-recording {
+    background: #C94040 !important;
+    border-color: #C94040 !important;
+    color: #FFFFFF !important;
+}
+
+.voice-rec-status {
+    margin: 0;
+    min-height: 1.1rem;
+    font-size: 0.78rem;
+    color: #B8AFA0;
 }

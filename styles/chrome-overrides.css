@@ -119,7 +119,11 @@ h3,
 .set-default-btn,
 #image-crop-toolbar,
 .crop-zoom-slider,
-.crop-action-btn {
+.crop-action-btn,
+.portal-breadcrumb-bar,
+.productivity-panel,
+.share-comment-popover,
+.productivity-dialog {
     border-radius: 0;
 }
 #tabs-bar,
@@ -375,6 +379,12 @@ select option,
 }
 #canvas-empty-guide,
 #canvas-template-picker button,
+#canvas-nav-panel,
+.canvas-nav-btn,
+#canvas-zoom-menu,
+#canvas-return-to-content-btn,
+#canvas-minimap,
+#canvas-minimap-map,
 #canvas-fit-view-btn,
 #canvas-zoom-readout,
 .legal-links-pill {

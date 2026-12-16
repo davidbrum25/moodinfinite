@@ -675,9 +675,10 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
             resetCacheBtn.textContent = 'Reseteando...';
             announceStatus('');
             try {
+                const shareSyncOpts = { optimizeForShare: Boolean(document.getElementById('share-optimize-media')?.checked) };
                 if (project && typeof window.CloudSync?.ensureSyncedForShare === 'function') {
                     announceStatus('Sincronizando últimos cambios con Google Drive...');
-                    await window.CloudSync.ensureSyncedForShare(project);
+                    await window.CloudSync.ensureSyncedForShare(project, shareSyncOpts);
                 }
                 announceStatus('Reseteando caché del enlace...');
                 const { res, payload } = await apiFetch(`/api/share/${encodeURIComponent(share.id)}`, {
@@ -778,6 +779,17 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
     approvalText.textContent = 'Permitir aprobación y comentarios de revisión del cliente';
     approvalLabel.append(approvalCb, approvalText);
     form.appendChild(approvalLabel);
+
+    const optimizeLabel = document.createElement('label');
+    optimizeLabel.className = 'share-checkbox-row share-checkbox-row--subtle';
+    const optimizeCb = document.createElement('input');
+    optimizeCb.type = 'checkbox';
+    optimizeCb.id = 'share-optimize-media';
+    optimizeCb.checked = false;
+    const optimizeText = document.createElement('span');
+    optimizeText.textContent = 'Optimizar imágenes al compartir (WebP máx. 2048px)';
+    optimizeLabel.append(optimizeCb, optimizeText);
+    form.appendChild(optimizeLabel);
 
     const pinGroup = document.createElement('div');
     pinGroup.className = 'share-field';
@@ -976,10 +988,11 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                     token,
                 });
             } else {
+                const shareSyncOpts = { optimizeForShare: Boolean(optimizeCb && optimizeCb.checked) };
                 announceStatus('Sincronizando tablero en Google Drive...');
                 const syncInfo = project?.isProjectBundle
-                    ? await window.CloudSync.ensureBundleSyncedForShare(project.groupId)
-                    : await window.CloudSync.ensureSyncedForShare(project);
+                    ? await window.CloudSync.ensureBundleSyncedForShare(project.groupId, shareSyncOpts)
+                    : await window.CloudSync.ensureSyncedForShare(project, shareSyncOpts);
                 await window.CloudSync.setFilePublicReadable(syncInfo.fileId);
                 announceStatus('Generando enlace...');
                 const postBody = {
@@ -1023,6 +1036,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
         reviewsContainer.className = 'share-reviews-section';
         renderReviewsSection(reviewsContainer, share, reviews, async (btn) => {
             btn.disabled = true;
+            const shareSyncOpts = { optimizeForShare: Boolean(optimizeCb && optimizeCb.checked) };
             try {
                 if (share.boardType === 'moodbundle' && typeof window.CloudSync?.ensureBundleSyncedForShare === 'function') {
                     const targetGroup = project?.isProjectBundle
@@ -1030,7 +1044,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                         : (window.projectGroups || []).find((g) => g && g._cloudBundleFileId === share.driveFileId);
                     if (targetGroup) {
                         announceStatus('Sincronizando paquete .moodbundle con Google Drive...');
-                        await window.CloudSync.ensureBundleSyncedForShare(targetGroup.id);
+                        await window.CloudSync.ensureBundleSyncedForShare(targetGroup.id, shareSyncOpts);
                     }
                 } else {
                     const targetProject = project
@@ -1039,7 +1053,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                             : null);
                     if (targetProject && typeof window.CloudSync?.ensureSyncedForShare === 'function') {
                         announceStatus('Sincronizando últimos cambios con Google Drive...');
-                        await window.CloudSync.ensureSyncedForShare(targetProject);
+                        await window.CloudSync.ensureSyncedForShare(targetProject, shareSyncOpts);
                     }
                 }
                 announceStatus('Abriendo nueva ronda de revisión...');
@@ -1435,6 +1449,28 @@ function updateViewerBar(share) {
     if (fitBtn) {
         fitBtn.hidden = effectiveBoardType !== 'moodinfinite';
     }
+    const presentBtn = document.getElementById('share-viewer-present-btn');
+    if (presentBtn) {
+        presentBtn.hidden = effectiveBoardType !== 'moodinfinite';
+    }
+    const laserBtn = document.getElementById('share-viewer-laser-btn');
+    if (laserBtn) {
+        laserBtn.hidden = effectiveBoardType !== 'moodinfinite';
+        const isLaserActive = window.getCurrentTool?.() === 'laser';
+        laserBtn.classList.toggle('active', isLaserActive);
+        laserBtn.setAttribute('aria-pressed', isLaserActive ? 'true' : 'false');
+    }
+    const bookmarksViewerBtn = document.getElementById('share-viewer-bookmarks-btn');
+    if (bookmarksViewerBtn) {
+        bookmarksViewerBtn.hidden = effectiveBoardType !== 'moodinfinite';
+    }
+    const commentPinBtn = document.getElementById('share-viewer-comment-pin-btn');
+    if (commentPinBtn) {
+        commentPinBtn.hidden = effectiveBoardType !== 'moodinfinite';
+        const isCommentActive = window.getCurrentTool?.() === 'shareComment';
+        commentPinBtn.classList.toggle('active', isCommentActive);
+        commentPinBtn.setAttribute('aria-pressed', isCommentActive ? 'true' : 'false');
+    }
 
     const exportBtn = document.getElementById('share-viewer-png-btn');
     if (exportBtn) {
@@ -1608,6 +1644,7 @@ async function bootViewer(shareId, opts = {}) {
         if (gate) gate.hidden = true;
 
         updateViewerBar(share);
+        window.MoodProductivity?.refreshShareComments?.();
     } catch (err) {
         _viewerBooted = false;
         console.error('[MoodShare] bootViewer failed:', err);
@@ -1681,6 +1718,23 @@ function wireStaticListeners() {
 
     document.getElementById('share-viewer-fit-btn')?.addEventListener('click', () => {
         window.focusOnSelection?.();
+    });
+    document.getElementById('share-viewer-present-btn')?.addEventListener('click', () => {
+        if (window.LayersFramesManager?.enterPresentationMode) {
+            window.LayersFramesManager.enterPresentationMode(0);
+        } else {
+            window.enterPresentationMode?.(0);
+        }
+    });
+    document.getElementById('share-viewer-laser-btn')?.addEventListener('click', () => {
+        const nextTool = window.getCurrentTool?.() === 'laser' ? null : 'laser';
+        window.setCurrentTool?.(nextTool);
+    });
+    document.getElementById('share-viewer-bookmarks-btn')?.addEventListener('click', () => {
+        window.MoodProductivity?.toggleBookmarksPanel?.();
+    });
+    document.getElementById('share-viewer-comment-pin-btn')?.addEventListener('click', () => {
+        window.MoodProductivity?.toggleShareCommentTool?.();
     });
     document.getElementById('share-viewer-png-btn')?.addEventListener('click', () => {
         window.saveAsPng?.();
@@ -1938,6 +1992,38 @@ async function openBundleShareDialog(groupId) {
     });
 }
 
+function getActiveShareContext() {
+    if (_currentViewerShare && _currentViewerShare.id) {
+        return {
+            shareId: _currentViewerShare.id,
+            share: _currentViewerShare,
+            unlockToken: getStoredUnlockToken(_currentViewerShare.id),
+            isViewer: true,
+            getOwnerToken: getQuietAuthToken,
+            resolveApiUrl: resolveShareApiUrl,
+        };
+    }
+    const activeProj = getActiveProject();
+    if (!activeProj) return null;
+    let driveFileId = activeProj.data?._cloudFileId || null;
+    let found = driveFileId ? findShareByDriveId(driveFileId) : null;
+    if (!found && activeProj.groupId && window.state?.projectGroups) {
+        const grp = window.state.projectGroups.find((g) => g && String(g.id) === String(activeProj.groupId));
+        if (grp?._cloudBundleFileId) {
+            found = findShareByDriveId(grp._cloudBundleFileId);
+        }
+    }
+    if (!found || !found.id) return null;
+    return {
+        shareId: found.id,
+        share: found,
+        unlockToken: '',
+        isViewer: false,
+        getOwnerToken: getQuietAuthToken,
+        resolveApiUrl: resolveShareApiUrl,
+    };
+}
+
 window.MoodShare = {
     bootViewer,
     openShareDialog,
@@ -1946,6 +2032,7 @@ window.MoodShare = {
     onActiveTabChanged,
     refreshBadgeSilently,
     notifyDriveFileSaved,
+    getActiveShareContext,
 };
 
 if (document.readyState === 'loading') {

@@ -50,7 +50,7 @@ let _pendingAutosaveSeq = 0;
 let _lastFlushedAutosaveSeq = 0;
 let _lastSavedImageCacheSig = '';
 let _lastSavedVideoCacheSig = '';
-const _mediaCacheDirty = { image: false, video: false };
+const _mediaCacheDirty = { image: false, video: false, file: false };
 
 let _dbPromise = null;
 let _useMemoryFallback = false;
@@ -67,8 +67,10 @@ const _persistedBoardIds = new Set();
 const _persistedMediaIds = new Set();
 const _persistedImageMap = new Map();
 const _persistedVideoMap = new Map();
+const _persistedFileMap = new Map();
 const _mediaBlobCache = new Map();
 const _mediaObjectUrlCache = new Map();
+const _fileObjectUrlCache = new Map();
 
 let _persistedMoodpromptsOnce = false;
 let _workspaceMetaCache = null;
@@ -89,9 +91,79 @@ function _revokeMediaObjectUrl(imageId) {
     _mediaObjectUrlCache.delete(key);
 }
 
+function _revokeFileObjectUrl(fileId) {
+    if (fileId == null) return;
+    const key = String(fileId);
+    const url = _fileObjectUrlCache.get(key);
+    if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+    }
+    _fileObjectUrlCache.delete(key);
+}
+
 export function getMediaBlob(imageId) {
     if (imageId == null) return null;
     return _mediaBlobCache.get(String(imageId)) || null;
+}
+
+export function registerFileBlob(blobOrId, metaOrBlob = {}, extraMeta = {}) {
+    let id = '';
+    let blob = null;
+    let meta = {};
+    if (typeof blobOrId === 'string' && typeof Blob !== 'undefined' && metaOrBlob instanceof Blob) {
+        id = blobOrId.trim();
+        blob = metaOrBlob;
+        meta = (extraMeta && typeof extraMeta === 'object') ? extraMeta : {};
+    } else {
+        blob = blobOrId;
+        meta = (metaOrBlob && typeof metaOrBlob === 'object') ? metaOrBlob : {};
+        id = (typeof meta.id === 'string' && meta.id.trim())
+            ? meta.id.trim()
+            : ('file_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
+    }
+    if (!blob || !(typeof Blob !== 'undefined' && blob instanceof Blob)) return '';
+    if (!state.globalFileCache || typeof state.globalFileCache !== 'object') {
+        state.globalFileCache = {};
+    }
+    state.globalFileCache[id] = {
+        blob,
+        name: String(meta.name || blob.name || 'attachment').slice(0, 160),
+        mime: String(meta.mime || blob.type || 'application/octet-stream').slice(0, 120),
+        size: Number(meta.size) || blob.size || 0,
+    };
+    _mediaBlobCache.set(id, blob);
+    _revokeFileObjectUrl(id);
+    markMediaCacheDirty('file');
+    return id;
+}
+
+export function getFileMeta(fileId) {
+    if (fileId == null) return null;
+    const entry = state.globalFileCache?.[String(fileId)];
+    if (!entry) return null;
+    if (typeof Blob !== 'undefined' && entry instanceof Blob) {
+        return { blob: entry, name: entry.name || 'attachment', mime: entry.type || 'application/octet-stream', size: entry.size || 0 };
+    }
+    return entry;
+}
+
+export function getFileBlob(fileId) {
+    if (fileId == null) return null;
+    const key = String(fileId);
+    const meta = getFileMeta(key);
+    return meta?.blob || _mediaBlobCache.get(key) || null;
+}
+
+export function getFileObjectUrl(fileId) {
+    if (fileId == null || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return '';
+    const key = String(fileId);
+    const existing = _fileObjectUrlCache.get(key);
+    if (existing) return existing;
+    const blob = getFileBlob(key);
+    if (!blob) return '';
+    const url = URL.createObjectURL(blob);
+    _fileObjectUrlCache.set(key, url);
+    return url;
 }
 
 export function registerImageBlob(imageId, blob) {
@@ -154,8 +226,9 @@ export function setHistorySnapshotCollector(fn) {
 }
 
 export function markMediaCacheDirty(kind = 'both') {
-    if (kind === 'image' || kind === 'both') _mediaCacheDirty.image = true;
-    if (kind === 'video' || kind === 'both') _mediaCacheDirty.video = true;
+    if (kind === 'image' || kind === 'both' || kind === 'all') _mediaCacheDirty.image = true;
+    if (kind === 'video' || kind === 'both' || kind === 'all') _mediaCacheDirty.video = true;
+    if (kind === 'file' || kind === 'all') _mediaCacheDirty.file = true;
 }
 
 export function markBoardDirty(boardId) {
@@ -599,6 +672,11 @@ export function serializeItems(itemArray) {
         else if (e.type === 'video') {
             delete e.video;
             delete e.videoSrc;
+        } else if (e.type === 'audio' || e.type === 'pdf') {
+            delete e._audioEl;
+            delete e._audioPlaying;
+            delete e._audioProgress;
+            delete e._objectUrl;
         } else if (e.type === 'group' && Array.isArray(e.items)) {
             e.items = serializeItems(e.items);
         } else if (e.type === 'grid' && e.cells && typeof e.cells === 'object') {
@@ -1009,6 +1087,19 @@ async function _readStoreEntries(storeName) {
         out.push([keys[i], values[i]]);
     }
     return out;
+}
+
+function fileEntryToMediaRecord(id, entry, updatedAt = Date.now()) {
+    const blob = entry?.blob || (typeof Blob !== 'undefined' && entry instanceof Blob ? entry : null);
+    return {
+        id: String(id),
+        kind: 'file',
+        name: String(entry?.name || blob?.name || 'attachment').slice(0, 160),
+        mime: String(entry?.mime || blob?.type || 'application/octet-stream').slice(0, 120),
+        blob,
+        bytes: Number(entry?.size) || blob?.size || 0,
+        updatedAt,
+    };
 }
 
 function dataUrlToMediaRecord(id, value, kindHint = null, updatedAt = Date.now()) {
@@ -1464,6 +1555,7 @@ export async function loadWorkspace({ applyToState = true } = {}) {
 
     const loadedImages = {};
     const loadedVideos = {};
+    const loadedFiles = {};
     const imageConversions = [];
 
     if (applyToState) {
@@ -1477,9 +1569,13 @@ export async function loadWorkspace({ applyToState = true } = {}) {
         _persistedMediaIds.clear();
         _persistedImageMap.clear();
         _persistedVideoMap.clear();
+        _persistedFileMap.clear();
         _mediaBlobCache.clear();
         for (const k of _mediaObjectUrlCache.keys()) {
             _revokeMediaObjectUrl(k);
+        }
+        for (const k of _fileObjectUrlCache.keys()) {
+            _revokeFileObjectUrl(k);
         }
         clearAllLods();
         _persistedMoodpromptsOnce = Boolean(moodpromptsMeta);
@@ -1489,7 +1585,22 @@ export async function loadWorkspace({ applyToState = true } = {}) {
         if (!rec || !String(k).startsWith('media:')) continue;
         const id = rec.id || String(k).slice('media:'.length);
         if (applyToState) _persistedMediaIds.add(String(id));
-        if (rec.kind === 'video') {
+        if (rec.kind === 'file') {
+            const blob = rec.blob || null;
+            if (blob) {
+                const fileEntry = {
+                    blob,
+                    name: rec.name || 'attachment',
+                    mime: rec.mime || blob.type || 'application/octet-stream',
+                    size: Number(rec.bytes) || blob.size || 0,
+                };
+                loadedFiles[id] = fileEntry;
+                if (applyToState) {
+                    _persistedFileMap.set(String(id), fileEntry);
+                    _mediaBlobCache.set(String(id), blob);
+                }
+            }
+        } else if (rec.kind === 'video') {
             const val = rec.blob || rec.rawDataUrl;
             if (val != null) {
                 loadedVideos[id] = val;
@@ -1633,6 +1744,7 @@ export async function loadWorkspace({ applyToState = true } = {}) {
     if (applyToState) {
         state.globalImageCache = loadedImages;
         state.globalVideoCache = loadedVideos;
+        state.globalFileCache = loadedFiles;
         state.sharedWorkers = loadedWorkers;
         state.projectGroups = loadedProjectGroups;
         state.moodpromptsStore = loadedMoodprompts;
@@ -1645,6 +1757,7 @@ export async function loadWorkspace({ applyToState = true } = {}) {
         activeProjectId: loadedActiveTabId,
         imageCache: loadedImages,
         videoCache: loadedVideos,
+        fileCache: loadedFiles,
         sharedWorkers: loadedWorkers,
         projectGroups: loadedProjectGroups,
         moodprompts: loadedMoodprompts,
@@ -1654,26 +1767,28 @@ export async function loadWorkspace({ applyToState = true } = {}) {
     };
 }
 
-function _scanCanvasItemsMedia(arr, usedImages, usedVideos) {
+function _scanCanvasItemsMedia(arr, usedImages, usedVideos, usedFiles) {
     if (!Array.isArray(arr)) return;
     for (const it of arr) {
         if (!it || typeof it !== 'object') continue;
         if (it.type === 'image' && it.imageId) usedImages.add(it.imageId);
         else if (it.type === 'video' && it.videoId) usedVideos.add(it.videoId);
+        else if ((it.type === 'pdf' || it.type === 'audio') && it.fileId && usedFiles) usedFiles.add(it.fileId);
         else if (it.type === 'grid' && it.cells && typeof it.cells === 'object') {
             for (const cell of Object.values(it.cells)) {
                 if (cell && cell.imageId) usedImages.add(cell.imageId);
             }
         } else if (it.type === 'group' && Array.isArray(it.items)) {
-            _scanCanvasItemsMedia(it.items, usedImages, usedVideos);
+            _scanCanvasItemsMedia(it.items, usedImages, usedVideos, usedFiles);
         }
     }
 }
 
 const _SNAP_IMAGE_ID_RE = /"(?:imageId|image1Id|image2Id|image1|image2|image|attachment)"\s*:\s*"([^"\\]+)"/g;
 const _SNAP_VIDEO_ID_RE = /"videoId"\s*:\s*"([^"\\]+)"/g;
+const _SNAP_FILE_ID_RE = /"fileId"\s*:\s*"([^"\\]+)"/g;
 
-function _scanSnapshotStringMedia(snap, usedImages, usedVideos) {
+function _scanSnapshotStringMedia(snap, usedImages, usedVideos, usedFiles) {
     if (typeof snap !== 'string' || !snap) return;
     _SNAP_IMAGE_ID_RE.lastIndex = 0;
     let m;
@@ -1686,11 +1801,19 @@ function _scanSnapshotStringMedia(snap, usedImages, usedVideos) {
         const val = m[1];
         if (val && !val.startsWith('data:')) usedVideos.add(val);
     }
+    if (usedFiles) {
+        _SNAP_FILE_ID_RE.lastIndex = 0;
+        while ((m = _SNAP_FILE_ID_RE.exec(snap)) !== null) {
+            const val = m[1];
+            if (val && !val.startsWith('data:')) usedFiles.add(val);
+        }
+    }
 }
 
 export function collectLiveMediaIds() {
     const usedImages = new Set();
     const usedVideos = new Set();
+    const usedFiles = new Set();
 
     const _addPromptMediaRef = (val) => {
         if (typeof val === 'string' && val && !val.startsWith('data:')) {
@@ -1711,10 +1834,17 @@ export function collectLiveMediaIds() {
     for (const p of (state.projects || [])) {
         if (!p || !p.data) continue;
         if (p.type === 'moodinfinite') {
-            _scanCanvasItemsMedia(p.id === state.activeProjectId ? state.items : p.data.items, usedImages, usedVideos);
+            _scanCanvasItemsMedia(p.id === state.activeProjectId ? state.items : p.data.items, usedImages, usedVideos, usedFiles);
+            if (Array.isArray(p.data.snapshots)) {
+                for (const bSnap of p.data.snapshots) {
+                    if (bSnap && Array.isArray(bSnap.items)) {
+                        _scanCanvasItemsMedia(bSnap.items, usedImages, usedVideos, usedFiles);
+                    }
+                }
+            }
             if (Array.isArray(p.data.historyStack)) {
                 for (const snap of p.data.historyStack) {
-                    _scanSnapshotStringMedia(snap, usedImages, usedVideos);
+                    _scanSnapshotStringMedia(snap, usedImages, usedVideos, usedFiles);
                 }
             }
         } else if (p.type === 'storyflow' && Array.isArray(p.data.frames)) {
@@ -1759,22 +1889,23 @@ export function collectLiveMediaIds() {
             const snaps = _historySnapshotCollector();
             if (snaps && typeof snaps[Symbol.iterator] === 'function') {
                 for (const snap of snaps) {
-                    _scanSnapshotStringMedia(snap, usedImages, usedVideos);
+                    _scanSnapshotStringMedia(snap, usedImages, usedVideos, usedFiles);
                 }
             }
         } catch (_) {}
     }
 
-    return { usedImages, usedVideos };
+    return { usedImages, usedVideos, usedFiles };
 }
 
 export function pruneUnusedMediaCaches({ deleteFromDb = true } = {}) {
     if (isShareReadOnly()) {
-        return Promise.resolve({ removedImages: [], removedVideos: [], removedDbKeys: [] });
+        return Promise.resolve({ removedImages: [], removedVideos: [], removedFiles: [], removedDbKeys: [] });
     }
-    const { usedImages, usedVideos } = collectLiveMediaIds();
+    const { usedImages, usedVideos, usedFiles } = collectLiveMediaIds();
     const removedImages = [];
     const removedVideos = [];
+    const removedFiles = [];
 
     for (const id of Object.keys(state.globalImageCache)) {
         if (!usedImages.has(id)) {
@@ -1797,9 +1928,19 @@ export function pruneUnusedMediaCaches({ deleteFromDb = true } = {}) {
             removedVideos.push(id);
         }
     }
+    for (const id of Object.keys(state.globalFileCache || {})) {
+        if (!usedFiles.has(id)) {
+            delete state.globalFileCache[id];
+            _persistedFileMap.delete(id);
+            _mediaBlobCache.delete(id);
+            _revokeFileObjectUrl(id);
+            _mediaCacheDirty.file = true;
+            removedFiles.push(id);
+        }
+    }
 
     if (!deleteFromDb) {
-        return Promise.resolve({ removedImages, removedVideos, removedDbKeys: [] });
+        return Promise.resolve({ removedImages, removedVideos, removedFiles, removedDbKeys: [] });
     }
 
     return (async () => {
@@ -1809,13 +1950,13 @@ export function pruneUnusedMediaCaches({ deleteFromDb = true } = {}) {
             if (!db) {
                 for (const key of Array.from(_memoryStores[STORE_MEDIA].keys())) {
                     const id = String(key).startsWith('media:') ? String(key).slice('media:'.length) : String(key);
-                    if (!usedImages.has(id) && !usedVideos.has(id)) {
+                    if (!usedImages.has(id) && !usedVideos.has(id) && !usedFiles.has(id)) {
                         _memoryStores[STORE_MEDIA].delete(key);
                         _persistedMediaIds.delete(id);
                         removedDbKeys.push(key);
                     }
                 }
-                return { removedImages, removedVideos, removedDbKeys };
+                return { removedImages, removedVideos, removedFiles, removedDbKeys };
             }
             const readTx = db.transaction(STORE_MEDIA, 'readonly');
             const keys = await _reqToPromise(readTx.objectStore(STORE_MEDIA).getAllKeys());
@@ -1823,7 +1964,7 @@ export function pruneUnusedMediaCaches({ deleteFromDb = true } = {}) {
             const orphanKeys = keys.filter((k) => {
                 const s = String(k);
                 const id = s.startsWith('media:') ? s.slice('media:'.length) : s;
-                return !usedImages.has(id) && !usedVideos.has(id);
+                return !usedImages.has(id) && !usedVideos.has(id) && !usedFiles.has(id);
             });
             if (orphanKeys.length > 0) {
                 const delTx = db.transaction(STORE_MEDIA, 'readwrite');
@@ -1839,7 +1980,7 @@ export function pruneUnusedMediaCaches({ deleteFromDb = true } = {}) {
         } catch (err) {
             console.warn('pruneUnusedMediaCaches DB cleanup failed', err);
         }
-        return { removedImages, removedVideos, removedDbKeys };
+        return { removedImages, removedVideos, removedFiles, removedDbKeys };
     })();
 }
 
@@ -1959,6 +2100,20 @@ export async function saveWorkspace(opts = {}) {
         }
     }
 
+    const targetFileCache = opts.fileCache || state.globalFileCache || {};
+    const newPersistedFiles = new Map();
+    for (const [id, entry] of Object.entries(targetFileCache)) {
+        if (!entry) continue;
+        const sid = String(id);
+        const blob = entry.blob || (typeof Blob !== 'undefined' && entry instanceof Blob ? entry : null);
+        if (!blob) continue;
+        if (_persistedFileMap.get(sid) !== entry || !_persistedMediaIds.has(sid)) {
+            const rec = fileEntryToMediaRecord(sid, entry, now);
+            mediaRecordsToPut.push({ id: sid, key: 'media:' + sid, rec });
+            newPersistedFiles.set(sid, entry);
+        }
+    }
+
     const workspaceMeta = {
         schemaVersion: 2,
         activeProjectId: targetActiveId ?? null,
@@ -2018,10 +2173,12 @@ export async function saveWorkspace(opts = {}) {
     }
     for (const [id, val] of newPersistedImages.entries()) _persistedImageMap.set(id, val);
     for (const [id, val] of newPersistedVideos.entries()) _persistedVideoMap.set(id, val);
+    for (const [id, val] of newPersistedFiles.entries()) _persistedFileMap.set(id, val);
 
     _dirtyMetaKeys.clear();
     _mediaCacheDirty.image = false;
     _mediaCacheDirty.video = false;
+    _mediaCacheDirty.file = false;
     _lastSavedImageCacheSig = getCacheSignature(targetImgCache);
     _lastSavedVideoCacheSig = getCacheSignature(targetVidCache);
     _lastWriteBoardIds = projectRecords.map((r) => r.boardId);
@@ -2127,6 +2284,7 @@ export async function seedWorkspaceForTest({
     activeProjectId = null,
     imageCache = {},
     videoCache = {},
+    fileCache = {},
     workers = [],
     projectGroups = [],
     moodprompts = createDefaultMoodpromptsStore(),
@@ -2140,6 +2298,9 @@ export async function seedWorkspaceForTest({
     }
     for (const [id, val] of Object.entries(videoCache || {})) {
         if (val != null) mediaRecords.push(dataUrlToMediaRecord(id, val, 'video', now));
+    }
+    for (const [id, val] of Object.entries(fileCache || {})) {
+        if (val) mediaRecords.push(fileEntryToMediaRecord(id, val, now));
     }
     const workspaceMeta = {
         schemaVersion: 2,
@@ -2203,6 +2364,7 @@ export function saveSettings() {
             snapToGrid: state.snapToGrid,
             showDropShadow: state.showDropShadow,
             showNotifications: state.showNotifications,
+            minimapCollapsed: Boolean(state.minimapCollapsed),
             gridSize: state.gridSize,
             gridOpacity: state.gridOpacity,
         });
@@ -2223,6 +2385,7 @@ export function loadSettings() {
             state.snapToGrid = settings.snapToGrid ?? state.snapToGrid;
             state.showDropShadow = settings.showDropShadow ?? state.showDropShadow;
             state.showNotifications = settings.showNotifications ?? state.showNotifications;
+            state.minimapCollapsed = Boolean(settings.minimapCollapsed ?? state.minimapCollapsed);
             state.gridSize = settings.gridSize ?? state.gridSize;
             state.gridOpacity = settings.gridOpacity ?? state.gridOpacity;
             state.defaultCanvasBg = settings.defaultCanvasBg ?? state.defaultCanvasBg;
@@ -2302,6 +2465,7 @@ export function _stripSyncMetadata(dataObj) {
     if (!dataObj || typeof dataObj !== 'object') return;
     delete dataObj.globalImageCache;
     delete dataObj.globalVideoCache;
+    delete dataObj.globalFileCache;
     delete dataObj._cloudFileId;
     delete dataObj._cloudFileName;
     delete dataObj._cloudModifiedTime;
@@ -2351,6 +2515,10 @@ export const MoodStorage = {
     getMediaBlob,
     registerImageBlob,
     resolveImageDataUrl,
+    registerFileBlob,
+    getFileBlob,
+    getFileMeta,
+    getFileObjectUrl,
     getMeta,
     setMeta,
     pruneUnusedMediaCaches,

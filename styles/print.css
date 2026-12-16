@@ -35,7 +35,8 @@
             #gantt-bottom-bar, #gantt-stats-bar, #gantt-detail-panel,
             #gantt-add-group-btn, #gantt-toggle-collapse-btn,
             .gantt-group-del-btn, .gantt-group-add-task-btn, .gantt-task-del-btn,
-            #legal-links-pill, .legal-links-pill, #canvas-fit-view-btn, #canvas-zoom-readout, #canvas-minimap,
+            #legal-links-pill, .legal-links-pill, #canvas-nav-panel, #canvas-zoom-menu, #canvas-return-to-content-btn, #canvas-fit-view-btn, #canvas-zoom-readout, #canvas-minimap,
+            #portal-breadcrumb-bar, .productivity-panel, .share-comment-popover, #canvas-comment-pins-layer,
             #cloud-sync-indicator, #cloud-user-menu, #gen-meta-search, #gen-meta-panel,
             #moodprompts-panel, #moodprompts-backdrop, #moodprompts-toggle-btn {
                 display: none !important;

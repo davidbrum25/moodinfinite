@@ -1239,7 +1239,6 @@ button.menu-item .menu-label {
 }
 
 /* --- STORYFLOW & SELECTION BRIDGE BUTTONS --- */
-.storyflow-bridge-btn,
 .selection-tool-btn--label {
     display: inline-flex;
     align-items: center;

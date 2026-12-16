@@ -20,6 +20,9 @@ import {
     MoodStorage,
     getMediaBlob,
     resolveImageDataUrl,
+    registerFileBlob,
+    getFileBlob,
+    getFileMeta,
     markBoardDirty,
     markMetaDirty,
     markMediaCacheDirty,
@@ -65,11 +68,13 @@ import {
 
 let _bundleListenersBound = false;
 
-export function packImageEntryForZip(imgFolder, id, base64Str, localCache) {
+export function packImageEntryForZip(imgFolder, id, base64Str, localCache, opts = {}) {
     const cachedBlob = getMediaBlob(id);
     const srcStr = typeof base64Str === 'string' ? base64Str.trim() : '';
     const isDataImg = srcStr.startsWith('data:image');
     const isBlobImg = srcStr.startsWith('blob:');
+    const maxDim = (opts && Number(opts.maxDimension) > 0) ? Number(opts.maxDimension) : 0;
+    const quality = (opts && Number(opts.quality) > 0) ? Number(opts.quality) : (maxDim > 0 ? 0.84 : 0.9);
 
     if (!isDataImg && !isBlobImg && !cachedBlob) {
         localCache[id] = base64Str;
@@ -90,7 +95,7 @@ export function packImageEntryForZip(imgFolder, id, base64Str, localCache) {
         return Promise.resolve();
     }
 
-    if (state._webpBlobCache[id]) {
+    if (!maxDim && state._webpBlobCache[id]) {
         imgFolder.file(`${id}.webp`, state._webpBlobCache[id]);
         localCache[id] = `images/${id}.webp`;
         return Promise.resolve();
@@ -127,22 +132,27 @@ export function packImageEntryForZip(imgFolder, id, base64Str, localCache) {
         const img = new Image();
         img.onload = () => {
             try {
+                const rawW = img.width || 1;
+                const rawH = img.height || 1;
+                const scale = (maxDim > 0 && Math.max(rawW, rawH) > maxDim)
+                    ? (maxDim / Math.max(rawW, rawH))
+                    : 1;
                 const c = document.createElement('canvas');
-                c.width = img.width || 1;
-                c.height = img.height || 1;
+                c.width = Math.max(1, Math.round(rawW * scale));
+                c.height = Math.max(1, Math.round(rawH * scale));
                 const cctx = c.getContext('2d');
-                cctx.drawImage(img, 0, 0);
+                cctx.drawImage(img, 0, 0, c.width, c.height);
                 c.toBlob((blob) => {
                     cleanup();
                     if (blob) {
-                        state._webpBlobCache[id] = blob;
+                        if (!maxDim) state._webpBlobCache[id] = blob;
                         imgFolder.file(`${id}.webp`, blob);
                         localCache[id] = `images/${id}.webp`;
                         resolve();
                     } else {
                         fallbackToDataUrl();
                     }
-                }, 'image/webp', 0.9);
+                }, 'image/webp', quality);
             } catch (_) {
                 cleanup();
                 fallbackToDataUrl();
@@ -163,6 +173,8 @@ export function saveProject(options) {
     }
     const shareExport = !!(options && options.genMetaExport === true);
     const includeGenMeta = shareExport ? options.includeGenMeta === true : true;
+    const optimizeForShare = Boolean(options && options.optimizeForShare === true);
+    const packOpts = optimizeForShare ? { maxDimension: 2048, quality: 0.84 } : {};
     const activeBoard = state.projects.find((e) => e.id === state.activeProjectId);
     if (!activeBoard) {
         showToast('No active project to save.', 'error');
@@ -184,6 +196,8 @@ export function saveProject(options) {
         const serializedItems = includeGenMeta ? serializeItems(state.items) : stripGenMetaFromItems(serializeItems(state.items));
         eJSON = {
             items: serializedItems,
+            bookmarks: Array.isArray(activeBoard.data.bookmarks) ? activeBoard.data.bookmarks : [],
+            snapshots: Array.isArray(activeBoard.data.snapshots) ? activeBoard.data.snapshots : [],
             cameraOffset: state.cameraOffset,
             cameraZoom: state.cameraZoom,
             canvasBackgroundColor: state.canvasBackgroundColor,
@@ -198,14 +212,17 @@ export function saveProject(options) {
 
         const localCache = {};
         const localVideoCache = {};
+        const localFileCache = {};
         const usedImageIds = new Set();
         const usedVideoIds = new Set();
+        const usedFileIds = new Set();
         const extractUsedIds = (arr) => {
             if (!Array.isArray(arr)) return;
             arr.forEach((item) => {
                 if (!item || typeof item !== 'object') return;
                 if (item.type === 'image' && item.imageId) usedImageIds.add(item.imageId);
                 if (item.type === 'video' && item.videoId) usedVideoIds.add(item.videoId);
+                if ((item.type === 'pdf' || item.type === 'audio') && item.fileId) usedFileIds.add(item.fileId);
                 if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
                     Object.values(item.cells).forEach((cell) => {
                         if (cell && cell.imageId) usedImageIds.add(cell.imageId);
@@ -215,11 +232,14 @@ export function saveProject(options) {
             });
         };
         extractUsedIds(state.items);
+        if (Array.isArray(activeBoard.data.snapshots)) {
+            activeBoard.data.snapshots.forEach((snap) => extractUsedIds(snap?.items));
+        }
 
         showToast('Generating project export...', 'info');
 
         const promises = Array.from(usedImageIds).map((id) =>
-            packImageEntryForZip(imgFolder, id, state.globalImageCache[id], localCache)
+            packImageEntryForZip(imgFolder, id, state.globalImageCache[id], localCache, packOpts)
         );
 
         const videoFolder = rootDir.folder('videos');
@@ -236,10 +256,26 @@ export function saveProject(options) {
             }
         }));
 
+        const fileFolder = rootDir.folder('files');
+        Array.from(usedFileIds).forEach((fid) => {
+            const meta = getFileMeta(fid);
+            const blob = meta?.blob || getFileBlob(fid);
+            if (!blob) return;
+            const ext = _fileExtensionFromMeta(meta, blob);
+            fileFolder.file(`${fid}.${ext}`, blob);
+            localFileCache[fid] = {
+                path: `files/${fid}.${ext}`,
+                name: meta?.name || `${fid}.${ext}`,
+                mime: meta?.mime || blob.type || 'application/octet-stream',
+                size: Number(meta?.size) || blob.size || 0,
+            };
+        });
+
         Promise.all([...promises, ...videoPromises]).then(() => {
             _stripSyncMetadata(eJSON);
             eJSON.globalImageCache = localCache;
             eJSON.globalVideoCache = localVideoCache;
+            eJSON.globalFileCache = localFileCache;
             rootDir.file('data.json', JSON.stringify(eJSON, null, 2));
             zip.generateAsync({ type: 'blob' }).then((content) => {
                 const link = document.createElement('a');
@@ -370,11 +406,12 @@ export function _allocateUniqueCacheKey(cacheObj, prefix) {
     return key;
 }
 
-export function _rewriteBoardMediaRefs(data, imgRemap, vidRemap) {
+export function _rewriteBoardMediaRefs(data, imgRemap, vidRemap, fileRemap = null) {
     if (!data || typeof data !== 'object') return;
     const hasImgRemap = imgRemap && Object.keys(imgRemap).length > 0;
     const hasVidRemap = vidRemap && Object.keys(vidRemap).length > 0;
-    if (!hasImgRemap && !hasVidRemap) return;
+    const hasFileRemap = fileRemap && Object.keys(fileRemap).length > 0;
+    if (!hasImgRemap && !hasVidRemap && !hasFileRemap) return;
 
     const rewriteItems = (arr) => {
         if (!Array.isArray(arr)) return;
@@ -385,6 +422,9 @@ export function _rewriteBoardMediaRefs(data, imgRemap, vidRemap) {
             }
             if (hasVidRemap && typeof item.videoId === 'string' && Object.prototype.hasOwnProperty.call(vidRemap, item.videoId)) {
                 item.videoId = vidRemap[item.videoId];
+            }
+            if (hasFileRemap && typeof item.fileId === 'string' && Object.prototype.hasOwnProperty.call(fileRemap, item.fileId)) {
+                item.fileId = fileRemap[item.fileId];
             }
             if (hasImgRemap && item.type === 'grid' && item.cells && typeof item.cells === 'object') {
                 Object.values(item.cells).forEach((cell) => {
@@ -398,7 +438,9 @@ export function _rewriteBoardMediaRefs(data, imgRemap, vidRemap) {
     };
 
     if (Array.isArray(data.items)) rewriteItems(data.items);
+    if (Array.isArray(data.snapshots)) data.snapshots.forEach((snap) => rewriteItems(snap?.items));
     if (data.data && Array.isArray(data.data.items)) rewriteItems(data.data.items);
+    if (data.data && Array.isArray(data.data.snapshots)) data.data.snapshots.forEach((snap) => rewriteItems(snap?.items));
 
     const rewriteFrames = (frames) => {
         if (!hasImgRemap || !Array.isArray(frames)) return;
@@ -491,6 +533,7 @@ export function _mergeInlineCachesWithRemap(data) {
 export async function _extractZipMediaWithRemap(zip, rootDirName, data) {
     const imgRemap = {};
     const vidRemap = {};
+    const fileRemap = {};
 
     const imgEntries = Object.entries(data.globalImageCache || {});
     await Promise.all(imgEntries.map(async ([id, relativePath]) => {
@@ -539,8 +582,30 @@ export async function _extractZipMediaWithRemap(zip, rootDirName, data) {
         markMediaCacheDirty('video');
     }));
 
-    _rewriteBoardMediaRefs(data, imgRemap, vidRemap);
-    return { imgRemap, vidRemap };
+    const fileEntries = Object.entries(data.globalFileCache || {});
+    await Promise.all(fileEntries.map(async ([id, metaVal]) => {
+        if (!_isSafeImportedCacheKey(id)) return;
+        const rel = typeof metaVal === 'string' ? metaVal.trim() : String(metaVal?.path || '').trim();
+        if (!rel.startsWith('files/')) return;
+        const zf = zip.file(rootDirName + rel) || zip.file(rel);
+        if (!zf) return;
+        const rawBlob = await zf.async('blob');
+        const mime = String(metaVal?.mime || rawBlob.type || 'application/octet-stream');
+        const typedBlob = rawBlob.type === mime ? rawBlob : new Blob([rawBlob], { type: mime });
+        let targetId = id;
+        if (Object.prototype.hasOwnProperty.call(state.globalFileCache, targetId)) {
+            targetId = _allocateUniqueCacheKey(state.globalFileCache, 'imp_file');
+            fileRemap[id] = targetId;
+        }
+        registerFileBlob(targetId, typedBlob, {
+            name: String(metaVal?.name || rel.split('/').pop() || 'attachment'),
+            mime,
+            size: Number(metaVal?.size) || typedBlob.size || 0,
+        });
+    }));
+
+    _rewriteBoardMediaRefs(data, imgRemap, vidRemap, fileRemap);
+    return { imgRemap, vidRemap, fileRemap };
 }
 
 async function _extractMoodpromptZipImages(zip, rootDirName, data) {
@@ -770,6 +835,10 @@ export function loadProject(e) {
             ...processedItems.filter((i) => i.type !== 'comment'),
             ...processedItems.filter((i) => i.type === 'comment'),
         ];
+        const rawBookmarks = Array.isArray(t.bookmarks) ? t.bookmarks : (Array.isArray(t.data?.bookmarks) ? t.data.bookmarks : []);
+        const rawSnapshots = Array.isArray(t.snapshots) ? t.snapshots : (Array.isArray(t.data?.snapshots) ? t.data.snapshots : []);
+        o.data.bookmarks = JSON.parse(JSON.stringify(rawBookmarks, storageReplacer));
+        o.data.snapshots = JSON.parse(JSON.stringify(rawSnapshots, storageReplacer));
         state.items = o.data.items;
         delete o.data.historyStack;
         delete o.data.historyIndex;
@@ -814,10 +883,17 @@ function _remapBundleCrossBoardRefs(data, boardType, boardIdRemap) {
                     const remapped = boardIdRemap.get(String(item.ganttLink.projectId));
                     if (remapped) item.ganttLink.projectId = remapped;
                 }
+                if (item.type === 'portal' && item.targetBoardId != null) {
+                    const remappedPortal = boardIdRemap.get(String(item.targetBoardId));
+                    if (remappedPortal) item.targetBoardId = remappedPortal;
+                }
                 if (Array.isArray(item.items)) walkItems(item.items);
             });
         };
         walkItems(data.items);
+        if (Array.isArray(data.snapshots)) {
+            data.snapshots.forEach((snap) => walkItems(snap?.items));
+        }
     } else if (boardType === 'storyflow') {
         if (data.linkedGanttBoardId != null) {
             const remapped = boardIdRemap.get(String(data.linkedGanttBoardId));
@@ -987,13 +1063,54 @@ async function _extractBundleZipMediaForReadonly(zip, rootDir, manifest, existin
         }
     }
 
-    return { extractedImages, extractedVideos, imgRemap, vidRemap };
+    const extractedFiles = {};
+    const fileRemap = {};
+    const manifestFiles = (manifest?.media && manifest.media.files && typeof manifest.media.files === 'object')
+        ? manifest.media.files
+        : {};
+    for (const [key, metaVal] of Object.entries(manifestFiles)) {
+        const cleanRel = typeof metaVal === 'string' ? metaVal.trim() : String(metaVal?.path || '').trim();
+        const entry = cleanRel ? (zip.file(rootDir + cleanRel) || zip.file(cleanRel)) : null;
+        if (entry) {
+            const rawBlob = await entry.async('blob');
+            const mime = String(metaVal?.mime || rawBlob.type || 'application/octet-stream');
+            const typedBlob = rawBlob.type === mime ? rawBlob : new Blob([rawBlob], { type: mime });
+            let targetKey = key;
+            const currentFiles = { ...(state.globalFileCache || {}), ...extractedFiles };
+            if (!_isSafeImportedCacheKey(targetKey) || Object.prototype.hasOwnProperty.call(currentFiles, targetKey)) {
+                targetKey = _allocateUniqueCacheKey(currentFiles, 'bundle_file');
+            }
+            extractedFiles[targetKey] = {
+                blob: typedBlob,
+                name: String(metaVal?.name || cleanRel.split('/').pop() || 'attachment'),
+                mime,
+                size: Number(metaVal?.size) || typedBlob.size || 0,
+            };
+            if (key) fileRemap[key] = targetKey;
+            if (cleanRel) fileRemap[cleanRel] = targetKey;
+        }
+    }
+
+    return { extractedImages, extractedVideos, extractedFiles, imgRemap, vidRemap, fileRemap };
 }
 
-export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, includeMoodprompts = true } = {}) {
+function _fileExtensionFromMeta(entry, blob) {
+    const mime = String(entry?.mime || blob?.type || '').toLowerCase();
+    if (mime.includes('pdf')) return 'pdf';
+    if (mime.includes('webm')) return 'webm';
+    if (mime.includes('ogg')) return 'ogg';
+    if (mime.includes('mpeg')) return 'mp3';
+    if (mime.includes('wav')) return 'wav';
+    const name = String(entry?.name || '');
+    const m = /\.([a-z0-9]{1,8})$/i.exec(name);
+    return m ? m[1].toLowerCase() : 'bin';
+}
+
+export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, includeMoodprompts = true, optimizeForShare = false } = {}) {
     const group = getProjectGroup(groupId);
     const boards = group ? getBoardsInGroup(group.id) : [];
     if (!group || boards.length === 0) return null;
+    const packOpts = optimizeForShare ? { maxDimension: 2048, quality: 0.84 } : {};
 
     // Sync active board live canvas state before packaging
     const activeBoard = state.projects.find((p) => p && String(p.id) === String(state.activeProjectId));
@@ -1015,6 +1132,7 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
     const zip = new window.JSZip();
     const mediaImgFolder = zip.folder('media/images');
     const mediaVidFolder = zip.folder('media/videos');
+    const mediaFilesFolder = zip.folder('media/files');
 
     const canonicalByDataUrl = new Map();
     const usedImgKeys = new Set();
@@ -1024,6 +1142,8 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
 
     const usedVidKeys = new Set();
     const mediaVideosManifest = {};
+    const usedFileKeys = new Set();
+    const mediaFilesManifest = {};
 
     const registerImageRef = (preferredKey, rawRef) => {
         let dataUrl = null;
@@ -1059,7 +1179,7 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
         canonicalByDataUrl.set(dataUrl, rec);
 
         packPromises.push(
-            packImageEntryForZip(mediaImgFolder, key, dataUrl, tempImgCache).then(() => {
+            packImageEntryForZip(mediaImgFolder, key, dataUrl, tempImgCache, packOpts).then(() => {
                 const rawRel = tempImgCache[key];
                 const finalPath = (typeof rawRel === 'string' && rawRel.startsWith('images/'))
                     ? 'media/' + rawRel
@@ -1087,18 +1207,41 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
         return videoId;
     };
 
+    const registerFileRef = (fileId) => {
+        if (!fileId || typeof fileId !== 'string') return null;
+        if (mediaFilesManifest[fileId]) return fileId;
+        const meta = getFileMeta(fileId);
+        const blob = meta?.blob || getFileBlob(fileId);
+        if (!blob) return null;
+        if (usedFileKeys.has(fileId)) return fileId;
+        usedFileKeys.add(fileId);
+        const ext = _fileExtensionFromMeta(meta, blob);
+        const relPath = `media/files/${fileId}.${ext}`;
+        mediaFilesFolder.file(`${fileId}.${ext}`, blob);
+        mediaFilesManifest[fileId] = {
+            path: relPath,
+            name: meta?.name || `${fileId}.${ext}`,
+            mime: meta?.mime || blob.type || 'application/octet-stream',
+            size: Number(meta?.size) || blob.size || 0,
+        };
+        return fileId;
+    };
+
     const boardPayloads = [];
     for (let i = 0; i < boards.length; i++) {
         const b = boards[i];
         let boardData;
         const boardImgEntries = new Set();
         const boardVidIds = new Set();
+        const boardFileIds = new Set();
 
         if (b.type === 'moodinfinite') {
             const rawItems = Array.isArray(b.data?.items) ? b.data.items : [];
             const serializedItems = includeGenMeta ? serializeItems(rawItems) : stripGenMetaFromItems(serializeItems(rawItems));
             boardData = {
                 items: serializedItems,
+                bookmarks: Array.isArray(b.data?.bookmarks) ? b.data.bookmarks : [],
+                snapshots: Array.isArray(b.data?.snapshots) ? b.data.snapshots : [],
                 cameraOffset: b.data?.cameraOffset || { x: 0, y: 0 },
                 cameraZoom: b.data?.cameraZoom || 1,
                 canvasBackgroundColor: b.data?.canvasBackgroundColor || state.defaultCanvasBg,
@@ -1125,6 +1268,10 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
                         const vidKey = registerVideoRef(item.videoId);
                         if (vidKey) boardVidIds.add(vidKey);
                     }
+                    if ((item.type === 'pdf' || item.type === 'audio') && item.fileId) {
+                        const fKey = registerFileRef(item.fileId);
+                        if (fKey) boardFileIds.add(fKey);
+                    }
                     if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
                         Object.values(item.cells).forEach((cell) => {
                             if (cell && cell.imageId) {
@@ -1140,6 +1287,9 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
                 });
             };
             walkItems(boardData.items);
+            if (Array.isArray(boardData.snapshots)) {
+                boardData.snapshots.forEach((snap) => walkItems(snap?.items));
+            }
         } else {
             boardData = JSON.parse(JSON.stringify(b.data || {}, (k, v) => (k === 'historyStack' || k === 'historyIndex') ? undefined : v));
             if (b.type === 'storyflow' && Array.isArray(boardData.frames)) {
@@ -1181,6 +1331,7 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
             data: boardData,
             imgRecs: Array.from(boardImgEntries),
             vidIds: Array.from(boardVidIds),
+            fileIds: Array.from(boardFileIds),
         });
     }
 
@@ -1227,8 +1378,13 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
         bp.vidIds.forEach((vk) => {
             if (mediaVideosManifest[vk]) gVid[vk] = mediaVideosManifest[vk];
         });
+        const gFile = {};
+        bp.fileIds.forEach((fk) => {
+            if (mediaFilesManifest[fk]) gFile[fk] = mediaFilesManifest[fk];
+        });
         bp.data.globalImageCache = gImg;
         bp.data.globalVideoCache = gVid;
+        bp.data.globalFileCache = gFile;
         zip.file(bp.meta.path, JSON.stringify(bp.data, null, 2));
     });
 
@@ -1253,6 +1409,7 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
         media: {
             images: mediaImagesManifest,
             videos: mediaVideosManifest,
+            files: mediaFilesManifest,
         },
     };
 
@@ -1302,7 +1459,7 @@ export async function importProjectBundle(zip, fileName = 'Project.moodbundle', 
         throw new Error('Invalid .moodbundle manifest');
     }
 
-    const { extractedImages, extractedVideos, imgRemap, vidRemap } = await _extractBundleZipMediaForReadonly(
+    const { extractedImages, extractedVideos, extractedFiles, imgRemap, vidRemap, fileRemap } = await _extractBundleZipMediaForReadonly(
         zip,
         rootDir,
         manifest,
@@ -1360,9 +1517,18 @@ export async function importProjectBundle(zip, fileName = 'Project.moodbundle', 
             }
             delete data.globalVideoCache;
         }
+        if (data.globalFileCache && typeof data.globalFileCache === 'object') {
+            for (const [k, v] of Object.entries(data.globalFileCache)) {
+                const rel = typeof v === 'string' ? v : v?.path;
+                if (rel && Object.prototype.hasOwnProperty.call(fileRemap, rel)) {
+                    fileRemap[k] = fileRemap[rel];
+                }
+            }
+            delete data.globalFileCache;
+        }
 
         _stripSyncMetadata(data);
-        _rewriteBoardMediaRefs(data, imgRemap, vidRemap);
+        _rewriteBoardMediaRefs(data, imgRemap, vidRemap, fileRemap);
         _rewriteStoryflowImageIds(data, imgRemap);
         _sanitizeImportedBoardData(data, { ...state.globalImageCache, ...extractedImages }, { ...state.globalVideoCache, ...extractedVideos });
 
@@ -1393,6 +1559,10 @@ export async function importProjectBundle(zip, fileName = 'Project.moodbundle', 
     for (const [k, v] of Object.entries(extractedVideos)) {
         state.globalVideoCache[k] = v;
         markMediaCacheDirty('video');
+    }
+    for (const [k, v] of Object.entries(extractedFiles)) {
+        state.globalFileCache[k] = v;
+        markMediaCacheDirty('file');
     }
 
     const baseGroupName = (manifest.projectGroup && manifest.projectGroup.name)
@@ -1657,7 +1827,7 @@ async function _loadSharedBundleFromZip(zip, bundleKey, meta = {}) {
         throw new Error('Invalid shared .moodbundle manifest');
     }
 
-    const { extractedImages, extractedVideos, imgRemap, vidRemap } = await _extractBundleZipMediaForReadonly(zip, rootDir, manifest);
+    const { extractedImages, extractedVideos, extractedFiles, imgRemap, vidRemap, fileRemap } = await _extractBundleZipMediaForReadonly(zip, rootDir, manifest);
     const includeGenMeta = manifest.includeGenMeta === true;
 
     const loadedBoards = [];
@@ -1691,9 +1861,18 @@ async function _loadSharedBundleFromZip(zip, bundleKey, meta = {}) {
             }
             delete data.globalVideoCache;
         }
+        if (data.globalFileCache && typeof data.globalFileCache === 'object') {
+            for (const [k, metaVal] of Object.entries(data.globalFileCache)) {
+                const rel = typeof metaVal === 'string' ? metaVal : metaVal?.path;
+                if (rel && Object.prototype.hasOwnProperty.call(fileRemap, rel)) {
+                    fileRemap[k] = fileRemap[rel];
+                }
+            }
+            delete data.globalFileCache;
+        }
 
         _stripSyncMetadata(data);
-        _rewriteBoardMediaRefs(data, imgRemap, vidRemap);
+        _rewriteBoardMediaRefs(data, imgRemap, vidRemap, fileRemap);
         _rewriteStoryflowImageIds(data, imgRemap);
         _sanitizeImportedBoardData(data, extractedImages, extractedVideos);
 
@@ -1749,6 +1928,7 @@ async function _loadSharedBundleFromZip(zip, bundleKey, meta = {}) {
 
     state.globalImageCache = extractedImages;
     state.globalVideoCache = extractedVideos;
+    state.globalFileCache = extractedFiles;
     state.projectGroups = [groupObj];
     state.projects = loadedBoards;
     _normalizeProjectOrdering();
@@ -1789,6 +1969,7 @@ export async function loadSharedProjectFromBlob(blob, meta = {}) {
     let data = null;
     const extractedImages = {};
     const extractedVideos = {};
+    const extractedFiles = {};
 
     let loadedAsZip = false;
     if (window.JSZip && typeof blob.arrayBuffer === 'function') {
@@ -1832,6 +2013,26 @@ export async function loadSharedProjectFromBlob(blob, meta = {}) {
                     }
                 } else if (_isSafeInlineVideoDataUrl(rel)) {
                     extractedVideos[id] = rel.trim();
+                }
+            }));
+
+            const fileEntries = Object.entries(data.globalFileCache || {});
+            await Promise.all(fileEntries.map(async ([id, metaVal]) => {
+                if (!_isSafeImportedCacheKey(id)) return;
+                const rel = typeof metaVal === 'string' ? metaVal : metaVal?.path;
+                if (typeof rel === 'string' && rel.startsWith('files/')) {
+                    const entry = zip.file(rootDirName + rel) || zip.file(rel);
+                    if (entry) {
+                        const rawBlob = await entry.async('blob');
+                        const mime = String(metaVal?.mime || rawBlob.type || 'application/octet-stream');
+                        const typedBlob = rawBlob.type === mime ? rawBlob : new Blob([rawBlob], { type: mime });
+                        extractedFiles[id] = {
+                            blob: typedBlob,
+                            name: String(metaVal?.name || rel.split('/').pop() || 'attachment'),
+                            mime,
+                            size: Number(metaVal?.size) || typedBlob.size || 0,
+                        };
+                    }
                 }
             }));
         } catch (zipErr) {
@@ -1888,6 +2089,7 @@ export async function loadSharedProjectFromBlob(blob, meta = {}) {
 
     state.globalImageCache = extractedImages;
     state.globalVideoCache = extractedVideos;
+    state.globalFileCache = extractedFiles;
     state.projects = [];
     state.selectedItems = [];
     state.activeProjectId = null;
@@ -2021,6 +2223,7 @@ async function _cloneSharedBundleToLocalWorkspace() {
     const bundleMp = state._sharedBundleMoodprompts;
     const sharedImages = { ...state.globalImageCache };
     const sharedVideos = { ...state.globalVideoCache };
+    const sharedFiles = { ...(state.globalFileCache || {}) };
 
     // Sync active canvas items if currently on a moodinfinite board
     const curActive = bundleBoards.find((p) => p && String(p.id) === String(state.activeProjectId));
@@ -2058,6 +2261,7 @@ async function _cloneSharedBundleToLocalWorkspace() {
 
     const mergedImages = { ...(v2Ws?.imageCache || {}) };
     const mergedVideos = { ...(v2Ws?.videoCache || {}) };
+    const mergedFiles = { ...(v2Ws?.fileCache || {}) };
     const mergedProjects = Array.isArray(v2Ws?.projects) ? v2Ws.projects.slice() : [];
     const mergedGroups = Array.isArray(v2Ws?.projectGroups) ? v2Ws.projectGroups.map((g) => normalizeProjectGroup(g)).filter(Boolean) : [];
     const seenProjectIds = new Set(mergedProjects.map((p) => String(p.id)));
@@ -2082,6 +2286,7 @@ async function _cloneSharedBundleToLocalWorkspace() {
 
     state.globalVideoCache = mergedVideos;
     state.globalImageCache = mergedImages;
+    state.globalFileCache = mergedFiles;
     setSavedCacheSignatures('', '');
     state.sharedWorkers = Array.from(mergedWorkers);
     state.projectGroups = mergedGroups;
@@ -2095,7 +2300,7 @@ async function _cloneSharedBundleToLocalWorkspace() {
         await migrateLegacyMoodpromptTabs(mergedProjects, { activeProjectId: v2Ws?.activeProjectId ?? null });
     }
 
-    // Remap shared images & videos cleanly into local workspace caches
+    // Remap shared images, videos & files cleanly into local workspace caches
     const imgRemap = {};
     for (const [oldId, val] of Object.entries(sharedImages)) {
         if (!val) continue;
@@ -2117,6 +2322,17 @@ async function _cloneSharedBundleToLocalWorkspace() {
         }
         state.globalVideoCache[targetId] = val;
         markMediaCacheDirty('video');
+    }
+    const fileRemap = {};
+    for (const [oldId, val] of Object.entries(sharedFiles)) {
+        if (!val) continue;
+        let targetId = oldId;
+        if (Object.prototype.hasOwnProperty.call(state.globalFileCache, targetId)) {
+            targetId = _allocateUniqueCacheKey(state.globalFileCache, 'copy_file');
+            fileRemap[oldId] = targetId;
+        }
+        state.globalFileCache[targetId] = (val && typeof val === 'object' && !(typeof Blob !== 'undefined' && val instanceof Blob)) ? { ...val } : val;
+        markMediaCacheDirty('file');
     }
 
     state.projects = mergedProjects;
@@ -2145,7 +2361,7 @@ async function _cloneSharedBundleToLocalWorkspace() {
         const newId = boardIdRemap.get(String(b.id)) || nextProjectId();
         let dataClone = JSON.parse(JSON.stringify(b.data || {}, storageReplacer));
         _stripSyncMetadata(dataClone);
-        _rewriteBoardMediaRefs(dataClone, imgRemap, vidRemap);
+        _rewriteBoardMediaRefs(dataClone, imgRemap, vidRemap, fileRemap);
         _rewriteStoryflowImageIds(dataClone, imgRemap);
         _remapBundleCrossBoardRefs(dataClone, b.type, boardIdRemap);
         const clonedBoard = {
@@ -2212,6 +2428,7 @@ export async function cloneSharedBoardToLocalWorkspace() {
 
     const sharedImages = { ...state.globalImageCache };
     const sharedVideos = { ...state.globalVideoCache };
+    const sharedFiles = { ...(state.globalFileCache || {}) };
 
     let clonedData;
     if (activeProj.type === 'moodinfinite') {
@@ -2226,12 +2443,14 @@ export async function cloneSharedBoardToLocalWorkspace() {
 
     const usedImgIds = new Set();
     const usedVidIds = new Set();
+    const usedFileIds = new Set();
     const collectItemMediaIds = (arr) => {
         if (!Array.isArray(arr)) return;
         arr.forEach((item) => {
             if (!item || typeof item !== 'object') return;
             if (item.imageId) usedImgIds.add(item.imageId);
             if (item.videoId) usedVidIds.add(item.videoId);
+            if (item.fileId) usedFileIds.add(item.fileId);
             if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
                 Object.values(item.cells).forEach((cell) => {
                     if (cell && cell.imageId) usedImgIds.add(cell.imageId);
@@ -2245,6 +2464,9 @@ export async function cloneSharedBoardToLocalWorkspace() {
 
     if (activeProj.type === 'moodinfinite') {
         collectItemMediaIds(clonedData.items);
+        if (Array.isArray(clonedData.snapshots)) {
+            clonedData.snapshots.forEach((snap) => collectItemMediaIds(snap?.items));
+        }
     } else if (activeProj.type === 'storyflow') {
         (clonedData.frames || []).forEach((f) => {
             if (f && typeof f.image === 'string' && Object.prototype.hasOwnProperty.call(sharedImages, f.image)) {
@@ -2290,6 +2512,7 @@ export async function cloneSharedBoardToLocalWorkspace() {
 
     const mergedImages = { ...(v2Ws?.imageCache || {}) };
     const mergedVideos = { ...(v2Ws?.videoCache || {}) };
+    const mergedFiles = { ...(v2Ws?.fileCache || {}) };
     const mergedProjects = Array.isArray(v2Ws?.projects) ? v2Ws.projects.slice() : [];
     const seenProjectIds = new Set(mergedProjects.map((p) => String(p.id)));
     const mergedWorkers = new Set(Array.isArray(v2Ws?.sharedWorkers) ? v2Ws.sharedWorkers : []);
@@ -2317,6 +2540,7 @@ export async function cloneSharedBoardToLocalWorkspace() {
 
     state.globalVideoCache = mergedVideos;
     state.globalImageCache = mergedImages;
+    state.globalFileCache = mergedFiles;
     setSavedCacheSignatures('', '');
     state.sharedWorkers = Array.from(mergedWorkers);
     // CRITICAL: Restore visitor's global Moodprompts store BEFORE saveToBrowser() so cloning never wipes it
@@ -2422,12 +2646,26 @@ export async function cloneSharedBoardToLocalWorkspace() {
         markMediaCacheDirty('video');
     });
 
+    const fileRemap = {};
+    usedFileIds.forEach((oldId) => {
+        const val = sharedFiles[oldId];
+        if (val == null) return;
+        let targetId = oldId;
+        if (Object.prototype.hasOwnProperty.call(state.globalFileCache, targetId)) {
+            targetId = _allocateUniqueCacheKey(state.globalFileCache, 'copy_file');
+            fileRemap[oldId] = targetId;
+        }
+        state.globalFileCache[targetId] = (val && typeof val === 'object' && !(typeof Blob !== 'undefined' && val instanceof Blob)) ? { ...val } : val;
+        markMediaCacheDirty('file');
+    });
+
     const rewriteMediaIds = (arr) => {
         if (!Array.isArray(arr)) return;
         arr.forEach((item) => {
             if (!item || typeof item !== 'object') return;
             if (item.imageId && imgRemap[item.imageId]) item.imageId = imgRemap[item.imageId];
             if (item.videoId && vidRemap[item.videoId]) item.videoId = vidRemap[item.videoId];
+            if (item.fileId && fileRemap[item.fileId]) item.fileId = fileRemap[item.fileId];
             if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
                 Object.values(item.cells).forEach((cell) => {
                     if (cell && cell.imageId && imgRemap[cell.imageId]) cell.imageId = imgRemap[cell.imageId];
@@ -2439,6 +2677,9 @@ export async function cloneSharedBoardToLocalWorkspace() {
 
     if (activeProj.type === 'moodinfinite') {
         rewriteMediaIds(clonedData.items);
+        if (Array.isArray(clonedData.snapshots)) {
+            clonedData.snapshots.forEach((snap) => rewriteMediaIds(snap?.items));
+        }
     } else if (activeProj.type === 'storyflow') {
         (clonedData.frames || []).forEach((f) => {
             if (f && typeof f.image === 'string' && imgRemap[f.image]) {

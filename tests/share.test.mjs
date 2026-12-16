@@ -686,6 +686,9 @@ async function runBrowserE2ETests(baseUrl) {
                     url: 'https://example.com/brief',
                 },
             ],
+            bookmarks: [
+                { id: 'bm_e2e_1', name: 'Hero Framing', centerX: 120, centerY: -40, zoom: 1.8 },
+            ],
             cameraOffset: { x: 400, y: 300 },
             cameraZoom: 1,
         }, { img_shared_1: TINY_PNG_BASE64 });
@@ -929,6 +932,45 @@ async function runBrowserE2ETests(baseUrl) {
         });
         assert.deepEqual(untouchedSaved, ['Visitor Private Board']);
 
+        // Fase 3 & 4 Share Viewer: Present, Laser (Z), Bookmark jump (1), and Anchored Comment (x, y)
+        const viewerFase34 = await visitorPage.evaluate(() => ({
+            presentHidden: document.getElementById('share-viewer-present-btn')?.hidden,
+            laserHidden: document.getElementById('share-viewer-laser-btn')?.hidden,
+            bookmarksHidden: document.getElementById('share-viewer-bookmarks-btn')?.hidden,
+            commentPinHidden: document.getElementById('share-viewer-comment-pin-btn')?.hidden,
+        }));
+        assert.equal(viewerFase34.presentHidden, false, 'Share Viewer Present button must be visible');
+        assert.equal(viewerFase34.laserHidden, false, 'Share Viewer Laser button must be visible');
+        assert.equal(viewerFase34.bookmarksHidden, false, 'Share Viewer Bookmarks button must be visible');
+        assert.equal(viewerFase34.commentPinHidden, false, 'Share Viewer Comment Pin button must be visible');
+
+        await visitorPage.keyboard.press('z');
+        await visitorPage.waitForFunction(() => window.getCurrentTool?.() === 'laser');
+        await visitorPage.mouse.move(480, 360);
+        await visitorPage.mouse.down();
+        await visitorPage.mouse.move(620, 410, { steps: 4 });
+        await visitorPage.mouse.up();
+        await visitorPage.keyboard.press('z');
+        const laserAfter = await visitorPage.evaluate(() => ({
+            tool: window.getCurrentTool?.(),
+            itemsCount: window.items.length,
+        }));
+        assert.equal(laserAfter.tool, null);
+        assert.equal(laserAfter.itemsCount, 3, 'Drawing with Laser in Share Viewer must NOT mutate board items');
+
+        await visitorPage.keyboard.press('1');
+        await visitorPage.waitForFunction(() => Math.abs((window.cameraZoom || 1) - 1.8) < 0.08, { timeout: 5000 });
+
+        await visitorPage.click('#share-viewer-comment-pin-btn');
+        await visitorPage.waitForFunction(() => window.getCurrentTool?.() === 'shareComment');
+        await visitorPage.mouse.click(640, 390);
+        await visitorPage.waitForFunction(() => !document.getElementById('share-comment-composer')?.hidden);
+        await visitorPage.type('#share-comment-author-input', 'Visitante Pin');
+        await visitorPage.type('#share-comment-body-input', 'Revisar contraste en el héroe');
+        await visitorPage.click('#share-comment-submit-btn');
+        await visitorPage.waitForFunction(() => document.querySelectorAll('#canvas-comment-pins-layer .share-comment-pin').length === 1);
+        await visitorPage.keyboard.press('Escape');
+
         // Client submits Round 1 changes_requested review via UI (with XSS payload in reviewerContact for M-42!)
         const xssContact = 'cliente@estudio.com <img src=x onerror="window.__contactXss=1">';
         await visitorPage.click('#share-viewer-review-btn');
@@ -1009,6 +1051,18 @@ async function runBrowserE2ETests(baseUrl) {
         assert.equal(roundGroups[1].heading, 'Ronda 1', `Expected second group heading "Ronda 1", got "${roundGroups[1].heading}"`);
         assert.deepEqual(roundGroups[1].comments, ['Cambiar tono dorado a cobre']);
         await ownerPage.click('#share-dialog-close-btn');
+
+        // Owner loads anchored comment pin from D1, resolves it, and deletes it
+        await ownerPage.evaluate(() => window.MoodProductivity?.refreshShareComments?.());
+        await ownerPage.waitForFunction(() => document.querySelectorAll('#canvas-comment-pins-layer .share-comment-pin').length === 1);
+        await ownerPage.click('#canvas-comment-pins-layer .share-comment-pin');
+        await ownerPage.waitForFunction(() => !document.getElementById('share-comment-thread')?.hidden);
+        const threadText = await ownerPage.$eval('#share-comment-thread .share-comment-thread-body', (el) => el.textContent);
+        assert.equal(threadText, 'Revisar contraste en el héroe');
+        await ownerPage.click('#share-comment-thread .share-comment-action-btn:not(.share-comment-action-btn--danger)');
+        await ownerPage.waitForFunction(() => document.querySelector('#canvas-comment-pins-layer .share-comment-pin')?.classList.contains('is-resolved'));
+        await ownerPage.click('#share-comment-thread .share-comment-action-btn--danger');
+        await ownerPage.waitForFunction(() => document.querySelectorAll('#canvas-comment-pins-layer .share-comment-pin').length === 0);
 
         // Test Visitor clicking "Hacer copia editable" (must merge with visitor workspace & remap colliding img_shared_1!)
         await visitorPage.click('#share-viewer-clone-btn');
@@ -1433,6 +1487,55 @@ async function runBrowserE2ETests(baseUrl) {
             } finally {
                 await mpCloneCtx.close();
             }
+        }
+
+        // Fase 3: Share Viewer Presentation Mode + Laser Overlay
+        {
+            const presentBuf = await buildMoodZipBuffer({
+                items: [
+                    { id: 'fr_1', type: 'frame', title: 'Acto 1', order: 0, x: -200, y: -150, width: 400, height: 300, color: '#D4A359' },
+                    { id: 'bx_1', type: 'box', x: -120, y: -80, width: 200, height: 120, color: '#D4A359', style: 'fill' },
+                ],
+                cameraOffset: { x: 400, y: 300 },
+                cameraZoom: 1,
+            });
+            await seedMock(baseUrl, {
+                files: {
+                    e2e_present_board: {
+                        ownerSub: 'owner-e2e',
+                        name: 'Present.mood',
+                        canShare: true,
+                        publicReadable: true,
+                        bytesBase64: presentBuf.toString('base64'),
+                    },
+                },
+            });
+            const presentShare = await createViaApi({
+                driveFileId: 'e2e_present_board',
+                boardTitle: 'Deck Presentación',
+                boardType: 'moodinfinite',
+                accessMode: 'view',
+                allowApproval: false,
+            });
+            const presentPage = await visitorCtx.newPage();
+            trackErrors(presentPage);
+            await presentPage.setViewport({ width: 1280, height: 720 });
+            await presentPage.goto(`${baseUrl}/?share=${encodeURIComponent(presentShare.id)}`, { waitUntil: 'domcontentloaded' });
+            await presentPage.waitForFunction(() => !document.getElementById('share-viewer-present-btn')?.hidden);
+            await presentPage.click('#share-viewer-present-btn');
+            await presentPage.waitForFunction(() => !document.getElementById('presentation-overlay')?.hidden);
+            const presTitle = await presentPage.$eval('#presentation-slide-title', (el) => el.textContent.trim());
+            assert.equal(presTitle, 'Acto 1');
+            await presentPage.click('#presentation-laser-btn');
+            const laserPressed = await presentPage.$eval('#presentation-laser-btn', (el) => el.getAttribute('aria-pressed'));
+            assert.equal(laserPressed, 'true');
+            await presentPage.mouse.move(400, 300);
+            await presentPage.mouse.down();
+            await presentPage.mouse.move(520, 350, { steps: 3 });
+            await presentPage.mouse.up();
+            await presentPage.keyboard.press('Escape');
+            await presentPage.waitForFunction(() => document.getElementById('presentation-overlay')?.hidden === true);
+            await presentPage.close();
         }
 
         await ownerCtx.close();

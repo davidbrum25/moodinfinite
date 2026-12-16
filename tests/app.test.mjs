@@ -2140,6 +2140,7 @@ try {
     await assertMilestone4AContractAndLegacyPaths(page);
     await assertLayerHiddenPersistence(page);
     await assertFase2TactileInteractions(page);
+    await assertFase3And4Features(page);
 
     const lateErrors = pageErrors.filter(isFirstParty);
     assert.deepEqual(lateErrors, [], `first-party errors:\n${lateErrors.join('\n')}`);
@@ -3459,8 +3460,9 @@ async function measureFittedItems(page, sceneItems) {
                 }
             }
         }
-        const chrome = ['tabs-bar', 'left-bar', 'canvas-minimap', 'canvas-fit-view-btn', 'canvas-zoom-readout'].map((id) => {
+        const chrome = ['tabs-bar', 'left-bar', 'share-viewer-bar', 'canvas-nav-panel', 'canvas-minimap', 'canvas-fit-view-btn', 'canvas-zoom-readout'].map((id) => {
             const el = document.getElementById(id);
+            if (!el) return null;
             const r = el.getBoundingClientRect();
             const cs = getComputedStyle(el);
             return {
@@ -3473,7 +3475,7 @@ async function measureFittedItems(page, sceneItems) {
                 h: r.height,
                 hidden: el.hidden || cs.display === 'none' || cs.visibility === 'hidden',
             };
-        });
+        }).filter(Boolean);
         const zoom = cameraZoom;
         const dpr = window.devicePixelRatio;
         showGrid = prevGrid;
@@ -14884,6 +14886,309 @@ async function assertFase2TactileInteractions(page) {
     assert.ok(arrowCheck.svg.includes('<path d="M120,220 Q') && arrowCheck.svg.includes('<polygon points="320,220'), 'SVG export must include curved arrow path and sharp polygon dart');
 
     console.log('Fase 2 tactile interactions passed.');
+}
+
+async function assertFase3And4Features(page) {
+    console.log('\nRunning Fase 3 & 4 features verification...');
+
+    await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
+    await page.evaluate(() => {
+        const idx = projects.findIndex((p) => p && p.type === 'moodinfinite');
+        if (idx >= 0) switchTab(projects[idx].id, { force: true });
+    });
+    await settleForHitTest(page);
+
+    // 1. Pre-Fase 3: Storyflow icon-only Send-to-Moodgantt button + tooltip
+    await page.evaluate(() => {
+        createNewProject('storyflow');
+    });
+    await page.waitForSelector('#storyflow-send-gantt-btn');
+    const storyBtnInfo = await page.evaluate(() => {
+        const btn = document.getElementById('storyflow-send-gantt-btn');
+        const br = btn.getBoundingClientRect();
+        const textOnly = Array.from(btn.childNodes)
+            .filter((n) => n.nodeType === 3)
+            .map((n) => n.textContent.trim())
+            .join('');
+        return {
+            textOnly,
+            hasSpanText: Boolean(btn.querySelector('span')?.textContent?.trim()),
+            title: btn.getAttribute('title') || '',
+            ariaLabel: btn.getAttribute('aria-label') || '',
+            overflowX: btn.scrollWidth > btn.clientWidth + 1,
+            width: br.width,
+            height: br.height,
+        };
+    });
+    assert.equal(storyBtnInfo.textOnly, '', 'Storyflow send-to-Moodgantt button must be icon-only without raw text node');
+    assert.equal(storyBtnInfo.hasSpanText, false, 'Storyflow send-to-Moodgantt button must not render visible text span');
+    assert.ok(storyBtnInfo.title.length > 0 && storyBtnInfo.ariaLabel.length > 0, 'Storyflow button must keep tooltip/aria-label');
+    assert.equal(storyBtnInfo.overflowX, false, 'Storyflow icon-only button must not overflow horizontally');
+
+    // Return to fresh moodinfinite board
+    await page.evaluate(() => {
+        const mi = createNewProject('moodinfinite');
+        switchTab(mi.id, { force: true });
+    });
+    await settleForHitTest(page);
+
+    // 2. Pre-Fase 3: Blender-style Command Palette shortcut badges
+    await page.evaluate(() => window.openCommandPalette?.({ query: '>' }));
+    await page.waitForSelector('#command-palette-dialog[open] .cmd-result-item');
+    const cmdInfo = await page.evaluate(() => {
+        const badges = Array.from(document.querySelectorAll('#command-palette-dialog .cmd-result-shortcut')).map((el) => el.textContent.trim());
+        const firstText = document.getElementById('cmd-palette-results')?.textContent || '';
+        return { badgeCount: badges.length, badges, hasZ: badges.includes('Z'), hasW: badges.includes('W'), firstText };
+    });
+    assert.ok(cmdInfo.badgeCount >= 5, `Command palette must render shortcut kbd badges, got ${cmdInfo.badgeCount}`);
+    assert.ok(cmdInfo.hasZ && cmdInfo.hasW, `Command palette must show Z and W hotkeys, got ${cmdInfo.badges.join(', ')}`);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('command-palette-dialog')?.open);
+
+    // 3. Fase 3: Unified Navigation Panel, Zoom Menu, Persisted Shift+O Minimap & Back-to-Content Pill
+    const navFlat = await page.evaluate(() => {
+        const panel = document.getElementById('canvas-nav-panel');
+        const fit = document.getElementById('canvas-fit-view-btn');
+        const zoom = document.getElementById('canvas-zoom-readout');
+        return {
+            exists: Boolean(panel),
+            fitRadius: fit ? getComputedStyle(fit).borderRadius : '',
+            fitShadow: fit ? getComputedStyle(fit).boxShadow : '',
+            zoomRadius: zoom ? getComputedStyle(zoom).borderRadius : '',
+        };
+    });
+    assert.equal(navFlat.exists, true);
+    assert.equal(navFlat.fitRadius, '0px');
+    assert.equal(navFlat.fitShadow, 'none');
+    assert.equal(navFlat.zoomRadius, '0px');
+
+    await page.click('#canvas-zoom-menu-btn');
+    await page.waitForFunction(() => !document.getElementById('canvas-zoom-menu')?.hidden);
+    await page.click('#canvas-zoom-menu button[data-zoom-preset="2"]');
+    await page.waitForFunction(() => document.getElementById('canvas-zoom-readout')?.textContent?.trim() === '200%');
+    await page.click('#canvas-zoom-readout');
+    await page.waitForFunction(() => document.getElementById('canvas-zoom-readout')?.textContent?.trim() === '100%');
+
+    // Add anchor item so minimap renders, then verify Shift+O toggles minimap and persists setting
+    await page.evaluate(() => {
+        items.push({ id: 'f3-anchor-box', type: 'box', x: 0, y: 0, width: 140, height: 100, color: '#D4A359', opacity: 1, rotation: 0, isPinned: false });
+        draw();
+        syncCanvasChrome();
+    });
+    const mmBefore = await page.evaluate(() => document.getElementById('canvas-minimap').hidden);
+    assert.equal(mmBefore, false, 'Minimap should be visible when board has items before Shift+O');
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('O');
+    await page.keyboard.up('Shift');
+    await page.waitForFunction((wasHidden) => document.getElementById('canvas-minimap').hidden !== wasHidden, {}, mmBefore);
+    const mmPersisted = await page.evaluate(() => {
+        const s = JSON.parse(localStorage.getItem('moodinfinite-settings') || '{}');
+        return { hidden: document.getElementById('canvas-minimap').hidden, savedCollapsed: Boolean(s.minimapCollapsed) };
+    });
+    assert.equal(mmPersisted.hidden, mmPersisted.savedCollapsed);
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('O');
+    await page.keyboard.up('Shift');
+    await page.waitForFunction(() => document.getElementById('canvas-minimap').hidden === false);
+
+    // Back-to-content pill appears when panned off content & centers back
+    await page.evaluate(() => {
+        cameraOffset.x = -6000;
+        cameraOffset.y = -6000;
+        draw();
+        syncCanvasChrome();
+    });
+    await page.waitForFunction(() => !document.getElementById('canvas-return-to-content-btn')?.hidden);
+    await page.click('#canvas-return-to-content-btn');
+    await page.waitForFunction(() => document.getElementById('canvas-return-to-content-btn')?.hidden === true, { timeout: 5000 });
+
+    // 4. Fase 3: Laser (Z) & Hand (Shift+H) tools
+    await page.keyboard.press('z');
+    assert.equal(await page.evaluate(() => window.getCurrentTool?.()), 'laser');
+    const cRect = await page.$eval('#moodboard-canvas', (el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    const beforeLaserCount = await page.evaluate(() => items.length);
+    await page.mouse.move(cRect.x - 40, cRect.y);
+    await page.mouse.down();
+    await page.mouse.move(cRect.x + 60, cRect.y + 30, { steps: 4 });
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => items.length), beforeLaserCount, 'Laser pointer must not create persistent board items');
+
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('H');
+    await page.keyboard.up('Shift');
+    assert.equal(await page.evaluate(() => window.getCurrentTool?.()), 'hand');
+    const panBefore = await page.evaluate(() => ({ x: cameraOffset.x * cameraZoom, y: cameraOffset.y * cameraZoom }));
+    await page.mouse.move(cRect.x, cRect.y);
+    await page.mouse.down();
+    await page.mouse.move(cRect.x + 80, cRect.y + 50, { steps: 3 });
+    await page.mouse.up();
+    const panAfter = await page.evaluate(() => ({ x: cameraOffset.x * cameraZoom, y: cameraOffset.y * cameraZoom }));
+    assert.ok(Math.hypot(panAfter.x - panBefore.x, panAfter.y - panBefore.y) > 40, 'Hand tool left-drag must pan camera');
+    await page.keyboard.press('Escape');
+
+    // 5. Fase 4: Portal Card (W) + Breadcrumb Back
+    const parentId = await page.evaluate(() => window.__moodinfinite.activeProjectId);
+    await page.evaluate(() => window.MoodProductivity.openPortalPickerAt({ x: 220, y: 120 }));
+    await page.waitForSelector('#portal-picker-dialog[open]');
+    await page.select('#portal-picker-board-select', '__create_new_board__');
+    await page.$eval('#portal-picker-new-name', (el) => { el.value = 'Sub-Canvas Destino'; });
+    await page.type('#portal-picker-title-input', 'Ir a Sub-Canvas');
+    await page.click('#portal-picker-confirm-btn');
+    await page.waitForFunction(() => !document.getElementById('portal-picker-dialog')?.open);
+    const portalItemRes = await page.evaluate(() => {
+        const p = items.find((it) => it && it.type === 'portal');
+        return { id: p?.id, title: p?.title, targetBoardId: p?.targetBoardId };
+    });
+    assert.equal(portalItemRes.title, 'Ir a Sub-Canvas');
+    await page.evaluate(() => {
+        const p = items.find((it) => it && it.type === 'portal');
+        window.MoodProductivity.openPortalItem(p);
+    });
+    await page.waitForFunction((tid) => String(window.__moodinfinite.activeProjectId) === String(tid) && !document.getElementById('portal-breadcrumb-bar')?.hidden, {}, portalItemRes.targetBoardId);
+    await page.click('#portal-breadcrumb-bar .portal-breadcrumb-back');
+    await page.waitForFunction((pid) => String(window.__moodinfinite.activeProjectId) === String(pid) && document.getElementById('portal-breadcrumb-bar')?.hidden, {}, parentId);
+
+    // 6. Fase 4: Lightweight Typed Table Card (inline status cycle + modal editor + auto-sum)
+    await page.evaluate(() => {
+        window.MoodProductivity.createDefaultTableAt({ x: 400, y: 200 });
+    });
+    const beforeTbl = await page.evaluate(() => {
+        const tbl = items.find((i) => i && i.type === 'table');
+        return { id: tbl?.id, status0: tbl?.rows?.[0]?.cells?.c2, w: tbl?.width, h: tbl?.height };
+    });
+    assert.ok(beforeTbl.id && beforeTbl.w >= 280 && beforeTbl.h > 100);
+    await page.evaluate(() => {
+        const tbl = items.find((i) => i && i.type === 'table');
+        window.MoodProductivity.cycleTableStatusCell(tbl, 0, 1);
+    });
+    const cycledStatus = await page.evaluate(() => items.find((i) => i && i.type === 'table')?.rows?.[0]?.cells?.c2);
+    assert.notEqual(cycledStatus, beforeTbl.status0, 'cycleTableStatusCell must advance status value');
+
+    await page.evaluate(() => {
+        const tbl = items.find((i) => i && i.type === 'table');
+        window.MoodProductivity.openTableEditor(tbl);
+    });
+    await page.waitForSelector('#table-editor-dialog[open]');
+    await page.$eval('#table-editor-title', (el) => { el.value = 'Presupuesto Rodaje'; });
+    await page.click('#table-editor-add-row-btn');
+    await page.click('#table-editor-save-btn');
+    await page.waitForFunction(() => !document.getElementById('table-editor-dialog')?.open);
+    const afterTbl = await page.evaluate(() => {
+        const tbl = items.find((i) => i && i.type === 'table');
+        return { title: tbl?.title, rowCount: tbl?.rows?.length };
+    });
+    assert.equal(afterTbl.title, 'Presupuesto Rodaje');
+    assert.equal(afterTbl.rowCount, 4);
+
+    // 7. Fase 4: Camera Bookmarks (Shift+B, 1-9 jump)
+    await page.evaluate(() => {
+        cameraOffset.x = 120;
+        cameraOffset.y = 80;
+        cameraZoom = 1;
+        syncCanvasChrome();
+    });
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('B');
+    await page.keyboard.up('Shift');
+    await page.waitForFunction(() => !document.getElementById('bookmarks-panel')?.hidden);
+    await page.type('#bookmark-name-input', 'Vista General');
+    await page.click('#bookmark-save-btn');
+    await page.waitForFunction(() => document.querySelectorAll('#bookmarks-list .productivity-list-row').length === 1);
+    await page.evaluate(() => {
+        cameraOffset.x = -900;
+        cameraOffset.y = -400;
+        cameraZoom = 2.2;
+        syncCanvasChrome();
+    });
+    await page.keyboard.press('1');
+    await page.waitForFunction(() => Math.abs((window.cameraZoom || 1) - 1) < 0.08, { timeout: 5000 });
+    await page.click('#bookmarks-close-btn');
+
+    // 8. Fase 4: Named Local Snapshots (Y) + Undoable Restore
+    await page.keyboard.press('y');
+    await page.waitForFunction(() => !document.getElementById('snapshots-panel')?.hidden);
+    await page.type('#snapshot-name-input', 'Checkpoint 1');
+    await page.click('#snapshot-save-btn');
+    await page.waitForFunction(() => document.querySelectorAll('#snapshots-list .productivity-list-row').length === 1);
+    const snapBeforeCount = await page.evaluate(() => items.length);
+    await page.evaluate(() => {
+        items = items.filter((i) => i.id !== 'f3-anchor-box');
+        saveStateForUndo();
+        draw();
+    });
+    assert.equal(await page.evaluate(() => items.length), snapBeforeCount - 1);
+    await page.click('#snapshots-list .productivity-row-action');
+    await page.waitForFunction((expected) => items.length === expected, {}, snapBeforeCount);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('z');
+    await page.keyboard.up('Control');
+    await page.waitForFunction((expected) => items.length === expected - 1, {}, snapBeforeCount);
+    await page.click('#snapshots-close-btn');
+
+    // 9. Fase 4: Offline PDF & Voice Note Cards + IDB Persistence
+    const mediaCardsRes = await page.evaluate(async () => {
+        const pdfFile = new File(['%PDF-1.4\n%test\n'], 'storyboard_spec.pdf', { type: 'application/pdf' });
+        const audioFile = new File([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0])], 'director_note.webm', { type: 'audio/webm' });
+        const pdfCreated = window.MoodProductivity.importPdfFiles([pdfFile], { x: 100, y: 340 });
+        const audioCreated = await window.MoodProductivity.importAudioFiles([audioFile], { x: 420, y: 340 }, 12);
+        await saveToBrowser();
+        const ws = await window.MoodStorage.loadWorkspace({ applyToState: false });
+        return {
+            pdfCount: pdfCreated.length,
+            audioCount: audioCreated.length,
+            pdfFileId: pdfCreated[0]?.fileId,
+            audioFileId: audioCreated[0]?.fileId,
+            idbHasPdf: Boolean(pdfCreated[0]?.fileId && ws?.fileCache?.[pdfCreated[0].fileId]),
+            idbHasAudio: Boolean(audioCreated[0]?.fileId && ws?.fileCache?.[audioCreated[0].fileId]),
+        };
+    });
+    assert.equal(mediaCardsRes.pdfCount, 1);
+    assert.equal(mediaCardsRes.audioCount, 1);
+    assert.equal(mediaCardsRes.idbHasPdf, true, 'PDF blob must persist in IndexedDB fileCache');
+    assert.equal(mediaCardsRes.idbHasAudio, true, 'Audio blob must persist in IndexedDB fileCache');
+
+    await page.evaluate(() => {
+        const pdfItem = items.find((i) => i && i.type === 'pdf');
+        window.MoodProductivity.openPdfViewer(pdfItem);
+    });
+    await page.waitForSelector('#pdf-viewer-dialog[open]');
+    const pdfSrc = await page.$eval('#pdf-viewer-frame', (el) => el.getAttribute('src') || el.src || '');
+    assert.ok(pdfSrc.startsWith('blob:'), `PDF viewer iframe src must use blob: URL, got ${pdfSrc}`);
+    await page.click('#pdf-viewer-close-btn');
+    await page.waitForFunction(() => !document.getElementById('pdf-viewer-dialog')?.open);
+
+    // 10. Responsive non-overlap between #legal-links-pill and #canvas-nav-panel
+    for (const vp of [
+        { name: 'desktop-1280x720', width: 1280, height: 720, isMobile: false, hasTouch: false },
+        { name: 'mobile-390x844', width: 390, height: 844, isMobile: true, hasTouch: true },
+        { name: 'landscape-667x375', width: 667, height: 375, isMobile: true, hasTouch: true },
+    ]) {
+        await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.isMobile, hasTouch: vp.hasTouch });
+        await page.evaluate(() => {
+            if (typeof updateMobileBottomToolbarHeight === 'function') updateMobileBottomToolbarHeight();
+            syncCanvasChrome();
+        });
+        await settleForHitTest(page);
+        const navOverlap = await page.evaluate(() => {
+            const pill = document.getElementById('legal-links-pill').getBoundingClientRect();
+            const nav = document.getElementById('canvas-nav-panel').getBoundingClientRect();
+            const overlap = !(pill.right <= nav.left || pill.left >= nav.right || pill.bottom <= nav.top || pill.top >= nav.bottom);
+            return {
+                overlap,
+                pillInside: pill.left >= 0 && pill.right <= window.innerWidth + 1 && pill.top >= 0 && pill.bottom <= window.innerHeight + 1,
+                navInside: nav.left >= 0 && nav.right <= window.innerWidth + 1 && nav.top >= 0 && nav.bottom <= window.innerHeight + 1,
+            };
+        });
+        assert.equal(navOverlap.overlap, false, `${vp.name}: #legal-links-pill overlaps #canvas-nav-panel`);
+        assert.equal(navOverlap.pillInside, true, `${vp.name}: #legal-links-pill clipped outside viewport`);
+        assert.equal(navOverlap.navInside, true, `${vp.name}: #canvas-nav-panel clipped outside viewport`);
+    }
+
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    console.log('Fase 3 & 4 features verification passed.');
 }
 
 
