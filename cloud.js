@@ -1607,12 +1607,25 @@ const CloudSync = (() => {
                 const localVideoCache = {};
                 const promises = Array.from(usedIds).map(id => new Promise(res => {
                     const b64 = cache[id];
-                    if (!b64 || !b64.startsWith('data:image')) { localCache[id] = b64; return res(); }
+                    const cachedBlob = (typeof window !== 'undefined' && window.MoodStorage && typeof window.MoodStorage.getMediaBlob === 'function')
+                        ? window.MoodStorage.getMediaBlob(id)
+                        : null;
+                    const srcStr = typeof b64 === 'string' ? b64.trim() : '';
+                    const isDataImg = srcStr.startsWith('data:image');
+                    const isBlobImg = srcStr.startsWith('blob:');
+                    if (!isDataImg && !isBlobImg && !cachedBlob) { localCache[id] = b64; return res(); }
 
-                    const parsed = _parseDataImageUri(b64);
-                    if (parsed && (parsed.ext === 'gif' || parsed.ext === 'svg')) {
-                        imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
-                        localCache[id] = `images/${id}.${parsed.ext}`;
+                    if (isDataImg) {
+                        const parsed = _parseDataImageUri(srcStr);
+                        if (parsed && (parsed.ext === 'gif' || parsed.ext === 'svg')) {
+                            imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
+                            localCache[id] = `images/${id}.${parsed.ext}`;
+                            return res();
+                        }
+                    } else if (cachedBlob && (cachedBlob.type === 'image/gif' || cachedBlob.type === 'image/svg+xml')) {
+                        const ext = cachedBlob.type === 'image/gif' ? 'gif' : 'svg';
+                        imgFolder.file(`${id}.${ext}`, cachedBlob);
+                        localCache[id] = `images/${id}.${ext}`;
                         return res();
                     }
 
@@ -1623,24 +1636,55 @@ const CloudSync = (() => {
                         return res();
                     }
 
+                    let objectUrlForBlob = '';
+                    const loadSrc = (isDataImg || isBlobImg)
+                        ? srcStr
+                        : ((typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && cachedBlob)
+                            ? (objectUrlForBlob = URL.createObjectURL(cachedBlob))
+                            : '');
+                    const cleanup = () => {
+                        if (objectUrlForBlob && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                            try { URL.revokeObjectURL(objectUrlForBlob); } catch (_) {}
+                        }
+                    };
+                    const fallbackToDataUrl = () => {
+                        if (isDataImg) {
+                            localCache[id] = b64;
+                            return res();
+                        }
+                        const resolver = typeof window !== 'undefined' && window.MoodStorage && typeof window.MoodStorage.resolveImageDataUrl === 'function'
+                            ? window.MoodStorage.resolveImageDataUrl(id)
+                            : Promise.resolve('');
+                        Promise.resolve(resolver).then((url) => {
+                            if (url) localCache[id] = url;
+                            else if (b64 !== undefined && !isBlobImg) localCache[id] = b64;
+                            res();
+                        }).catch(() => res());
+                    };
+                    if (!loadSrc) return fallbackToDataUrl();
+
                     const img = new Image();
                     img.onload = () => {
                         const c = document.createElement('canvas');
                         c.width = img.width; c.height = img.height;
                         c.getContext('2d').drawImage(img, 0, 0);
                         c.toBlob(blob => {
+                            cleanup();
                             if (blob) {
                                 _webpBlobCache[id] = blob; // Cache the compressed blob
                                 imgFolder.file(`${id}.webp`, blob);
                                 localCache[id] = `images/${id}.webp`;
+                                res();
                             } else {
-                                localCache[id] = b64;
+                                fallbackToDataUrl();
                             }
-                            res();
                         }, 'image/webp', 0.9);
                     };
-                    img.onerror = res;
-                    img.src = b64;
+                    img.onerror = () => {
+                        cleanup();
+                        fallbackToDataUrl();
+                    };
+                    img.src = loadSrc;
                 }));
 
                 const videoFolder = rootDir.folder('videos');
@@ -1760,15 +1804,27 @@ const CloudSync = (() => {
 
         const packTasks = Array.from(usedIds).map((id) => new Promise((res) => {
             const b64 = cache[id];
-            if (!b64 || typeof b64 !== 'string' || !b64.startsWith('data:image')) {
+            const cachedBlob = (typeof window !== 'undefined' && window.MoodStorage && typeof window.MoodStorage.getMediaBlob === 'function')
+                ? window.MoodStorage.getMediaBlob(id)
+                : null;
+            const srcStr = typeof b64 === 'string' ? b64.trim() : '';
+            const isDataImg = srcStr.startsWith('data:image');
+            const isBlobImg = srcStr.startsWith('blob:');
+            if (!isDataImg && !isBlobImg && !cachedBlob) {
                 if (b64 !== undefined) localCache[id] = b64;
                 return res();
             }
 
-            const parsed = _parseDataImageUri(b64);
+            const parsed = isDataImg ? _parseDataImageUri(srcStr) : null;
             if (parsed && (parsed.ext === 'gif' || parsed.ext === 'svg')) {
                 imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
                 localCache[id] = `images/${id}.${parsed.ext}`;
+                return res();
+            }
+            if (!isDataImg && cachedBlob && (cachedBlob.type === 'image/gif' || cachedBlob.type === 'image/svg+xml')) {
+                const ext = cachedBlob.type === 'image/gif' ? 'gif' : 'svg';
+                imgFolder.file(`${id}.${ext}`, cachedBlob);
+                localCache[id] = `images/${id}.${ext}`;
                 return res();
             }
 
@@ -1778,15 +1834,38 @@ const CloudSync = (() => {
                 return res();
             }
 
-            if (typeof Image === 'undefined' || typeof document === 'undefined') {
+            const fallbackUnpacked = () => {
                 if (parsed) {
                     imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
                     localCache[id] = `images/${id}.${parsed.ext}`;
-                } else {
-                    localCache[id] = b64;
+                    return res();
                 }
-                return res();
+                const resolver = typeof window !== 'undefined' && window.MoodStorage && typeof window.MoodStorage.resolveImageDataUrl === 'function'
+                    ? window.MoodStorage.resolveImageDataUrl(id)
+                    : Promise.resolve('');
+                Promise.resolve(resolver).then((url) => {
+                    if (url) localCache[id] = url;
+                    else if (b64 !== undefined && !isBlobImg) localCache[id] = b64;
+                    res();
+                }).catch(() => res());
+            };
+
+            let objectUrlForBlob = '';
+            const loadSrc = (isDataImg || isBlobImg)
+                ? srcStr
+                : ((typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && cachedBlob)
+                    ? (objectUrlForBlob = URL.createObjectURL(cachedBlob))
+                    : '');
+
+            if (!loadSrc || typeof Image === 'undefined' || typeof document === 'undefined') {
+                return fallbackUnpacked();
             }
+
+            const cleanup = () => {
+                if (objectUrlForBlob && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                    try { URL.revokeObjectURL(objectUrlForBlob); } catch (_) {}
+                }
+            };
 
             const img = new Image();
             img.onload = () => {
@@ -1796,48 +1875,31 @@ const CloudSync = (() => {
                     c.height = img.height || 1;
                     const cctx = c.getContext('2d');
                     if (!cctx || typeof c.toBlob !== 'function') {
-                        if (parsed) {
-                            imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
-                            localCache[id] = `images/${id}.${parsed.ext}`;
-                        } else {
-                            localCache[id] = b64;
-                        }
-                        return res();
+                        cleanup();
+                        return fallbackUnpacked();
                     }
                     cctx.drawImage(img, 0, 0);
                     c.toBlob((blob) => {
+                        cleanup();
                         if (blob) {
                             _webpBlobCache[id] = blob;
                             imgFolder.file(`${id}.webp`, blob);
                             localCache[id] = `images/${id}.webp`;
-                        } else if (parsed) {
-                            imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
-                            localCache[id] = `images/${id}.${parsed.ext}`;
+                            res();
                         } else {
-                            localCache[id] = b64;
+                            fallbackUnpacked();
                         }
-                        res();
                     }, 'image/webp', 0.9);
                 } catch (_) {
-                    if (parsed) {
-                        imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
-                        localCache[id] = `images/${id}.${parsed.ext}`;
-                    } else {
-                        localCache[id] = b64;
-                    }
-                    res();
+                    cleanup();
+                    fallbackUnpacked();
                 }
             };
             img.onerror = () => {
-                if (parsed) {
-                    imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
-                    localCache[id] = `images/${id}.${parsed.ext}`;
-                } else {
-                    localCache[id] = b64;
-                }
-                res();
+                cleanup();
+                fallbackUnpacked();
             };
-            img.src = b64;
+            img.src = loadSrc;
         }));
 
         await Promise.all(packTasks);

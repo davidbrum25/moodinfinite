@@ -13,10 +13,13 @@ import {
     dom,
     callHook,
     hasHook,
+    isItemHidden,
     _hasLiveGanttLink,
     genMetaQueryActive,
     genMetaDimFactor,
 } from './state.js';
+import { getBestImageDrawable } from './media-lod.js';
+import { getStrokePathData } from './freehand.js';
 import {
     captureVideoFrameCache,
     ensureVideoSrc,
@@ -33,6 +36,10 @@ import {
     scheduleVideoMaintenance,
     scheduleVideoSpinnerFrame,
     registerVideoFrameCallback,
+    resizeCanvas,
+    getCanvasViewSize,
+    spatialIndex,
+    syncSpatialIndex,
     screenToWorld,
     getItemBoundingBox,
     _groupHasTextDescendant,
@@ -49,6 +56,8 @@ import {
     connectorItemBounds,
     buildConnectorRoute,
     getNormalizedSelectionBox,
+    getArrowCurveGeometry,
+    _isImageInCropBarMode,
 } from './canvas-core.js';
 
 export const commentIcons = {
@@ -61,6 +70,7 @@ export const commentIcons = {
 };
 
 const svgCache = {};
+const _gpuVideoItems = new Set();
 
 export function getIconImage(icon, color) {
     const key = icon + color;
@@ -85,9 +95,26 @@ function _liveCtx() {
     return cv && typeof cv.getContext === 'function' ? cv.getContext('2d') : null;
 }
 
+function _overlayCanvasEl() {
+    return dom.overlayCanvas || (typeof document !== 'undefined' ? document.getElementById('moodboard-overlay-canvas') : null);
+}
+
+function _overlayCtx() {
+    if (dom.overlayCtx) return dom.overlayCtx;
+    const ov = _overlayCanvasEl();
+    if (ov && typeof ov.getContext === 'function') {
+        dom.overlayCtx = ov.getContext('2d');
+        return dom.overlayCtx;
+    }
+    return null;
+}
+
 function isLiveCanvasCtx(targetCtx) {
     if (!targetCtx) return false;
-    return targetCtx === dom.ctx || targetCtx === state.ctx || (typeof window !== 'undefined' && targetCtx === window.ctx);
+    return targetCtx === dom.ctx
+        || targetCtx === dom.overlayCtx
+        || targetCtx === state.ctx
+        || (typeof window !== 'undefined' && targetCtx === window.ctx);
 }
 
 function _isExportInProgress() {
@@ -107,12 +134,621 @@ export function getEffectiveZoom(targetCtx) {
     return isLiveCanvasCtx(targetCtx) ? (state.cameraZoom || 1) : 1;
 }
 
+function syncWorldDomCamera(viewW, viewH, zoom) {
+    if (typeof document === 'undefined') return;
+    const cameraEl = dom.worldCamera || document.getElementById('canvas-world-camera');
+    if (!cameraEl) return;
+    if (!dom.worldCamera) dom.worldCamera = cameraEl;
+    const tx = viewW / 2 + (-viewW / 2 + state.cameraOffset.x) * zoom;
+    const ty = viewH / 2 + (-viewH / 2 + state.cameraOffset.y) * zoom;
+    const transformStr = `translate3d(${tx}px, ${ty}px, 0) scale(${zoom})`;
+    if (cameraEl._lastTransform !== transformStr) {
+        cameraEl._lastTransform = transformStr;
+        cameraEl.style.transform = transformStr;
+    }
+}
+
+function _clearGpuVideoLayer() {
+    const layer = dom.videoLayer || (typeof document !== 'undefined' ? document.getElementById('canvas-video-layer') : null);
+    for (const item of _gpuVideoItems) {
+        item._inGpuVideoLayer = false;
+        if (item.video) {
+            item.video._inGpuVideoLayer = false;
+            if (layer && item.video.parentNode === layer) {
+                layer.removeChild(item.video);
+            }
+        }
+    }
+    _gpuVideoItems.clear();
+    if (layer) {
+        while (layer.firstChild) {
+            const child = layer.firstChild;
+            child._inGpuVideoLayer = false;
+            layer.removeChild(child);
+        }
+    }
+}
+
+function syncVideoGpuLayer(visibleVideos, viewport, zoom, exporting, activeOverlaySet) {
+    const layer = dom.videoLayer || (typeof document !== 'undefined' ? document.getElementById('canvas-video-layer') : null);
+    if (layer && !dom.videoLayer) dom.videoLayer = layer;
+    if (!layer) {
+        for (const item of _gpuVideoItems) {
+            item._inGpuVideoLayer = false;
+            if (item.video) item.video._inGpuVideoLayer = false;
+        }
+        _gpuVideoItems.clear();
+        return;
+    }
+
+    const eligibleSet = new Set();
+    if (!exporting && zoom >= 0.15 && Array.isArray(visibleVideos)) {
+        for (let i = 0; i < visibleVideos.length; i++) {
+            const item = visibleVideos[i];
+            if (!item || item.type !== 'video' || !item.video) continue;
+            const isPlayingOrPending = Boolean(item.isPlaying || !item.video.paused || item.video._playPending);
+            const keepMountedForScrubOrSeek = Boolean(
+                item._inGpuVideoLayer && (item.video.seeking || state.isScrubbingVideoSlider)
+            );
+            if (
+                !isItemHidden(item) &&
+                !(activeOverlaySet && activeOverlaySet.has(item)) &&
+                (
+                    (isPlayingOrPending && (item.video.readyState >= 2 || item._inGpuVideoLayer)) ||
+                    keepMountedForScrubOrSeek
+                )
+            ) {
+                eligibleSet.add(item);
+            }
+        }
+    }
+
+    const activeVideoNodes = new Set();
+    for (const item of eligibleSet) {
+        if (item.video) activeVideoNodes.add(item.video);
+    }
+
+    // 1. Detach items that are no longer eligible
+    for (const oldItem of _gpuVideoItems) {
+        if (!eligibleSet.has(oldItem)) {
+            const keepPlaying = Boolean(
+                (exporting || (activeOverlaySet && activeOverlaySet.has(oldItem))) &&
+                oldItem.video &&
+                (oldItem.isPlaying || !oldItem.video.paused || oldItem.video._playPending)
+            );
+            oldItem._inGpuVideoLayer = false;
+            _gpuVideoItems.delete(oldItem);
+            const videoReusedByNewItem = Boolean(oldItem.video && activeVideoNodes.has(oldItem.video));
+            if (oldItem.video && !videoReusedByNewItem) {
+                oldItem.video._inGpuVideoLayer = false;
+                if (keepPlaying) {
+                    activeVideoNodes.add(oldItem.video);
+                    oldItem.video.style.visibility = 'hidden';
+                    oldItem.video._lastGpuStyle = '';
+                } else {
+                    if (oldItem.video.parentNode === layer) {
+                        layer.removeChild(oldItem.video);
+                    }
+                    if (!oldItem.video.paused) {
+                        captureVideoFrameCache(oldItem);
+                        oldItem.video.pause();
+                        oldItem.video._playPending = false;
+                    }
+                }
+            }
+        }
+    }
+
+    // Remove any stray video DOM elements not belonging to eligible items
+    for (let i = layer.children.length - 1; i >= 0; i--) {
+        const ch = layer.children[i];
+        if (!activeVideoNodes.has(ch)) {
+            ch._inGpuVideoLayer = false;
+            layer.removeChild(ch);
+        }
+    }
+
+    // 2. Mount & sync eligible playing top-level videos
+    for (const item of eligibleSet) {
+        const video = item.video;
+        if (!video) continue;
+        if (!video.classList.contains('gpu-video-node')) {
+            video.classList.add('gpu-video-node');
+        }
+        if (video.parentNode !== layer) {
+            layer.appendChild(video);
+        }
+        const x = Number.isFinite(item.x) ? item.x : 0;
+        const y = Number.isFinite(item.y) ? item.y : 0;
+        const w = Math.max(1, Number.isFinite(item.width) ? item.width : 0);
+        const h = Math.max(1, Number.isFinite(item.height) ? item.height : 0);
+        const rot = item.rotation || 0;
+        const sx = item.scaleX || 1;
+        const sy = item.scaleY || 1;
+        const op = item.opacity ?? 1;
+        const transformStr = `translate3d(${x}px, ${y}px, 0) rotate(${rot}rad) scale(${sx}, ${sy})`;
+        const styleSig = `${w}|${h}|${op}|${transformStr}`;
+        if (video._lastGpuStyle !== styleSig) {
+            video._lastGpuStyle = styleSig;
+            video.style.visibility = 'visible';
+            video.style.width = `${w}px`;
+            video.style.height = `${h}px`;
+            video.style.opacity = String(op);
+            video.style.transform = transformStr;
+        } else if (video.style.visibility !== 'visible') {
+            video.style.visibility = 'visible';
+        }
+        item._inGpuVideoLayer = true;
+        video._inGpuVideoLayer = true;
+        _gpuVideoItems.add(item);
+    }
+}
+
+function _drawSingleItem(targetCtx, e, viewport, selectedSet, exporting, zoom, navigating) {
+    if (!e || isItemHidden(e)) return;
+    let saved = false;
+    try {
+        targetCtx.save();
+        saved = true;
+        targetCtx.globalAlpha = e.opacity ?? 1;
+
+        if (state.showDropShadow && !navigating && selectedSet.has(e)) {
+            targetCtx.shadowColor = 'rgba(0, 0, 0, 0.4)';
+            targetCtx.shadowBlur = Math.min(18, 15 / zoom);
+            targetCtx.shadowOffsetX = 4 / zoom;
+            targetCtx.shadowOffsetY = 4 / zoom;
+        }
+
+        if (e.type === 'image') drawImageItem(targetCtx, e);
+        else if (e.type === 'video') drawVideoItem(targetCtx, e);
+        else if (e.type === 'arrow') drawArrow(targetCtx, e);
+        else if (e.type === 'text') drawTextItem(targetCtx, e);
+        else if (e.type === 'box') drawBoxItem(targetCtx, e);
+        else if (e.type === 'circle') drawCircleItem(targetCtx, e);
+        else if (e.type === 'measure') drawMeasureItem(targetCtx, e);
+        else if (e.type === 'stroke') drawStrokeItem(targetCtx, e);
+        else if (e.type === 'grid') drawGridItem(targetCtx, e);
+        else if (e.type === 'group') drawGroupItem(targetCtx, e);
+        else if (e.type === 'comment') drawCommentItem(targetCtx, e);
+        else if (e.type === 'link') drawLinkItem(targetCtx, e);
+        else if (e.type === 'textList') drawTextListItem(targetCtx, e);
+        else if (e.type === 'counter') drawCounterItem(targetCtx, e);
+        else if (e.type === 'reroute') drawRerouteItem(targetCtx, e);
+        else if (e.type === 'connector') drawConnectorItem(e, targetCtx, viewport);
+        else if (e.type === 'frame') drawFrameItem(targetCtx, e);
+        else if (e.type === 'genNode') {
+            if (exporting || !isLiveCanvasCtx(targetCtx) || zoom < 0.25) {
+                if (typeof window !== 'undefined' && window.ComfyGenNodeManager) {
+                    window.ComfyGenNodeManager.drawGenNodeOnCanvas(targetCtx, e);
+                }
+            }
+        } else if (e.type === 'moodtone') {
+            if (exporting || !isLiveCanvasCtx(targetCtx) || zoom < 0.25) {
+                if (typeof window !== 'undefined' && window.MoodtoneNodeManager) {
+                    window.MoodtoneNodeManager.drawMoodtoneOnCanvas(targetCtx, e);
+                }
+            }
+        }
+
+        targetCtx.restore();
+        saved = false;
+    } catch (err) {
+        console.error('Error drawing item:', e, err);
+        if (saved) targetCtx.restore();
+    }
+}
+
+function _drawVideoLabelOverlay(targetCtx, item, zoom) {
+    if (!item || item.label == null || item.label === '') return;
+    targetCtx.save();
+    try {
+        const centerX = item.x + item.width / 2;
+        const centerY = item.y + item.height / 2;
+        targetCtx.translate(centerX, centerY);
+        targetCtx.rotate(item.rotation || 0);
+        targetCtx.scale(item.scaleX || 1, item.scaleY || 1);
+        targetCtx.globalAlpha = item.opacity ?? 1;
+
+        const labelText = String(item.label);
+        targetCtx.font = `bold ${14 / zoom}px 'Plus Jakarta Sans', sans-serif`;
+        const textMetrics = targetCtx.measureText(labelText);
+        const padding = 6 / zoom;
+        const labelWidth = textMetrics.width + padding * 2;
+        const labelHeight = 20 / zoom;
+        const labelX = -item.width / 2 + 10 / zoom;
+        const labelY = -item.height / 2 + 10 / zoom;
+
+        targetCtx.fillStyle = state.accentColor;
+        targetCtx.fillRect(labelX, labelY, labelWidth, labelHeight);
+
+        targetCtx.fillStyle = contrastInk(state.accentColor);
+        targetCtx.textAlign = 'left';
+        targetCtx.textBaseline = 'middle';
+        targetCtx.fillText(labelText, labelX + padding, labelY + labelHeight / 2);
+    } finally {
+        targetCtx.restore();
+    }
+}
+
+export function drawCropOverlayGhost(targetCtx, item, zoom = 1) {
+    if (!targetCtx || !item || item.type !== 'image' || !item.img) return;
+    const z = Math.max(0.05, Number(zoom) || 1);
+    const w = Number(item.width) || 0;
+    const h = Number(item.height) || 0;
+    const sx = Number(item.scaleX) || 1;
+    const sy = Number(item.scaleY) || 1;
+    if (w <= 0 || h <= 0) return;
+
+    const crop = item.crop || { x: 0, y: 0, w: 1, h: 1 };
+    const cx = Math.max(0, Math.min(0.99, Number(crop.x) || 0));
+    const cy = Math.max(0, Math.min(0.99, Number(crop.y) || 0));
+    const cw = Math.max(0.01, Math.min(1 - cx, Number(crop.w) > 0 ? Number(crop.w) : 1));
+    const ch = Math.max(0.01, Math.min(1 - cy, Number(crop.h) > 0 ? Number(crop.h) : 1));
+
+    const ew = w * Math.abs(sx);
+    const eh = h * Math.abs(sy);
+    const hw = ew / 2;
+    const hh = eh / 2;
+
+    let drawable = item.img;
+    let nw = item.img.naturalWidth || item.img.width || 0;
+    let nh = item.img.naturalHeight || item.img.height || 0;
+    if (nw > 0 && nh > 0) {
+        const dpr = (state.canvasDpr && Number.isFinite(state.canvasDpr)) ? state.canvasDpr : 1;
+        const best = getBestImageDrawable(item, Math.abs(ew * z), Math.abs(eh * z), dpr, requestUpdate);
+        if (best && best.drawable && best.width > 0 && best.height > 0) {
+            drawable = best.drawable;
+            nw = best.width;
+            nh = best.height;
+        }
+    }
+
+    targetCtx.save();
+    try {
+        targetCtx.translate((Number(item.x) || 0) + w / 2, (Number(item.y) || 0) + h / 2);
+        targetCtx.rotate(Number(item.rotation) || 0);
+
+        if (drawable && ((drawable.complete === undefined || drawable.complete) && (drawable.naturalWidth > 0 || drawable.width > 0))) {
+            targetCtx.save();
+            try {
+                targetCtx.scale(sx, sy);
+                const fullW = w / cw;
+                const fullH = h / ch;
+                const fullX = -w / 2 - cx * fullW;
+                const fullY = -h / 2 - cy * fullH;
+
+                targetCtx.globalAlpha = 0.30 * (item.opacity ?? 1);
+                targetCtx.drawImage(drawable, fullX, fullY, fullW, fullH);
+
+                targetCtx.beginPath();
+                targetCtx.rect(-w / 2, -h / 2, w, h);
+                targetCtx.clip();
+                targetCtx.globalAlpha = item.opacity ?? 1;
+                targetCtx.drawImage(drawable, fullX, fullY, fullW, fullH);
+            } catch (_) {
+                // Fallback if drawable is temporarily unavailable
+            } finally {
+                targetCtx.restore();
+            }
+        }
+
+        targetCtx.strokeStyle = '#D4A359';
+        targetCtx.lineWidth = 2 / z;
+        targetCtx.strokeRect(-hw, -hh, ew, eh);
+
+        targetCtx.strokeStyle = 'rgba(244, 241, 234, 0.45)';
+        targetCtx.lineWidth = 1 / z;
+        targetCtx.beginPath();
+        targetCtx.moveTo(-hw + ew / 3, -hh);
+        targetCtx.lineTo(-hw + ew / 3, hh);
+        targetCtx.moveTo(-hw + (ew * 2) / 3, -hh);
+        targetCtx.lineTo(-hw + (ew * 2) / 3, hh);
+        targetCtx.moveTo(-hw, -hh + eh / 3);
+        targetCtx.lineTo(hw, -hh + eh / 3);
+        targetCtx.moveTo(-hw, -hh + (eh * 2) / 3);
+        targetCtx.lineTo(hw, -hh + (eh * 2) / 3);
+        targetCtx.stroke();
+
+        if (state.editingCropItem === item) {
+            const cSize = 10 / z;
+            const cHalf = cSize / 2;
+            const corners = [
+                { id: 'nw', x: -hw, y: -hh },
+                { id: 'ne', x: hw, y: -hh },
+                { id: 'sw', x: -hw, y: hh },
+                { id: 'se', x: hw, y: hh },
+            ];
+            for (let i = 0; i < corners.length; i++) {
+                const c = corners[i];
+                targetCtx.fillStyle = state.hoveredCropHandle === c.id ? '#D4A359' : '#F4F1EA';
+                targetCtx.strokeStyle = '#24201B';
+                targetCtx.lineWidth = 1.5 / z;
+                targetCtx.fillRect(c.x - cHalf, c.y - cHalf, cSize, cSize);
+                targetCtx.strokeRect(c.x - cHalf, c.y - cHalf, cSize, cSize);
+            }
+            const barLenX = Math.max(10 / z, Math.min(28 / z, hw * 0.55)) * 2;
+            const barLenY = Math.max(10 / z, Math.min(28 / z, hh * 0.55)) * 2;
+            const barThick = 4 / z;
+            const sides = [
+                { id: 'n', x: -barLenX / 2, y: -hh - barThick / 2, bw: barLenX, bh: barThick },
+                { id: 's', x: -barLenX / 2, y: hh - barThick / 2, bw: barLenX, bh: barThick },
+                { id: 'w', x: -hw - barThick / 2, y: -barLenY / 2, bw: barThick, bh: barLenY },
+                { id: 'e', x: hw - barThick / 2, y: -barLenY / 2, bw: barThick, bh: barLenY },
+            ];
+            for (let i = 0; i < sides.length; i++) {
+                const s = sides[i];
+                targetCtx.fillStyle = state.hoveredCropHandle === s.id ? '#D4A359' : '#F4F1EA';
+                targetCtx.strokeStyle = '#24201B';
+                targetCtx.lineWidth = 1 / z;
+                targetCtx.fillRect(s.x, s.y, s.bw, s.bh);
+                targetCtx.strokeRect(s.x, s.y, s.bw, s.bh);
+            }
+        }
+    } finally {
+        targetCtx.restore();
+    }
+}
+
+export function drawSnapGuides(targetCtx, guides, zoom = 1) {
+    if (!targetCtx || !Array.isArray(guides) || guides.length === 0) return;
+    const z = Math.max(0.05, Number(zoom) || 1);
+    targetCtx.save();
+    try {
+        for (let i = 0; i < guides.length; i++) {
+            const g = guides[i];
+            if (!g || typeof g !== 'object') continue;
+            if (g.type === 'line') {
+                const ext = 10 / z;
+                targetCtx.strokeStyle = '#E85D5D';
+                targetCtx.lineWidth = 1.25 / z;
+                targetCtx.setLineDash([]);
+                targetCtx.beginPath();
+                if (g.axis === 'x') {
+                    targetCtx.moveTo(g.pos, g.start - ext);
+                    targetCtx.lineTo(g.pos, g.end + ext);
+                } else {
+                    targetCtx.moveTo(g.start - ext, g.pos);
+                    targetCtx.lineTo(g.end + ext, g.pos);
+                }
+                targetCtx.stroke();
+
+                if (Array.isArray(g.points)) {
+                    const r = 3.5 / z;
+                    targetCtx.beginPath();
+                    for (let pi = 0; pi < g.points.length; pi++) {
+                        const pt = g.points[pi];
+                        if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+                        targetCtx.moveTo(pt.x - r, pt.y - r);
+                        targetCtx.lineTo(pt.x + r, pt.y + r);
+                        targetCtx.moveTo(pt.x - r, pt.y + r);
+                        targetCtx.lineTo(pt.x + r, pt.y - r);
+                    }
+                    targetCtx.stroke();
+                }
+            } else if (g.type === 'gap') {
+                const serif = 5 / z;
+                targetCtx.strokeStyle = '#D4A359';
+                targetCtx.lineWidth = 1.25 / z;
+                targetCtx.setLineDash([]);
+                targetCtx.beginPath();
+                let midX = 0;
+                let midY = 0;
+                if (g.axis === 'x') {
+                    targetCtx.moveTo(g.start, g.crossPos);
+                    targetCtx.lineTo(g.end, g.crossPos);
+                    targetCtx.moveTo(g.start, g.crossPos - serif);
+                    targetCtx.lineTo(g.start, g.crossPos + serif);
+                    targetCtx.moveTo(g.end, g.crossPos - serif);
+                    targetCtx.lineTo(g.end, g.crossPos + serif);
+                    midX = (g.start + g.end) / 2;
+                    midY = g.crossPos;
+                } else {
+                    targetCtx.moveTo(g.crossPos, g.start);
+                    targetCtx.lineTo(g.crossPos, g.end);
+                    targetCtx.moveTo(g.crossPos - serif, g.start);
+                    targetCtx.lineTo(g.crossPos + serif, g.start);
+                    targetCtx.moveTo(g.crossPos - serif, g.end);
+                    targetCtx.lineTo(g.crossPos + serif, g.end);
+                    midX = g.crossPos;
+                    midY = (g.start + g.end) / 2;
+                }
+                targetCtx.stroke();
+
+                if (Number.isFinite(g.gap)) {
+                    const label = `${Math.round(g.gap)}px`;
+                    const fs = 10 / z;
+                    targetCtx.font = `600 ${fs}px 'JetBrains Mono', monospace`;
+                    const tw = targetCtx.measureText(label).width;
+                    const padX = 5 / z;
+                    const bw = tw + padX * 2;
+                    const bh = 16 / z;
+                    targetCtx.fillStyle = '#24201B';
+                    targetCtx.fillRect(midX - bw / 2, midY - bh / 2, bw, bh);
+                    targetCtx.strokeStyle = '#D4A359';
+                    targetCtx.lineWidth = 1 / z;
+                    targetCtx.strokeRect(midX - bw / 2, midY - bh / 2, bw, bh);
+                    targetCtx.fillStyle = '#F4F1EA';
+                    targetCtx.textAlign = 'center';
+                    targetCtx.textBaseline = 'middle';
+                    targetCtx.fillText(label, midX, midY);
+                }
+            } else if (g.type === 'axis') {
+                targetCtx.strokeStyle = 'rgba(212, 163, 89, 0.72)';
+                targetCtx.lineWidth = 1.25 / z;
+                targetCtx.setLineDash([4 / z, 4 / z]);
+                targetCtx.beginPath();
+                if (Number.isFinite(g.x1) && Number.isFinite(g.y1) && Number.isFinite(g.x2) && Number.isFinite(g.y2)) {
+                    targetCtx.moveTo(g.x1, g.y1);
+                    targetCtx.lineTo(g.x2, g.y2);
+                } else if (g.axis === 'x') {
+                    targetCtx.moveTo(g.start, g.pos);
+                    targetCtx.lineTo(g.end, g.pos);
+                } else {
+                    targetCtx.moveTo(g.pos, g.start);
+                    targetCtx.lineTo(g.pos, g.end);
+                }
+                targetCtx.stroke();
+                targetCtx.setLineDash([]);
+            }
+        }
+    } finally {
+        targetCtx.restore();
+    }
+}
+
+function _drawHoveredPortsAndSelection(targetCtx, zoom) {
+    const cropGhostItem = state.editingCropItem || (state.isCroppingEdge ? state.selectedItems[0] : null);
+    if (cropGhostItem && cropGhostItem.type === 'image' && !isItemHidden(cropGhostItem)) {
+        drawCropOverlayGhost(targetCtx, cropGhostItem, zoom);
+    }
+
+    state.selectedItems.forEach((e) => {
+        if (e === cropGhostItem && state.editingCropItem === e) return;
+        if (!isItemHidden(e)) drawSelection(e, targetCtx);
+    });
+
+    if (state.isDraggingConnector && state.tempConnector) {
+        drawConnectorItem(state.tempConnector, targetCtx);
+    }
+
+    if (state.hoveredItem && (!state.isDragging || state.isDraggingConnector)) {
+        if (state.hoveredItem.type !== 'genNode' && !_isImageInCropBarMode(state.hoveredItem)) {
+            const ports = getItemPorts(state.hoveredItem);
+            ports.forEach((p) => {
+                targetCtx.beginPath();
+                targetCtx.arc(p.x, p.y, 6 / zoom, 0, Math.PI * 2);
+                targetCtx.fillStyle = state.canvasBackgroundColor;
+                targetCtx.fill();
+                targetCtx.lineWidth = 2 / zoom;
+                targetCtx.strokeStyle = state.accentColor;
+                targetCtx.stroke();
+            });
+        }
+    }
+
+    if (state.hoveredPort && !_isImageInCropBarMode(state.hoveredPort.item)) {
+        if (state.hoveredPort.item && state.hoveredPort.item.type === 'genNode') {
+            const size = 12 / zoom;
+            targetCtx.beginPath();
+            targetCtx.rect(state.hoveredPort.x - size / 2, state.hoveredPort.y - size / 2, size, size);
+            targetCtx.fillStyle = state.accentColor;
+            targetCtx.fill();
+        } else {
+            targetCtx.beginPath();
+            targetCtx.arc(state.hoveredPort.x, state.hoveredPort.y, 8 / zoom, 0, Math.PI * 2);
+            targetCtx.fillStyle = state.accentColor;
+            targetCtx.fill();
+        }
+    }
+
+    if (state.isSelectingBox) drawSelectionBox(targetCtx);
+
+    if (Array.isArray(state.activeSnapGuides) && state.activeSnapGuides.length > 0) {
+        drawSnapGuides(targetCtx, state.activeSnapGuides, zoom);
+    }
+}
+
+export function drawOverlay(precomputed = null) {
+    const activeProj = state.projects.find((e) => e.id === state.activeProjectId);
+    const overlayCanvas = _overlayCanvasEl();
+    const octx = _overlayCtx();
+    if (!overlayCanvas || !octx) return;
+    if (!state.activeProjectId || !activeProj || activeProj.type !== 'moodinfinite') {
+        octx.setTransform(1, 0, 0, 1, 0, 0);
+        octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+        return;
+    }
+
+    const canvas = _canvasEl();
+    const view = precomputed || (canvas ? getCanvasViewSize(canvas) : { width: overlayCanvas.width, height: overlayCanvas.height, dpr: state.canvasDpr || 1 });
+    const viewW = precomputed ? precomputed.viewW : (view.width || overlayCanvas.clientWidth || overlayCanvas.width);
+    const viewH = precomputed ? precomputed.viewH : (view.height || overlayCanvas.clientHeight || overlayCanvas.height);
+    const dpr = precomputed ? precomputed.dpr : (view.dpr || 1);
+    const zoom = precomputed ? precomputed.zoom : ((state.cameraZoom === 0 || isNaN(state.cameraZoom)) ? 1 : state.cameraZoom);
+    const exporting = precomputed ? precomputed.exporting : _isExportInProgress();
+
+    const targetW = Math.round(viewW * dpr);
+    const targetH = Math.round(viewH * dpr);
+    if (targetW > 0 && targetH > 0 && (overlayCanvas.width !== targetW || overlayCanvas.height !== targetH)) {
+        overlayCanvas.width = targetW;
+        overlayCanvas.height = targetH;
+    }
+
+    let viewport = precomputed && precomputed.viewport;
+    if (!viewport) {
+        const padding = 50 / zoom;
+        const vStart = screenToWorld({ x: -padding, y: -padding });
+        const vEnd = screenToWorld({ x: viewW + padding, y: viewH + padding });
+        viewport = {
+            minX: (vStart && vEnd) ? Math.min(vStart.x, vEnd.x) : -1e9,
+            minY: (vStart && vEnd) ? Math.min(vStart.y, vEnd.y) : -1e9,
+            maxX: (vStart && vEnd) ? Math.max(vStart.x, vEnd.x) : 1e9,
+            maxY: (vStart && vEnd) ? Math.max(vStart.y, vEnd.y) : 1e9,
+        };
+    }
+
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    octx.clearRect(0, 0, viewW, viewH);
+    octx.save();
+    try {
+        octx.setLineDash([]);
+        octx.translate(viewW / 2, viewH / 2);
+        octx.scale(zoom, zoom);
+        octx.translate(-viewW / 2 + state.cameraOffset.x, -viewH / 2 + state.cameraOffset.y);
+
+        const activeSet = state._activeOverlayItems;
+        const navigating = isCanvasNavigating();
+        const selectedSet = (activeSet && activeSet.size > 0) || state.hoveredConnector
+            ? new Set(state.selectedItems)
+            : null;
+
+        if (activeSet && activeSet.size > 0) {
+            const activeFrames = [];
+            const activeBody = [];
+            const activeConnectors = [];
+            const activeLinks = [];
+            const activeComments = [];
+
+            for (const item of activeSet) {
+                if (!item || isItemHidden(item)) continue;
+                if (item.type === 'frame') activeFrames.push(item);
+                else if (item.type === 'connector') activeConnectors.push(item);
+                else if (item.type === 'link') activeLinks.push(item);
+                else if (item.type === 'comment') activeComments.push(item);
+                else activeBody.push(item);
+            }
+
+            for (let i = 0; i < activeFrames.length; i++) _drawSingleItem(octx, activeFrames[i], viewport, selectedSet, exporting, zoom, navigating);
+            for (let i = 0; i < activeBody.length; i++) _drawSingleItem(octx, activeBody[i], viewport, selectedSet, exporting, zoom, navigating);
+            for (let i = 0; i < activeConnectors.length; i++) _drawSingleItem(octx, activeConnectors[i], viewport, selectedSet, exporting, zoom, navigating);
+            for (let i = 0; i < activeLinks.length; i++) _drawSingleItem(octx, activeLinks[i], viewport, selectedSet, exporting, zoom, navigating);
+            for (let i = 0; i < activeComments.length; i++) _drawSingleItem(octx, activeComments[i], viewport, selectedSet, exporting, zoom, navigating);
+        }
+
+        if (_gpuVideoItems.size > 0) {
+            for (const vidItem of _gpuVideoItems) {
+                if (!vidItem || isItemHidden(vidItem) || (activeSet && activeSet.has(vidItem))) continue;
+                _drawVideoLabelOverlay(octx, vidItem, zoom);
+            }
+        }
+
+        if (state.hoveredConnector && !isItemHidden(state.hoveredConnector) && !(activeSet && activeSet.has(state.hoveredConnector))) {
+            drawConnectorItem(state.hoveredConnector, octx, viewport);
+        }
+
+        _drawHoveredPortsAndSelection(octx, zoom);
+    } finally {
+        octx.restore();
+    }
+}
+
 // ── Main Render Frame ───────────────────────────────────────────────────────
 
 export function draw(options) {
     const videoTickOnly = Boolean(options && options.videoTickOnly);
     const activeProj = state.projects.find((e) => e.id === state.activeProjectId);
     if (!state.activeProjectId || !activeProj || activeProj.type !== 'moodinfinite') {
+        _clearGpuVideoLayer();
         _invokeHookOrWindow('syncGenMetaSearchVisibility');
         return;
     }
@@ -124,9 +760,17 @@ export function draw(options) {
     const zoom = (state.cameraZoom === 0 || isNaN(state.cameraZoom)) ? 1 : state.cameraZoom;
     if (state.cameraZoom !== zoom) state.cameraZoom = zoom;
 
+    if (typeof window !== 'undefined') {
+        const desiredDpr = Math.max(1, Math.min(2, Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1));
+        if (desiredDpr !== state.canvasDpr) {
+            resizeCanvas();
+        }
+    }
+
+    const { width: viewW, height: viewH, dpr } = getCanvasViewSize(canvas);
     const padding = 50 / zoom;
     const vStart = screenToWorld({ x: -padding, y: -padding });
-    const vEnd = screenToWorld({ x: canvas.width + padding, y: canvas.height + padding });
+    const vEnd = screenToWorld({ x: viewW + padding, y: viewH + padding });
     const viewport = {
         minX: (vStart && vEnd) ? Math.min(vStart.x, vEnd.x) : -1e9,
         minY: (vStart && vEnd) ? Math.min(vStart.y, vEnd.y) : -1e9,
@@ -134,190 +778,163 @@ export function draw(options) {
         maxY: (vStart && vEnd) ? Math.max(vStart.y, vEnd.y) : 1e9,
     };
 
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const navigating = isCanvasNavigating();
+    const activeSet = state._activeOverlayItems;
+    const selectedSet = new Set(state.selectedItems);
+    const exporting = _isExportInProgress();
+
+    syncSpatialIndex();
+    const frameItems = spatialIndex.getFrames();
+    const visibleCandidates = spatialIndex.queryRect(viewport.minX, viewport.minY, viewport.maxX, viewport.maxY);
+    const connectorItems = spatialIndex.getConnectors();
+
+    const visibleDrawList = [];
+    const visibleVideos = [];
+    const visibleVideoOrGroupSet = new Set();
+
+    for (let i = 0; i < visibleCandidates.length; i++) {
+        const e = visibleCandidates[i];
+        if (!e || isItemHidden(e) || e.type === 'frame') continue;
+
+        const canUseCachedBox =
+            e.type !== 'reroute' &&
+            e.type !== 'text' &&
+            !_hasLiveGanttLink(e) &&
+            !(e.type === 'group' && _groupHasTextDescendant(e)) &&
+            e._cachedBox &&
+            !e._isDirty;
+        const box = canUseCachedBox ? e._cachedBox : getItemBoundingBox(e);
+        if (box.x + box.width < viewport.minX || box.x > viewport.maxX ||
+            box.y + box.height < viewport.minY || box.y > viewport.maxY) {
+            if (e.type === 'video' && e.video) {
+                if (!e.video.paused) {
+                    captureVideoFrameCache(e);
+                    e.video.pause();
+                }
+                e.video._playPending = false;
+                if (!e._offscreenSince) e._offscreenSince = _nowMs();
+                scheduleVideoMaintenance();
+            } else if (e.type === 'group' && Array.isArray(e.items)) {
+                pauseVideosInList(e.items);
+                scheduleVideoMaintenance();
+            }
+            continue;
+        }
+
+        if (e.type === 'video' || (e.type === 'group' && Array.isArray(e.items))) {
+            visibleVideoOrGroupSet.add(e);
+        }
+
+        if (e.type === 'video') {
+            if (e.video) {
+                e._offscreenSince = 0;
+                if (zoom < 0.15) {
+                    if (!e.video.paused) {
+                        captureVideoFrameCache(e);
+                        e.video.pause();
+                    }
+                    e.video._playPending = false;
+                } else if (!e.video.src && !e.video.srcObject) {
+                    if (navigating) {
+                        scheduleVideoMaintenance();
+                    } else {
+                        ensureVideoSrc(e);
+                    }
+                } else if (e.video.paused && e.isPlaying && !e.video._playPending) {
+                    if (navigating) {
+                        scheduleVideoMaintenance();
+                    } else {
+                        e.video._playPending = true;
+                        e.video.play().then(() => {
+                            e.video._playPending = false;
+                            registerVideoFrameCallback(e.video);
+                        }).catch(() => {
+                            e.video._playPending = false;
+                        });
+                    }
+                }
+            }
+            visibleVideos.push(e);
+        }
+
+        if (!(activeSet && activeSet.has(e))) {
+            visibleDrawList.push(e);
+        }
+    }
+
+    const allVideoItems = spatialIndex.getVideos();
+    for (let i = 0; i < allVideoItems.length; i++) {
+        const vItem = allVideoItems[i];
+        if (!vItem || visibleVideoOrGroupSet.has(vItem)) continue;
+        if (vItem.type === 'video' && vItem.video) {
+            if (!vItem.video.paused) {
+                captureVideoFrameCache(vItem);
+                vItem.video.pause();
+            }
+            vItem.video._playPending = false;
+            if (!vItem._offscreenSince) vItem._offscreenSince = _nowMs();
+            scheduleVideoMaintenance();
+        } else if (vItem.type === 'group' && Array.isArray(vItem.items)) {
+            pauseVideosInList(vItem.items);
+            scheduleVideoMaintenance();
+        }
+    }
+
+    syncWorldDomCamera(viewW, viewH, zoom);
+    syncVideoGpuLayer(visibleVideos, viewport, zoom, exporting, activeSet);
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, viewW, viewH);
     ctx.save();
+    let hasOverlayCanvas = false;
     try {
         ctx.setLineDash([]);
-        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.translate(viewW / 2, viewH / 2);
         ctx.scale(zoom, zoom);
-        ctx.translate(-canvas.width / 2 + state.cameraOffset.x, -canvas.height / 2 + state.cameraOffset.y);
-        if (state.showGrid) drawGrid();
+        ctx.translate(-viewW / 2 + state.cameraOffset.x, -viewH / 2 + state.cameraOffset.y);
+        if (state.showGrid) drawGrid(ctx);
 
-        const selectedSet = new Set(state.selectedItems);
-        const exporting = _isExportInProgress();
-
-        const drawItem = (e) => {
-            if (!e || e.isHidden) return;
-            let saved = false;
-            try {
-                if (e.type !== 'connector') {
-                    const canUseCachedBox =
-                        e.type !== 'reroute' &&
-                        e.type !== 'text' &&
-                        !_hasLiveGanttLink(e) &&
-                        !(e.type === 'group' && _groupHasTextDescendant(e)) &&
-                        e._cachedBox &&
-                        !e._isDirty;
-                    const box = canUseCachedBox ? e._cachedBox : getItemBoundingBox(e);
-                    if (box.x + box.width < viewport.minX || box.x > viewport.maxX ||
-                        box.y + box.height < viewport.minY || box.y > viewport.maxY) {
-                        if (e.type === 'video' && e.video) {
-                            if (!e.video.paused) {
-                                captureVideoFrameCache(e);
-                                e.video.pause();
-                            }
-                            e.video._playPending = false;
-                            if (!e._offscreenSince) e._offscreenSince = _nowMs();
-                            scheduleVideoMaintenance();
-                        } else if (e.type === 'group' && Array.isArray(e.items)) {
-                            pauseVideosInList(e.items);
-                            scheduleVideoMaintenance();
-                        }
-                        return;
-                    } else if (e.type === 'video' && e.video) {
-                        e._offscreenSince = 0;
-                        if (zoom < 0.15) {
-                            if (!e.video.paused) {
-                                captureVideoFrameCache(e);
-                                e.video.pause();
-                            }
-                            e.video._playPending = false;
-                        } else if (!e.video.src && !e.video.srcObject) {
-                            if (isCanvasNavigating()) {
-                                scheduleVideoMaintenance();
-                            } else {
-                                ensureVideoSrc(e);
-                            }
-                        } else if (e.video.paused && e.isPlaying && !e.video._playPending) {
-                            if (isCanvasNavigating()) {
-                                scheduleVideoMaintenance();
-                            } else {
-                                e.video._playPending = true;
-                                e.video.play().then(() => {
-                                    e.video._playPending = false;
-                                    registerVideoFrameCallback(e.video);
-                                }).catch(() => {
-                                    e.video._playPending = false;
-                                });
-                            }
-                        }
-                    }
-                }
-
-                ctx.save();
-                saved = true;
-                ctx.globalAlpha = e.opacity ?? 1;
-
-                if (state.showDropShadow && selectedSet.has(e)) {
-                    ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
-                    ctx.shadowBlur = 15 / zoom;
-                    ctx.shadowOffsetX = 4 / zoom;
-                    ctx.shadowOffsetY = 4 / zoom;
-                }
-
-                if (e.type === 'image') drawImageItem(ctx, e);
-                else if (e.type === 'video') drawVideoItem(ctx, e);
-                else if (e.type === 'arrow') drawArrow(ctx, e);
-                else if (e.type === 'text') drawTextItem(ctx, e);
-                else if (e.type === 'box') drawBoxItem(ctx, e);
-                else if (e.type === 'circle') drawCircleItem(ctx, e);
-                else if (e.type === 'measure') drawMeasureItem(ctx, e);
-                else if (e.type === 'stroke') drawStrokeItem(ctx, e);
-                else if (e.type === 'grid') drawGridItem(ctx, e);
-                else if (e.type === 'group') drawGroupItem(ctx, e);
-                else if (e.type === 'comment') drawCommentItem(ctx, e);
-                else if (e.type === 'link') drawLinkItem(ctx, e);
-                else if (e.type === 'textList') drawTextListItem(ctx, e);
-                else if (e.type === 'counter') drawCounterItem(ctx, e);
-                else if (e.type === 'reroute') drawRerouteItem(ctx, e);
-                else if (e.type === 'connector') drawConnectorItem(e, ctx, viewport);
-                else if (e.type === 'frame') drawFrameItem(ctx, e);
-                else if (e.type === 'genNode') {
-                    if (exporting || !isLiveCanvasCtx(ctx) || zoom < 0.25) {
-                        if (typeof window !== 'undefined' && window.ComfyGenNodeManager) {
-                            window.ComfyGenNodeManager.drawGenNodeOnCanvas(ctx, e);
-                        }
-                    }
-                } else if (e.type === 'moodtone') {
-                    if (exporting || !isLiveCanvasCtx(ctx) || zoom < 0.25) {
-                        if (typeof window !== 'undefined' && window.MoodtoneNodeManager) {
-                            window.MoodtoneNodeManager.drawMoodtoneOnCanvas(ctx, e);
-                        }
-                    }
-                }
-
-                ctx.restore();
-                saved = false;
-            } catch (err) {
-                console.error('Error drawing item:', e, err);
-                if (saved) ctx.restore();
+        for (let i = 0; i < frameItems.length; i++) {
+            const e = frameItems[i];
+            if (!e || isItemHidden(e) || (activeSet && activeSet.has(e))) continue;
+            const canUseCachedBox = e._cachedBox && !e._isDirty;
+            const box = canUseCachedBox ? e._cachedBox : getItemBoundingBox(e);
+            if (box.x + box.width < viewport.minX || box.x > viewport.maxX ||
+                box.y + box.height < viewport.minY || box.y > viewport.maxY) {
+                continue;
             }
-        };
-
-        for (let i = 0; i < state.items.length; i++) {
-            const e = state.items[i];
-            if (e && !e.isHidden && e.type === 'frame') drawItem(e);
+            _drawSingleItem(ctx, e, viewport, selectedSet, exporting, zoom, navigating);
         }
 
-        const laterConnectors = [];
         const laterLinks = [];
         const laterComments = [];
-        for (let i = 0; i < state.items.length; i++) {
-            const e = state.items[i];
-            if (!e || e.isHidden || e.type === 'frame') continue;
-            if (e.type === 'connector') laterConnectors.push(e);
-            else if (e.type === 'link') laterLinks.push(e);
+        for (let i = 0; i < visibleDrawList.length; i++) {
+            const e = visibleDrawList[i];
+            if (e.type === 'link') laterLinks.push(e);
             else if (e.type === 'comment') laterComments.push(e);
-            else drawItem(e);
+            else _drawSingleItem(ctx, e, viewport, selectedSet, exporting, zoom, navigating);
         }
-        for (let i = 0; i < laterConnectors.length; i++) drawItem(laterConnectors[i]);
-        for (let i = 0; i < laterLinks.length; i++) drawItem(laterLinks[i]);
-        for (let i = 0; i < laterComments.length; i++) drawItem(laterComments[i]);
-
-        state.selectedItems.forEach((e) => { drawSelection(e); });
-
-        if (state.isDraggingConnector && state.tempConnector) {
-            drawConnectorItem(state.tempConnector, ctx);
+        for (let i = 0; i < connectorItems.length; i++) {
+            const e = connectorItems[i];
+            if (!e || isItemHidden(e) || (activeSet && activeSet.has(e))) continue;
+            _drawSingleItem(ctx, e, viewport, selectedSet, exporting, zoom, navigating);
         }
+        for (let i = 0; i < laterLinks.length; i++) _drawSingleItem(ctx, laterLinks[i], viewport, selectedSet, exporting, zoom, navigating);
+        for (let i = 0; i < laterComments.length; i++) _drawSingleItem(ctx, laterComments[i], viewport, selectedSet, exporting, zoom, navigating);
 
-        if (state.hoveredItem && (!state.isDragging || state.isDraggingConnector)) {
-            if (state.hoveredItem.type !== 'genNode') {
-                const ports = getItemPorts(state.hoveredItem);
-                ports.forEach((p) => {
-                    ctx.beginPath();
-                    ctx.arc(p.x, p.y, 6 / zoom, 0, Math.PI * 2);
-                    ctx.fillStyle = state.canvasBackgroundColor;
-                    ctx.fill();
-                    ctx.lineWidth = 2 / zoom;
-                    ctx.strokeStyle = state.accentColor;
-                    ctx.stroke();
-                });
-            }
+        hasOverlayCanvas = Boolean(_overlayCanvasEl() && _overlayCtx());
+        if (!hasOverlayCanvas) {
+            _drawHoveredPortsAndSelection(ctx, zoom);
         }
-
-        if (state.hoveredPort) {
-            if (state.hoveredPort.item && state.hoveredPort.item.type === 'genNode') {
-                const size = 12 / zoom;
-                ctx.beginPath();
-                ctx.rect(state.hoveredPort.x - size / 2, state.hoveredPort.y - size / 2, size, size);
-                ctx.fillStyle = state.accentColor;
-                ctx.fill();
-            } else {
-                ctx.beginPath();
-                ctx.arc(state.hoveredPort.x, state.hoveredPort.y, 8 / zoom, 0, Math.PI * 2);
-                ctx.fillStyle = state.accentColor;
-                ctx.fill();
-            }
-        }
-
-        if (state.isSelectingBox) drawSelectionBox();
 
         if (!videoTickOnly && state.selectedItems.length > 0 && dom.selectionToolbar && dom.selectionToolbar.style.display === 'flex') {
             _invokeHookOrWindow('updateToolbarPosition');
         }
     } finally {
         ctx.restore();
+    }
+    if (hasOverlayCanvas) {
+        drawOverlay({ viewport, viewW, viewH, dpr, zoom, exporting });
     }
     if (!videoTickOnly) {
         syncCanvasChrome();
@@ -331,9 +948,9 @@ export function draw(options) {
     }
 }
 
-export function drawSelection(e) {
+export function drawSelection(e, targetCtx = null) {
     if (!e || e.type === 'genNode' || e.type === 'moodtone' || e.type === 'connector') return;
-    const ctx = _liveCtx();
+    const ctx = targetCtx || _liveCtx();
     if (!ctx) return;
     const zoom = state.cameraZoom || 1;
     if (e.type === 'reroute') {
@@ -350,31 +967,43 @@ export function drawSelection(e) {
         return;
     }
     if (state.selectedItems.length > 1) {
-        drawSelectionOutline(e);
+        drawSelectionOutline(e, ctx);
         return;
     }
     if ((e.type === 'arrow' || e.type === 'measure') && !e.isPinned) {
-        const t = 8 / zoom, o = invertColor(state.canvasBackgroundColor);
+        const t = 6 / zoom;
         ctx.save();
         try {
-            ctx.fillStyle = o;
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
-            ctx.shadowBlur = 4 / zoom;
+            ctx.fillStyle = state.hoveredArrowHandle === 'start' ? '#D4A359' : '#F4F1EA';
+            ctx.strokeStyle = '#24201B';
+            ctx.lineWidth = 1.5 / zoom;
             ctx.beginPath();
             ctx.arc(e.startX, e.startY, t, 0, Math.PI * 2);
             ctx.fill();
-            if (state.hoveredArrowHandle === 'start') {
-                ctx.strokeStyle = state.accentColor;
-                ctx.lineWidth = 2 / zoom;
-                ctx.stroke();
-            }
+            ctx.stroke();
+
+            ctx.fillStyle = state.hoveredArrowHandle === 'end' ? '#D4A359' : '#F4F1EA';
             ctx.beginPath();
             ctx.arc(e.endX, e.endY, t, 0, Math.PI * 2);
             ctx.fill();
-            if (state.hoveredArrowHandle === 'end') {
-                ctx.strokeStyle = state.accentColor;
-                ctx.lineWidth = 2 / zoom;
-                ctx.stroke();
+            ctx.stroke();
+
+            if (e.type === 'arrow') {
+                const g = getArrowCurveGeometry(e);
+                if (g.len >= 24 / zoom) {
+                    const d = 5 / zoom;
+                    ctx.beginPath();
+                    ctx.moveTo(g.midX, g.midY - d);
+                    ctx.lineTo(g.midX + d, g.midY);
+                    ctx.lineTo(g.midX, g.midY + d);
+                    ctx.lineTo(g.midX - d, g.midY);
+                    ctx.closePath();
+                    ctx.fillStyle = state.hoveredArrowHandle === 'bend' ? '#D4A359' : '#24201B';
+                    ctx.strokeStyle = state.hoveredArrowHandle === 'bend' ? '#F4F1EA' : '#D4A359';
+                    ctx.lineWidth = 1.5 / zoom;
+                    ctx.fill();
+                    ctx.stroke();
+                }
             }
         } finally {
             ctx.restore();
@@ -382,7 +1011,7 @@ export function drawSelection(e) {
         return;
     }
     if (e.type === 'stroke') {
-        if (!state.isDrawing) drawSelectionOutline(e);
+        if (!state.isDrawing) drawSelectionOutline(e, ctx);
         return;
     }
     const frame = _getItemSelectionFrame(e);
@@ -393,11 +1022,34 @@ export function drawSelection(e) {
         ctx.strokeStyle = state.accentColor;
         ctx.lineWidth = 2 / zoom;
         ctx.strokeRect(frame.left, frame.top, frame.width, frame.height);
+        if (e.type === 'image' && !e.isPinned && !state.activeGizmo && state.editingCropItem !== e) {
+            const hw = frame.width / 2;
+            const hh = frame.height / 2;
+            if (hw >= 8 && hh >= 8) {
+                const barHalfW = Math.max(8 / zoom, Math.min(24 / zoom, hw * 0.45));
+                const barHalfH = Math.max(8 / zoom, Math.min(24 / zoom, hh * 0.45));
+                const thick = 4 / zoom;
+                const bars = [
+                    { id: 'n', x: -barHalfW, y: frame.top - thick / 2, w: barHalfW * 2, h: thick },
+                    { id: 's', x: -barHalfW, y: frame.bottom - thick / 2, w: barHalfW * 2, h: thick },
+                    { id: 'w', x: frame.left - thick / 2, y: -barHalfH, w: thick, h: barHalfH * 2 },
+                    { id: 'e', x: frame.right - thick / 2, y: -barHalfH, w: thick, h: barHalfH * 2 },
+                ];
+                ctx.lineWidth = 1 / zoom;
+                ctx.strokeStyle = '#24201B';
+                for (let i = 0; i < bars.length; i++) {
+                    const b = bars[i];
+                    ctx.fillStyle = state.hoveredCropHandle === b.id ? '#D4A359' : '#F4F1EA';
+                    ctx.fillRect(b.x, b.y, b.w, b.h);
+                    ctx.strokeRect(b.x, b.y, b.w, b.h);
+                }
+            }
+        }
         if (state.activeGizmo && !e.isPinned) {
             const handleColor = invertColor(state.canvasBackgroundColor);
             const radius = 8 / zoom;
             ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
-            ctx.shadowBlur = 4 / zoom;
+            ctx.shadowBlur = Math.min(8, 4 / zoom);
             ctx.fillStyle = handleColor;
             ctx.strokeStyle = handleColor;
             if (state.activeGizmo === 'scale') {
@@ -430,8 +1082,8 @@ export function drawSelection(e) {
     }
 }
 
-export function drawSelectionOutline(e) {
-    const ctx = _liveCtx();
+export function drawSelectionOutline(e, targetCtx = null) {
+    const ctx = targetCtx || _liveCtx();
     if (!ctx) return;
     const zoom = state.cameraZoom || 1;
     ctx.save();
@@ -446,8 +1098,8 @@ export function drawSelectionOutline(e) {
     }
 }
 
-export function drawSelectionBox() {
-    const ctx = _liveCtx();
+export function drawSelectionBox(targetCtx = null) {
+    const ctx = targetCtx || _liveCtx();
     if (!ctx) return;
     const zoom = state.cameraZoom || 1;
     ctx.save();
@@ -464,15 +1116,16 @@ export function drawSelectionBox() {
     }
 }
 
-export function drawGrid() {
+export function drawGrid(targetCtx = null) {
     const canvas = _canvasEl();
-    const ctx = _liveCtx();
+    const ctx = targetCtx || _liveCtx();
     if (!canvas || !ctx) return;
+    const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
     const zoom = state.cameraZoom || 1;
-    const e = (0 - canvas.width / 2) / zoom - state.cameraOffset.x + canvas.width / 2;
-    const t = (0 - canvas.height / 2) / zoom - state.cameraOffset.y + canvas.height / 2;
-    const o = (canvas.width - canvas.width / 2) / zoom - state.cameraOffset.x + canvas.width / 2;
-    const a = (canvas.height - canvas.height / 2) / zoom - state.cameraOffset.y + canvas.height / 2;
+    const e = (0 - viewW / 2) / zoom - state.cameraOffset.x + viewW / 2;
+    const t = (0 - viewH / 2) / zoom - state.cameraOffset.y + viewH / 2;
+    const o = (viewW - viewW / 2) / zoom - state.cameraOffset.x + viewW / 2;
+    const a = (viewH - viewH / 2) / zoom - state.cameraOffset.y + viewH / 2;
     const i = Math.floor(e / state.gridSize) * state.gridSize;
     const r = Math.floor(t / state.gridSize) * state.gridSize;
     ctx.save();
@@ -500,21 +1153,26 @@ export function drawGrid() {
 
 export function drawArrow(ctx, item) {
     if (!ctx || !item) return;
-    const dx = item.endX - item.startX;
-    const dy = item.endY - item.startY;
-    const angle = Math.atan2(dy, dx);
-    const headLength = 20;
-    const lineWidth = 4;
-    const innerDist = headLength * 0.6;
+    const g = getArrowCurveGeometry(item);
+    if (g.len < 0.5) return;
 
-    const tipX = item.endX;
-    const tipY = item.endY;
-    const rightBaseX = tipX - headLength * Math.cos(angle - Math.PI / 6);
-    const rightBaseY = tipY - headLength * Math.sin(angle - Math.PI / 6);
-    const innerBaseX = tipX - innerDist * Math.cos(angle);
-    const innerBaseY = tipY - innerDist * Math.sin(angle);
-    const leftBaseX = tipX - headLength * Math.cos(angle + Math.PI / 6);
-    const leftBaseY = tipY - headLength * Math.sin(angle + Math.PI / 6);
+    const zoom = getEffectiveZoom(ctx);
+    const isLive = isLiveCanvasCtx(ctx) && !_isExportInProgress();
+    const effZoom = isLive ? Math.max(0.35, zoom) : 1;
+    const baseW = Math.max(1.25, Number(item.strokeWidth) || 2.25);
+    const lineWidth = baseW / effZoom;
+    const headLength = Math.min(g.len * 0.45, (baseW * 4.8) / effZoom);
+    const spread = 0.40;
+    const notchDist = headLength * 0.78;
+
+    const tipX = g.ex;
+    const tipY = g.ey;
+    const rightBaseX = tipX - headLength * Math.cos(g.endAngle - spread);
+    const rightBaseY = tipY - headLength * Math.sin(g.endAngle - spread);
+    const innerBaseX = tipX - notchDist * Math.cos(g.endAngle);
+    const innerBaseY = tipY - notchDist * Math.sin(g.endAngle);
+    const leftBaseX = tipX - headLength * Math.cos(g.endAngle + spread);
+    const leftBaseY = tipY - headLength * Math.sin(g.endAngle + spread);
     const safeColor = (typeof item.color === 'string' && item.color) ? item.color : state.accentColor;
 
     ctx.save();
@@ -526,8 +1184,12 @@ export function drawArrow(ctx, item) {
         ctx.lineJoin = 'round';
 
         ctx.beginPath();
-        ctx.moveTo(item.startX, item.startY);
-        ctx.lineTo(innerBaseX, innerBaseY);
+        ctx.moveTo(g.sx, g.sy);
+        if (Math.abs(g.bend) > 0.5) {
+            ctx.quadraticCurveTo(g.cpX, g.cpY, innerBaseX, innerBaseY);
+        } else {
+            ctx.lineTo(innerBaseX, innerBaseY);
+        }
         ctx.stroke();
 
         ctx.beginPath();
@@ -537,7 +1199,6 @@ export function drawArrow(ctx, item) {
         ctx.lineTo(leftBaseX, leftBaseY);
         ctx.closePath();
         ctx.fill();
-        ctx.stroke();
     } finally {
         ctx.restore();
     }
@@ -1057,6 +1718,7 @@ export function drawCommentItem(e, t) {
 export function drawImageItem(ctx, item) {
     if (!ctx || !item || !item.img) return;
     const zoom = getEffectiveZoom(ctx);
+    const isLive = isLiveCanvasCtx(ctx) && !_isExportInProgress();
     ctx.save();
     try {
         const centerX = item.x + item.width / 2;
@@ -1066,8 +1728,20 @@ export function drawImageItem(ctx, item) {
         ctx.scale(item.scaleX || 1, item.scaleY || 1);
         ctx.globalAlpha = (item.opacity ?? 1) * genMetaDimFactor(item);
         try {
-            const nw = item.img.naturalWidth || item.img.width || 0;
-            const nh = item.img.naturalHeight || item.img.height || 0;
+            let drawable = item.img;
+            let nw = item.img.naturalWidth || item.img.width || 0;
+            let nh = item.img.naturalHeight || item.img.height || 0;
+            if (isLive && nw > 0 && nh > 0) {
+                const screenW = Math.abs((item.width || 0) * (item.scaleX || 1) * zoom);
+                const screenH = Math.abs((item.height || 0) * (item.scaleY || 1) * zoom);
+                const dpr = (state.canvasDpr && Number.isFinite(state.canvasDpr)) ? state.canvasDpr : 1;
+                const best = getBestImageDrawable(item, screenW, screenH, dpr, requestUpdate);
+                if (best && best.drawable && best.width > 0 && best.height > 0) {
+                    drawable = best.drawable;
+                    nw = best.width;
+                    nh = best.height;
+                }
+            }
             const crop = item.crop;
             if (crop && nw > 0 && nh > 0 && Number.isFinite(crop.w) && Number.isFinite(crop.h) && crop.w > 0 && crop.h > 0) {
                 const cx = Math.max(0, Math.min(1, Number(crop.x) || 0));
@@ -1075,12 +1749,12 @@ export function drawImageItem(ctx, item) {
                 const cw = Math.max(0.01, Math.min(1 - cx, Number(crop.w)));
                 const ch = Math.max(0.01, Math.min(1 - cy, Number(crop.h)));
                 ctx.drawImage(
-                    item.img,
+                    drawable,
                     cx * nw, cy * nh, cw * nw, ch * nh,
                     -item.width / 2, -item.height / 2, item.width, item.height
                 );
             } else {
-                ctx.drawImage(item.img, -item.width / 2, -item.height / 2, item.width, item.height);
+                ctx.drawImage(drawable, -item.width / 2, -item.height / 2, item.width, item.height);
             }
         } catch (_) {
             // Fallback
@@ -1181,6 +1855,22 @@ export function drawVideoItem(ctx, item) {
     if (!ctx || !item || (!item.video && !item._offscreenCanvas)) return;
     const zoom = getEffectiveZoom(ctx);
     const isLiveCanvas = isLiveCanvasCtx(ctx);
+    if (isLiveCanvas && item._inGpuVideoLayer && !_isExportInProgress()) {
+        if (ctx.shadowBlur > 0) {
+            ctx.save();
+            try {
+                ctx.translate(item.x + item.width / 2, item.y + item.height / 2);
+                ctx.rotate(item.rotation || 0);
+                ctx.scale(item.scaleX || 1, item.scaleY || 1);
+                ctx.shadowBlur = Math.min(18, ctx.shadowBlur);
+                ctx.fillStyle = '#121110';
+                ctx.fillRect(-item.width / 2, -item.height / 2, item.width, item.height);
+            } finally {
+                ctx.restore();
+            }
+        }
+        return;
+    }
     ctx.save();
     try {
         const centerX = item.x + item.width / 2;
@@ -1191,7 +1881,7 @@ export function drawVideoItem(ctx, item) {
         ctx.globalAlpha = item.opacity ?? 1;
 
         if (ctx.shadowBlur > 0) {
-            ctx.shadowBlur = Math.min(24, ctx.shadowBlur);
+            ctx.shadowBlur = Math.min(18, ctx.shadowBlur);
             ctx.fillStyle = '#121110';
             ctx.fillRect(-item.width / 2, -item.height / 2, item.width, item.height);
             ctx.shadowColor = 'transparent';
@@ -1814,26 +2504,51 @@ export function drawTextListItem(e, t) {
 }
 
 export function drawStrokeItem(e, t) {
-    if (!e || !t || !Array.isArray(t.points) || t.points.length < 2) return;
+    if (!e || !t || !Array.isArray(t.points) || t.points.length < 1) return;
     const zoom = getEffectiveZoom(e);
     const safeColor = (typeof t.color === 'string' && t.color) ? t.color : state.accentColor;
+
+    if (t.strokeStyle === 'classic') {
+        if (t.points.length < 2) return;
+        e.save();
+        try {
+            e.strokeStyle = safeColor;
+            e.lineWidth = (Number(t.strokeWidth) || 4) / zoom;
+            e.lineCap = 'round';
+            e.lineJoin = 'round';
+            e.beginPath();
+            let started = false;
+            for (let o = 0; o < t.points.length; o++) {
+                const pt = t.points[o];
+                if (!pt || typeof pt !== 'object') continue;
+                const px = Number(pt.x), py = Number(pt.y);
+                if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+                if (!started) { e.moveTo(px, py); started = true; }
+                else { e.lineTo(px, py); }
+            }
+            if (started) e.stroke();
+        } finally {
+            e.restore();
+        }
+        return;
+    }
+
+    const pathData = getStrokePathData(t);
+    if (!pathData) return;
     e.save();
     try {
-        e.strokeStyle = safeColor;
-        e.lineWidth = 4 / zoom;
-        e.lineCap = 'round';
-        e.lineJoin = 'round';
-        e.beginPath();
-        let started = false;
-        for (let o = 0; o < t.points.length; o++) {
-            const pt = t.points[o];
-            if (!pt || typeof pt !== 'object') continue;
-            const px = Number(pt.x), py = Number(pt.y);
-            if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
-            if (!started) { e.moveTo(px, py); started = true; }
-            else { e.lineTo(px, py); }
+        e.fillStyle = safeColor;
+        if (pathData.path2D && typeof e.fill === 'function') {
+            e.fill(pathData.path2D);
+        } else if (Array.isArray(pathData.outline) && pathData.outline.length >= 3) {
+            e.beginPath();
+            e.moveTo(pathData.outline[0][0], pathData.outline[0][1]);
+            for (let i = 1; i < pathData.outline.length; i++) {
+                e.lineTo(pathData.outline[i][0], pathData.outline[i][1]);
+            }
+            e.closePath();
+            e.fill();
         }
-        if (started) e.stroke();
     } finally {
         e.restore();
     }
@@ -2187,42 +2902,31 @@ export function drawGroupItem(e, t) {
         e.translate(o, a);
         e.rotate(rot);
         e.scale(sx, sy);
+        e.translate(-gw / 2, -gh / 2);
         const isLiveCanvas = isLiveCanvasCtx(e);
         t.items.forEach((child) => {
-            if (!child || typeof child !== 'object') return;
-            const aChild = { ...child, x: (Number(child.x) || 0) - gw / 2, y: (Number(child.y) || 0) - gh / 2 };
-            if (aChild.type === 'arrow' || aChild.type === 'measure') {
-                aChild.startX = (Number(child.startX) || 0) - gw / 2;
-                aChild.startY = (Number(child.startY) || 0) - gh / 2;
-                aChild.endX = (Number(child.endX) || 0) - gw / 2;
-                aChild.endY = (Number(child.endY) || 0) - gh / 2;
-            }
-            if (aChild.type === 'stroke') {
-                aChild.points = Array.isArray(child.points)
-                    ? child.points.map((pt) => (pt && typeof pt === 'object' ? { x: (Number(pt.x) || 0) - gw / 2, y: (Number(pt.y) || 0) - gh / 2 } : { x: 0, y: 0 }))
-                    : [];
-            }
-            if (child.type === 'image') drawImageItem(e, aChild);
-            else if (child.type === 'arrow') drawArrow(e, aChild);
-            else if (child.type === 'text') drawTextItem(e, aChild);
-            else if (child.type === 'box') drawBoxItem(e, aChild);
-            else if (child.type === 'circle') drawCircleItem(e, aChild);
-            else if (child.type === 'measure') drawMeasureItem(e, aChild);
-            else if (child.type === 'stroke') drawStrokeItem(e, aChild);
-            else if (child.type === 'grid') drawGridItem(e, aChild);
-            else if (child.type === 'reroute') drawRerouteItem(e, aChild);
-            else if (child.type === 'comment') drawCommentItem(e, aChild);
-            else if (child.type === 'link') drawLinkItem(e, aChild);
-            else if (child.type === 'textList') drawTextListItem(e, aChild);
-            else if (child.type === 'counter') drawCounterItem(e, aChild);
-            else if (child.type === 'group') drawGroupItem(e, aChild);
+            if (!child || typeof child !== 'object' || isItemHidden(child)) return;
+            if (child.type === 'image') drawImageItem(e, child);
+            else if (child.type === 'arrow') drawArrow(e, child);
+            else if (child.type === 'text') drawTextItem(e, child);
+            else if (child.type === 'box') drawBoxItem(e, child);
+            else if (child.type === 'circle') drawCircleItem(e, child);
+            else if (child.type === 'measure') drawMeasureItem(e, child);
+            else if (child.type === 'stroke') drawStrokeItem(e, child);
+            else if (child.type === 'grid') drawGridItem(e, child);
+            else if (child.type === 'reroute') drawRerouteItem(e, child);
+            else if (child.type === 'comment') drawCommentItem(e, child);
+            else if (child.type === 'link') drawLinkItem(e, child);
+            else if (child.type === 'textList') drawTextListItem(e, child);
+            else if (child.type === 'counter') drawCounterItem(e, child);
+            else if (child.type === 'group') drawGroupItem(e, child);
             else if (child.type === 'moodtone') {
                 if (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.drawMoodtoneOnCanvas === 'function') {
-                    window.MoodtoneNodeManager.drawMoodtoneOnCanvas(e, aChild);
+                    window.MoodtoneNodeManager.drawMoodtoneOnCanvas(e, child);
                 }
             } else if (child.type === 'genNode') {
                 if (typeof window !== 'undefined' && window.ComfyGenNodeManager && typeof window.ComfyGenNodeManager.drawGenNodeOnCanvas === 'function') {
-                    window.ComfyGenNodeManager.drawGenNodeOnCanvas(e, aChild);
+                    window.ComfyGenNodeManager.drawGenNodeOnCanvas(e, child);
                 }
             } else if (child.type === 'video') {
                 if (child.video && isLiveCanvas) {
@@ -2253,13 +2957,7 @@ export function drawGroupItem(e, t) {
                         }
                     }
                 }
-                drawVideoItem(e, aChild);
-                child._offscreenCanvas = aChild._offscreenCanvas;
-                child._offscreenCtx = aChild._offscreenCtx;
-                child._frameCount = aChild._frameCount;
-                child._hasCachedFrame = aChild._hasCachedFrame;
-                child._frameCacheTime = aChild._frameCacheTime;
-                child._cachedFrameSeq = aChild._cachedFrameSeq;
+                drawVideoItem(e, child);
             }
         });
     } finally {
@@ -2347,13 +3045,19 @@ export function drawLinkItem(ctx, item) {
         const btnY = -btnSize / 2;
 
         const maxWidth = w - (textX - x) - btnSize - btnPadding - 10 / zoom;
-
-        let displayTitle = title;
-        if (ctx.measureText(displayTitle).width > maxWidth) {
-            while (displayTitle.length > 0 && ctx.measureText(displayTitle + '...').width > maxWidth) {
-                displayTitle = displayTitle.substring(0, displayTitle.length - 1);
+        const truncKey = `${title}|${Math.round(maxWidth)}|${Math.round(zoom * 100)}`;
+        let displayTitle;
+        if (item._linkTruncCache && item._linkTruncCache.key === truncKey) {
+            displayTitle = item._linkTruncCache.text;
+        } else {
+            displayTitle = title;
+            if (ctx.measureText(displayTitle).width > maxWidth) {
+                while (displayTitle.length > 0 && ctx.measureText(displayTitle + '...').width > maxWidth) {
+                    displayTitle = displayTitle.substring(0, displayTitle.length - 1);
+                }
+                displayTitle += '...';
             }
-            displayTitle += '...';
+            item._linkTruncCache = { key: truncKey, text: displayTitle };
         }
 
         ctx.fillText(displayTitle, textX, y + h / 2);

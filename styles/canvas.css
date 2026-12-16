@@ -269,7 +269,58 @@
         }
 
         #moodboard-canvas {
+            position: absolute;
+            inset: 0;
+            z-index: 1;
             touch-action: none;
+        }
+
+        #canvas-world-dom {
+            position: absolute;
+            inset: 0;
+            overflow: hidden;
+            pointer-events: none;
+            z-index: 2;
+        }
+
+        #canvas-world-camera {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 0;
+            height: 0;
+            overflow: visible;
+            transform-origin: 0 0;
+            pointer-events: none;
+            will-change: transform;
+        }
+
+        #canvas-video-layer {
+            position: absolute;
+            left: 0;
+            top: 0;
+            overflow: visible;
+            pointer-events: none;
+        }
+
+        #canvas-video-layer .gpu-video-node {
+            position: absolute;
+            left: 0;
+            top: 0;
+            transform-origin: center center;
+            pointer-events: none;
+            object-fit: fill;
+            display: block;
+        }
+
+        #moodboard-overlay-canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            pointer-events: none;
+            z-index: 3;
         }
 
         canvas.grabbing {
@@ -996,6 +1047,8 @@
 
 .comfy-gen-node-dom {
     position: absolute;
+    left: 0;
+    top: 0;
     width: 340px;
     background: #24201B;
     border: 1px solid #7A6E60;
@@ -1009,6 +1062,8 @@
     gap: 10px;
     box-sizing: border-box;
     user-select: none;
+    transform-origin: top left;
+    will-change: transform;
     transition: border-color var(--transition-fast);
 }
 
@@ -1776,6 +1831,8 @@
 
 .moodtone-node-dom {
     position: absolute;
+    left: 0;
+    top: 0;
     background: #24201B;
     border: 1px solid #7A6E60;
     border-radius: 0;
@@ -1786,6 +1843,8 @@
     flex-direction: column;
     box-sizing: border-box;
     user-select: none;
+    transform-origin: top left;
+    will-change: transform;
 }
 
 .moodtone-node-dom.selected {
@@ -2352,6 +2411,148 @@
     background: var(--switch-bg-checked, #D4A359);
     color: var(--on-accent, #121110);
     border-color: var(--switch-bg-checked, #D4A359);
+}
+
+.image-crop-toolbar {
+    position: absolute;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    background: var(--bg-ui, #24201B);
+    border: 1px solid var(--border-color, #7A6E60);
+    color: var(--text-color, #F4F1EA);
+    border-radius: 0;
+    box-shadow: none;
+    pointer-events: auto;
+}
+
+.image-crop-toolbar[hidden] {
+    display: none !important;
+}
+
+.crop-zoom-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-color-light, #B8AFA0);
+    user-select: none;
+}
+
+.crop-zoom-value {
+    font-size: 0.74rem;
+    font-weight: 700;
+    min-width: 38px;
+    text-align: right;
+    color: var(--text-color, #F4F1EA);
+    font-variant-numeric: tabular-nums;
+}
+
+.crop-toolbar-sep {
+    display: inline-block;
+    width: 1px;
+    height: 18px;
+    background: var(--border-color, #7A6E60);
+}
+
+.crop-zoom-slider {
+    --slider-track-size: 4px;
+    --slider-thumb-size: 12px;
+    --slider-track-radius: 0;
+    --slider-thumb-radius: 0;
+    --slider-track-color: #7A6E60;
+    --slider-fill-color: var(--switch-bg-checked, #D4A359);
+    --slider-thumb-color: #F4F1EA;
+    --slider-direction: to right;
+    --attr-min: 1;
+    --attr-max: 4;
+    --control-value: 1;
+    --slider-progress: calc(
+        progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
+    );
+    -webkit-appearance: none;
+    appearance: none;
+    inline-size: 112px;
+    block-size: 24px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.crop-zoom-slider:dir(rtl) {
+    --slider-direction: to left;
+}
+
+.crop-zoom-slider:focus-visible {
+    outline: 2px solid var(--slider-fill-color);
+    outline-offset: 2px;
+}
+
+@supports not (opacity: progress(1, 0, 100)) {
+    .crop-zoom-slider {
+        --slider-progress: calc(
+            (var(--control-value) - var(--attr-min)) /
+            max(0.0001, (var(--attr-max) - var(--attr-min))) * 100%
+        );
+    }
+}
+
+.crop-zoom-slider::-webkit-slider-runnable-track {
+    block-size: var(--slider-track-size);
+    border: 0;
+    border-radius: var(--slider-track-radius);
+    background: linear-gradient(
+        var(--slider-direction),
+        var(--slider-fill-color) var(--slider-progress),
+        var(--slider-track-color) var(--slider-progress)
+    );
+}
+
+.crop-zoom-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    inline-size: var(--slider-thumb-size);
+    block-size: var(--slider-thumb-size);
+    margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+    border: 1px solid #121110;
+    border-radius: var(--slider-thumb-radius);
+    background: var(--slider-thumb-color);
+}
+
+.crop-zoom-slider::-moz-range-track {
+    block-size: var(--slider-track-size);
+    border: 0;
+    border-radius: var(--slider-track-radius);
+    background: var(--slider-track-color);
+}
+
+.crop-zoom-slider::-moz-range-progress {
+    block-size: var(--slider-track-size);
+    border-radius: var(--slider-track-radius);
+    background: var(--slider-fill-color);
+}
+
+.crop-zoom-slider::-moz-range-thumb {
+    inline-size: var(--slider-thumb-size);
+    block-size: var(--slider-thumb-size);
+    border: 1px solid #121110;
+    border-radius: var(--slider-thumb-radius);
+    background: var(--slider-thumb-color);
+}
+
+.stroke-width-btn {
+    min-width: 24px;
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
+.stroke-width-btn[aria-pressed="true"] {
+    background: var(--switch-bg-checked, #D4A359);
+    color: var(--on-accent, #121110);
 }
 
 /* --- FULLSCREEN PRESENTATION MODE OVERLAY --- */

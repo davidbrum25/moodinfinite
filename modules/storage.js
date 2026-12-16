@@ -9,6 +9,7 @@ import {
     isShareReadOnly,
     _isSafeImportedImageRef,
     _isSafeInlineImageDataUrl,
+    _isSafeImageRenderSrc,
     _isSafeInlineVideoDataUrl,
     _resolveGanttLinkDisplay,
     getSharedWorkers,
@@ -17,6 +18,7 @@ import {
     normalizeProjectGroup,
 } from './state.js';
 import { showToast } from './ui-modals.js';
+import { setMediaBlobResolver, evictImageLods, clearAllLods } from './media-lod.js';
 
 export const DB_NAME = 'moodinfinite_v2';
 export const DB_VERSION = 1;
@@ -66,7 +68,9 @@ const _persistedMediaIds = new Set();
 const _persistedImageMap = new Map();
 const _persistedVideoMap = new Map();
 const _mediaBlobCache = new Map();
+const _mediaObjectUrlCache = new Map();
 
+let _persistedMoodpromptsOnce = false;
 let _workspaceMetaCache = null;
 let _completedSaveCount = 0;
 let _lastWriteBoardIds = [];
@@ -74,6 +78,63 @@ let _pruneHandle = null;
 let _pruneIsIdleCallback = false;
 let _storageListenersBound = false;
 let _historySnapshotCollector = null;
+
+function _revokeMediaObjectUrl(imageId) {
+    if (imageId == null) return;
+    const key = String(imageId);
+    const url = _mediaObjectUrlCache.get(key);
+    if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+    }
+    _mediaObjectUrlCache.delete(key);
+}
+
+export function getMediaBlob(imageId) {
+    if (imageId == null) return null;
+    return _mediaBlobCache.get(String(imageId)) || null;
+}
+
+export function registerImageBlob(imageId, blob) {
+    if (!imageId || !(typeof Blob !== 'undefined' && blob instanceof Blob)) return '';
+    const key = String(imageId);
+    _mediaBlobCache.set(key, blob);
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        _revokeMediaObjectUrl(key);
+        const objUrl = URL.createObjectURL(blob);
+        _mediaObjectUrlCache.set(key, objUrl);
+        state.globalImageCache[key] = objUrl;
+        markMediaCacheDirty('image');
+        return objUrl;
+    }
+    return '';
+}
+
+export async function resolveImageDataUrl(imageId) {
+    if (imageId == null) return '';
+    const key = String(imageId);
+    const cached = state.globalImageCache?.[key];
+    if (typeof cached === 'string' && _isSafeInlineImageDataUrl(cached)) {
+        return cached.trim();
+    }
+    const blob = _mediaBlobCache.get(key);
+    if (blob) {
+        try {
+            const url = await blobToDataUrl(blob, blob.type);
+            if (url) return url;
+        } catch (_) {}
+    }
+    if (typeof cached === 'string' && cached.trim().toLowerCase().startsWith('blob:') && typeof fetch === 'function') {
+        try {
+            const fetchedBlob = await fetch(cached.trim()).then((r) => r.blob());
+            _mediaBlobCache.set(key, fetchedBlob);
+            const url = await blobToDataUrl(fetchedBlob, fetchedBlob.type);
+            if (url) return url;
+        } catch (_) {}
+    }
+    return '';
+}
+
+setMediaBlobResolver(getMediaBlob);
 
 export function __getAutoSaveTimeout() {
     return autoSaveTimeout;
@@ -440,7 +501,7 @@ export const DRAG_SCRATCH_KEYS = new Set([
 ]);
 
 export function storageReplacer(key, val) {
-    if (key === 'img' || key === 'video' || key === '_cachedBox' || key === 'iconImage' || key === '_offscreenCanvas' || key === '_offscreenCtx' || key === '_hasCachedFrame' || key === '_frameCacheTime' || key === '_cachedFrameSeq' || key === '_offscreenSince' || key === '_savedTime' || key === '_frameCount' || key === '_lastPlayBtnClickAt' || key === 'isHidden' || key === '_runtime' || key === '_domElement' || key === 'route' || key === 'computedStartX' || key === 'computedStartY' || key === 'computedEndX' || key === 'computedEndY' || DRAG_SCRATCH_KEYS.has(key)) return undefined;
+    if (key === 'img' || key === 'video' || key === '_cachedBox' || key === 'iconImage' || key === '_offscreenCanvas' || key === '_offscreenCtx' || key === '_hasCachedFrame' || key === '_frameCacheTime' || key === '_cachedFrameSeq' || key === '_offscreenSince' || key === '_savedTime' || key === '_frameCount' || key === '_lastPlayBtnClickAt' || key === 'isHidden' || key === '_runtime' || key === '_domElement' || key === 'route' || key === 'computedStartX' || key === 'computedStartY' || key === 'computedEndX' || key === 'computedEndY' || key === '_textLayoutCache' || key === '_linkTruncCache' || key === '_inGpuVideoLayer' || key === '_cachedPortOffsets' || key === '_mtSigVersion' || key === '_strokeRenderCache' || key === '_strokeMinX' || key === '_strokeMinY' || key === '_strokeMaxX' || key === '_strokeMaxY' || DRAG_SCRATCH_KEYS.has(key)) return undefined;
     if (typeof Element !== 'undefined' && val instanceof Element) return undefined;
     if (typeof OffscreenCanvas !== 'undefined' && val instanceof OffscreenCanvas) return undefined;
     return val;
@@ -448,6 +509,16 @@ export function storageReplacer(key, val) {
 
 export const HISTORY_TRANSIENT_KEYS = new Set([
     'isHidden',
+    '_textLayoutCache',
+    '_linkTruncCache',
+    '_inGpuVideoLayer',
+    '_cachedPortOffsets',
+    '_mtSigVersion',
+    '_strokeRenderCache',
+    '_strokeMinX',
+    '_strokeMinY',
+    '_strokeMaxX',
+    '_strokeMaxY',
     '_isDirty',
     '_frameCount',
     '_hasCachedFrame',
@@ -558,9 +629,10 @@ export function sanitizeStoredGenMeta(item) {
 
 export function createGridCellImageElement(imageId, fallbackSrc = '') {
     const img = new Image();
+    img.decoding = 'async';
     img.onload = () => callHook('requestUpdate');
     const src = (imageId && state.globalImageCache[imageId]) || fallbackSrc || '';
-    if (_isSafeInlineImageDataUrl(src)) img.src = src.trim();
+    if (_isSafeImageRenderSrc(src)) img.src = src.trim();
     return img;
 }
 
@@ -709,11 +781,12 @@ export function restoreImages(itemArray) {
         if (!t || typeof t !== 'object') return;
         if (t.type === 'image') {
             const img = new Image();
+            img.decoding = 'async';
             img.onload = () => callHook('requestUpdate');
             const candidateSrc = (t.imageId && state.globalImageCache[t.imageId])
                 ? state.globalImageCache[t.imageId]
                 : (t.imgSrc || (typeof t.img === 'string' && t.img) || '');
-            if (_isSafeInlineImageDataUrl(candidateSrc)) {
+            if (_isSafeImageRenderSrc(candidateSrc)) {
                 img.src = candidateSrc.trim();
             }
             t.img = img;
@@ -1405,6 +1478,11 @@ export async function loadWorkspace({ applyToState = true } = {}) {
         _persistedImageMap.clear();
         _persistedVideoMap.clear();
         _mediaBlobCache.clear();
+        for (const k of _mediaObjectUrlCache.keys()) {
+            _revokeMediaObjectUrl(k);
+        }
+        clearAllLods();
+        _persistedMoodpromptsOnce = Boolean(moodpromptsMeta);
     }
 
     for (const [k, rec] of mediaEntries) {
@@ -1426,13 +1504,21 @@ export async function loadWorkspace({ applyToState = true } = {}) {
                 if (applyToState) _persistedImageMap.set(String(id), rec.rawDataUrl);
             } else if (rec.blob) {
                 if (applyToState) _mediaBlobCache.set(String(id), rec.blob);
-                imageConversions.push(
-                    blobToDataUrl(rec.blob, rec.mime).then((dataUrl) => {
-                        if (!dataUrl) return;
-                        loadedImages[id] = dataUrl;
-                        if (applyToState) _persistedImageMap.set(String(id), dataUrl);
-                    }).catch(() => {})
-                );
+                if (applyToState && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+                    _revokeMediaObjectUrl(id);
+                    const objUrl = URL.createObjectURL(rec.blob);
+                    _mediaObjectUrlCache.set(String(id), objUrl);
+                    loadedImages[id] = objUrl;
+                    _persistedImageMap.set(String(id), objUrl);
+                } else {
+                    imageConversions.push(
+                        blobToDataUrl(rec.blob, rec.mime).then((dataUrl) => {
+                            if (!dataUrl) return;
+                            loadedImages[id] = dataUrl;
+                            if (applyToState) _persistedImageMap.set(String(id), dataUrl);
+                        }).catch(() => {})
+                    );
+                }
             }
         }
     }
@@ -1584,6 +1670,24 @@ function _scanCanvasItemsMedia(arr, usedImages, usedVideos) {
     }
 }
 
+const _SNAP_IMAGE_ID_RE = /"(?:imageId|image1Id|image2Id|image1|image2|image|attachment)"\s*:\s*"([^"\\]+)"/g;
+const _SNAP_VIDEO_ID_RE = /"videoId"\s*:\s*"([^"\\]+)"/g;
+
+function _scanSnapshotStringMedia(snap, usedImages, usedVideos) {
+    if (typeof snap !== 'string' || !snap) return;
+    _SNAP_IMAGE_ID_RE.lastIndex = 0;
+    let m;
+    while ((m = _SNAP_IMAGE_ID_RE.exec(snap)) !== null) {
+        const val = m[1];
+        if (val && !val.startsWith('data:')) usedImages.add(val);
+    }
+    _SNAP_VIDEO_ID_RE.lastIndex = 0;
+    while ((m = _SNAP_VIDEO_ID_RE.exec(snap)) !== null) {
+        const val = m[1];
+        if (val && !val.startsWith('data:')) usedVideos.add(val);
+    }
+}
+
 export function collectLiveMediaIds() {
     const usedImages = new Set();
     const usedVideos = new Set();
@@ -1610,8 +1714,7 @@ export function collectLiveMediaIds() {
             _scanCanvasItemsMedia(p.id === state.activeProjectId ? state.items : p.data.items, usedImages, usedVideos);
             if (Array.isArray(p.data.historyStack)) {
                 for (const snap of p.data.historyStack) {
-                    if (typeof snap !== 'string') continue;
-                    try { _scanCanvasItemsMedia(JSON.parse(snap), usedImages, usedVideos); } catch (_) {}
+                    _scanSnapshotStringMedia(snap, usedImages, usedVideos);
                 }
             }
         } else if (p.type === 'storyflow' && Array.isArray(p.data.frames)) {
@@ -1656,32 +1759,7 @@ export function collectLiveMediaIds() {
             const snaps = _historySnapshotCollector();
             if (snaps && typeof snaps[Symbol.iterator] === 'function') {
                 for (const snap of snaps) {
-                    if (typeof snap !== 'string') continue;
-                    try {
-                        const parsed = JSON.parse(snap);
-                        if (Array.isArray(parsed)) {
-                            _scanCanvasItemsMedia(parsed, usedImages, usedVideos);
-                        } else if (parsed && typeof parsed === 'object') {
-                            if (Array.isArray(parsed.frames)) {
-                                for (const f of parsed.frames) {
-                                    if (f && typeof f.image === 'string' && f.image && !f.image.startsWith('data:')) usedImages.add(f.image);
-                                }
-                            }
-                            if (Array.isArray(parsed.groups)) {
-                                for (const g of parsed.groups) {
-                                    for (const t of (g?.tasks || [])) {
-                                        if (t && typeof t.attachment === 'string' && t.attachment && !t.attachment.startsWith('data:')) usedImages.add(t.attachment);
-                                    }
-                                }
-                            }
-                            if (Array.isArray(parsed.prompts)) {
-                                _scanPromptListMedia(parsed.prompts);
-                            }
-                            if (parsed.moodprompts && Array.isArray(parsed.moodprompts.prompts)) {
-                                _scanPromptListMedia(parsed.moodprompts.prompts);
-                            }
-                        }
-                    } catch (_) {}
+                    _scanSnapshotStringMedia(snap, usedImages, usedVideos);
                 }
             }
         } catch (_) {}
@@ -1704,6 +1782,8 @@ export function pruneUnusedMediaCaches({ deleteFromDb = true } = {}) {
             if (state._webpBlobCache) delete state._webpBlobCache[id];
             _persistedImageMap.delete(id);
             _mediaBlobCache.delete(id);
+            _revokeMediaObjectUrl(id);
+            evictImageLods(id);
             _mediaCacheDirty.image = true;
             removedImages.push(id);
         }
@@ -1787,9 +1867,18 @@ export async function saveWorkspace(opts = {}) {
     const targetVidCache = opts.globalVideoCache || state.globalVideoCache || {};
     const targetWorkers = Array.isArray(opts.sharedWorkers) ? opts.sharedWorkers : getSharedWorkers();
     const targetGroups = Array.isArray(opts.projectGroups) ? opts.projectGroups : state.projectGroups;
-    const targetMoodprompts = _cloneMoodpromptsForStorage(opts.moodprompts || state.moodpromptsStore);
     const forceAllBoards = Boolean(opts.forceAllBoards);
     const metaOnly = Boolean(opts.metaOnly);
+    const shouldWriteMoodprompts = Boolean(
+        opts.moodprompts !== undefined
+        || forceAllBoards
+        || metaOnly
+        || _dirtyMetaKeys.has('moodprompts')
+        || !_persistedMoodpromptsOnce
+    );
+    const targetMoodprompts = shouldWriteMoodprompts
+        ? _cloneMoodpromptsForStorage(opts.moodprompts || state.moodpromptsStore)
+        : null;
 
     const now = Date.now();
     const currentIdSet = new Set();
@@ -1830,14 +1919,35 @@ export async function saveWorkspace(opts = {}) {
     const mediaRecordsToPut = [];
     const newPersistedImages = new Map();
     const newPersistedVideos = new Map();
+    const pendingBlobFetches = [];
 
     for (const [id, val] of Object.entries(targetImgCache)) {
         if (typeof val !== 'string' || !val) continue;
-        if (_persistedImageMap.get(id) !== val || !_persistedMediaIds.has(String(id))) {
-            const rec = dataUrlToMediaRecord(id, val, 'image', now);
-            mediaRecordsToPut.push({ id: String(id), key: 'media:' + String(id), rec });
-            newPersistedImages.set(String(id), val);
+        const sid = String(id);
+        if (_persistedImageMap.get(id) !== val || !_persistedMediaIds.has(sid)) {
+            const cachedBlob = _mediaBlobCache.get(sid);
+            if (cachedBlob && typeof Blob !== 'undefined' && cachedBlob instanceof Blob) {
+                const rec = dataUrlToMediaRecord(sid, cachedBlob, 'image', now);
+                mediaRecordsToPut.push({ id: sid, key: 'media:' + sid, rec });
+                newPersistedImages.set(sid, val);
+            } else if (val.trim().toLowerCase().startsWith('blob:') && typeof fetch === 'function') {
+                pendingBlobFetches.push(
+                    fetch(val.trim()).then((r) => r.blob()).then((blob) => {
+                        _mediaBlobCache.set(sid, blob);
+                        const rec = dataUrlToMediaRecord(sid, blob, 'image', now);
+                        mediaRecordsToPut.push({ id: sid, key: 'media:' + sid, rec });
+                        newPersistedImages.set(sid, val);
+                    }).catch(() => {})
+                );
+            } else {
+                const rec = dataUrlToMediaRecord(sid, val, 'image', now);
+                mediaRecordsToPut.push({ id: sid, key: 'media:' + sid, rec });
+                newPersistedImages.set(sid, val);
+            }
         }
+    }
+    if (pendingBlobFetches.length > 0) {
+        await Promise.all(pendingBlobFetches);
     }
 
     for (const [id, val] of Object.entries(targetVidCache)) {
@@ -1866,7 +1976,7 @@ export async function saveWorkspace(opts = {}) {
         _memoryStores[STORE_META].set('workspace', workspaceMeta);
         _memoryStores[STORE_META].set('shared_workers', targetWorkers);
         _memoryStores[STORE_META].set('project_groups', targetGroups || []);
-        _memoryStores[STORE_META].set('moodprompts', targetMoodprompts);
+        if (shouldWriteMoodprompts) _memoryStores[STORE_META].set('moodprompts', targetMoodprompts);
     } else {
         const tx = db.transaction([STORE_META, STORE_PROJECTS, STORE_MEDIA], 'readwrite');
         const metaStore = tx.objectStore(STORE_META);
@@ -1885,10 +1995,12 @@ export async function saveWorkspace(opts = {}) {
         metaStore.put(workspaceMeta, 'workspace');
         metaStore.put(targetWorkers, 'shared_workers');
         if (targetGroups) metaStore.put(targetGroups, 'project_groups');
-        metaStore.put(targetMoodprompts, 'moodprompts');
+        if (shouldWriteMoodprompts) metaStore.put(targetMoodprompts, 'moodprompts');
 
         await _txComplete(tx);
     }
+
+    if (shouldWriteMoodprompts) _persistedMoodpromptsOnce = true;
 
     _workspaceMetaCache = workspaceMeta;
     for (const rec of projectRecords) {
@@ -2236,6 +2348,9 @@ export const MoodStorage = {
     putMedia,
     deleteMedia,
     getAllMediaMap,
+    getMediaBlob,
+    registerImageBlob,
+    resolveImageDataUrl,
     getMeta,
     setMeta,
     pruneUnusedMediaCaches,

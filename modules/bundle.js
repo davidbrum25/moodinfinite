@@ -8,6 +8,7 @@ import {
     callHook,
     isShareReadOnly,
     _isSafeInlineImageDataUrl,
+    _isSafeImageRenderSrc,
     _isSafeInlineVideoDataUrl,
     getSharedWorkers,
     stripGenMetaFromItems,
@@ -17,6 +18,8 @@ import {
 import { showToast } from './ui-modals.js';
 import {
     MoodStorage,
+    getMediaBlob,
+    resolveImageDataUrl,
     markBoardDirty,
     markMetaDirty,
     markMediaCacheDirty,
@@ -63,15 +66,27 @@ import {
 let _bundleListenersBound = false;
 
 export function packImageEntryForZip(imgFolder, id, base64Str, localCache) {
-    if (!base64Str || typeof base64Str !== 'string' || !base64Str.startsWith('data:image')) {
+    const cachedBlob = getMediaBlob(id);
+    const srcStr = typeof base64Str === 'string' ? base64Str.trim() : '';
+    const isDataImg = srcStr.startsWith('data:image');
+    const isBlobImg = srcStr.startsWith('blob:');
+
+    if (!isDataImg && !isBlobImg && !cachedBlob) {
         localCache[id] = base64Str;
         return Promise.resolve();
     }
 
-    const parsed = _parseDataImageUri(base64Str);
-    if (parsed && (parsed.ext === 'gif' || parsed.ext === 'svg')) {
-        imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
-        localCache[id] = `images/${id}.${parsed.ext}`;
+    if (isDataImg) {
+        const parsed = _parseDataImageUri(srcStr);
+        if (parsed && (parsed.ext === 'gif' || parsed.ext === 'svg')) {
+            imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
+            localCache[id] = `images/${id}.${parsed.ext}`;
+            return Promise.resolve();
+        }
+    } else if (cachedBlob && (cachedBlob.type === 'image/gif' || cachedBlob.type === 'image/svg+xml')) {
+        const ext = cachedBlob.type === 'image/gif' ? 'gif' : 'svg';
+        imgFolder.file(`${id}.${ext}`, cachedBlob);
+        localCache[id] = `images/${id}.${ext}`;
         return Promise.resolve();
     }
 
@@ -82,26 +97,62 @@ export function packImageEntryForZip(imgFolder, id, base64Str, localCache) {
     }
 
     return new Promise((resolve) => {
+        let objectUrlForBlob = '';
+        const loadSrc = (isDataImg || isBlobImg)
+            ? srcStr
+            : ((typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && cachedBlob)
+                ? (objectUrlForBlob = URL.createObjectURL(cachedBlob))
+                : '');
+        const fallbackToDataUrl = () => {
+            if (isDataImg) {
+                localCache[id] = srcStr;
+                resolve();
+                return;
+            }
+            Promise.resolve(resolveImageDataUrl(id)).then((url) => {
+                if (url) localCache[id] = url;
+                else if (base64Str && !isBlobImg) localCache[id] = base64Str;
+                resolve();
+            }).catch(() => resolve());
+        };
+        if (!loadSrc || typeof Image === 'undefined' || typeof document === 'undefined') {
+            fallbackToDataUrl();
+            return;
+        }
+        const cleanup = () => {
+            if (objectUrlForBlob && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                try { URL.revokeObjectURL(objectUrlForBlob); } catch (_) {}
+            }
+        };
         const img = new Image();
         img.onload = () => {
-            const c = document.createElement('canvas');
-            c.width = img.width;
-            c.height = img.height;
-            const cctx = c.getContext('2d');
-            cctx.drawImage(img, 0, 0);
-            c.toBlob((blob) => {
-                if (blob) {
-                    state._webpBlobCache[id] = blob;
-                    imgFolder.file(`${id}.webp`, blob);
-                    localCache[id] = `images/${id}.webp`;
-                } else {
-                    localCache[id] = base64Str;
-                }
-                resolve();
-            }, 'image/webp', 0.9);
+            try {
+                const c = document.createElement('canvas');
+                c.width = img.width || 1;
+                c.height = img.height || 1;
+                const cctx = c.getContext('2d');
+                cctx.drawImage(img, 0, 0);
+                c.toBlob((blob) => {
+                    cleanup();
+                    if (blob) {
+                        state._webpBlobCache[id] = blob;
+                        imgFolder.file(`${id}.webp`, blob);
+                        localCache[id] = `images/${id}.webp`;
+                        resolve();
+                    } else {
+                        fallbackToDataUrl();
+                    }
+                }, 'image/webp', 0.9);
+            } catch (_) {
+                cleanup();
+                fallbackToDataUrl();
+            }
         };
-        img.onerror = () => resolve();
-        img.src = base64Str;
+        img.onerror = () => {
+            cleanup();
+            fallbackToDataUrl();
+        };
+        img.src = loadSrc;
     });
 }
 
@@ -979,14 +1030,14 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
         let keyHint = (typeof preferredKey === 'string' && _isSafeImportedCacheKey(preferredKey)) ? preferredKey : '';
         if (typeof rawRef === 'string' && rawRef.trim()) {
             const trimmed = rawRef.trim();
-            if (state.globalImageCache[trimmed] && _isSafeInlineImageDataUrl(state.globalImageCache[trimmed])) {
+            if (state.globalImageCache[trimmed] && _isSafeImageRenderSrc(state.globalImageCache[trimmed])) {
                 dataUrl = state.globalImageCache[trimmed].trim();
                 if (!keyHint && _isSafeImportedCacheKey(trimmed)) keyHint = trimmed;
             } else if (_isSafeInlineImageDataUrl(trimmed)) {
                 dataUrl = trimmed;
             }
         }
-        if (!dataUrl && keyHint && state.globalImageCache[keyHint] && _isSafeInlineImageDataUrl(state.globalImageCache[keyHint])) {
+        if (!dataUrl && keyHint && state.globalImageCache[keyHint] && _isSafeImageRenderSrc(state.globalImageCache[keyHint])) {
             dataUrl = state.globalImageCache[keyHint].trim();
         }
         if (!dataUrl) return null;

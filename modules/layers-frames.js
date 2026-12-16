@@ -7,6 +7,7 @@ import {
     callHook,
     hasHook,
     isShareReadOnly,
+    isItemHidden,
 } from './state.js';
 import { showToast } from './ui-modals.js';
 import {
@@ -14,6 +15,7 @@ import {
     getCollectiveBoundingBox,
     focusOnSelection,
     requestUpdate,
+    isCanvasNavigating,
 } from './canvas-core.js';
 import {
     drawItemToExportCtx,
@@ -112,7 +114,7 @@ export function getFrameEnclosedItems(frame) {
 export function getSortedFrames() {
     if (!Array.isArray(state.items)) return [];
     return state.items
-        .filter((i) => i && i.type === 'frame' && !i.isHidden)
+        .filter((i) => i && i.type === 'frame' && !isItemHidden(i))
         .slice()
         .sort((a, b) => {
             const ao = Number.isFinite(Number(a.order)) ? Number(a.order) : Infinity;
@@ -128,7 +130,7 @@ function _computeLayersSig() {
     if (!Array.isArray(state.items)) return 'empty';
     const selIds = new Set((state.selectedItems || []).map((s) => s && s.id));
     return state.items
-        .map((it) => `${it?.id}:${it?.type}:${it?.isHidden ? 1 : 0}:${it?.isPinned ? 1 : 0}:${selIds.has(it?.id) ? 1 : 0}:${it?.title || ''}:${it?.text || ''}`)
+        .map((it) => `${it?.id}:${it?.type}:${it?.layerHidden ? 1 : 0}:${it?.isPinned ? 1 : 0}:${selIds.has(it?.id) ? 1 : 0}:${it?.title || ''}:${it?.text || ''}`)
         .join('|');
 }
 
@@ -167,7 +169,7 @@ export function renderLayersPanel() {
         const row = document.createElement('div');
         row.className = 'layer-row';
         if (selectedIds.has(item.id)) row.classList.add('selected');
-        if (item.isHidden) row.classList.add('is-hidden');
+        if (item.layerHidden) row.classList.add('is-hidden');
         if (item.isPinned) row.classList.add('is-pinned');
         row.dataset.itemId = String(item.id);
         row.setAttribute('role', 'button');
@@ -191,18 +193,20 @@ export function renderLayersPanel() {
         visBtn.type = 'button';
         visBtn.className = 'layer-action-btn layer-vis-btn';
         visBtn.dataset.layerAction = 'visibility';
-        visBtn.title = item.isHidden ? 'Show layer' : 'Hide layer';
-        visBtn.setAttribute('aria-label', item.isHidden ? 'Show layer' : 'Hide layer');
-        visBtn.setAttribute('aria-pressed', item.isHidden ? 'true' : 'false');
+        const isHiddenNow = Boolean(item.layerHidden);
+        visBtn.title = isHiddenNow ? 'Show layer' : 'Hide layer';
+        visBtn.setAttribute('aria-label', isHiddenNow ? 'Show layer' : 'Hide layer');
+        visBtn.setAttribute('aria-pressed', isHiddenNow ? 'true' : 'false');
         const visIcon = document.createElement('iconify-icon');
-        visIcon.setAttribute('icon', item.isHidden ? 'lucide:eye-off' : 'lucide:eye');
+        visIcon.setAttribute('icon', isHiddenNow ? 'lucide:eye-off' : 'lucide:eye');
         visIcon.setAttribute('width', '14');
         visIcon.setAttribute('height', '14');
         visIcon.setAttribute('aria-hidden', 'true');
         visBtn.appendChild(visIcon);
         visBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            item.isHidden = !item.isHidden;
+            if (item.layerHidden) delete item.layerHidden;
+            else item.layerHidden = true;
             item._isDirty = true;
             if (!ro) _invokeHookOrWindow('saveStateForUndo');
             _invokeHookOrWindow('syncActiveMoodboard');
@@ -239,7 +243,7 @@ export function renderLayersPanel() {
             state.selectedItems = [item];
             _invokeHookOrWindow('updateSelectionToolbar');
             _invokeHookOrWindow('updateLeftBarState');
-            if (!item.isHidden) {
+            if (!isItemHidden(item)) {
                 focusOnSelection();
             }
             requestUpdate();
@@ -266,6 +270,7 @@ export function renderLayersPanel() {
 
 export function syncLayersPanelIfOpen() {
     if (typeof document === 'undefined') return;
+    if (isCanvasNavigating()) return;
     const panel = dom.layersPanel || document.getElementById('layers-panel');
     if (!panel || panel.hidden) return;
     const nextSig = _computeLayersSig();
@@ -309,7 +314,7 @@ function _collectFrameExportSet(frame) {
     const enclosed = getFrameEnclosedItems(frame);
     const idSet = new Set([frame.id, ...enclosed.map((i) => i.id)]);
     const connectors = (state.items || []).filter((c) => (
-        c && c.type === 'connector' && !c.isHidden && (idSet.has(c.sourceId) || idSet.has(c.targetId))
+        c && c.type === 'connector' && !isItemHidden(c) && (idSet.has(c.sourceId) || idSet.has(c.targetId))
     ));
     return { enclosed, connectors, allItems: [frame, ...enclosed, ...connectors] };
 }
@@ -344,10 +349,10 @@ export function exportFrameAsPng(frame) {
         ctx.translate(-fx, -fy);
 
         drawItemToExportCtx(target, ctx);
-        enclosed.filter((it) => !it.isHidden && it.type !== 'link' && it.type !== 'comment').forEach((it) => drawItemToExportCtx(it, ctx));
+        enclosed.filter((it) => !isItemHidden(it) && it.type !== 'link' && it.type !== 'comment').forEach((it) => drawItemToExportCtx(it, ctx));
         connectors.forEach((c) => drawItemToExportCtx(c, ctx));
-        enclosed.filter((it) => !it.isHidden && it.type === 'link').forEach((it) => drawItemToExportCtx(it, ctx));
-        enclosed.filter((it) => !it.isHidden && it.type === 'comment').forEach((it) => drawItemToExportCtx(it, ctx));
+        enclosed.filter((it) => !isItemHidden(it) && it.type === 'link').forEach((it) => drawItemToExportCtx(it, ctx));
+        enclosed.filter((it) => !isItemHidden(it) && it.type === 'comment').forEach((it) => drawItemToExportCtx(it, ctx));
     } finally {
         state.isExportingPng = prevExportFlag;
     }
@@ -450,11 +455,11 @@ function _renderPresentationSlide() {
         ctx.translate(-(Number(slide.x) || 0), -(Number(slide.y) || 0));
 
         const slideItems = slide.isVirtual ? (state.items || []) : _collectFrameExportSet(slide).allItems;
-        slideItems.filter((i) => i && !i.isHidden && i.type === 'frame').forEach((i) => drawItemToExportCtx(i, ctx));
-        slideItems.filter((i) => i && !i.isHidden && i.type !== 'frame' && i.type !== 'connector' && i.type !== 'link' && i.type !== 'comment').forEach((i) => drawItemToExportCtx(i, ctx));
-        slideItems.filter((i) => i && !i.isHidden && i.type === 'connector').forEach((i) => drawItemToExportCtx(i, ctx));
-        slideItems.filter((i) => i && !i.isHidden && i.type === 'link').forEach((i) => drawItemToExportCtx(i, ctx));
-        slideItems.filter((i) => i && !i.isHidden && i.type === 'comment').forEach((i) => drawItemToExportCtx(i, ctx));
+        slideItems.filter((i) => i && !isItemHidden(i) && i.type === 'frame').forEach((i) => drawItemToExportCtx(i, ctx));
+        slideItems.filter((i) => i && !isItemHidden(i) && i.type !== 'frame' && i.type !== 'connector' && i.type !== 'link' && i.type !== 'comment').forEach((i) => drawItemToExportCtx(i, ctx));
+        slideItems.filter((i) => i && !isItemHidden(i) && i.type === 'connector').forEach((i) => drawItemToExportCtx(i, ctx));
+        slideItems.filter((i) => i && !isItemHidden(i) && i.type === 'link').forEach((i) => drawItemToExportCtx(i, ctx));
+        slideItems.filter((i) => i && !isItemHidden(i) && i.type === 'comment').forEach((i) => drawItemToExportCtx(i, ctx));
         ctx.restore();
 
         ctx.strokeStyle = 'rgba(212, 163, 89, 0.35)';
@@ -476,7 +481,7 @@ export function enterPresentationMode(startIndex = 0) {
         _presentationSlides = frames;
     } else {
         const bbox = state.items?.length
-            ? getCollectiveBoundingBox(state.items.filter((i) => i && !i.isHidden))
+            ? getCollectiveBoundingBox(state.items.filter((i) => i && !isItemHidden(i)))
             : { x: 0, y: 0, width: 1280, height: 720 };
         _presentationSlides = [{
             id: '__virtual_board_slide__',

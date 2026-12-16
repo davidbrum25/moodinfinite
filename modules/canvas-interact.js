@@ -16,6 +16,8 @@ import {
     hasHook,
     isShareReadOnly,
     _isSafeInlineImageDataUrl,
+    _isSafeImageRenderSrc,
+    isItemHidden,
     _isSafeInlineVideoDataUrl,
     _resolveGanttLinkDisplay,
     _coerceNoteStr,
@@ -36,6 +38,7 @@ import {
     historyReplacer,
     markMediaCacheDirty,
     markBoardDirty,
+    registerImageBlob,
     scheduleAutoSave,
     saveSettings,
     sanitizeStoredGenMeta,
@@ -73,6 +76,10 @@ import {
 } from './bundle.js';
 import {
     requestUpdate,
+    requestOverlayUpdate,
+    invalidateCanvasRect,
+    getCachedCanvasRect,
+    getCanvasViewSize,
     resizeCanvas,
     registerVideoFrameCallback,
     markCanvasNavigating,
@@ -130,7 +137,15 @@ import {
     focusOnSelection,
     syncSnapIndicator,
     setupCanvasCoreListeners,
+    spatialIndex,
+    syncSpatialIndex,
+    stopCameraMotion,
+    startCameraInertia,
+    getCropHandleAtPosition,
+    getArrowCurveGeometry,
+    _nowMs,
 } from './canvas-core.js';
+import { collectSnapTargets, computeMoveSnap, computeScaleSnap } from './snap-engine.js';
 import { isVideoPlayButtonHit } from './canvas-render.js';
 import {
     copyToClipboard,
@@ -144,6 +159,66 @@ let _activeGenNodeDragCleanup = null;
 let _finishingInlineListEdit = false;
 let finishingTextEdit = false;
 let activeLinkEdit = null;
+let _hoveredLinkItem = null;
+let _panVel = null;
+let _lastMoveSnap = null;
+let _cropDragState = null;
+
+function _collectIdsIntoSet(item, outIds) {
+    if (!item || typeof item !== 'object') return;
+    if (item.id != null) outIds.add(item.id);
+    if (item.type === 'group' && Array.isArray(item.items)) {
+        for (let i = 0; i < item.items.length; i++) {
+            _collectIdsIntoSet(item.items[i], outIds);
+        }
+    }
+}
+
+function beginActiveOverlayItems(seedItems) {
+    const activeSet = new Set();
+    const activeIds = new Set();
+    const addRoot = (it) => {
+        if (!it || typeof it !== 'object') return;
+        activeSet.add(it);
+        _collectIdsIntoSet(it, activeIds);
+        if (it.type === 'frame' && Array.isArray(it._dragFrameChildren)) {
+            for (let i = 0; i < it._dragFrameChildren.length; i++) {
+                addRoot(it._dragFrameChildren[i]);
+            }
+        }
+    };
+    if (Array.isArray(seedItems)) {
+        for (let i = 0; i < seedItems.length; i++) addRoot(seedItems[i]);
+    } else if (seedItems) {
+        addRoot(seedItems);
+    }
+    if (activeIds.size > 0 && Array.isArray(state.items)) {
+        for (let i = 0; i < state.items.length; i++) {
+            const it = state.items[i];
+            if (it && it.type === 'connector' && (activeIds.has(it.sourceId) || activeIds.has(it.targetId))) {
+                activeSet.add(it);
+            }
+        }
+    }
+    state._activeOverlayItems = activeSet.size > 0 ? activeSet : null;
+}
+
+function endActiveOverlayItems() {
+    if (state.editingCropItem) {
+        beginActiveOverlayItems([state.editingCropItem]);
+        return;
+    }
+    state._activeOverlayItems = null;
+}
+
+function _syncDomNodePositionIfMoved(item) {
+    if (!item || typeof window === 'undefined') return;
+    if (item.type === 'genNode' && window.ComfyGenNodeManager && typeof window.ComfyGenNodeManager.syncSingleNodeDom === 'function') {
+        window.ComfyGenNodeManager.syncSingleNodeDom(item);
+    } else if (item.type === 'moodtone' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.syncSingleNodeDom === 'function') {
+        window.MoodtoneNodeManager.syncSingleNodeDom(item);
+    }
+}
 
 let lastTapPos = null;
 let longPressTimer = null;
@@ -430,8 +505,9 @@ export function createPromptNoteOnCanvas({ title = '', text = '' } = {}) {
         return { ok: false, reason: 'not-moodinfinite' };
     }
     const canvas = _canvasEl();
-    const screenW = (canvas && (canvas.width || canvas.clientWidth)) || (typeof window !== 'undefined' ? window.innerWidth : 1280);
-    const screenH = (canvas && (canvas.height || canvas.clientHeight)) || (typeof window !== 'undefined' ? window.innerHeight : 800);
+    const viewSize = canvas ? getCanvasViewSize(canvas) : { width: 0, height: 0 };
+    const screenW = viewSize.width || (typeof window !== 'undefined' ? window.innerWidth : 1280);
+    const screenH = viewSize.height || (typeof window !== 'undefined' ? window.innerHeight : 800);
     const center = screenToWorld({ x: screenW / 2, y: screenH / 2 });
     const noteW = 240;
     const noteH = 180;
@@ -528,7 +604,7 @@ export function ensureImageInCache(dataUrl) {
 
 export function setGridCellImage(gridItem, row, col, dataUrl, opts = {}) {
     if (!gridItem || gridItem.type !== 'grid' || typeof dataUrl !== 'string' || !dataUrl) return;
-    const imageId = ensureImageInCache(dataUrl);
+    const imageId = opts.imageId || ensureImageInCache(dataUrl);
     if (!imageId) return;
     const key = `${row},${col}`;
     if (!gridItem.cells || typeof gridItem.cells !== 'object') gridItem.cells = {};
@@ -600,6 +676,13 @@ export function loadFilesIntoGridCells(gridItem, startRow, startCol, files) {
         if (idx >= totalCells) return resolve(false);
         const targetRow = Math.floor(idx / cols);
         const targetCol = idx % cols;
+        const imageId = 'img_' + Date.now() + '_' + offset + '_' + Math.random().toString(36).slice(2, 9);
+        const objUrl = registerImageBlob(imageId, file);
+        if (objUrl) {
+            setGridCellImage(gridItem, targetRow, targetCol, objUrl, { skipUndo: true, imageId });
+            resolve(true);
+            return;
+        }
         const reader = new FileReader();
         reader.onload = (readEv) => {
             const dataUrl = readEv.target?.result;
@@ -638,7 +721,7 @@ export function syncGridCellOverlay() {
         !activeProject || activeProject.type !== 'moodinfinite' ||
         !state.hoveredGridCell || !state.hoveredGridCell.item ||
         !state.items.includes(state.hoveredGridCell.item) ||
-        state.hoveredGridCell.item.isHidden ||
+        isItemHidden(state.hoveredGridCell.item) ||
         state.currentTool || state.activeGizmo ||
         state.isDragging || state.isMovingItems || state.isTransforming || state.isTransformingArrow ||
         state.isDrawing || state.isSelectingBox || state.isDraggingConnector || state.isConnectionMode ||
@@ -711,7 +794,7 @@ export function syncGridCellOverlay() {
     let minY = padY;
     let maxY = canvas.clientHeight - padY;
     if (typeof window !== 'undefined' && (state.isTouchGridCellActive || window.innerWidth <= 768)) {
-        const canvasRect = canvas.getBoundingClientRect();
+        const canvasRect = getCachedCanvasRect();
         const tabsEl = document.getElementById('tabs-bar');
         if (tabsEl) {
             const tr = tabsEl.getBoundingClientRect();
@@ -1015,7 +1098,7 @@ export function syncFlowNodeOverlay() {
     const interactionBlocking = (
         !activeProject || activeProject.type !== 'moodinfinite' ||
         !state.hoveredFlowNode || !state.items.includes(state.hoveredFlowNode) ||
-        state.hoveredFlowNode.isHidden ||
+        isItemHidden(state.hoveredFlowNode) ||
         (state.hoveredFlowNode.type !== 'box' && state.hoveredFlowNode.type !== 'circle') ||
         state.currentTool || state.activeGizmo ||
         state.isDragging || state.isMovingItems || state.isTransforming || state.isTransformingArrow ||
@@ -1158,7 +1241,7 @@ export function syncTextListOverlay() {
 
     const interactionBlocking = (
         !activeProject || activeProject.type !== 'moodinfinite' ||
-        !targetList || targetList.isHidden || targetList.isPinned ||
+        !targetList || isItemHidden(targetList) || targetList.isPinned ||
         state.currentTool || state.activeGizmo ||
         state.isDragging || state.isMovingItems || state.isTransforming || state.isTransformingArrow ||
         state.isDrawing || state.isSelectingBox || state.isDraggingConnector || state.isConnectionMode ||
@@ -1759,7 +1842,7 @@ export function handleKeyDown(e) {
             if (noMod && (key === '+' || key === '=')) {
                 e.preventDefault();
                 if (canvas) {
-                    const rect = canvas.getBoundingClientRect();
+                    const rect = getCachedCanvasRect();
                     adjustZoom({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }, 0.15);
                 }
                 return;
@@ -1767,7 +1850,7 @@ export function handleKeyDown(e) {
             if (noMod && (key === '-' || key === '_')) {
                 e.preventDefault();
                 if (canvas) {
-                    const rect = canvas.getBoundingClientRect();
+                    const rect = getCachedCanvasRect();
                     adjustZoom({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }, -0.15);
                 }
                 return;
@@ -1874,7 +1957,7 @@ export function handleKeyDown(e) {
             return;
         }
         clearHoverStates();
-        if (_activeCropState) { cancelImageCrop(); return; }
+        if (_activeCropState || state.editingCropItem) { cancelImageCrop(); return; }
         if (dom.helpModalOverlay && isModalOpen(dom.helpModalOverlay)) { closeModal(dom.helpModalOverlay, 'cancel'); return; }
         const sfLightbox = document.getElementById('storyflow-lightbox');
         if (sfLightbox && sfLightbox.classList.contains('open')) { return; }
@@ -2113,6 +2196,14 @@ export function onDoubleClick(e) {
         toggleVideoPlayPause(o);
         return;
     }
+    if (o && o.type === 'image' && !o.isPinned) {
+        state.selectedItems = [o];
+        state.activeGizmo = null;
+        updateSelectionToolbar();
+        updateLeftBarState();
+        openImageCropMode(o);
+        return;
+    }
     if (o && o.type === 'counter' && !o.isPinned) {
         if (getCounterButtonHit(o, t) === 0) {
             const newVal = typeof prompt === 'function' ? prompt('Enter new counter value:', o.value || 0) : null;
@@ -2166,6 +2257,7 @@ export function onDoubleClick(e) {
 }
 
 export function beginCanvasPan(e) {
+    stopCameraMotion();
     if (state.currentlyEditingText) finishEditingText();
     if (e && e.preventDefault) e.preventDefault();
     const loc = getEventLocation(e);
@@ -2174,6 +2266,7 @@ export function beginCanvasPan(e) {
         state.isDragging = true;
         state.dragStart.x = loc.x / (state.cameraZoom || 1) - state.cameraOffset.x;
         state.dragStart.y = loc.y / (state.cameraZoom || 1) - state.cameraOffset.y;
+        _panVel = { vx: 0, vy: 0, lastX: state.cameraOffset.x, lastY: state.cameraOffset.y, lastT: _nowMs() };
         if (canvas) canvas.classList.add('grabbing');
     }
     requestUpdate();
@@ -2183,8 +2276,23 @@ export function applyCanvasPan(e) {
     if (!state.isDragging) return;
     markCanvasNavigating();
     const loc = getEventLocation(e);
-    state.cameraOffset.x = loc.x / (state.cameraZoom || 1) - state.dragStart.x;
-    state.cameraOffset.y = loc.y / (state.cameraZoom || 1) - state.dragStart.y;
+    const nextX = loc.x / (state.cameraZoom || 1) - state.dragStart.x;
+    const nextY = loc.y / (state.cameraZoom || 1) - state.dragStart.y;
+    const now = _nowMs();
+    if (_panVel) {
+        const dt = now - _panVel.lastT;
+        if (dt > 0 && dt < 120) {
+            const vx = (nextX - _panVel.lastX) / dt;
+            const vy = (nextY - _panVel.lastY) / dt;
+            _panVel.vx = _panVel.vx * 0.45 + vx * 0.55;
+            _panVel.vy = _panVel.vy * 0.45 + vy * 0.55;
+        }
+        _panVel.lastX = nextX;
+        _panVel.lastY = nextY;
+        _panVel.lastT = now;
+    }
+    state.cameraOffset.x = nextX;
+    state.cameraOffset.y = nextY;
     requestUpdate();
 }
 
@@ -2199,12 +2307,44 @@ export function endCanvasPan() {
     state.isDragging = false;
     const canvas = _canvasEl();
     if (canvas) canvas.classList.remove('grabbing');
+    const vel = _panVel;
+    _panVel = null;
+    if (vel && (_nowMs() - vel.lastT) < 80) {
+        startCameraInertia(vel.vx, vel.vy);
+    }
     syncActiveMoodboard();
     scheduleVideoMaintenance();
     requestUpdate();
 }
 
+function _beginCropEdgeDrag(item, handle, worldPos) {
+    if (!item || item.type !== 'image' || !handle) return;
+    const rawC = item.crop || { x: 0, y: 0, w: 1, h: 1 };
+    const cx = Math.max(0, Math.min(0.99, Number(rawC.x) || 0));
+    const cy = Math.max(0, Math.min(0.99, Number(rawC.y) || 0));
+    const cw = Math.max(0.01, Math.min(1 - cx, Number(rawC.w) > 0 ? Number(rawC.w) : 1));
+    const ch = Math.max(0.01, Math.min(1 - cy, Number(rawC.h) > 0 ? Number(rawC.h) : 1));
+    _cropDragState = {
+        item,
+        handle,
+        startWorld: { x: worldPos.x, y: worldPos.y },
+        origX: Number(item.x) || 0,
+        origY: Number(item.y) || 0,
+        origW: Number(item.width) || 100,
+        origH: Number(item.height) || 100,
+        sx: Number(item.scaleX) || 1,
+        sy: Number(item.scaleY) || 1,
+        rot: Number(item.rotation) || 0,
+        origCrop: { x: cx, y: cy, w: cw, h: ch },
+    };
+    state.isCroppingEdge = true;
+    state.croppingHandle = handle;
+    beginActiveOverlayItems([item]);
+    requestUpdate();
+}
+
 export function onMouseDown(e) {
+    stopCameraMotion();
     state.pointerHeld = true;
     state.hoveredVideoPlayBtn = null;
     clearGridCellHover();
@@ -2298,6 +2438,27 @@ export function onMouseDown(e) {
     }
 
     if (e.button === 0) {
+        if (state.editingCropItem) {
+            const cropHandle = getCropHandleAtPosition(o);
+            if (cropHandle) {
+                if (e.preventDefault) e.preventDefault();
+                _beginCropEdgeDrag(state.editingCropItem, cropHandle, o);
+                return;
+            }
+            applyImageCrop();
+            return;
+        }
+        if (!state.currentTool && !state.activeGizmo && state.selectedItems.length === 1) {
+            const selImg = state.selectedItems[0];
+            if (selImg && selImg.type === 'image' && !selImg.isPinned) {
+                const directCropHandle = getCropHandleAtPosition(o);
+                if (directCropHandle) {
+                    if (e.preventDefault) e.preventDefault();
+                    _beginCropEdgeDrag(selImg, directCropHandle, o);
+                    return;
+                }
+            }
+        }
         if ((e.ctrlKey || e.metaKey) && state.hoveredConnector) {
             if (e.preventDefault) e.preventDefault();
             state.items = state.items.filter((i) => i.id !== state.hoveredConnector.id);
@@ -2338,12 +2499,16 @@ export function onMouseDown(e) {
                     if (handle) {
                         state.isTransformingArrow = true;
                         state.transformingHandle = handle;
+                        if (dom.selectionToolbar) dom.selectionToolbar.style.display = 'none';
+                        beginActiveOverlayItems(state.selectedItems);
+                        requestUpdate();
                         return;
                     }
                 }
                 const gizmo = getGizmoAtPosition(o);
                 if (gizmo) {
                     state.isTransforming = true;
+                    if (dom.selectionToolbar) dom.selectionToolbar.style.display = 'none';
                     state.originalItemState = JSON.parse(JSON.stringify(item, storageReplacer));
                     reattachImages(item, state.originalItemState);
                     const frame = _getItemSelectionFrame(item);
@@ -2365,6 +2530,8 @@ export function onMouseDown(e) {
                         const pivotY = pivotOffset.x * sin + pivotOffset.y * cos + state.originalItemState.centerY;
                         state.originalItemState.pivot = { x: pivotX, y: pivotY };
                     }
+                    beginActiveOverlayItems(state.selectedItems);
+                    requestUpdate();
                     return;
                 }
             }
@@ -2437,13 +2604,32 @@ export function onMouseDown(e) {
             } else if (state.currentTool === 'counter') {
                 newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'counter', value: 0, x: o.x, y: o.y, width: 140, height: 60, fontSize: 24, rotation: 0, isPinned: false, opacity: 1, fontFamily: 'Nunito', color: state.accentColor, scaleX: 1, scaleY: 1 };
             } else if (state.currentTool === 'draw') {
-                newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'stroke', points: [{ x: o.x, y: o.y }], color: state.accentColor, isPinned: false, x: o.x, y: o.y, width: 0, height: 0, opacity: 1, scaleX: 1, scaleY: 1 };
+                const initP = (Number.isFinite(e?.pressure) && e.pressure > 0) ? e.pressure : 0.5;
+                const initT = _nowMs();
+                newItem = {
+                    id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+                    type: 'stroke',
+                    points: [{ x: o.x, y: o.y, t: initT, p: initP }],
+                    color: state.accentColor,
+                    strokeWidth: Number(state.activeStrokeWidth) || 6,
+                    strokeStyle: 'calligraphic',
+                    isPinned: false,
+                    x: o.x,
+                    y: o.y,
+                    width: 0,
+                    height: 0,
+                    opacity: 1,
+                    scaleX: 1,
+                    scaleY: 1,
+                };
+                Object.defineProperty(newItem, '_drawOrigin', { value: { x: o.x, y: o.y, t: initT, p: initP }, enumerable: false, configurable: true });
             }
 
             if (newItem) {
                 addItemToLayeredItems(newItem);
                 state.selectedItems = [newItem];
                 reorderSelectedToFront();
+                beginActiveOverlayItems([newItem]);
                 if (['textList', 'text', 'comment', 'counter'].includes(newItem.type)) {
                     setCurrentTool(null);
                 }
@@ -2545,9 +2731,13 @@ export function onMouseDown(e) {
                         state.selectedItems = [itemUnderMouse];
                     }
                     state.isMovingItems = true;
+                    _lastMoveSnap = null;
                     state.moveStart.x = o.x;
                     state.moveStart.y = o.y;
                     state.selectedItems.forEach((si) => {
+                        if (!si.isPinned) {
+                            Object.defineProperty(si, '_origBox', { value: getItemBoundingBox(si), enumerable: false, configurable: true });
+                        }
                         si.originalX = si.x;
                         si.originalY = si.y;
                         if (si.type === 'arrow' || si.type === 'measure') {
@@ -2584,6 +2774,7 @@ export function onMouseDown(e) {
                             Object.defineProperty(si, '_dragFrameChildren', { value: dragChildren, enumerable: false, configurable: true });
                         }
                     });
+                    beginActiveOverlayItems(state.selectedItems);
                 } else {
                     state.selectedItems = [];
                     clearHoverStates();
@@ -2623,7 +2814,7 @@ export function onMouseUp(e) {
         }
         return;
     }
-    if ((e && e.button === 1) || (state.isDragging && !state.isMovingItems && !state.isDrawing && !state.isSelectingBox && !state.isTransforming && !state.isTransformingArrow)) {
+    if ((e && e.button === 1) || (state.isDragging && !state.isMovingItems && !state.isDrawing && !state.isSelectingBox && !state.isTransforming && !state.isTransformingArrow && !state.isCroppingEdge)) {
         if (e && e.preventDefault) e.preventDefault();
         endCanvasPan();
         requestUpdate();
@@ -2639,6 +2830,8 @@ export function onMouseUp(e) {
                     const si = list[idx];
                     if (si && typeof si === 'object') {
                         DRAG_SCRATCH_KEYS.forEach((k) => { delete si[k]; });
+                        delete si._origBox;
+                        delete si._drawOrigin;
                     }
                 }
             };
@@ -2659,7 +2852,7 @@ export function onMouseUp(e) {
                 const activeSnap = (Array.isArray(hStack) && hIdx >= 0 && hIdx < hStack.length)
                     ? hStack[hIdx]
                     : null;
-                if (curSnap !== activeSnap) saveStateForUndo();
+                if (curSnap !== activeSnap) saveStateForUndo({ snapshotStr: curSnap });
             }
             syncTextListOverlay();
             requestUpdate();
@@ -2667,12 +2860,13 @@ export function onMouseUp(e) {
         }
         if (state.isDraggingConnector) {
             state.isDraggingConnector = false;
-            requestUpdate();
+            endActiveOverlayItems();
             if (!isPointerCancel && state.tempConnector) {
                 if (state.tempConnector.targetId && state.tempConnector.targetPort &&
                     (state.tempConnector.sourceId !== state.tempConnector.targetId || state.tempConnector.sourcePort !== state.tempConnector.targetPort)) {
                     const newConnector = { ...state.tempConnector, arrow: state.tempConnector.arrow || 'end' };
                     addItemToLayeredItems(newConnector);
+                    state._graphMutationSeq = (state._graphMutationSeq || 0) + 1;
                     saveStateForUndo();
                 } else if (!state.tempConnector.targetId) {
                     const srcItem = findItemAndGroupRecursively(state.tempConnector.sourceId, state.items)?.item;
@@ -2688,10 +2882,62 @@ export function onMouseUp(e) {
                             { x: state.tempConnector.endX, y: state.tempConnector.endY },
                             { editImmediately: false }
                         );
+                        state._graphMutationSeq = (state._graphMutationSeq || 0) + 1;
                     }
                 }
             }
             state.tempConnector = null;
+            requestUpdate();
+            return;
+        }
+        if (state.isCroppingEdge && _cropDragState) {
+            const st = _cropDragState;
+            const item = st.item;
+            state.isCroppingEdge = false;
+            state.croppingHandle = null;
+            _cropDragState = null;
+            if (item) {
+                if (isPointerCancel && state.editingCropItem !== item) {
+                    item.x = st.origX;
+                    item.y = st.origY;
+                    item.width = st.origW;
+                    item.height = st.origH;
+                    if (st.origCrop.x === 0 && st.origCrop.y === 0 && st.origCrop.w === 1 && st.origCrop.h === 1) {
+                        delete item.crop;
+                    } else {
+                        item.crop = { ...st.origCrop };
+                    }
+                    item._isDirty = true;
+                    delete item._cachedBox;
+                    endActiveOverlayItems();
+                    requestUpdate();
+                    return;
+                }
+                const c = item.crop;
+                if (c && Math.abs(c.x || 0) < 0.002 && Math.abs(c.y || 0) < 0.002 && Math.abs((c.w || 1) - 1) < 0.002 && Math.abs((c.h || 1) - 1) < 0.002) {
+                    delete item.crop;
+                }
+                item._isDirty = true;
+                delete item._cachedBox;
+                if (state.editingCropItem === item) {
+                    syncCropZoomSliderFromItem(item);
+                    syncCropToolbarPosition();
+                } else {
+                    endActiveOverlayItems();
+                    const curSnap = JSON.stringify(state.items, historyReplacer);
+                    const hStack = __getHistoryStack();
+                    const hIdx = __getHistoryIndex();
+                    const prevSnap = (Array.isArray(hStack) && hIdx >= 0 && hIdx < hStack.length) ? hStack[hIdx] : null;
+                    if (curSnap !== prevSnap) {
+                        state._graphMutationSeq = (state._graphMutationSeq || 0) + 1;
+                        saveStateForUndo({ snapshotStr: curSnap });
+                    }
+                    updateSelectionToolbar();
+                }
+            } else {
+                endActiveOverlayItems();
+            }
+            requestUpdate();
             return;
         }
         if (state.isMovingItems || isPointerCancel) {
@@ -2704,6 +2950,20 @@ export function onMouseUp(e) {
             if (state.isDrawing) {
                 const it = state.selectedItems[0];
                 drawnItem = it;
+                if (it && it.type === 'stroke') {
+                    delete it._strokeMinX;
+                    delete it._strokeMinY;
+                    delete it._strokeMaxX;
+                    delete it._strokeMaxY;
+                    delete it._drawOrigin;
+                    delete it._cachedBox;
+                    it._isDirty = true;
+                    const bbox = getItemBoundingBox(it);
+                    it.x = bbox.x;
+                    it.y = bbox.y;
+                    it.width = bbox.width;
+                    it.height = bbox.height;
+                }
                 const tooSmallShape = it && (it.type === 'box' || it.type === 'circle' || it.type === 'grid' || it.type === 'frame') && (Math.abs(it.width) < 10 || Math.abs(it.height) < 10);
                 const tooShortLine = it && (it.type === 'arrow' || it.type === 'measure') && Math.hypot(it.endX - it.startX, it.endY - it.startY) < 5 / zoom;
                 if (tooSmallShape || tooShortLine) {
@@ -2732,14 +2992,18 @@ export function onMouseUp(e) {
                 }
             }
             if (!discardedDrawing) {
+                state._graphMutationSeq = (state._graphMutationSeq || 0) + 1;
                 const hStack = __getHistoryStack();
                 const hIdx = __getHistoryIndex();
+                const curSnap = !state.isDrawing ? JSON.stringify(state.items, historyReplacer) : null;
                 const isNoOpInteraction = !state.isDrawing
                     && Array.isArray(hStack)
                     && hIdx >= 0
                     && hIdx < hStack.length
-                    && JSON.stringify(state.items, historyReplacer) === hStack[hIdx];
-                if (!isNoOpInteraction) saveStateForUndo();
+                    && curSnap === hStack[hIdx];
+                if (!isNoOpInteraction) saveStateForUndo(curSnap ? { snapshotStr: curSnap } : undefined);
+            } else {
+                state._graphMutationSeq = (state._graphMutationSeq || 0) + 1;
             }
             if (state.isMovingItems || state.isTransforming || state.isTransformingArrow) {
                 updateSelectionToolbar();
@@ -2751,17 +3015,25 @@ export function onMouseUp(e) {
             state.isSelectingBox = false;
             if (!isPointerCancel) {
                 const box = getNormalizedSelectionBox();
-                state.selectedItems = state.items.filter((t) => t && !t.isHidden && rectsIntersect(getItemBoundingBox(t), box));
+                state.selectedItems = state.items.filter((t) => t && !isItemHidden(t) && rectsIntersect(getItemBoundingBox(t), box));
                 updateSelectionToolbar();
                 updateLeftBarState();
             }
         }
+        endActiveOverlayItems();
         state.isDrawing = false;
         state.isMovingItems = false;
         state.isTransforming = false;
         state.isTransformingArrow = false;
         state.isSelectingBox = false;
         state.isDraggingConnector = false;
+        state.isCroppingEdge = false;
+        state.croppingHandle = null;
+        _cropDragState = null;
+        state.activeSnapGuides = [];
+        state.axisLockActive = false;
+        _lastMoveSnap = null;
+        syncSnapIndicator(false);
         state.tempConnector = null;
         state.transformingHandle = null;
         state.originalItemState = null;
@@ -2778,6 +3050,11 @@ export function clearHoverStates(e) {
         return;
     }
     let changed = false;
+    if (_hoveredLinkItem && _hoveredLinkItem.isHovered) {
+        _hoveredLinkItem.isHovered = false;
+        _hoveredLinkItem = null;
+        changed = true;
+    }
     if (state.hoveredItem !== null) { state.hoveredItem = null; changed = true; }
     if (state.hoveredGridCell !== null || state.isTouchGridCellActive) { clearGridCellHover(); changed = true; }
     else { state.isPointerOnGridOverlay = false; }
@@ -2791,10 +3068,108 @@ export function clearHoverStates(e) {
     if (state.hoveredConnector !== null) { state.hoveredConnector = null; changed = true; }
     if (state.hoveredGizmo !== null) { state.hoveredGizmo = null; changed = true; }
     if (state.hoveredArrowHandle !== null) { state.hoveredArrowHandle = null; changed = true; }
+    if (state.hoveredCropHandle !== null) { state.hoveredCropHandle = null; changed = true; }
     syncGridCellOverlay();
     syncFlowNodeOverlay();
     syncTextListOverlay();
     if (changed) requestUpdate();
+}
+
+function _getVisibleSnapTargets(excludeSet) {
+    syncSpatialIndex();
+    const canvas = _canvasEl();
+    const { width: vw, height: vh } = getCanvasViewSize(canvas);
+    const tl = screenToWorld({ x: 0, y: 0 });
+    const br = screenToWorld({ x: vw, y: vh });
+    const pad = 120 / Math.max(0.1, state.cameraZoom || 1);
+    const cands = (spatialIndex && typeof spatialIndex.queryRect === 'function')
+        ? spatialIndex.queryRect(
+            Math.min(tl.x, br.x) - pad,
+            Math.min(tl.y, br.y) - pad,
+            Math.max(tl.x, br.x) + pad,
+            Math.max(tl.y, br.y) + pad
+        )
+        : state.items;
+    return collectSnapTargets(cands, excludeSet, getItemBoundingBox);
+}
+
+function _appendCalligraphicStrokePoint(item, worldPt, timeMs, pressure, shiftKey = false) {
+    if (!item || item.type !== 'stroke' || !worldPt || !Number.isFinite(worldPt.x) || !Number.isFinite(worldPt.y)) return false;
+    if (!Array.isArray(item.points)) item.points = [];
+    const zoom = Math.max(0.1, state.cameraZoom || 1);
+    const p = (Number.isFinite(pressure) && pressure > 0) ? pressure : 0.5;
+    const t = Number.isFinite(timeMs) ? timeMs : _nowMs();
+    const strokePad = Math.max(2, (Number(item.strokeWidth) || 6) * 0.5);
+
+    if (shiftKey && item._drawOrigin) {
+        const ox = item._drawOrigin.x;
+        const oy = item._drawOrigin.y;
+        const ot = item._drawOrigin.t ?? t;
+        const steps = 7;
+        const pts = [];
+        const minX = Math.min(ox, worldPt.x);
+        const minY = Math.min(oy, worldPt.y);
+        const maxX = Math.max(ox, worldPt.x);
+        const maxY = Math.max(oy, worldPt.y);
+        for (let i = 0; i <= steps; i++) {
+            const f = i / steps;
+            pts.push({
+                x: ox + (worldPt.x - ox) * f,
+                y: oy + (worldPt.y - oy) * f,
+                t: ot + (t - ot) * f,
+                p,
+            });
+        }
+        item.points = pts;
+        item._strokeMinX = minX;
+        item._strokeMinY = minY;
+        item._strokeMaxX = maxX;
+        item._strokeMaxY = maxY;
+        item.x = minX - strokePad;
+        item.y = minY - strokePad;
+        item.width = Math.max(1, (maxX - minX) + strokePad * 2);
+        item.height = Math.max(1, (maxY - minY) + strokePad * 2);
+        item._cachedBox = { x: item.x, y: item.y, width: item.width, height: item.height };
+        item._isDirty = false;
+        return true;
+    }
+
+    const len = item.points.length;
+    if (len > 0) {
+        const last = item.points[len - 1];
+        if (last && Math.hypot(worldPt.x - last.x, worldPt.y - last.y) < 1.2 / zoom) {
+            return false;
+        }
+    }
+    item.points.push({ x: worldPt.x, y: worldPt.y, t, p });
+    if (item._strokeMinX === undefined) {
+        item._strokeMinX = worldPt.x;
+        item._strokeMinY = worldPt.y;
+        item._strokeMaxX = worldPt.x;
+        item._strokeMaxY = worldPt.y;
+        if (len > 0) {
+            for (let i = 0; i < len; i++) {
+                const qp = item.points[i];
+                if (!qp) continue;
+                if (qp.x < item._strokeMinX) item._strokeMinX = qp.x;
+                if (qp.y < item._strokeMinY) item._strokeMinY = qp.y;
+                if (qp.x > item._strokeMaxX) item._strokeMaxX = qp.x;
+                if (qp.y > item._strokeMaxY) item._strokeMaxY = qp.y;
+            }
+        }
+    } else {
+        if (worldPt.x < item._strokeMinX) item._strokeMinX = worldPt.x;
+        if (worldPt.y < item._strokeMinY) item._strokeMinY = worldPt.y;
+        if (worldPt.x > item._strokeMaxX) item._strokeMaxX = worldPt.x;
+        if (worldPt.y > item._strokeMaxY) item._strokeMaxY = worldPt.y;
+    }
+    item.x = item._strokeMinX - strokePad;
+    item.y = item._strokeMinY - strokePad;
+    item.width = Math.max(1, (item._strokeMaxX - item._strokeMinX) + strokePad * 2);
+    item.height = Math.max(1, (item._strokeMaxY - item._strokeMinY) + strokePad * 2);
+    item._cachedBox = { x: item.x, y: item.y, width: item.width, height: item.height };
+    item._isDirty = false;
+    return true;
 }
 
 export function onMouseMove(e) {
@@ -2821,78 +3196,14 @@ export function onMouseMove(e) {
     const prevHoveredConnector = state.hoveredConnector;
     const prevHoveredGizmo = state.hoveredGizmo;
     const prevHoveredArrowHandle = state.hoveredArrowHandle;
+    const prevHoveredCropHandle = state.hoveredCropHandle;
+    const prevHoveredLink = (_hoveredLinkItem && _hoveredLinkItem.isHovered) ? _hoveredLinkItem : null;
 
     const worldPos = screenToWorld(getEventLocation(e));
-    state.hoveredItem = getItemAtPosition(worldPos);
-    state.hoveredPort = getHoveredPort(worldPos);
-    if (state.hoveredPort) {
-        state.hoveredItem = state.hoveredPort.item;
-    }
-    state.hoveredConnector = getHoveredConnector(worldPos);
-
     const isTouchSource = !!(e && (e.isTouch || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)));
     if (!isTouchSource && state.isTouchGridCellActive) {
         state.isTouchGridCellActive = false;
     }
-    if (!isTouchSource && state.hoveredItem && state.hoveredItem.type === 'grid' &&
-        !state.currentTool && !state.hoveredPort && !state.hoveredGizmo && !state.activeGizmo &&
-        !state.isDragging && !state.isMovingItems && !state.isTransforming && !state.isTransformingArrow &&
-        !state.isDrawing && !state.isSelectingBox && !state.isDraggingConnector && !state.isConnectionMode &&
-        !state.currentlyEditingText) {
-        const hit = getGridCellAtPosition(state.hoveredItem, worldPos);
-        const metrics = hit && getGridCellScreenMetrics(hit.item, hit.row, hit.col);
-        state.hoveredGridCell = (hit && metrics && metrics.cellScreenW >= 44 && metrics.cellScreenH >= 34) ? hit : null;
-    } else if (!state.isPointerOnGridOverlay && !state.isTouchGridCellActive) {
-        state.hoveredGridCell = null;
-    }
-
-    const flowIdle = (
-        !state.currentTool && !state.activeGizmo &&
-        !state.isDragging && !state.isMovingItems && !state.isTransforming && !state.isTransformingArrow &&
-        !state.isDrawing && !state.isSelectingBox && !state.isDraggingConnector && !state.isConnectionMode &&
-        !state.currentlyEditingText && !state.activeInlineListEdit
-    );
-    const zoom = state.cameraZoom || 1;
-    if (flowIdle && state.hoveredItem && (state.hoveredItem.type === 'box' || state.hoveredItem.type === 'circle')) {
-        state.hoveredFlowNode = state.hoveredItem;
-    } else if (flowIdle && state.hoveredFlowNode && state.items.includes(state.hoveredFlowNode) && (!state.hoveredItem || state.hoveredItem === state.hoveredFlowNode)) {
-        if (!state.isPointerOnFlowOverlay) {
-            const box = getItemBoundingBox(state.hoveredFlowNode);
-            const halo = 40 / zoom;
-            const insideHalo = (
-                worldPos.x >= box.x - halo && worldPos.x <= box.x + box.width + halo &&
-                worldPos.y >= box.y - halo && worldPos.y <= box.y + box.height + halo
-            );
-            if (!insideHalo) state.hoveredFlowNode = null;
-        }
-    } else if (!state.isPointerOnFlowOverlay) {
-        state.hoveredFlowNode = null;
-    }
-
-    if (flowIdle && state.hoveredItem && state.hoveredItem.type === 'textList' && !state.hoveredItem.isPinned) {
-        state.hoveredTextList = state.hoveredItem;
-    } else if (flowIdle && state.hoveredTextList && state.items.includes(state.hoveredTextList) && !state.hoveredTextList.isPinned && (!state.hoveredItem || state.hoveredItem === state.hoveredTextList)) {
-        if (!state.isPointerOnTextListOverlay && state.activeQuickAddList !== state.hoveredTextList) {
-            const box = getItemBoundingBox(state.hoveredTextList);
-            const halo = 20 / zoom;
-            const topHalo = 44 / zoom;
-            const bottomHalo = 44 / zoom;
-            const insideHalo = (
-                worldPos.x >= box.x - halo && worldPos.x <= box.x + box.width + halo &&
-                worldPos.y >= box.y - topHalo && worldPos.y <= box.y + box.height + bottomHalo
-            );
-            if (!insideHalo) state.hoveredTextList = null;
-        }
-    } else if (!state.isPointerOnTextListOverlay && (!state.activeQuickAddList || !state.items.includes(state.activeQuickAddList))) {
-        state.hoveredTextList = null;
-    }
-
-    state.hoveredListControl = (!state.isRearrangingList && flowIdle && state.hoveredItem && state.hoveredItem.type === 'textList' && !state.hoveredPort && !state.hoveredGizmo)
-        ? getTextListHoverControl(state.hoveredItem, worldPos)
-        : null;
-    state.hoveredVideoPlayBtn = (!state.isRearrangingList && flowIdle && state.hoveredItem && state.hoveredItem.type === 'video' && !state.hoveredPort && !state.hoveredGizmo && isVideoPlayButtonHit(state.hoveredItem, worldPos))
-        ? state.hoveredItem
-        : null;
 
     if (state.isRearrangingList) {
         const overIndex = getListRowIndexAtY(state.rearrangingListObj, worldPos, { clamp: true });
@@ -2908,7 +3219,81 @@ export function onMouseMove(e) {
         return;
     }
 
-    if (state.isMovingItems || state.isTransforming || state.isTransformingArrow || state.isDrawing) {
+    const isActivelyManipulating = Boolean(
+        state.isDragging || state.isMovingItems || state.isTransforming ||
+        state.isTransformingArrow || state.isDrawing || state.isSelectingBox || state.isCroppingEdge
+    );
+
+    if (state.isDraggingConnector) {
+        const snapPort = getHoveredPort(worldPos);
+        state.hoveredPort = snapPort;
+        state.hoveredItem = snapPort ? snapPort.item : null;
+    } else if (!isActivelyManipulating) {
+        state.hoveredItem = getItemAtPosition(worldPos);
+        state.hoveredPort = getHoveredPort(worldPos);
+        if (state.hoveredPort) {
+            state.hoveredItem = state.hoveredPort.item;
+        }
+        state.hoveredConnector = getHoveredConnector(worldPos);
+
+        if (!isTouchSource && state.hoveredItem && state.hoveredItem.type === 'grid' &&
+            !state.currentTool && !state.hoveredPort && !state.hoveredGizmo && !state.activeGizmo &&
+            !state.isConnectionMode && !state.currentlyEditingText) {
+            const hit = getGridCellAtPosition(state.hoveredItem, worldPos);
+            const metrics = hit && getGridCellScreenMetrics(hit.item, hit.row, hit.col);
+            state.hoveredGridCell = (hit && metrics && metrics.cellScreenW >= 44 && metrics.cellScreenH >= 34) ? hit : null;
+        } else if (!state.isPointerOnGridOverlay && !state.isTouchGridCellActive) {
+            state.hoveredGridCell = null;
+        }
+
+        const flowIdle = (
+            !state.currentTool && !state.activeGizmo &&
+            !state.isConnectionMode && !state.currentlyEditingText && !state.activeInlineListEdit
+        );
+        const zoom = state.cameraZoom || 1;
+        if (flowIdle && state.hoveredItem && (state.hoveredItem.type === 'box' || state.hoveredItem.type === 'circle')) {
+            state.hoveredFlowNode = state.hoveredItem;
+        } else if (flowIdle && state.hoveredFlowNode && state.items.includes(state.hoveredFlowNode) && (!state.hoveredItem || state.hoveredItem === state.hoveredFlowNode)) {
+            if (!state.isPointerOnFlowOverlay) {
+                const box = getItemBoundingBox(state.hoveredFlowNode);
+                const halo = 40 / zoom;
+                const insideHalo = (
+                    worldPos.x >= box.x - halo && worldPos.x <= box.x + box.width + halo &&
+                    worldPos.y >= box.y - halo && worldPos.y <= box.y + box.height + halo
+                );
+                if (!insideHalo) state.hoveredFlowNode = null;
+            }
+        } else if (!state.isPointerOnFlowOverlay) {
+            state.hoveredFlowNode = null;
+        }
+
+        if (flowIdle && state.hoveredItem && state.hoveredItem.type === 'textList' && !state.hoveredItem.isPinned) {
+            state.hoveredTextList = state.hoveredItem;
+        } else if (flowIdle && state.hoveredTextList && state.items.includes(state.hoveredTextList) && !state.hoveredTextList.isPinned && (!state.hoveredItem || state.hoveredItem === state.hoveredTextList)) {
+            if (!state.isPointerOnTextListOverlay && state.activeQuickAddList !== state.hoveredTextList) {
+                const box = getItemBoundingBox(state.hoveredTextList);
+                const halo = 20 / zoom;
+                const topHalo = 44 / zoom;
+                const bottomHalo = 44 / zoom;
+                const insideHalo = (
+                    worldPos.x >= box.x - halo && worldPos.x <= box.x + box.width + halo &&
+                    worldPos.y >= box.y - topHalo && worldPos.y <= box.y + box.height + bottomHalo
+                );
+                if (!insideHalo) state.hoveredTextList = null;
+            }
+        } else if (!state.isPointerOnTextListOverlay && (!state.activeQuickAddList || !state.items.includes(state.activeQuickAddList))) {
+            state.hoveredTextList = null;
+        }
+
+        state.hoveredListControl = (flowIdle && state.hoveredItem && state.hoveredItem.type === 'textList' && !state.hoveredPort && !state.hoveredGizmo)
+            ? getTextListHoverControl(state.hoveredItem, worldPos)
+            : null;
+        state.hoveredVideoPlayBtn = (flowIdle && state.hoveredItem && state.hoveredItem.type === 'video' && !state.hoveredPort && !state.hoveredGizmo && isVideoPlayButtonHit(state.hoveredItem, worldPos))
+            ? state.hoveredItem
+            : null;
+    }
+
+    if (state.isMovingItems || state.isTransforming || state.isTransformingArrow || state.isDrawing || state.isCroppingEdge) {
         if (dom.selectionToolbar && dom.selectionToolbar.style.display !== 'none') dom.selectionToolbar.style.display = 'none';
         state.selectedItems.forEach((item) => { item._isDirty = true; });
     }
@@ -2922,14 +3307,88 @@ export function onMouseMove(e) {
             state.tempConnector.targetId = state.hoveredPort.item.id;
             state.tempConnector.targetPort = state.hoveredPort.side;
         }
-        requestUpdate();
+        requestOverlayUpdate();
+        return;
+    }
+
+    if (state.isCroppingEdge && _cropDragState) {
+        const st = _cropDragState;
+        const item = st.item;
+        if (!item) return;
+        const dwx = worldPos.x - st.startWorld.x;
+        const dwy = worldPos.y - st.startWorld.y;
+        const cosNeg = Math.cos(-st.rot);
+        const sinNeg = Math.sin(-st.rot);
+        const dlx = dwx * cosNeg - dwy * sinNeg;
+        const dly = dwx * sinNeg + dwy * cosNeg;
+        const absSx = Math.abs(st.sx) || 1;
+        const absSy = Math.abs(st.sy) || 1;
+        const signX = st.sx < 0 ? -1 : 1;
+        const signY = st.sy < 0 ? -1 : 1;
+        const ew0 = st.origW * absSx;
+        const eh0 = st.origH * absSy;
+        const fullEw = ew0 / st.origCrop.w;
+        const fullEh = eh0 / st.origCrop.h;
+        const round4 = (v) => Math.round(v * 10000) / 10000;
+
+        if (st.handle === 'pan') {
+            const du = -(dlx * signX) / fullEw;
+            const dv = -(dly * signY) / fullEh;
+            const nextCx = Math.max(0, Math.min(1 - st.origCrop.w, st.origCrop.x + du));
+            const nextCy = Math.max(0, Math.min(1 - st.origCrop.h, st.origCrop.y + dv));
+            item.crop = { x: round4(nextCx), y: round4(nextCy), w: st.origCrop.w, h: st.origCrop.h };
+        } else {
+            const left0 = -ew0 / 2, right0 = ew0 / 2, top0 = -eh0 / 2, bottom0 = eh0 / 2;
+            const imgLeft = signX > 0 ? left0 - st.origCrop.x * fullEw : (right0 + st.origCrop.x * fullEw) - fullEw;
+            const imgRight = imgLeft + fullEw;
+            const imgTop = signY > 0 ? top0 - st.origCrop.y * fullEh : (bottom0 + st.origCrop.y * fullEh) - fullEh;
+            const imgBottom = imgTop + fullEh;
+            const minVisW = Math.min(ew0, Math.max(24, fullEw * 0.05));
+            const minVisH = Math.min(eh0, Math.max(24, fullEh * 0.05));
+            let L = left0, R = right0, T = top0, B = bottom0;
+            if (st.handle.includes('w')) L = Math.max(imgLeft, Math.min(R - minVisW, left0 + dlx));
+            if (st.handle.includes('e')) R = Math.min(imgRight, Math.max(L + minVisW, right0 + dlx));
+            if (st.handle.includes('n')) T = Math.max(imgTop, Math.min(B - minVisH, top0 + dly));
+            if (st.handle.includes('s')) B = Math.min(imgBottom, Math.max(T + minVisH, bottom0 + dly));
+
+            const newEw = R - L;
+            const newEh = B - T;
+            const shiftLx = (L + R) / 2;
+            const shiftLy = (T + B) / 2;
+            const cosR = Math.cos(st.rot);
+            const sinR = Math.sin(st.rot);
+            const origCx = st.origX + st.origW / 2;
+            const origCy = st.origY + st.origH / 2;
+            const newCx = origCx + (shiftLx * cosR - shiftLy * sinR);
+            const newCy = origCy + (shiftLx * sinR + shiftLy * cosR);
+
+            item.width = newEw / absSx;
+            item.height = newEh / absSy;
+            item.x = newCx - item.width / 2;
+            item.y = newCy - item.height / 2;
+
+            const nextCw = Math.max(0.01, Math.min(1, newEw / fullEw));
+            const nextCh = Math.max(0.01, Math.min(1, newEh / fullEh));
+            const rawCx = signX > 0 ? (L - imgLeft) / fullEw : (imgRight - R) / fullEw;
+            const rawCy = signY > 0 ? (T - imgTop) / fullEh : (imgBottom - B) / fullEh;
+            const nextCx = Math.max(0, Math.min(1 - nextCw, rawCx));
+            const nextCy = Math.max(0, Math.min(1 - nextCh, rawCy));
+            item.crop = { x: round4(nextCx), y: round4(nextCy), w: round4(nextCw), h: round4(nextCh) };
+        }
+        item._isDirty = true;
+        delete item._cachedBox;
+        if (state.editingCropItem === item) {
+            syncCropZoomSliderFromItem(item);
+            syncCropToolbarPosition();
+        }
+        requestOverlayUpdate();
         return;
     }
 
     if (state.isSelectingBox) {
         state.selectionBox.endX = worldPos.x;
         state.selectionBox.endY = worldPos.y;
-        requestUpdate();
+        requestOverlayUpdate();
         return;
     }
     if (state.isTransformingArrow && state.selectedItems.length === 1) {
@@ -2940,6 +3399,19 @@ export function onMouseMove(e) {
         } else if (state.transformingHandle === 'end') {
             item.endX = worldPos.x;
             item.endY = worldPos.y;
+        } else if (state.transformingHandle === 'bend') {
+            const dx = (item.endX || 0) - (item.startX || 0);
+            const dy = (item.endY || 0) - (item.startY || 0);
+            const len = Math.hypot(dx, dy);
+            if (len > 1e-4) {
+                const nx = -dy / len;
+                const ny = dx / len;
+                const mx = ((item.startX || 0) + (item.endX || 0)) / 2;
+                const my = ((item.startY || 0) + (item.endY || 0)) / 2;
+                const proj = (worldPos.x - mx) * nx + (worldPos.y - my) * ny;
+                const snapThresh = 8 / Math.max(0.1, state.cameraZoom || 1);
+                item.curveOffset = Math.abs(proj) < snapThresh ? 0 : Math.round(proj * 10) / 10;
+            }
         }
         if (item.type === 'arrow' || item.type === 'measure') {
             const bbox = getItemBoundingBox(item);
@@ -2948,7 +3420,7 @@ export function onMouseMove(e) {
             item.width = bbox.width;
             item.height = bbox.height;
         }
-        requestUpdate();
+        requestOverlayUpdate();
         return;
     }
     if (state.isTransforming && state.selectedItems.length === 1 && state.originalItemState) {
@@ -2958,6 +3430,8 @@ export function onMouseMove(e) {
         const centerY = orig.centerY;
 
         if (state.activeGizmo === 'rotate') {
+            state.activeSnapGuides = [];
+            syncSnapIndicator(false);
             const currentAngle = Math.atan2(worldPos.y - centerY, worldPos.x - centerX);
             let newRotation = orig.rotation + (currentAngle - orig.startAngle);
             if (e.shiftKey) {
@@ -2976,16 +3450,38 @@ export function onMouseMove(e) {
                 const diagVec = { x: worldPos.x - pivot.x, y: worldPos.y - pivot.y };
                 const cos = Math.cos(-rotation);
                 const sin = Math.sin(-rotation);
-                const newWidth = diagVec.x * cos - diagVec.y * sin;
-                const newHeight = diagVec.x * sin + diagVec.y * cos;
+                let newWidth = diagVec.x * cos - diagVec.y * sin;
+                let newHeight = diagVec.x * sin + diagVec.y * cos;
 
                 if (newWidth > 5 && newHeight > 5) {
+                    const snapOrigW = (item.type === 'group')
+                        ? ((orig._renderW > 1e-4) ? orig._renderW : (orig.width || 1))
+                        : (orig.width || 1);
+                    const snapOrigH = (item.type === 'group')
+                        ? ((orig._renderH > 1e-4) ? orig._renderH : (orig.height || 1))
+                        : (orig.height || 1);
+                    if ((e.ctrlKey || e.metaKey) && Math.abs(rotation || 0) < 0.02) {
+                        const targets = _getVisibleSnapTargets(new Set([item]));
+                        const sRes = computeScaleSnap(
+                            { x: pivot.x, y: pivot.y, width: snapOrigW, height: snapOrigH },
+                            { x: pivot.x, y: pivot.y, width: newWidth, height: newHeight },
+                            targets,
+                            state.cameraZoom || 1,
+                            { proportional: false }
+                        );
+                        newWidth = sRes.width;
+                        newHeight = sRes.height;
+                        state.activeSnapGuides = Array.isArray(sRes.guides) ? sRes.guides : [];
+                        syncSnapIndicator(true, { ctrlKey: true, shiftKey: true, isScaling: true });
+                    } else {
+                        state.activeSnapGuides = [];
+                        syncSnapIndicator(false);
+                    }
+
+                    const cosR = Math.cos(rotation), sinR = Math.sin(rotation);
                     if (item.type === 'group') {
-                        const origFrameW = (orig._renderW > 1e-4) ? orig._renderW : (orig.width || 1);
-                        const origFrameH = (orig._renderH > 1e-4) ? orig._renderH : (orig.height || 1);
-                        const sxRatio = newWidth / origFrameW;
-                        const syRatio = newHeight / origFrameH;
-                        const cosR = Math.cos(rotation), sinR = Math.sin(rotation);
+                        const sxRatio = newWidth / snapOrigW;
+                        const syRatio = newHeight / snapOrigH;
                         const fLeft = Number.isFinite(orig._frameLeft) ? orig._frameLeft : -(orig.width || 0) / 2;
                         const fTop = Number.isFinite(orig._frameTop) ? orig._frameTop : -(orig.height || 0) / 2;
                         const newModelW = (orig.width || 0) * sxRatio;
@@ -3006,8 +3502,8 @@ export function onMouseMove(e) {
                         item.width = newWidth;
                         item.height = newHeight;
 
-                        const newCenterX = pivot.x + diagVec.x / 2;
-                        const newCenterY = pivot.y + diagVec.y / 2;
+                        const newCenterX = pivot.x + (newWidth * cosR - newHeight * sinR) / 2;
+                        const newCenterY = pivot.y + (newWidth * sinR + newHeight * cosR) / 2;
 
                         item.x = newCenterX - newWidth / 2;
                         item.y = newCenterY - newHeight / 2;
@@ -3033,6 +3529,23 @@ export function onMouseMove(e) {
                     ratio = dotProduct / origDiagMagSq;
                 }
                 scaleRatio = Math.max(0.05, ratio);
+
+                if ((e.ctrlKey || e.metaKey) && Math.abs(orig.rotation || 0) < 0.02) {
+                    const targets = _getVisibleSnapTargets(new Set([item]));
+                    const sRes = computeScaleSnap(
+                        { x: pivot.x, y: pivot.y, width: origW, height: origH },
+                        { x: pivot.x, y: pivot.y, width: origW * scaleRatio, height: origH * scaleRatio },
+                        targets,
+                        state.cameraZoom || 1,
+                        { proportional: true }
+                    );
+                    scaleRatio = Math.max(0.05, sRes.scaleRatio);
+                    state.activeSnapGuides = Array.isArray(sRes.guides) ? sRes.guides : [];
+                    syncSnapIndicator(true, { ctrlKey: true, shiftKey: false, isScaling: true });
+                } else {
+                    state.activeSnapGuides = [];
+                    syncSnapIndicator(false);
+                }
 
                 if (item.type === 'group') {
                     const fLeft = Number.isFinite(orig._frameLeft) ? orig._frameLeft : -(orig.width || 0) / 2;
@@ -3105,20 +3618,95 @@ export function onMouseMove(e) {
     } else if (state.isMovingItems && state.selectedItems.length > 0) {
         const deltaX = worldPos.x - state.moveStart.x;
         const deltaY = worldPos.y - state.moveStart.y;
-        const doSnap = e.shiftKey ? !state.snapToGrid : state.snapToGrid;
-        syncSnapIndicator(true, !!e.shiftKey);
+        const ctrlSnap = Boolean(e.ctrlKey || e.metaKey);
+        const shiftLock = Boolean(e.shiftKey);
+        state.axisLockActive = shiftLock;
+        syncSnapIndicator(true, { ctrlKey: ctrlSnap, shiftKey: shiftLock });
 
         let currentDeltaX = deltaX;
         let currentDeltaY = deltaY;
+        let axisLock = null;
+        if (shiftLock) {
+            if (Math.abs(deltaX) >= Math.abs(deltaY)) {
+                currentDeltaY = 0;
+                axisLock = 'x';
+            } else {
+                currentDeltaX = 0;
+                axisLock = 'y';
+            }
+        }
 
         const movableItems = state.selectedItems.filter((i) => !i.isPinned);
-        if (doSnap && movableItems.length > 0) {
-            const anchor = movableItems[0];
-            const snappedX = Math.round((anchor.originalX + deltaX) / state.gridSize) * state.gridSize;
-            const snappedY = Math.round((anchor.originalY + deltaY) / state.gridSize) * state.gridSize;
-            currentDeltaX = snappedX - anchor.originalX;
-            currentDeltaY = snappedY - anchor.originalY;
+        const guides = [];
+        if (movableItems.length > 0) {
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (let i = 0; i < movableItems.length; i++) {
+                const mi = movableItems[i];
+                const b = mi._origBox || {
+                    x: Number(mi.originalX) || 0,
+                    y: Number(mi.originalY) || 0,
+                    width: Number(mi.width) || 0,
+                    height: Number(mi.height) || 0,
+                };
+                if (b.x < minX) minX = b.x;
+                if (b.y < minY) minY = b.y;
+                if (b.x + b.width > maxX) maxX = b.x + b.width;
+                if (b.y + b.height > maxY) maxY = b.y + b.height;
+            }
+            const startW = Math.max(0, maxX - minX);
+            const startH = Math.max(0, maxY - minY);
+
+            if (ctrlSnap) {
+                const excludeSet = new Set(state.selectedItems);
+                for (let i = 0; i < movableItems.length; i++) {
+                    const mi = movableItems[i];
+                    if (mi.type === 'frame' && Array.isArray(mi._dragFrameChildren)) {
+                        for (let ci = 0; ci < mi._dragFrameChildren.length; ci++) {
+                            excludeSet.add(mi._dragFrameChildren[ci]);
+                        }
+                    }
+                }
+                const targets = _getVisibleSnapTargets(excludeSet);
+                const candBox = { x: minX + currentDeltaX, y: minY + currentDeltaY, width: startW, height: startH };
+                const res = computeMoveSnap(candBox, targets, state.cameraZoom || 1, {
+                    axisLock,
+                    gridSize: state.gridSize,
+                    useGridFallback: state.snapToGrid,
+                    prevSnap: _lastMoveSnap,
+                });
+                currentDeltaX += res.dx;
+                currentDeltaY += res.dy;
+                _lastMoveSnap = { snapPosX: res.snapPosX, snapPosY: res.snapPosY };
+                if (Array.isArray(res.guides)) guides.push(...res.guides);
+            } else {
+                _lastMoveSnap = null;
+                if (state.snapToGrid) {
+                    const anchor = movableItems[0];
+                    if (axisLock !== 'y') {
+                        const snappedX = Math.round((anchor.originalX + currentDeltaX) / state.gridSize) * state.gridSize;
+                        currentDeltaX = snappedX - anchor.originalX;
+                    }
+                    if (axisLock !== 'x') {
+                        const snappedY = Math.round((anchor.originalY + currentDeltaY) / state.gridSize) * state.gridSize;
+                        currentDeltaY = snappedY - anchor.originalY;
+                    }
+                }
+            }
+
+            if (shiftLock) {
+                const startCx = minX + startW / 2;
+                const startCy = minY + startH / 2;
+                guides.push({
+                    type: 'axis',
+                    axis: axisLock,
+                    x1: startCx,
+                    y1: startCy,
+                    x2: startCx + currentDeltaX,
+                    y2: startCy + currentDeltaY,
+                });
+            }
         }
+        state.activeSnapGuides = guides;
 
         state.selectedItems.forEach((item) => {
             if (item.isPinned) return;
@@ -3132,7 +3720,7 @@ export function onMouseMove(e) {
                 item.endX = item.originalEndX + currentDeltaX;
                 item.endY = item.originalEndY + currentDeltaY;
             } else if (item.type === 'stroke' && Array.isArray(item.originalPoints)) {
-                item.points = item.originalPoints.map((p) => (p && typeof p === 'object' ? { x: (Number(p.x) || 0) + currentDeltaX, y: (Number(p.y) || 0) + currentDeltaY } : { x: 0, y: 0 }));
+                item.points = item.originalPoints.map((p) => (p && typeof p === 'object' ? { x: (Number(p.x) || 0) + currentDeltaX, y: (Number(p.y) || 0) + currentDeltaY, t: p.t ?? null, p: p.p ?? null } : { x: 0, y: 0 }));
             } else if (item.type === 'frame' && Array.isArray(item._dragFrameChildren)) {
                 item._dragFrameChildren.forEach((ch) => {
                     if (!ch || ch.isPinned) return;
@@ -3144,12 +3732,16 @@ export function onMouseMove(e) {
                         ch.endX = ch.originalEndX + currentDeltaX;
                         ch.endY = ch.originalEndY + currentDeltaY;
                     } else if (ch.type === 'stroke' && Array.isArray(ch.originalPoints)) {
-                        ch.points = ch.originalPoints.map((p) => (p && typeof p === 'object' ? { x: (Number(p.x) || 0) + currentDeltaX, y: (Number(p.y) || 0) + currentDeltaY } : { x: 0, y: 0 }));
+                        ch.points = ch.originalPoints.map((p) => (p && typeof p === 'object' ? { x: (Number(p.x) || 0) + currentDeltaX, y: (Number(p.y) || 0) + currentDeltaY, t: p.t ?? null, p: p.p ?? null } : { x: 0, y: 0 }));
                     }
                     ch._isDirty = true;
                     delete ch._cachedBox;
+                    if (ch.type === 'genNode' || ch.type === 'moodtone') _syncDomNodePositionIfMoved(ch);
                 });
             }
+            item._isDirty = true;
+            delete item._cachedBox;
+            if (item.type === 'genNode' || item.type === 'moodtone') _syncDomNodePositionIfMoved(item);
         });
     } else if (state.isDrawing && state.selectedItems.length === 1) {
         const item = state.selectedItems[0];
@@ -3195,35 +3787,40 @@ export function onMouseMove(e) {
             item.width = finalWidth;
             item.height = finalHeight;
         } else if (item.type === 'stroke') {
-            item.points.push({ x: worldPos.x, y: worldPos.y });
-            const bbox = getItemBoundingBox(item);
-            item.x = bbox.x;
-            item.y = bbox.y;
-            item.width = bbox.width;
-            item.height = bbox.height;
+            _appendCalligraphicStrokePoint(
+                item,
+                worldPos,
+                _nowMs(),
+                (Number.isFinite(e?.pressure) && e.pressure > 0) ? e.pressure : 0.5,
+                Boolean(e?.shiftKey)
+            );
         }
     } else if (state.isDragging) {
         applyCanvasPan(e);
     }
 
     let linkHoverChanged = false;
-    if (!state.isDragging && !state.isMovingItems && !state.isTransforming && !state.isTransformingArrow) {
+    if (!isActivelyManipulating && !state.isDraggingConnector) {
         const currentGizmo = getGizmoAtPosition(worldPos);
         const currentArrowHandle = getArrowHandleAtPosition(worldPos);
+        const currentCropHandle = getCropHandleAtPosition(worldPos);
 
-        state.items.forEach((i) => {
-            if (i.type === 'link' && i.isHovered) {
-                i.isHovered = false;
-                linkHoverChanged = true;
-            }
-        });
+        if (_hoveredLinkItem && _hoveredLinkItem.isHovered) {
+            _hoveredLinkItem.isHovered = false;
+        }
+        _hoveredLinkItem = null;
 
         state.hoveredGizmo = currentGizmo;
         state.hoveredArrowHandle = currentArrowHandle;
+        state.hoveredCropHandle = currentCropHandle;
         updateCursor(e, worldPos);
+        if (state.hoveredItem && state.hoveredItem.type === 'link' && state.hoveredItem.isHovered) {
+            _hoveredLinkItem = state.hoveredItem;
+        }
+        linkHoverChanged = prevHoveredLink !== _hoveredLinkItem;
     }
 
-    const activeInteraction = state.isDragging || state.isMovingItems || state.isTransforming || state.isTransformingArrow || state.isDrawing || state.isSelectingBox || state.isDraggingConnector;
+    const overlayActiveInteraction = state.isMovingItems || state.isTransforming || state.isTransformingArrow || state.isDrawing || state.isSelectingBox || state.isDraggingConnector || state.isCroppingEdge;
     const gridCellChanged =
         (state.hoveredGridCell?.item !== prevHoveredGridCell?.item) ||
         (state.hoveredGridCell?.row !== prevHoveredGridCell?.row) ||
@@ -3244,6 +3841,7 @@ export function onMouseMove(e) {
         state.hoveredConnector !== prevHoveredConnector ||
         state.hoveredGizmo !== prevHoveredGizmo ||
         state.hoveredArrowHandle !== prevHoveredArrowHandle ||
+        state.hoveredCropHandle !== prevHoveredCropHandle ||
         (state.hoveredPort?.item !== prevHoveredPort?.item || state.hoveredPort?.side !== prevHoveredPort?.side) ||
         linkHoverChanged;
 
@@ -3257,8 +3855,16 @@ export function onMouseMove(e) {
         syncTextListOverlay();
     }
 
-    if (activeInteraction || hoverChanged) {
+    if (overlayActiveInteraction) {
+        requestOverlayUpdate();
+    } else if (state.isDragging) {
         requestUpdate();
+    } else if (hoverChanged) {
+        if (state.hoveredVideoPlayBtn !== prevHoveredVideoPlayBtn || listControlChanged || linkHoverChanged) {
+            requestUpdate();
+        } else {
+            requestOverlayUpdate();
+        }
     }
 }
 
@@ -3271,6 +3877,27 @@ export function updateCursor(e, precomputedWorldPos) {
     }
     if (state.isSpacePressed) {
         canvas.style.cursor = 'grab';
+        return;
+    }
+    const cropHandle = state.isCroppingEdge ? state.croppingHandle : state.hoveredCropHandle;
+    if (cropHandle === 'nw' || cropHandle === 'se') {
+        canvas.style.cursor = 'nwse-resize';
+        return;
+    }
+    if (cropHandle === 'ne' || cropHandle === 'sw') {
+        canvas.style.cursor = 'nesw-resize';
+        return;
+    }
+    if (cropHandle === 'n' || cropHandle === 's') {
+        canvas.style.cursor = 'ns-resize';
+        return;
+    }
+    if (cropHandle === 'e' || cropHandle === 'w') {
+        canvas.style.cursor = 'ew-resize';
+        return;
+    }
+    if (cropHandle === 'pan') {
+        canvas.style.cursor = state.isCroppingEdge ? 'grabbing' : 'grab';
         return;
     }
     if (state.hoveredConnector && (e.ctrlKey || e.metaKey)) {
@@ -3403,7 +4030,8 @@ export function onContextMenu(e) {
 export function handleImageUpload(e) {
     if (!e.target || !e.target.files) return;
     const canvas = _canvasEl();
-    const t = screenToWorld({ x: (canvas ? canvas.width : 1280) / 2, y: (canvas ? canvas.height : 800) / 2 });
+    const viewSize = canvas ? getCanvasViewSize(canvas) : null;
+    const t = screenToWorld({ x: (viewSize?.width || 1280) / 2, y: (viewSize?.height || 800) / 2 });
     processFiles(e.target.files, t);
     if (dom.imageInput) dom.imageInput.value = '';
 }
@@ -3411,7 +4039,8 @@ export function handleImageUpload(e) {
 export function handleVideoUpload(e) {
     if (!e.target || !e.target.files) return;
     const canvas = _canvasEl();
-    const t = screenToWorld({ x: (canvas ? canvas.width : 1280) / 2, y: (canvas ? canvas.height : 800) / 2 });
+    const viewSize = canvas ? getCanvasViewSize(canvas) : null;
+    const t = screenToWorld({ x: (viewSize?.width || 1280) / 2, y: (viewSize?.height || 800) / 2 });
     processVideoFiles(e.target.files, t);
     if (dom.videoInput) dom.videoInput.value = '';
 }
@@ -3472,11 +4101,11 @@ export function handlePaste(e) {
                             markMediaCacheDirty('image');
                         } else {
                             delete item.imgSrc;
-                            if (!item.imageId || !Object.prototype.hasOwnProperty.call(state.globalImageCache, item.imageId) || !_isSafeInlineImageDataUrl(state.globalImageCache[item.imageId])) {
+                            if (!item.imageId || !Object.prototype.hasOwnProperty.call(state.globalImageCache, item.imageId) || !_isSafeImageRenderSrc(state.globalImageCache[item.imageId])) {
                                 delete item.imageId;
                             }
                         }
-                    } else if (item.imageId && (!Object.prototype.hasOwnProperty.call(state.globalImageCache, item.imageId) || !_isSafeInlineImageDataUrl(state.globalImageCache[item.imageId]))) {
+                    } else if (item.imageId && (!Object.prototype.hasOwnProperty.call(state.globalImageCache, item.imageId) || !_isSafeImageRenderSrc(state.globalImageCache[item.imageId]))) {
                         delete item.imageId;
                     }
                 } else if (item.type === 'video') {
@@ -3519,11 +4148,11 @@ export function handlePaste(e) {
                                 cleanCells[key] = nextCell;
                             } else {
                                 delete nextCell.imgSrc;
-                                if (nextCell.imageId && Object.prototype.hasOwnProperty.call(state.globalImageCache, nextCell.imageId) && _isSafeInlineImageDataUrl(state.globalImageCache[nextCell.imageId])) {
+                                if (nextCell.imageId && Object.prototype.hasOwnProperty.call(state.globalImageCache, nextCell.imageId) && _isSafeImageRenderSrc(state.globalImageCache[nextCell.imageId])) {
                                     cleanCells[key] = nextCell;
                                 }
                             }
-                        } else if (nextCell.imageId && Object.prototype.hasOwnProperty.call(state.globalImageCache, nextCell.imageId) && _isSafeInlineImageDataUrl(state.globalImageCache[nextCell.imageId])) {
+                        } else if (nextCell.imageId && Object.prototype.hasOwnProperty.call(state.globalImageCache, nextCell.imageId) && _isSafeImageRenderSrc(state.globalImageCache[nextCell.imageId])) {
                             cleanCells[key] = nextCell;
                         }
                     });
@@ -3579,7 +4208,8 @@ export function handlePaste(e) {
             return;
         }
         const canvas = _canvasEl();
-        const center = screenToWorld({ x: (canvas ? canvas.width : 1280) / 2, y: (canvas ? canvas.height : 800) / 2 });
+        const viewSize = canvas ? getCanvasViewSize(canvas) : null;
+        const center = screenToWorld({ x: (viewSize?.width || 1280) / 2, y: (viewSize?.height || 800) / 2 });
         if (imageFiles.length > 0) processFiles(imageFiles, center);
         if (videoFiles.length > 0) processVideoFiles(videoFiles, center);
         return;
@@ -3663,17 +4293,19 @@ export function processFiles(files, worldPos, explicitGenMeta = null) {
     const filePromises = Array.from(files).map((file, index) => new Promise((resolve) => {
         if (!file || !file.type.startsWith('image/')) return resolve(false);
         const bufferPromise = (file.arrayBuffer ? file.arrayBuffer() : Promise.resolve(null)).catch(() => null);
-        const reader = new FileReader();
-        reader.onload = (readEvent) => {
+        const imageId = Date.now() + '_' + index + '_' + Math.random().toString(36).substr(2, 9);
+        const objUrl = registerImageBlob(imageId, file);
+
+        const placeWithSrc = (srcUrl) => {
             const img = new Image();
+            img.decoding = 'async';
             img.onload = () => {
                 const finish = (genMeta) => {
                     const aspectRatio = img.width / (img.height || 1);
                     const initialWidth = 250;
                     const initialHeight = initialWidth / aspectRatio;
-                    const imageId = Date.now() + '_' + index + '_' + Math.random().toString(36).substr(2, 9);
 
-                    state.globalImageCache[imageId] = readEvent.target.result;
+                    state.globalImageCache[imageId] = srcUrl;
                     markMediaCacheDirty('image');
 
                     const item = {
@@ -3696,7 +4328,6 @@ export function processFiles(files, worldPos, explicitGenMeta = null) {
                     const finalMeta = explicitGenMeta || genMeta;
                     if (finalMeta) item.genMeta = finalMeta;
                     addItemToLayeredItems(item);
-                    bringSelectedToFront();
                     resolve(true);
                 };
                 if (explicitGenMeta) {
@@ -3714,13 +4345,23 @@ export function processFiles(files, worldPos, explicitGenMeta = null) {
                 }).catch(() => finish(null));
             };
             img.onerror = () => resolve(false);
-            img.src = readEvent.target.result;
+            img.src = srcUrl;
         };
-        reader.onerror = () => resolve(false);
-        reader.readAsDataURL(file);
+
+        if (objUrl) {
+            placeWithSrc(objUrl);
+        } else {
+            const reader = new FileReader();
+            reader.onload = (readEvent) => placeWithSrc(readEvent.target.result);
+            reader.onerror = () => resolve(false);
+            reader.readAsDataURL(file);
+        }
     }));
     return Promise.all(filePromises).then((results) => {
-        if (results.some(Boolean)) saveStateForUndo();
+        if (results.some(Boolean)) {
+            bringSelectedToFront();
+            saveStateForUndo();
+        }
     });
 }
 
@@ -3945,11 +4586,12 @@ export function pasteItems() {
 
         if (node.type === 'image') {
             const img = new Image();
+            img.decoding = 'async';
             img.onload = () => requestUpdate();
             const safeCached = (_isSafeImportedCacheKey(node.imageId) && Object.prototype.hasOwnProperty.call(state.globalImageCache, node.imageId))
                 ? state.globalImageCache[node.imageId]
                 : null;
-            if (_isSafeInlineImageDataUrl(safeCached)) {
+            if (_isSafeImageRenderSrc(safeCached)) {
                 img.src = safeCached.trim();
             } else if (_isSafeInlineImageDataUrl(node.imgSrc)) {
                 const safeSrc = node.imgSrc.trim();
@@ -4031,10 +4673,11 @@ export function duplicateItems() {
             if (item.type === 'image') {
                 clone.imageId = item.imageId;
                 const img = new Image();
+                img.decoding = 'async';
                 img.onload = () => requestUpdate();
                 if (item.imageId && state.globalImageCache[item.imageId]) {
                     img.src = state.globalImageCache[item.imageId];
-                } else if (item.img && item.img.src && _isSafeInlineImageDataUrl(item.img.src)) {
+                } else if (item.img && item.img.src && _isSafeImageRenderSrc(item.img.src)) {
                     img.src = item.img.src;
                 }
                 clone.img = img;
@@ -4470,6 +5113,7 @@ export function updateSelectionToolbar() {
     if (!dom.selectionToolbar) return;
     const isBoxOrCircle = state.selectedItems.some((item) => item.type === 'box' || item.type === 'circle');
     const isAllBoxes = state.selectedItems.length > 0 && state.selectedItems.every((item) => item.type === 'box');
+    const isAllStrokes = state.selectedItems.length > 0 && state.selectedItems.every((item) => item && item.type === 'stroke');
     const isConnector = state.selectedItems.length === 1 && state.selectedItems[0].type === 'connector';
     const isLink = state.selectedItems.length === 1 && state.selectedItems[0].type === 'link';
     const isComment = state.selectedItems.length === 1 && state.selectedItems[0].type === 'comment';
@@ -4485,7 +5129,7 @@ export function updateSelectionToolbar() {
     const hasToolbarItems = state.selectedItems.some((item) => item.type !== 'reroute');
 
     if (state.selectedItems.length > 0 && hasToolbarItems) {
-        dom.selectionToolbar.style.display = (state.activeQuickAddList || state.activeInlineListEdit) ? 'none' : 'flex';
+        dom.selectionToolbar.style.display = (state.activeQuickAddList || state.activeInlineListEdit || state.editingCropItem) ? 'none' : 'flex';
         if (dom.textToolsContainer) dom.textToolsContainer.style.display = isTextOrCommentOrList ? 'flex' : 'none';
         if (dom.textlistToolsContainer) {
             dom.textlistToolsContainer.style.display = isTextList ? 'flex' : 'none';
@@ -4556,6 +5200,19 @@ export function updateSelectionToolbar() {
             }
         }
         if (dom.measureToolsContainer) dom.measureToolsContainer.style.display = isMeasure ? 'flex' : 'none';
+        const strokeToolsEl = dom.strokeToolsContainer || (typeof document !== 'undefined' ? document.getElementById('stroke-tools-container') : null);
+        if (strokeToolsEl) {
+            strokeToolsEl.style.display = isAllStrokes ? 'flex' : 'none';
+            if (isAllStrokes) {
+                const w = Number(state.selectedItems[0].strokeWidth) || Number(state.activeStrokeWidth) || 6;
+                const nearest = w <= 5 ? 4 : (w >= 9.5 ? 12 : 7);
+                strokeToolsEl.querySelectorAll('.stroke-width-btn[data-stroke-width]').forEach((btn) => {
+                    const match = Number(btn.dataset.strokeWidth) === nearest;
+                    btn.setAttribute('aria-pressed', match ? 'true' : 'false');
+                    btn.classList.toggle('active', match);
+                });
+            }
+        }
         if (dom.itemColorToolContainer) dom.itemColorToolContainer.style.display = canHaveColor ? 'flex' : 'none';
 
         const isVideo = state.selectedItems.length === 1 && state.selectedItems[0].type === 'video';
@@ -4694,6 +5351,8 @@ export function updateSelectionToolbar() {
         if (dom.connectorToolsContainer) dom.connectorToolsContainer.style.display = 'none';
         if (dom.boxShapeContainer) dom.boxShapeContainer.style.display = 'none';
         if (dom.measureToolsContainer) dom.measureToolsContainer.style.display = 'none';
+        const strokeToolsEl = dom.strokeToolsContainer || (typeof document !== 'undefined' ? document.getElementById('stroke-tools-container') : null);
+        if (strokeToolsEl) strokeToolsEl.style.display = 'none';
         if (dom.iconToolsContainer) dom.iconToolsContainer.style.display = 'none';
         if (dom.videoToolsContainer) dom.videoToolsContainer.style.display = 'none';
         if (dom.linkToolsContainer) dom.linkToolsContainer.style.display = 'none';
@@ -4718,39 +5377,218 @@ function _syncProSelectionToolbarButtons() {
     if (expFrameSvg) expFrameSvg.style.display = isSingleFrame ? 'flex' : 'none';
 }
 
-export function cancelImageCrop() {
-    if (_activeCropState) {
-        if (_activeCropState.keyHandler && typeof document !== 'undefined') {
-            document.removeEventListener('keydown', _activeCropState.keyHandler, true);
+function syncCropZoomSliderFromItem(item) {
+    if (typeof document === 'undefined' || !item) return;
+    const slider = dom.cropZoomSlider || document.getElementById('crop-zoom-slider');
+    const valEl = dom.cropZoomValue || document.getElementById('crop-zoom-value');
+    const c = item.crop || { x: 0, y: 0, w: 1, h: 1 };
+    const cw = Math.max(0.01, Math.min(1, Number(c.w) > 0 ? Number(c.w) : 1));
+    const ch = Math.max(0.01, Math.min(1, Number(c.h) > 0 ? Number(c.h) : 1));
+    const z = Math.max(1, Math.min(4, 1 / Math.max(cw, ch)));
+    const zStr = z.toFixed(2);
+    const pct = `${Math.round(z * 100)}%`;
+    if (slider) {
+        slider.value = zStr;
+        slider.style.setProperty('--attr-min', '1');
+        slider.style.setProperty('--attr-max', '4');
+        slider.style.setProperty('--control-value', zStr);
+        slider.setAttribute('aria-valuetext', pct);
+    }
+    if (valEl) valEl.textContent = pct;
+}
+
+export function applyCropZoomFromSlider(rawVal) {
+    const item = state.editingCropItem;
+    if (!item || item.type !== 'image') return;
+    const z = Math.max(1, Math.min(4, Number(rawVal) || 1));
+    const c = item.crop || { x: 0, y: 0, w: 1, h: 1 };
+    const cx = Math.max(0, Math.min(0.99, Number(c.x) || 0));
+    const cy = Math.max(0, Math.min(0.99, Number(c.y) || 0));
+    const cw = Math.max(0.01, Math.min(1 - cx, Number(c.w) > 0 ? Number(c.w) : 1));
+    const ch = Math.max(0.01, Math.min(1 - cy, Number(c.h) > 0 ? Number(c.h) : 1));
+    const maxSide = Math.max(cw, ch);
+    const baseW = cw / maxSide;
+    const baseH = ch / maxSide;
+
+    const round4 = (v) => Math.round(v * 10000) / 10000;
+    const nextCw = round4(Math.max(0.02, Math.min(1, baseW / z)));
+    const nextCh = round4(Math.max(0.02, Math.min(1, baseH / z)));
+    const midU = cx + cw / 2;
+    const midV = cy + ch / 2;
+    const nextCx = round4(Math.max(0, Math.min(1 - nextCw, midU - nextCw / 2)));
+    const nextCy = round4(Math.max(0, Math.min(1 - nextCh, midV - nextCh / 2)));
+
+    if (Math.abs(nextCx) < 0.002 && Math.abs(nextCy) < 0.002 && Math.abs(nextCw - 1) < 0.002 && Math.abs(nextCh - 1) < 0.002) {
+        delete item.crop;
+    } else {
+        item.crop = { x: nextCx, y: nextCy, w: nextCw, h: nextCh };
+    }
+    item._isDirty = true;
+    delete item._cachedBox;
+
+    if (typeof document !== 'undefined') {
+        const slider = dom.cropZoomSlider || document.getElementById('crop-zoom-slider');
+        const valEl = dom.cropZoomValue || document.getElementById('crop-zoom-value');
+        const zStr = z.toFixed(2);
+        const pct = `${Math.round(z * 100)}%`;
+        if (slider) {
+            slider.value = zStr;
+            slider.style.setProperty('--attr-min', '1');
+            slider.style.setProperty('--attr-max', '4');
+            slider.style.setProperty('--control-value', zStr);
+            slider.setAttribute('aria-valuetext', pct);
         }
-        if (_activeCropState.cleanupPointer) _activeCropState.cleanupPointer();
+        if (valEl) valEl.textContent = pct;
+    }
+    requestOverlayUpdate();
+}
+
+export function syncCropToolbarPosition() {
+    if (typeof document === 'undefined') return;
+    const item = state.editingCropItem;
+    const toolbar = dom.imageCropToolbar || document.getElementById('image-crop-toolbar');
+    if (!item || !toolbar || toolbar.hidden) return;
+    const canvas = _canvasEl();
+    if (!canvas) return;
+    const bbox = getItemBoundingBox(item);
+    const tl = worldToScreen({ x: bbox.x, y: bbox.y });
+    const br = worldToScreen({ x: bbox.x + bbox.width, y: bbox.y + bbox.height });
+    const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
+    const tbW = toolbar.offsetWidth || 320;
+    const tbH = toolbar.offsetHeight || 40;
+    const centerScreenX = (tl.x + br.x) / 2;
+    let left = Math.round(centerScreenX - tbW / 2);
+    left = Math.max(12, Math.min(Math.max(12, viewW - tbW - 12), left));
+    let top = Math.round(Math.max(tl.y, br.y) + 12);
+    if (top + tbH > viewH - 12) {
+        top = Math.max(12, Math.round(Math.min(tl.y, br.y) - tbH - 12));
+    }
+    toolbar.style.left = `${left}px`;
+    toolbar.style.top = `${top}px`;
+}
+
+export function resetImageCrop() {
+    const item = state.editingCropItem || (state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' ? state.selectedItems[0] : null);
+    if (!item || item.type !== 'image' || isShareReadOnly()) return;
+    if (item.crop) {
+        const cx = Math.max(0, Math.min(0.99, Number(item.crop.x) || 0));
+        const cy = Math.max(0, Math.min(0.99, Number(item.crop.y) || 0));
+        const cw = Math.max(0.01, Math.min(1 - cx, Number(item.crop.w) > 0 ? Number(item.crop.w) : 1));
+        const ch = Math.max(0.01, Math.min(1 - cy, Number(item.crop.h) > 0 ? Number(item.crop.h) : 1));
+        const maxSide = Math.max(cw, ch);
+        const baseW = cw / maxSide;
+        const baseH = ch / maxSide;
+        const oldW = Number(item.width) || 100;
+        const oldH = Number(item.height) || 100;
+        const newW = oldW / baseW;
+        const newH = oldH / baseH;
+        const sx = Number(item.scaleX) || 1;
+        const sy = Number(item.scaleY) || 1;
+        const signX = sx < 0 ? -1 : 1;
+        const signY = sy < 0 ? -1 : 1;
+        const localShiftX = signX * ((0.5 - (cx + cw / 2)) * newW * Math.abs(sx));
+        const localShiftY = signY * ((0.5 - (cy + ch / 2)) * newH * Math.abs(sy));
+        const rot = Number(item.rotation) || 0;
+        const cosR = Math.cos(rot), sinR = Math.sin(rot);
+        const oldCx = (Number(item.x) || 0) + oldW / 2;
+        const oldCy = (Number(item.y) || 0) + oldH / 2;
+        const newCx = oldCx + (localShiftX * cosR - localShiftY * sinR);
+        const newCy = oldCy + (localShiftX * sinR + localShiftY * cosR);
+        item.width = newW;
+        item.height = newH;
+        item.x = newCx - newW / 2;
+        item.y = newCy - newH / 2;
+        delete item.crop;
+    }
+    item._isDirty = true;
+    delete item._cachedBox;
+    syncCropZoomSliderFromItem(item);
+    syncCropToolbarPosition();
+    requestUpdate();
+}
+
+export function cancelImageCrop() {
+    const st = _activeCropState;
+    if (st) {
+        if (st.keyHandler && typeof document !== 'undefined') {
+            document.removeEventListener('keydown', st.keyHandler, true);
+        }
+        if (st.item) {
+            st.item.x = st.origX;
+            st.item.y = st.origY;
+            st.item.width = st.origW;
+            st.item.height = st.origH;
+            if (st.origCrop) {
+                st.item.crop = { ...st.origCrop };
+            } else {
+                delete st.item.crop;
+            }
+            st.item._isDirty = true;
+            delete st.item._cachedBox;
+        }
     }
     _activeCropState = null;
-    const overlay = dom.cropOverlay || (typeof document !== 'undefined' ? document.getElementById('crop-overlay') : null);
-    if (overlay) {
-        overlay.hidden = true;
-        overlay.replaceChildren();
+    state.editingCropItem = null;
+    state.isCroppingEdge = false;
+    state.croppingHandle = null;
+    state.hoveredCropHandle = null;
+    _cropDragState = null;
+
+    if (typeof document !== 'undefined') {
+        const overlay = dom.cropOverlay || document.getElementById('crop-overlay');
+        if (overlay) {
+            overlay.hidden = true;
+            overlay.replaceChildren();
+        }
+        const toolbar = dom.imageCropToolbar || document.getElementById('image-crop-toolbar');
+        if (toolbar) toolbar.hidden = true;
     }
+    endActiveOverlayItems();
+    updateSelectionToolbar();
+    requestUpdate();
 }
 
 export function applyImageCrop() {
     const st = _activeCropState;
-    if (!st || !st.item) return;
-    const round4 = (v) => Math.round(v * 10000) / 10000;
-    const cx = round4(Math.max(0, Math.min(0.95, Number(st.draft.x) || 0)));
-    const cy = round4(Math.max(0, Math.min(0.95, Number(st.draft.y) || 0)));
-    const cw = round4(Math.max(0.05, Math.min(1 - cx, Number(st.draft.w) || 1)));
-    const ch = round4(Math.max(0.05, Math.min(1 - cy, Number(st.draft.h) || 1)));
-    if (cx === 0 && cy === 0 && cw === 1 && ch === 1) {
-        delete st.item.crop;
-    } else {
-        st.item.crop = { x: cx, y: cy, w: cw, h: ch };
+    const item = st?.item || state.editingCropItem;
+    if (!item) return;
+    if (st && st.keyHandler && typeof document !== 'undefined') {
+        document.removeEventListener('keydown', st.keyHandler, true);
     }
-    st.item._isDirty = true;
-    delete st.item._cachedBox;
-    cancelImageCrop();
+    if (item.crop) {
+        const round4 = (v) => Math.round(v * 10000) / 10000;
+        const cx = round4(Math.max(0, Math.min(0.99, Number(item.crop.x) || 0)));
+        const cy = round4(Math.max(0, Math.min(0.99, Number(item.crop.y) || 0)));
+        const cw = round4(Math.max(0.01, Math.min(1 - cx, Number(item.crop.w) || 1)));
+        const ch = round4(Math.max(0.01, Math.min(1 - cy, Number(item.crop.h) || 1)));
+        if (Math.abs(cx) < 0.002 && Math.abs(cy) < 0.002 && Math.abs(cw - 1) < 0.002 && Math.abs(ch - 1) < 0.002) {
+            delete item.crop;
+        } else {
+            item.crop = { x: cx, y: cy, w: cw, h: ch };
+        }
+    }
+    item._isDirty = true;
+    delete item._cachedBox;
+    _activeCropState = null;
+    state.editingCropItem = null;
+    state.isCroppingEdge = false;
+    state.croppingHandle = null;
+    state.hoveredCropHandle = null;
+    _cropDragState = null;
+
+    if (typeof document !== 'undefined') {
+        const overlay = dom.cropOverlay || document.getElementById('crop-overlay');
+        if (overlay) {
+            overlay.hidden = true;
+            overlay.replaceChildren();
+        }
+        const toolbar = dom.imageCropToolbar || document.getElementById('image-crop-toolbar');
+        if (toolbar) toolbar.hidden = true;
+    }
+    endActiveOverlayItems();
     saveStateForUndo();
     syncActiveMoodboard();
+    updateSelectionToolbar();
     requestUpdate();
     showToast('Image crop applied.');
 }
@@ -4758,140 +5596,19 @@ export function applyImageCrop() {
 export function openImageCropMode(item) {
     if (!item || item.type !== 'image' || item.isPinned || isShareReadOnly()) return;
     if (typeof document === 'undefined') return;
-    const overlay = dom.cropOverlay || document.getElementById('crop-overlay');
-    const canvas = _canvasEl();
-    if (!overlay || !canvas) return;
     cancelImageCrop();
 
-    const p1 = worldToScreen({ x: item.x, y: item.y });
-    const p2 = worldToScreen({ x: item.x + (item.width || 100), y: item.y + (item.height || 100) });
-    const ovRect = overlay.getBoundingClientRect ? overlay.getBoundingClientRect() : { left: 0, top: 0 };
-    const cvRect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
-    const offX = cvRect.left - ovRect.left;
-    const offY = cvRect.top - ovRect.top;
-
-    const rawW = Math.abs(p2.x - p1.x);
-    const rawH = Math.abs(p2.y - p1.y);
-    const boxW = Math.max(96, rawW);
-    const boxH = Math.max(96, rawH);
-    const boxLeft = offX + Math.min(p1.x, p2.x);
-    const boxTop = offY + Math.min(p1.y, p2.y);
-
-    const orig = (item.crop && Number.isFinite(item.crop.w) && Number.isFinite(item.crop.h))
+    const origCrop = (item.crop && Number.isFinite(item.crop.w) && Number.isFinite(item.crop.h))
         ? {
-            x: Math.max(0, Math.min(0.95, Number(item.crop.x) || 0)),
-            y: Math.max(0, Math.min(0.95, Number(item.crop.y) || 0)),
-            w: Math.max(0.05, Math.min(1, Number(item.crop.w))),
-            h: Math.max(0.05, Math.min(1, Number(item.crop.h))),
+            x: Math.max(0, Math.min(0.99, Number(item.crop.x) || 0)),
+            y: Math.max(0, Math.min(0.99, Number(item.crop.y) || 0)),
+            w: Math.max(0.01, Math.min(1, Number(item.crop.w))),
+            h: Math.max(0.01, Math.min(1, Number(item.crop.h))),
         }
-        : { x: 0, y: 0, w: 1, h: 1 };
-
-    const draft = { ...orig };
-
-    const boxEl = document.createElement('div');
-    boxEl.className = 'crop-box';
-    boxEl.style.left = `${Math.round(boxLeft)}px`;
-    boxEl.style.top = `${Math.round(boxTop)}px`;
-    boxEl.style.width = `${Math.round(boxW)}px`;
-    boxEl.style.height = `${Math.round(boxH)}px`;
-
-    const rectEl = document.createElement('div');
-    rectEl.className = 'crop-rect';
-    const syncRect = () => {
-        rectEl.style.left = `${(draft.x * 100).toFixed(2)}%`;
-        rectEl.style.top = `${(draft.y * 100).toFixed(2)}%`;
-        rectEl.style.width = `${(draft.w * 100).toFixed(2)}%`;
-        rectEl.style.height = `${(draft.h * 100).toFixed(2)}%`;
-    };
-    syncRect();
-
-    let cleanupPointer = null;
-    ['nw', 'ne', 'sw', 'se'].forEach((dir) => {
-        const handle = document.createElement('button');
-        handle.type = 'button';
-        handle.className = 'crop-handle';
-        handle.dataset.cropHandle = dir;
-        handle.setAttribute('aria-label', `Crop corner ${dir}`);
-        handle.addEventListener('pointerdown', (ev) => {
-            ev.preventDefault();
-            ev.stopPropagation();
-            const startX = ev.clientX;
-            const startY = ev.clientY;
-            const startDraft = { ...draft };
-            const onMove = (mv) => {
-                const dxFrac = (mv.clientX - startX) / boxW;
-                const dyFrac = (mv.clientY - startY) / boxH;
-                if (dir === 'nw') {
-                    const nx = Math.max(0, Math.min(startDraft.x + startDraft.w - 0.05, startDraft.x + dxFrac));
-                    const ny = Math.max(0, Math.min(startDraft.y + startDraft.h - 0.05, startDraft.y + dyFrac));
-                    draft.w = (startDraft.x + startDraft.w) - nx;
-                    draft.h = (startDraft.y + startDraft.h) - ny;
-                    draft.x = nx;
-                    draft.y = ny;
-                } else if (dir === 'ne') {
-                    const ny = Math.max(0, Math.min(startDraft.y + startDraft.h - 0.05, startDraft.y + dyFrac));
-                    draft.w = Math.max(0.05, Math.min(1 - startDraft.x, startDraft.w + dxFrac));
-                    draft.h = (startDraft.y + startDraft.h) - ny;
-                    draft.y = ny;
-                } else if (dir === 'sw') {
-                    const nx = Math.max(0, Math.min(startDraft.x + startDraft.w - 0.05, startDraft.x + dxFrac));
-                    draft.w = (startDraft.x + startDraft.w) - nx;
-                    draft.h = Math.max(0.05, Math.min(1 - startDraft.y, startDraft.h + dyFrac));
-                    draft.x = nx;
-                } else if (dir === 'se') {
-                    draft.w = Math.max(0.05, Math.min(1 - startDraft.x, startDraft.w + dxFrac));
-                    draft.h = Math.max(0.05, Math.min(1 - startDraft.y, startDraft.h + dyFrac));
-                }
-                syncRect();
-            };
-            const onUp = () => {
-                if (typeof window !== 'undefined') {
-                    window.removeEventListener('pointermove', onMove);
-                    window.removeEventListener('pointerup', onUp);
-                    window.removeEventListener('pointercancel', onUp);
-                }
-                cleanupPointer = null;
-            };
-            cleanupPointer = onUp;
-            if (typeof window !== 'undefined') {
-                window.addEventListener('pointermove', onMove);
-                window.addEventListener('pointerup', onUp);
-                window.addEventListener('pointercancel', onUp);
-            }
-        });
-        rectEl.appendChild(handle);
-    });
-
-    const actions = document.createElement('div');
-    actions.className = 'crop-actions';
-    const applyBtn = document.createElement('button');
-    applyBtn.type = 'button';
-    applyBtn.id = 'crop-apply-btn';
-    applyBtn.className = 'crop-action-btn crop-action-btn--primary';
-    applyBtn.dataset.action = 'apply-crop';
-    applyBtn.textContent = 'Apply Crop';
-    applyBtn.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        applyImageCrop();
-    });
-
-    const cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.id = 'crop-cancel-btn';
-    cancelBtn.className = 'crop-action-btn';
-    cancelBtn.textContent = 'Cancel';
-    cancelBtn.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        cancelImageCrop();
-    });
-    actions.append(applyBtn, cancelBtn);
-
-    boxEl.append(rectEl, actions);
-    overlay.replaceChildren(boxEl);
-    overlay.hidden = false;
+        : null;
 
     const keyHandler = (e) => {
-        if (!_activeCropState) return;
+        if (!state.editingCropItem && !_activeCropState) return;
         if (e.key === 'Enter') {
             e.preventDefault();
             e.stopPropagation();
@@ -4903,7 +5620,33 @@ export function openImageCropMode(item) {
         }
     };
     document.addEventListener('keydown', keyHandler, true);
-    _activeCropState = { item, draft, keyHandler, cleanupPointer: () => cleanupPointer && cleanupPointer() };
+
+    _activeCropState = {
+        item,
+        origX: Number(item.x) || 0,
+        origY: Number(item.y) || 0,
+        origW: Number(item.width) || 100,
+        origH: Number(item.height) || 100,
+        origCrop,
+        keyHandler,
+    };
+    state.editingCropItem = item;
+    state.activeGizmo = null;
+
+    if (dom.selectionToolbar) dom.selectionToolbar.style.display = 'none';
+    beginActiveOverlayItems([item]);
+
+    const overlay = dom.cropOverlay || document.getElementById('crop-overlay');
+    if (overlay) {
+        overlay.hidden = true;
+        overlay.replaceChildren();
+    }
+    const toolbar = dom.imageCropToolbar || document.getElementById('image-crop-toolbar');
+    if (toolbar) toolbar.hidden = false;
+
+    syncCropZoomSliderFromItem(item);
+    syncCropToolbarPosition();
+    requestUpdate();
 }
 
 export function openSafeUrl(rawUrl) {
@@ -5363,6 +6106,7 @@ export function onTouchStart(e) {
         state.isTransforming = false;
         state.isTransformingArrow = false;
         state.isSelectingBox = false;
+        endActiveOverlayItems();
         isPinching = true;
         state.isPinching = true;
         initialPinchDistance = getPinchDistance(e);
@@ -5885,6 +6629,7 @@ export function startMovingGenNode(node, e) {
             reattachImages(si, { items: si.originalItems });
         }
     });
+    beginActiveOverlayItems(state.selectedItems);
     updateSelectionToolbar();
     updateLeftBarState();
     requestUpdate();
@@ -5980,6 +6725,27 @@ export function setupCanvasInteractListeners() {
             beginCanvasPan(e);
         }, true);
         canvas.addEventListener('pointermove', (e) => {
+            if (state.isDrawing && state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'stroke') {
+                const item = state.selectedItems[0];
+                const coalesced = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null;
+                const events = (coalesced && coalesced.length > 0) ? coalesced : [e];
+                const frameNow = _nowMs();
+                const stepMs = 16 / Math.max(1, events.length);
+                let added = false;
+                for (let i = 0; i < events.length; i++) {
+                    const ce = events[i];
+                    const loc = getEventLocation(ce);
+                    if (!loc) continue;
+                    const wp = screenToWorld(loc);
+                    const p = (Number.isFinite(ce.pressure) && ce.pressure > 0) ? ce.pressure : 0.5;
+                    const ts = frameNow - (events.length - 1 - i) * stepMs;
+                    if (_appendCalligraphicStrokePoint(item, wp, ts, p, Boolean(e.shiftKey || ce.shiftKey))) {
+                        added = true;
+                    }
+                }
+                if (added) requestOverlayUpdate();
+                return;
+            }
             if (!state.isDragging || (e.buttons & 4) === 0) return;
             applyCanvasPan(e);
         });
@@ -5991,7 +6757,7 @@ export function setupCanvasInteractListeners() {
         const handleGlobalPointerCancel = (e) => {
             endCanvasPan();
             state.pointerHeld = false;
-            if (state.isMovingItems || state.isTransforming || state.isTransformingArrow || state.isDrawing || state.isSelectingBox || state.isDraggingConnector || state.isRearrangingList) {
+            if (state.isMovingItems || state.isTransforming || state.isTransformingArrow || state.isDrawing || state.isSelectingBox || state.isDraggingConnector || state.isRearrangingList || state.isCroppingEdge) {
                 onMouseUp({
                     button: 0,
                     type: 'pointercancel',
@@ -6023,6 +6789,8 @@ export function setupCanvasInteractListeners() {
             if (e.button === 1 || (e.button === 0 && state.isDragging && !state.isMovingItems && !state.isDrawing && !state.isSelectingBox && !state.isTransforming && !state.isTransformingArrow)) {
                 if (e.button === 1) e.preventDefault();
                 endCanvasPan();
+            } else if (e.button === 0 && e.target !== canvas && (state.isDraggingConnector || state.isSelectingBox || state.isMovingItems || state.isTransforming || state.isTransformingArrow || state.isDrawing || state.isRearrangingList)) {
+                onMouseUp(e);
             }
             setPointerHeldFromEvent(e);
         }, true);
@@ -6596,6 +7364,70 @@ export function setupCanvasInteractListeners() {
             ev.stopPropagation();
             if (state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image') {
                 openImageCropMode(state.selectedItems[0]);
+            }
+        });
+    }
+
+    const cropSlider = dom.cropZoomSlider || document.getElementById('crop-zoom-slider');
+    if (cropSlider) {
+        cropSlider.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        cropSlider.addEventListener('mousedown', (ev) => ev.stopPropagation());
+        cropSlider.addEventListener('input', (ev) => {
+            ev.stopPropagation();
+            applyCropZoomFromSlider(cropSlider.value);
+        });
+    }
+    const cropResetBtn = dom.cropResetBtn || document.getElementById('crop-reset-btn');
+    if (cropResetBtn) {
+        cropResetBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            resetImageCrop();
+        });
+    }
+    const cropApplyBtn = dom.cropApplyBtn || document.getElementById('crop-apply-btn');
+    if (cropApplyBtn) {
+        cropApplyBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            applyImageCrop();
+        });
+    }
+    const cropCancelBtn = dom.cropCancelBtn || document.getElementById('crop-cancel-btn');
+    if (cropCancelBtn) {
+        cropCancelBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            cancelImageCrop();
+        });
+    }
+
+    const strokeToolsContainer = dom.strokeToolsContainer || document.getElementById('stroke-tools-container');
+    if (strokeToolsContainer) {
+        strokeToolsContainer.addEventListener('click', (ev) => {
+            const btn = ev.target && typeof ev.target.closest === 'function'
+                ? ev.target.closest('.stroke-width-btn[data-stroke-width]')
+                : null;
+            if (!btn) return;
+            ev.stopPropagation();
+            const width = Number(btn.dataset.strokeWidth);
+            if (!Number.isFinite(width) || width <= 0) return;
+            state.activeStrokeWidth = width;
+            let changed = false;
+            state.selectedItems.forEach((it) => {
+                if (it && it.type === 'stroke' && !it.isPinned) {
+                    it.strokeWidth = width;
+                    delete it._cachedBox;
+                    it._isDirty = true;
+                    changed = true;
+                }
+            });
+            strokeToolsContainer.querySelectorAll('.stroke-width-btn[data-stroke-width]').forEach((el) => {
+                const active = el === btn;
+                el.setAttribute('aria-pressed', active ? 'true' : 'false');
+                el.classList.toggle('active', active);
+            });
+            if (changed) {
+                saveStateForUndo();
+                syncActiveMoodboard();
+                requestUpdate();
             }
         });
     }

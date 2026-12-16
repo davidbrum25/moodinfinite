@@ -105,11 +105,15 @@ try {
         'sw.js must carry byte-for-byte identical CSP header as /'
     );
     const swText = await swRes.text();
-    assert.ok(swText.includes("CACHE_VERSION = 'v1.6.2-mp-sync'"), 'sw.js CACHE_VERSION must be v1.6.2-mp-sync');
+    assert.ok(swText.includes("CACHE_VERSION = 'v1.8.0-fase2-tactile'"), 'sw.js CACHE_VERSION must be v1.8.0-fase2-tactile');
     assert.ok(swText.includes("event.data.type === 'SKIP_WAITING'"), 'sw.js must handle SKIP_WAITING messages');
     assert.equal(swText.includes('cdnjs.cloudflare.com'), false, 'sw.js must not reference cdnjs');
     assert.equal(swText.includes('code.iconify.design'), false, 'sw.js must not reference code.iconify.design');
     // M4A: the per-board 'moodprompt' tab is gone; sw.js may only reference the global Moodprompts sidepanel assets.
+    assert.ok(swText.includes("'./modules/spatial-index.js'"), 'sw.js APP_SHELL must precache ./modules/spatial-index.js');
+    assert.ok(swText.includes("'./modules/media-lod.js'"), 'sw.js APP_SHELL must precache ./modules/media-lod.js');
+    assert.ok(swText.includes("'./modules/snap-engine.js'"), 'sw.js APP_SHELL must precache ./modules/snap-engine.js');
+    assert.ok(swText.includes("'./modules/freehand.js'"), 'sw.js APP_SHELL must precache ./modules/freehand.js');
     assert.ok(swText.includes("'./modules/moodprompts.js'"), 'sw.js APP_SHELL must precache ./modules/moodprompts.js');
     assert.ok(swText.includes("'./styles/moodprompts.css'"), 'sw.js APP_SHELL must precache ./styles/moodprompts.css');
     const legacyBoardRefs = swText.match(/moodprompt(?!s)/gi) || [];
@@ -230,7 +234,7 @@ try {
             const runtimeUrls = runtime ? (await runtime.keys()).map((r) => r.url) : [];
             return { keys, shellName, runtimeName, shellUrls, runtimeUrls };
         });
-        assert.equal(cacheCheck.shellName, 'moodinfinite-shell-v1.6.2-mp-sync', 'moodinfinite-shell-v1.6.2-mp-sync cache must exist');
+        assert.equal(cacheCheck.shellName, 'moodinfinite-shell-v1.8.0-fase2-tactile', 'moodinfinite-shell-v1.8.0-fase2-tactile cache must exist');
         for (const required of [
             '/index.html',
             '/styles/base.css',
@@ -247,6 +251,8 @@ try {
             '/modules/ui-modals.js',
             '/modules/i18n.js',
             '/modules/pwa.js',
+            '/modules/snap-engine.js',
+            '/modules/freehand.js',
             '/modules/storage-shim.js',
             '/vendor/jszip.min.js',
             '/vendor/jspdf.umd.min.js',

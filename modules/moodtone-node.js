@@ -528,17 +528,9 @@
         buildRenderSignature(node, display = null) {
             const d = display || this._resolveDisplayData(node);
             const sid = String(node?.id ?? '');
-            return JSON.stringify({
-                colors: d.colors,
-                locked: d.lockedColors,
-                mode: d.mode,
-                baseColor: d.baseColor,
-                pickerOpen: this._pickerOpenIds.has(sid),
-                contrastOpen: this._contrastOpenIds.has(sid),
-                tokensOpen: this._tokensMenuOpenIds.has(sid),
-                pinned: !!node?.isPinned,
-                readOnly: this.isReadOnly(),
-            });
+            let lockBits = '';
+            for (let i = 0; i < d.lockedColors.length; i++) lockBits += d.lockedColors[i] ? '1' : '0';
+            return `${d.colors.join(',')}|${lockBits}|${d.mode}|${d.baseColor}|${this._pickerOpenIds.has(sid) ? 1 : 0}${this._contrastOpenIds.has(sid) ? 1 : 0}${this._tokensMenuOpenIds.has(sid) ? 1 : 0}|${node?.isPinned ? 1 : 0}|${this.isReadOnly() ? 1 : 0}`;
         }
 
         syncAllNodes() {
@@ -630,6 +622,36 @@
             const d = this._resolveDisplayData(node);
             const stringId = String(node.id);
             let el = document.getElementById(`moodtone-dom-${stringId}`);
+
+            const zoom = window.cameraZoom || 1;
+            const screenPos = typeof window.worldToScreen === 'function'
+                ? window.worldToScreen({ x: d.x, y: d.y })
+                : null;
+            const isHiddenNode = typeof window.isItemHidden === 'function' ? window.isItemHidden(node) : Boolean(node.layerHidden || node.isHidden);
+
+            if (screenPos) {
+                const viewSize = typeof window.getCanvasViewSize === 'function'
+                    ? window.getCanvasViewSize()
+                    : { width: window.innerWidth || 1440, height: window.innerHeight || 900 };
+                const sw = d.width * zoom;
+                const sh = d.height * zoom;
+                const offscreen = (
+                    isHiddenNode ||
+                    screenPos.x + sw < -200 ||
+                    screenPos.y + sh < -200 ||
+                    screenPos.x > (viewSize.width || 1440) + 200 ||
+                    screenPos.y > (viewSize.height || 900) + 200
+                );
+                if (offscreen) {
+                    if (el && el.style.display !== 'none') el.style.display = 'none';
+                    return;
+                }
+                if (el && el.style.display === 'none') el.style.display = '';
+            } else if (isHiddenNode) {
+                if (el && el.style.display !== 'none') el.style.display = 'none';
+                return;
+            }
+
             const sig = this.buildRenderSignature(node, d);
 
             if (!el) {
@@ -664,18 +686,25 @@
                 }
             }
 
-            if (typeof window.worldToScreen === 'function') {
-                const screenPos = window.worldToScreen({ x: d.x, y: d.y });
-                const zoom = window.cameraZoom || 1;
-                el.style.left = `${screenPos.x}px`;
-                el.style.top = `${screenPos.y}px`;
-                el.style.width = `${d.width}px`;
-                el.style.height = `${d.height}px`;
-                el.style.transform = `scale(${zoom})`;
-                el.style.transformOrigin = 'top left';
-                el.style.opacity = zoom < 0.25 ? '0' : String(d.opacity);
+            if (screenPos) {
+                const sizeKey = `${d.width}|${d.height}`;
+                if (el._lastSizeKey !== sizeKey) {
+                    el._lastSizeKey = sizeKey;
+                    el.style.width = `${d.width}px`;
+                    el.style.height = `${d.height}px`;
+                }
+                const tStr = `translate3d(${screenPos.x}px, ${screenPos.y}px, 0) scale(${zoom})`;
+                if (el._lastTransform !== tStr) {
+                    el._lastTransform = tStr;
+                    el.style.transform = tStr;
+                }
+                if (el.style.left) el.style.left = '';
+                if (el.style.top) el.style.top = '';
+                const opVal = zoom < 0.25 ? '0' : String(d.opacity);
+                if (el.style.opacity !== opVal) el.style.opacity = opVal;
                 // Leave inline pointerEvents empty at normal zoom so .tool-active CSS on #moodtone-nodes-overlay is never overridden
-                el.style.pointerEvents = zoom < 0.25 ? 'none' : '';
+                const peVal = zoom < 0.25 ? 'none' : '';
+                if (el.style.pointerEvents !== peVal) el.style.pointerEvents = peVal;
             }
 
             el.classList.toggle('selected', !!(Array.isArray(window.selectedItems) && window.selectedItems.includes(node)));

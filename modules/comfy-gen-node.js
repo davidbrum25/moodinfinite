@@ -19,10 +19,13 @@ import {
 import {
     state,
     isShareReadOnly,
+    isItemHidden,
     _isSafeInlineImageDataUrl,
+    _isSafeImageRenderSrc,
 } from './state.js';
 import {
     ensureImageInCache,
+    registerImageBlob,
     restoreImages,
     scheduleAutoSave,
 } from './storage.js';
@@ -832,10 +835,12 @@ export class ComfyGenNodeManager {
      */
     async ingestOutputImage(node, imageFile, targetPos, genMeta, targetProjectId = null) {
         return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onerror = () => reject(new Error('No se pudo leer la imagen generada.'));
-            reader.onload = (readEvent) => {
+            const imageId = Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+            const objUrl = registerImageBlob(imageId, imageFile);
+
+            const placeFromSrc = (imgSrc) => {
                 const img = new Image();
+                img.decoding = 'async';
                 img.onerror = () => reject(new Error('La imagen generada es inválida o está corrupta.'));
                 img.onload = () => {
                     if (!img.width || !img.height) {
@@ -845,10 +850,9 @@ export class ComfyGenNodeManager {
                     const aspectRatio = img.width / img.height;
                     const initialWidth = 250;
                     const initialHeight = initialWidth / aspectRatio;
-                    const imageId = Date.now() + '_' + Math.random().toString(36).substr(2, 9);
 
                     if (window.globalImageCache) {
-                        window.globalImageCache[imageId] = readEvent.target.result;
+                        window.globalImageCache[imageId] = imgSrc;
                         if (typeof window.markMediaCacheDirty === 'function') window.markMediaCacheDirty('image');
                     }
 
@@ -909,9 +913,17 @@ export class ComfyGenNodeManager {
                     }
                     resolve(newItem);
                 };
-                img.src = readEvent.target.result;
+                img.src = imgSrc;
             };
-            reader.readAsDataURL(imageFile);
+
+            if (objUrl) {
+                placeFromSrc(objUrl);
+            } else {
+                const reader = new FileReader();
+                reader.onerror = () => reject(new Error('No se pudo leer la imagen generada.'));
+                reader.onload = (readEvent) => placeFromSrc(readEvent.target.result);
+                reader.readAsDataURL(imageFile);
+            }
         });
     }
 
@@ -1015,61 +1027,97 @@ export class ComfyGenNodeManager {
         const readOnly = this.isReadOnly();
         const stringId = String(node.id);
         let el = document.getElementById(`gen-dom-${stringId}`);
-        const connected = this.getConnectedInputs(node);
-        const userWfSig = this.getUserWorkflowEntries().map(e => `${e.id}:${e.title}`).join(',');
-        const connSignature = `${connected.refImages.length}_${connected.promptTexts.join('|')}_${connected.seeds.join('|')}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}_${readOnly}_${userWfSig}`;
 
-        if (!el) {
-            el = document.createElement('div');
-            el.id = `gen-dom-${stringId}`;
-            el.className = 'comfy-gen-node-dom';
-            el.dataset.nodeId = stringId;
-            el.dataset.connSignature = connSignature;
-            el.addEventListener('pointerdown', (e) => {
-                if (this.isReadOnly()) return;
-                const liveNode = this.getLiveNode(stringId);
-                if (!liveNode) return;
-                if (e.target.closest('input, textarea, select, button, .gen-btn-icon, .gen-port-square')) {
-                    if (Array.isArray(window.selectedItems) && !window.selectedItems.includes(liveNode)) {
-                        window.selectedItems = [liveNode];
-                        if (typeof window.requestUpdate === 'function') window.requestUpdate();
-                    }
-                    return;
-                }
-                if (liveNode.isPinned) return;
-                if (typeof window.startMovingGenNode === 'function') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    window.startMovingGenNode(liveNode, e);
-                }
-            });
-            this.container.appendChild(el);
-            this.renderNodeDomContent(el, node);
-        } else if (el.dataset.connSignature !== connSignature) {
-            const isEditing = document.activeElement && el.contains(document.activeElement) &&
-                ['input', 'textarea', 'select'].includes(document.activeElement.tagName.toLowerCase());
-            if (!isEditing) {
+        const zoom = (typeof window !== 'undefined' && window.cameraZoom) ? window.cameraZoom : (state.cameraZoom || 1);
+        const nx = Number.isFinite(node.x) ? node.x : 0;
+        const ny = Number.isFinite(node.y) ? node.y : 0;
+        const screenPos = (typeof window !== 'undefined' && typeof window.worldToScreen === 'function')
+            ? window.worldToScreen({ x: nx, y: ny })
+            : null;
+
+        if (screenPos) {
+            const viewSize = (typeof window !== 'undefined' && typeof window.getCanvasViewSize === 'function')
+                ? window.getCanvasViewSize()
+                : { width: typeof window !== 'undefined' ? window.innerWidth : 1440, height: typeof window !== 'undefined' ? window.innerHeight : 900 };
+            const w = ((Number.isFinite(node.width) && node.width > 0) ? node.width : GEN_NODE_WIDTH) * zoom;
+            const h = ((Number.isFinite(node.height) && node.height > 0) ? node.height : GEN_NODE_DEFAULT_HEIGHT) * zoom;
+            const offscreen = (
+                isItemHidden(node) ||
+                screenPos.x + w < -200 ||
+                screenPos.y + h < -200 ||
+                screenPos.x > (viewSize.width || 1440) + 200 ||
+                screenPos.y > (viewSize.height || 900) + 200
+            );
+            if (offscreen) {
+                if (el && el.style.display !== 'none') el.style.display = 'none';
+                return;
+            }
+            if (el && el.style.display === 'none') el.style.display = '';
+        } else if (isItemHidden(node)) {
+            if (el && el.style.display !== 'none') el.style.display = 'none';
+            return;
+        }
+
+        const userWfSig = this.getUserWorkflowEntries().map(e => `${e.id}:${e.title}`).join(',');
+        const itemsLen = (typeof window !== 'undefined' && Array.isArray(window.items)) ? window.items.length : state.items.length;
+        const fastSig = `${state._graphMutationSeq || 0}_${itemsLen}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}_${readOnly}_${userWfSig}`;
+
+        if (!el || el._lastFastConnSig !== fastSig) {
+            const connected = this.getConnectedInputs(node);
+            const connSignature = `${connected.refImages.length}_${connected.promptTexts.join('|')}_${connected.seeds.join('|')}_${node.outputs?.length || 0}_${node.workflowId}_${node.seedMode}_${node.seed}_${readOnly}_${userWfSig}`;
+            if (!el) {
+                el = document.createElement('div');
+                el.id = `gen-dom-${stringId}`;
+                el.className = 'comfy-gen-node-dom';
+                el.dataset.nodeId = stringId;
                 el.dataset.connSignature = connSignature;
+                el._lastFastConnSig = fastSig;
+                el.addEventListener('pointerdown', (e) => {
+                    if (this.isReadOnly()) return;
+                    const liveNode = this.getLiveNode(stringId);
+                    if (!liveNode) return;
+                    if (e.target.closest('input, textarea, select, button, .gen-btn-icon, .gen-port-square')) {
+                        if (Array.isArray(window.selectedItems) && !window.selectedItems.includes(liveNode)) {
+                            window.selectedItems = [liveNode];
+                            if (typeof window.requestUpdate === 'function') window.requestUpdate();
+                        }
+                        return;
+                    }
+                    if (liveNode.isPinned) return;
+                    if (typeof window.startMovingGenNode === 'function') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        window.startMovingGenNode(liveNode, e);
+                    }
+                });
+                this.container.appendChild(el);
                 this.renderNodeDomContent(el, node);
+            } else {
+                el._lastFastConnSig = fastSig;
+                if (el.dataset.connSignature !== connSignature) {
+                    const isEditing = document.activeElement && el.contains(document.activeElement) &&
+                        ['input', 'textarea', 'select'].includes(document.activeElement.tagName.toLowerCase());
+                    if (!isEditing) {
+                        el.dataset.connSignature = connSignature;
+                        this.renderNodeDomContent(el, node);
+                    }
+                }
             }
         }
 
-        // Update position according to worldToScreen and cameraZoom
-        if (typeof window.worldToScreen === 'function') {
-            const nx = Number.isFinite(node.x) ? node.x : 0;
-            const ny = Number.isFinite(node.y) ? node.y : 0;
-            const screenPos = window.worldToScreen({ x: nx, y: ny });
-            const zoom = window.cameraZoom || 1;
-
-            el.style.left = `${screenPos.x}px`;
-            el.style.top = `${screenPos.y}px`;
-            el.style.transform = `scale(${zoom})`;
-            el.style.transformOrigin = 'top left';
-
-            // LOD: if zoomed far out, disable interaction; at normal zoom leave inline pointerEvents empty
-            // so .tool-active CSS on #comfy-gen-nodes-overlay can pass events through cleanly
-            el.style.opacity = zoom < 0.25 ? '0' : '1';
-            el.style.pointerEvents = zoom < 0.25 ? 'none' : '';
+        // Update position according to worldToScreen and cameraZoom using GPU transform
+        if (screenPos) {
+            const tStr = `translate3d(${screenPos.x}px, ${screenPos.y}px, 0) scale(${zoom})`;
+            if (el._lastTransform !== tStr) {
+                el._lastTransform = tStr;
+                el.style.transform = tStr;
+            }
+            if (el.style.left) el.style.left = '';
+            if (el.style.top) el.style.top = '';
+            const opVal = zoom < 0.25 ? '0' : '1';
+            if (el.style.opacity !== opVal) el.style.opacity = opVal;
+            const peVal = zoom < 0.25 ? 'none' : '';
+            if (el.style.pointerEvents !== peVal) el.style.pointerEvents = peVal;
         }
 
         // Keep DOM selection styling in sync with Moodinfinite selection
@@ -1120,6 +1168,8 @@ export class ComfyGenNodeManager {
     }
 
     renderNodeDomContent(el, node) {
+        delete node._cachedPortOffsets;
+        el._lastStatusSig = '';
         const readOnly = this.isReadOnly();
         const connected = this.getConnectedInputs(node);
         const userWfSig = this.getUserWorkflowEntries().map(e => `${e.id}:${e.title}`).join(',');
@@ -1576,6 +1626,10 @@ export class ComfyGenNodeManager {
 
     updateNodeStatusInDom(el, node) {
         const runtime = node._runtime || {};
+        const statusSig = `${runtime.status || ''}|${runtime.progressPercent || 0}|${runtime.statusText || ''}`;
+        if (el._lastStatusSig === statusSig) return;
+        el._lastStatusSig = statusSig;
+
         const progressWrap = el.querySelector('.gen-node-progress-wrap');
         const progressBarFill = el.querySelector('.gen-progress-bar-fill');
         const progressText = el.querySelector('.gen-progress-text');
@@ -1629,14 +1683,8 @@ export class ComfyGenNodeManager {
             if (submitBtn) submitBtn.classList.remove('gen-btn-offline');
         }
 
-        const syncToolbar = () => {
-            if (typeof window !== 'undefined' && typeof window.updateToolbarPosition === 'function') {
-                window.updateToolbarPosition();
-            }
-        };
-        syncToolbar();
-        if (typeof requestAnimationFrame === 'function') {
-            requestAnimationFrame(syncToolbar);
+        if (typeof window !== 'undefined' && typeof window.updateToolbarPosition === 'function') {
+            window.updateToolbarPosition();
         }
     }
 

@@ -17,6 +17,7 @@ import {
     normalizeProjectGroup,
     _isSafeImportedImageRef,
     _isSafeInlineImageDataUrl,
+    _isSafeImageRenderSrc,
     ganttToday,
     ganttFormatDate,
     ganttAddMonths,
@@ -1314,7 +1315,7 @@ export function migrateLegacyProject(project) {
                 const rawImgRef = String(card.image).trim();
                 let imageId = null;
                 let safeDataUrl = null;
-                if (Object.prototype.hasOwnProperty.call(state.globalImageCache, rawImgRef) && _isSafeInlineImageDataUrl(state.globalImageCache[rawImgRef])) {
+                if (Object.prototype.hasOwnProperty.call(state.globalImageCache, rawImgRef) && _isSafeImageRenderSrc(state.globalImageCache[rawImgRef])) {
                     imageId = rawImgRef;
                     safeDataUrl = state.globalImageCache[rawImgRef].trim();
                 } else if (_isSafeInlineImageDataUrl(rawImgRef)) {
@@ -1551,6 +1552,16 @@ function _realSwitchTab(projectId, options) {
     state.isDrawing = false;
     state.isConnectionMode = false;
     state.connectionSourceItem = null;
+    state.isDraggingConnector = false;
+    state.tempConnector = null;
+    state._activeOverlayItems = null;
+    state.activeSnapGuides = [];
+    state.axisLockActive = null;
+    state.isCroppingEdge = false;
+    state.croppingHandle = null;
+    state.hoveredCropHandle = null;
+    callHook('cancelImageCrop');
+    callHook('stopCameraMotion');
     state.currentlyEditingText = false;
     if (dom.ctx && typeof dom.ctx.setLineDash === 'function') dom.ctx.setLineDash([]);
     callHook('updateSelectionToolbar');
@@ -2943,14 +2954,14 @@ export function openAssetLibrary(callback, { preferCurrentProject = true } = {})
         const resolved = Object.prototype.hasOwnProperty.call(state.globalImageCache, ref)
             ? state.globalImageCache[ref]
             : ref;
-        if (_isSafeInlineImageDataUrl(resolved)) {
+        if (_isSafeImageRenderSrc(resolved)) {
             outSet.add(resolved.trim());
         }
     };
 
     const allImages = new Set();
     Object.values(state.globalImageCache).forEach((val) => {
-        if (_isSafeInlineImageDataUrl(val)) allImages.add(val.trim());
+        if (_isSafeImageRenderSrc(val)) allImages.add(val.trim());
     });
     const imagesByFilter = { all: new Set() };
     const boardImageSets = new Map();
@@ -3112,7 +3123,7 @@ export function renderAssetGrid(imagesSet, callback) {
     if (!dom.assetLibraryGrid) return;
     dom.assetLibraryGrid.innerHTML = '';
     const images = Array.from(imagesSet || [])
-        .filter(_isSafeInlineImageDataUrl)
+        .filter(_isSafeImageRenderSrc)
         .map((src) => src.trim());
 
     if (images.length === 0) {

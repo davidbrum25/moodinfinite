@@ -1,0 +1,49 @@
+{
+  "timestamp": "2026-12-16T15:18:52.733Z",
+  "setup": {
+    "setupMs": 5659,
+    "totalItems": 327,
+    "imageCount": 40,
+    "canvasSize": {
+      "w": 1440,
+      "h": 900
+    }
+  },
+  "panZoom": {
+    "samples": 60,
+    "avgMs": 94.64,
+    "p50Ms": 79.7,
+    "p95Ms": 183.1,
+    "maxMs": 202.3,
+    "estFps": 10.57
+  },
+  "hoverMove": {
+    "samples": 60,
+    "avgMs": 54.56,
+    "p50Ms": 52.1,
+    "p95Ms": 95.8,
+    "maxMs": 127.1,
+    "estFps": 18.33
+  },
+  "dragSingleItem": {
+    "samples": 45,
+    "avgMs": 54.46,
+    "p50Ms": 49.7,
+    "p95Ms": 82.3,
+    "maxMs": 135.3,
+    "estFps": 18.36
+  },
+  "undoRedo": {
+    "undoMs": 34.2,
+    "redoMs": 35.1,
+    "imgRecreatedOnUndo": true,
+    "jsHeapMB": 12.71,
+    "imgCacheStringMB": 2.72
+  },
+  "hotpath": {
+    "itemCount": 200,
+    "bboxCalls": 0,
+    "visibleCount": 100
+  },
+  "pageErrorsCount": 0
+}

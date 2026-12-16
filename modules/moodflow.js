@@ -9,6 +9,7 @@ import {
     callHook,
     isShareReadOnly,
     _isSafeInlineImageDataUrl,
+    _isSafeImageRenderSrc,
     ganttToday,
     ganttAddDays,
     ganttFormatDate,
@@ -633,7 +634,7 @@ export function showStoryflowFullscreenFrame(project, index) {
     const still = root.querySelector('.storyflow-fullscreen-still');
     if (img) {
         const safeImg = _resolveStoryFrameImage(frame);
-        if (_isSafeInlineImageDataUrl(safeImg)) {
+        if (_isSafeImageRenderSrc(safeImg)) {
             img.src = safeImg.trim();
             img.hidden = false;
             if (empty) empty.hidden = true;
@@ -1169,7 +1170,7 @@ export function renderStoryflowView(project) {
             const thumb = document.createElement('div');
             thumb.className = 'minimap-frame-thumb';
             const resolvedMinimapSrc = _resolveStoryFrameImage(frame);
-            if (_isSafeInlineImageDataUrl(resolvedMinimapSrc)) {
+            if (_isSafeImageRenderSrc(resolvedMinimapSrc)) {
                 const thumbImg = document.createElement('img');
                 thumbImg.src = resolvedMinimapSrc.trim();
                 thumbImg.alt = '';
@@ -1308,7 +1309,7 @@ export function openStoryLightbox(src, sketchStrokes = []) {
     const lightbox = document.getElementById('storyflow-lightbox');
     const lightboxImg = document.getElementById('storyflow-lightbox-img');
     if (!lightbox || !lightboxImg) return;
-    if (!_isSafeInlineImageDataUrl(src)) return;
+    if (!_isSafeImageRenderSrc(src)) return;
     _activeLightboxStrokes = Array.isArray(sketchStrokes) ? sketchStrokes : [];
     lightboxImg.src = src.trim();
     lightbox.classList.add('open');
@@ -1903,7 +1904,7 @@ export function createStoryImageSlot(project, frame) {
     slot.className = 'story-image-slot';
 
     const resolvedSlotImage = _resolveStoryFrameImage(frame);
-    const hasValidSlotImage = _isSafeInlineImageDataUrl(resolvedSlotImage);
+    const hasValidSlotImage = _isSafeImageRenderSrc(resolvedSlotImage);
     if (hasValidSlotImage) {
         const safeSlotSrc = resolvedSlotImage.trim();
         const img = document.createElement('img');

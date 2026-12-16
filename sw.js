@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.6.2-mp-sync';
+const CACHE_VERSION = 'v1.8.0-fase2-tactile';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
@@ -34,6 +34,10 @@ const PRECACHE_PATHS = [
     './modules/color-utils.js',
     './modules/i18n.js',
     './modules/state.js',
+    './modules/spatial-index.js',
+    './modules/media-lod.js',
+    './modules/snap-engine.js',
+    './modules/freehand.js',
     './modules/ui-modals.js',
     './modules/storage.js',
     './modules/history.js',

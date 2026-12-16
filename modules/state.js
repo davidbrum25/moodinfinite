@@ -310,18 +310,35 @@ export const state = {
     gridOpacity: 0.05,
     currentProjectName: 'moodinfinite',
     needsUpdate: true,
+    needsSceneUpdate: true,
+    needsOverlayUpdate: true,
     chromeDirty: true,
     rafId: 0,
     pointerHeld: false,
     isSpacePressed: false,
     presentedDrawTimer: 0,
     lastPresentedDrawAt: 0,
+    canvasCssWidth: 0,
+    canvasCssHeight: 0,
+    canvasDpr: 1,
+    _activeOverlayItems: null,
+    _graphMutationSeq: 0,
     lastCanvasNavAt: 0,
     videoMaintenanceTimer: 0,
     videoSpinnerTimer: 0,
     isScrubbingVideoSlider: false,
     wasPlayingBeforeScrub: false,
     hoveredVideoPlayBtn: null,
+    activeSnapGuides: [],
+    axisLockActive: null,
+    editingCropItem: null,
+    isCroppingEdge: false,
+    croppingHandle: null,
+    hoveredCropHandle: null,
+    activeStrokeWidth: 6,
+    _cameraAnim: null,
+    _cameraInertia: null,
+    _wheelZoomTarget: null,
 
     sharedWorkers: [],
     projectGroups: [],
@@ -521,6 +538,18 @@ export const dom = {
     exportFrameSvgBtn: null,
     cropImageBtn: null,
     cropOverlay: null,
+    imageCropToolbar: null,
+    cropZoomSlider: null,
+    cropZoomValue: null,
+    cropResetBtn: null,
+    cropApplyBtn: null,
+    cropCancelBtn: null,
+    strokeToolsContainer: null,
+    overlayCanvas: null,
+    overlayCtx: null,
+    worldDom: null,
+    worldCamera: null,
+    videoLayer: null,
 };
 
 export function initDomRefs() {
@@ -563,6 +592,11 @@ export function initDomRefs() {
 
     dom.canvas = byId('moodboard-canvas');
     dom.ctx = dom.canvas && typeof dom.canvas.getContext === 'function' ? dom.canvas.getContext('2d') : null;
+    dom.overlayCanvas = byId('moodboard-overlay-canvas');
+    dom.overlayCtx = dom.overlayCanvas && typeof dom.overlayCanvas.getContext === 'function' ? dom.overlayCanvas.getContext('2d') : null;
+    dom.worldDom = byId('canvas-world-dom');
+    dom.worldCamera = byId('canvas-world-camera');
+    dom.videoLayer = byId('canvas-video-layer');
     state.canvas = dom.canvas;
     state.ctx = dom.ctx;
 
@@ -715,6 +749,13 @@ export function initDomRefs() {
     dom.exportFrameSvgBtn = byId('export-frame-svg-btn');
     dom.cropImageBtn = byId('crop-image-btn');
     dom.cropOverlay = byId('crop-overlay');
+    dom.imageCropToolbar = byId('image-crop-toolbar');
+    dom.cropZoomSlider = byId('crop-zoom-slider');
+    dom.cropZoomValue = byId('crop-zoom-value');
+    dom.cropResetBtn = byId('crop-reset-btn');
+    dom.cropApplyBtn = byId('crop-apply-btn');
+    dom.cropCancelBtn = byId('crop-cancel-btn');
+    dom.strokeToolsContainer = byId('stroke-tools-container');
 
     return dom;
 }
@@ -822,6 +863,18 @@ export function _isSafeImportedImageRef(val, allowedCache = null) {
 
 export function _isSafeInlineImageDataUrl(val) {
     return typeof val === 'string' && _isSafeImportedImageRef(val) && val.trim().toLowerCase().startsWith('data:image/');
+}
+
+export function _isSafeImageRenderSrc(val) {
+    if (typeof val !== 'string') return false;
+    const trimmed = val.trim();
+    if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+    if (_isSafeInlineImageDataUrl(trimmed)) return true;
+    return trimmed.toLowerCase().startsWith('blob:');
+}
+
+export function isItemHidden(item) {
+    return Boolean(item && (item.layerHidden || item.isHidden));
 }
 
 export function _isSafeInlineVideoDataUrl(val) {

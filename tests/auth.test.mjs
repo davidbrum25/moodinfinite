@@ -607,6 +607,10 @@ async function runBrowserAuthE2ETests(baseUrl) {
                 req.respond({ status: 200, contentType: 'application/javascript', body: '' });
                 return;
             }
+            if (req.url().startsWith('https://www.googleapis.com/')) {
+                req.respond({ status: 200, contentType: 'application/json', body: '{"files":[]}' });
+                return;
+            }
             req.continue();
         });
 

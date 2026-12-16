@@ -76,13 +76,14 @@ import {
     resizeCanvas,
     screenToWorld,
     setupCanvasCoreListeners,
+    stopCameraMotion,
     syncActiveMoodboard,
     syncCanvasChrome,
     syncToolActiveOverlays,
     updateLeftBarState,
     updateUIColors,
 } from './canvas-core.js';
-import { draw } from './canvas-render.js';
+import { draw, drawOverlay } from './canvas-render.js';
 import {
     prepareAndPrintMoodprompts,
     setupCanvasExportListeners,
@@ -94,6 +95,8 @@ import {
     closeLayersPanel,
 } from './layers-frames.js';
 import {
+    applyImageCrop,
+    cancelImageCrop,
     cancelNoteEditing,
     clearGridCellHover,
     clearHoverStates,
@@ -107,6 +110,7 @@ import {
     markToolbarSizeDirty,
     openComfySettings,
     setupCanvasInteractListeners,
+    syncCropToolbarPosition,
     syncFlowNodeOverlay,
     syncGridCellOverlay,
     syncTextListOverlay,
@@ -300,12 +304,14 @@ function registerAppHooks() {
         resizeCanvas,
         centerView,
         focusOnSelection,
+        stopCameraMotion,
         createNewMoodinfiniteBoard,
         syncCanvasChrome,
         syncToolActiveOverlays,
         screenToWorld,
         normalizeTextNoteDimensions,
         draw,
+        drawOverlay,
         getSelectedVideoItem,
         syncVideoToolbarPlayback,
         markToolbarSizeDirty,
@@ -319,6 +325,9 @@ function registerAppHooks() {
         syncGridCellOverlay,
         syncFlowNodeOverlay,
         syncTextListOverlay,
+        syncCropToolbarPosition,
+        applyImageCrop,
+        cancelImageCrop,
         cancelNoteEditing,
         hideLinkInputModal,
         isTextEntryTarget,

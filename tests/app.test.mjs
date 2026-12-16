@@ -179,7 +179,8 @@ async function exerciseBoardInteractions(page) {
             const item = items.find((i) => i.id === 'drag');
             // Inset from the corner. The selection chrome sits on the center and the edges.
             const at = worldToScreen({ x: item.x + 16, y: item.y + 16 });
-            const pixel = document.getElementById('moodboard-canvas').getContext('2d').getImageData(Math.round(at.x), Math.round(at.y), 1, 1).data;
+            const canvasEl = document.getElementById('moodboard-overlay-canvas') || document.getElementById('moodboard-canvas');
+            const pixel = canvasEl.getContext('2d').getImageData(Math.round(at.x), Math.round(at.y), 1, 1).data;
             return {
                 x: item.x,
                 y: item.y,
@@ -224,7 +225,7 @@ async function exerciseBoardInteractions(page) {
         await page.mouse.move(selectFrom.x + 180, selectFrom.y + 120, { steps: 5 });
         await wait(80);
         const boxSelect = await page.evaluate((origin) => {
-            const canvas = document.getElementById('moodboard-canvas');
+            const canvas = document.getElementById('moodboard-overlay-canvas') || document.getElementById('moodboard-canvas');
             const ctx = canvas.getContext('2d');
             const x = Math.round(origin.x + 90);
             const y = Math.round(origin.y + 60);
@@ -254,7 +255,7 @@ async function exerciseBoardInteractions(page) {
         await page.mouse.move(portPage.x + 150, portPage.y + 30, { steps: 5 });
         await wait(80);
         const connector = await page.evaluate((along) => {
-            const canvas = document.getElementById('moodboard-canvas');
+            const canvas = document.getElementById('moodboard-overlay-canvas') || document.getElementById('moodboard-canvas');
             const ctx = canvas.getContext('2d');
             let painted = false;
             let pixel = [0, 0, 0, 0];
@@ -479,12 +480,17 @@ async function assertNextImprovements(page) {
         assert.equal(on.text, 'Snap on');
         await page.keyboard.down('Shift');
         await page.mouse.move(start.x + 70, start.y + 48, { steps: 3 });
-        assert.equal(await page.$eval('#canvas-snap-indicator', (el) => el.textContent.trim()), 'Snap off (Shift)');
+        assert.equal(await page.$eval('#canvas-snap-indicator', (el) => el.textContent.trim()), 'Axis lock (Shift)');
         await page.keyboard.up('Shift');
+        await page.keyboard.down('Control');
+        await page.mouse.move(start.x + 82, start.y + 54, { steps: 2 });
+        assert.equal(await page.$eval('#canvas-snap-indicator', (el) => el.textContent.trim()), 'Smart snap (Ctrl)');
+        await page.keyboard.up('Control');
         await page.mouse.move(start.x + 90, start.y + 60, { steps: 2 });
         assert.equal(await page.$eval('#canvas-snap-indicator', (el) => el.textContent.trim()), 'Snap on');
     } finally {
         try { await page.keyboard.up('Shift'); } catch { /* already up */ }
+        try { await page.keyboard.up('Control'); } catch { /* already up */ }
         await page.mouse.up();
     }
     assert.equal(await page.$eval('#canvas-snap-indicator', (el) => el.hidden), true, 'snap indicator stayed up after the drag');
@@ -2132,6 +2138,8 @@ try {
     await assertMilestone3Architecture(page, browser, PORT);
     await assertMilestone4AMoodprompts(page, browser, PORT);
     await assertMilestone4AContractAndLegacyPaths(page);
+    await assertLayerHiddenPersistence(page);
+    await assertFase2TactileInteractions(page);
 
     const lateErrors = pageErrors.filter(isFirstParty);
     assert.deepEqual(lateErrors, [], `first-party errors:\n${lateErrors.join('\n')}`);
@@ -3424,6 +3432,10 @@ async function measureFittedItems(page, sceneItems) {
         want.forEach((id) => { found[id] = null; });
         const w = canvas.width;
         const h = canvas.height;
+        const cssW = canvas.clientWidth;
+        const cssH = canvas.clientHeight;
+        const scaleX = cssW > 0 ? w / cssW : 1;
+        const scaleY = cssH > 0 ? h / cssH : 1;
         for (let y = 0; y < h; y++) {
             for (let x = 0; x < w; x++) {
                 const i = (y * w + x) * 4;
@@ -3432,14 +3444,16 @@ async function measureFittedItems(page, sceneItems) {
                 const b = img[i + 2];
                 const a = img[i + 3];
                 if (a < 180) continue;
+                const px = x / scaleX;
+                const py = y / scaleY;
                 for (const id of want) {
                     const c = targets[id];
                     if (Math.abs(r - c[0]) > 28 || Math.abs(g - c[1]) > 28 || Math.abs(b - c[2]) > 28) continue;
-                    const box = found[id] || { minX: x, minY: y, maxX: x, maxY: y, n: 0 };
-                    if (x < box.minX) box.minX = x;
-                    if (y < box.minY) box.minY = y;
-                    if (x > box.maxX) box.maxX = x;
-                    if (y > box.maxY) box.maxY = y;
+                    const box = found[id] || { minX: px, minY: py, maxX: px, maxY: py, n: 0 };
+                    if (px < box.minX) box.minX = px;
+                    if (py < box.minY) box.minY = py;
+                    if (px > box.maxX) box.maxX = px;
+                    if (py > box.maxY) box.maxY = py;
                     box.n++;
                     found[id] = box;
                 }
@@ -3462,8 +3476,6 @@ async function measureFittedItems(page, sceneItems) {
         });
         const zoom = cameraZoom;
         const dpr = window.devicePixelRatio;
-        const cssW = canvas.clientWidth;
-        const cssH = canvas.clientHeight;
         showGrid = prevGrid;
         items = saved;
         selectedItems = savedSelection;
@@ -3479,8 +3491,8 @@ async function measureFittedItems(page, sceneItems) {
 function freeRectForChrome(canvas, chrome) {
     const GAP = 20;
     const MIN = 32;
-    const viewW = canvas.w;
-    const viewH = canvas.h;
+    const viewW = canvas.cssW || canvas.w;
+    const viewH = canvas.cssH || canvas.h;
     let padLeft = MIN;
     let padRight = MIN;
     let padTop = MIN;
@@ -3560,8 +3572,9 @@ function freeRectForChrome(canvas, chrome) {
 }
 
 function assertItemsInsideFreeRect(result, label, { expectBelowMinZoom }) {
-    assert.equal(result.canvas.w, result.canvas.cssW, `${label} canvas buffer width should match CSS px`);
-    assert.equal(result.canvas.h, result.canvas.cssH, `${label} canvas buffer height should match CSS px`);
+    const expectedDpr = Math.max(1, Math.min(2, result.dpr || 1));
+    assert.equal(result.canvas.w, Math.round(result.canvas.cssW * expectedDpr), `${label} canvas buffer width should match CSS px * clamped DPR`);
+    assert.equal(result.canvas.h, Math.round(result.canvas.cssH * expectedDpr), `${label} canvas buffer height should match CSS px * clamped DPR`);
     const free = freeRectForChrome(result.canvas, result.chrome);
     const pad = 6;
     let minX = Infinity;
@@ -3625,8 +3638,8 @@ function assertScatteredFillsFreeArea(result, label) {
     }
     const limitingFill = Math.max(fillX, fillY);
     assert.ok(limitingFill >= 0.8, `${label} content fills ${limitingFill} of the limiting free-area side (content ${contentW}x${contentH}, free ${freeW}x${freeH}, zoom ${result.zoom})`);
-    if (result.canvas.w <= 500) {
-        assert.ok(Math.abs(fcx - result.canvas.w / 2) <= 10, `${label} bottom chrome reserved a side inset; free center ${fcx} vs ${result.canvas.w / 2}`);
+    if (result.canvas.cssW <= 500) {
+        assert.ok(Math.abs(fcx - result.canvas.cssW / 2) <= 10, `${label} bottom chrome reserved a side inset; free center ${fcx} vs ${result.canvas.cssW / 2}`);
     }
 }
 
@@ -3669,20 +3682,24 @@ async function assertFitViewGeometry(page) {
             const cv = document.getElementById('moodboard-canvas');
             const area = document.getElementById('content-area');
             if (!cv || !area || window.devicePixelRatio !== dpr) return false;
-            if (cv.width !== area.clientWidth || cv.height !== area.clientHeight) {
+            const effDpr = Math.max(1, Math.min(2, dpr));
+            const expW = Math.round(area.clientWidth * effDpr);
+            const expH = Math.round(area.clientHeight * effDpr);
+            if (cv.width !== expW || cv.height !== expH) {
                 if (typeof resizeCanvas === 'function') resizeCanvas();
                 return false;
             }
             return cv.clientWidth === width && cv.clientHeight === height
-                && cv.width === cv.clientWidth && cv.height === cv.clientHeight;
+                && cv.width === expW && cv.height === expH;
         }, { timeout: 10000 }, viewport.width, viewport.height, viewport.deviceScaleFactor);
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const scatteredResult = await measureFittedItems(page, scattered);
         assert.equal(scatteredResult.canvas.cssW, viewport.width, `${viewport.name} canvas CSS width`);
         assert.equal(scatteredResult.canvas.cssH, viewport.height, `${viewport.name} canvas CSS height`);
         assert.equal(scatteredResult.dpr, viewport.deviceScaleFactor, `${viewport.name} devicePixelRatio`);
-        assert.equal(scatteredResult.canvas.w, scatteredResult.canvas.cssW, `${viewport.name} canvas buffer width should match CSS px`);
-        assert.equal(scatteredResult.canvas.h, scatteredResult.canvas.cssH, `${viewport.name} canvas buffer height should match CSS px`);
+        const expectedDpr = Math.max(1, Math.min(2, scatteredResult.dpr || 1));
+        assert.equal(scatteredResult.canvas.w, Math.round(scatteredResult.canvas.cssW * expectedDpr), `${viewport.name} canvas buffer width should match CSS px * clamped DPR`);
+        assert.equal(scatteredResult.canvas.h, Math.round(scatteredResult.canvas.cssH * expectedDpr), `${viewport.name} canvas buffer height should match CSS px * clamped DPR`);
         assert.ok(scatteredResult.zoom < scatteredResult.minZoom, `${viewport.name} fit stayed at MIN_ZOOM ${scatteredResult.minZoom}, zoom ${scatteredResult.zoom}`);
         assertScatteredFillsFreeArea(scatteredResult, `${viewport.name} scattered`);
     }
@@ -5452,6 +5469,7 @@ async function assertBaseStyle(page) {
         'modules/comfy-gen-node.js',
         'modules/comfy-ui.js',
         'modules/comfy-workflows.js',
+        'modules/freehand.js',
         'modules/gen-meta-ui.js',
         'modules/gen-meta.js',
         'modules/globals-bridge.js',
@@ -5465,6 +5483,7 @@ async function assertBaseStyle(page) {
         'modules/projects.js',
         'modules/pwa.js',
         'modules/share.js',
+        'modules/snap-engine.js',
         'modules/state.js',
         'modules/storage-shim.js',
         'modules/storage.js',
@@ -8858,7 +8877,8 @@ async function assertGridImageCells(page) {
         const afterUndo = await page.evaluate(() => {
             const g = items.find((it) => it.type === 'grid');
             const c = g && g.cells && g.cells['0,1'];
-            return !!(c && c.imageId && c.img instanceof HTMLImageElement && c.img.src.startsWith('data:image/'));
+            const src = c && c.img && typeof c.img.src === 'string' ? c.img.src : '';
+            return !!(c && c.imageId && c.img instanceof HTMLImageElement && (src.startsWith('data:image/') || src.startsWith('blob:')));
         });
         assert.equal(afterUndo, true, 'Undo should restore removed grid cell with a valid HTMLImageElement');
 
@@ -14398,5 +14418,474 @@ async function assertMilestone4AContractAndLegacyPaths(page) {
     await page.evaluate(() => window.MoodpromptsManager.close({ preservePreference: false, restoreFocus: false }));
     console.log('Milestone 4A contract, persistence, Path B, and i18n checks passed.');
 }
+
+async function assertLayerHiddenPersistence(page) {
+    const setup = await page.evaluate(() => {
+        createNewProject('moodinfinite');
+        const boardId = activeProjectId;
+        items.length = 0;
+        items.push({
+            id: 'layer-hidden-box',
+            type: 'box',
+            color: '#D4A359',
+            text: 'Layer Hidden Box',
+            x: 120,
+            y: 120,
+            width: 140,
+            height: 80,
+            rotation: 0,
+            isPinned: false,
+            style: 'fill',
+            opacity: 1,
+            scaleX: 1,
+            scaleY: 1,
+        });
+        saveStateForUndo();
+        requestUpdate();
+        draw();
+        return { boardId };
+    });
+
+    await page.click('#layers-toggle-btn');
+    await page.waitForSelector('.layer-row[data-item-id="layer-hidden-box"] .layer-vis-btn');
+    await page.click('.layer-row[data-item-id="layer-hidden-box"] .layer-vis-btn');
+
+    const toggledAndUndoRedo = await page.evaluate(async () => {
+        const getBox = () => items.find((i) => i && i.id === 'layer-hidden-box');
+        const hiddenNow = getBox();
+        const afterHide = {
+            layerHidden: hiddenNow?.layerHidden === true,
+            isHidden: Boolean(hiddenNow?.isHidden),
+            effectiveHidden: isItemHidden(hiddenNow),
+        };
+
+        const stored = JSON.parse(JSON.stringify({ layerHidden: true, isHidden: true, type: 'box' }, storageReplacer));
+
+        undoLastAction();
+        const afterUndo = {
+            layerHidden: Boolean(getBox()?.layerHidden),
+            effectiveHidden: isItemHidden(getBox()),
+        };
+
+        redoLastAction();
+        const afterRedo = {
+            layerHidden: getBox()?.layerHidden === true,
+            effectiveHidden: isItemHidden(getBox()),
+        };
+
+        await saveToBrowser({ immediate: true });
+        return { afterHide, stored, afterUndo, afterRedo };
+    });
+
+    assert.equal(toggledAndUndoRedo.afterHide.layerHidden, true, 'vis toggle should set persistent layerHidden');
+    assert.equal(toggledAndUndoRedo.afterHide.isHidden, false, 'vis toggle must not mutate transient isHidden');
+    assert.equal(toggledAndUndoRedo.afterHide.effectiveHidden, true, 'isItemHidden should report hidden');
+    assert.equal(toggledAndUndoRedo.stored.layerHidden, true, 'storageReplacer must preserve layerHidden');
+    assert.equal(Object.prototype.hasOwnProperty.call(toggledAndUndoRedo.stored, 'isHidden'), false, 'storageReplacer must strip transient isHidden');
+    assert.equal(toggledAndUndoRedo.afterUndo.layerHidden, false, 'undo must restore layerHidden=false');
+    assert.equal(toggledAndUndoRedo.afterUndo.effectiveHidden, false, 'undo must unhide item');
+    assert.equal(toggledAndUndoRedo.afterRedo.layerHidden, true, 'redo must restore layerHidden=true');
+    assert.equal(toggledAndUndoRedo.afterRedo.effectiveHidden, true, 'redo must hide item again');
+
+    await page.reload({ waitUntil: 'networkidle0' });
+    await page.waitForFunction(() => Boolean(window.projects && window.activeProjectId));
+
+    const persisted = await page.evaluate((boardId) => {
+        if (activeProjectId !== boardId) switchTab(boardId);
+        const box = items.find((i) => i && i.id === 'layer-hidden-box');
+        return {
+            found: Boolean(box),
+            layerHidden: box?.layerHidden === true,
+            isHidden: Boolean(box?.isHidden),
+            effectiveHidden: isItemHidden(box),
+        };
+    }, setup.boardId);
+
+    assert.equal(persisted.found, true, 'layer-hidden box must persist across reload');
+    assert.equal(persisted.layerHidden, true, 'layerHidden must persist across workspace reload');
+    assert.equal(persisted.isHidden, false, 'reloaded box must not have transient isHidden');
+    assert.equal(persisted.effectiveHidden, true, 'reloaded box must remain effectively hidden');
+    console.log('Layer hidden undo/redo and reload persistence passed.');
+}
+
+async function assertFase2TactileInteractions(page) {
+    console.log('Testing Fase 2 tactile interactions (camera inertia, Ctrl smart snap, Shift axis lock, Clip Mask 2.0, calligraphic ink, curved zoom-invariant arrows)...');
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
+
+    await page.evaluate(() => {
+        createNewProject('moodinfinite');
+        snapToGrid = false;
+        setCurrentTool(null);
+        setActiveGizmo(null);
+        selectedItems = [];
+        items.length = 0;
+        cameraZoom = 1;
+        cameraOffset.x = canvas.clientWidth / 2;
+        cameraOffset.y = canvas.clientHeight / 2;
+        draw();
+    });
+
+    const canvasEl = await page.$('#moodboard-canvas');
+    const canvasBox = await canvasEl.boundingBox();
+    const toPage = (pt) => ({ x: canvasBox.x + pt.x, y: canvasBox.y + pt.y });
+
+    // 1. Camera animation & inertia
+    const instantCam = await page.evaluate(() => {
+        animateCameraTo({ x: 420, y: 310 }, 1.5, { animate: false });
+        const center = screenToWorld({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 });
+        return { zoom: cameraZoom, cx: center.x, cy: center.y, anim: Boolean(_cameraAnim) };
+    });
+    assert.equal(instantCam.zoom, 1.5, 'instant animateCameraTo should set zoom immediately');
+    assert.ok(Math.abs(instantCam.cx - 420) < 1 && Math.abs(instantCam.cy - 310) < 1, 'instant animateCameraTo should center target world point');
+    assert.equal(instantCam.anim, false, 'instant animateCameraTo should leave no active animation');
+
+    const startedAnim = await page.evaluate(() => {
+        animateCameraTo({ x: 180, y: 140 }, 1.0, { animate: true, duration: 120 });
+        return Boolean(_cameraAnim);
+    });
+    assert.equal(startedAnim, true, 'animated animateCameraTo should start _cameraAnim');
+    await page.waitForFunction(() => !_cameraAnim && Math.abs(cameraZoom - 1.0) < 0.01, { timeout: 5000 });
+
+    const beforeInertia = await page.evaluate(() => {
+        const ox = cameraOffset.x;
+        const oy = cameraOffset.y;
+        startCameraInertia(0.55, 0.25);
+        return { ox, oy, active: Boolean(_cameraInertia) };
+    });
+    assert.equal(beforeInertia.active, true, 'startCameraInertia should activate _cameraInertia');
+    await page.waitForFunction(() => !_cameraInertia, { timeout: 5000 });
+    const afterInertia = await page.evaluate(() => ({ ox: cameraOffset.x, oy: cameraOffset.y }));
+    assert.ok(Math.hypot(afterInertia.ox - beforeInertia.ox, afterInertia.oy - beforeInertia.oy) > 15, 'camera inertia should glide offset before settling');
+
+    // Reset camera cleanly for deterministic hit testing (cameraOffset 0,0 maps world === screen at zoom 1)
+    await page.evaluate(() => {
+        stopCameraMotion();
+        cameraZoom = 1;
+        cameraOffset.x = 0;
+        cameraOffset.y = 0;
+        items.length = 0;
+        items.push(
+            { id: 'f2-target-a', type: 'box', color: '#D4A359', x: 360, y: 200, width: 120, height: 80, rotation: 0, isPinned: false, style: 'fill', opacity: 1, scaleX: 1, scaleY: 1 },
+            { id: 'f2-drag-b', type: 'box', color: '#7A6E60', x: 160, y: 204, width: 100, height: 80, rotation: 0, isPinned: false, style: 'fill', opacity: 1, scaleX: 1, scaleY: 1 }
+        );
+        selectedItems = [];
+        draw();
+    });
+
+    // 2. Shift axis lock & Ctrl smart snap (move + scale)
+    const bStart = toPage(await page.evaluate(() => worldToScreen({ x: 210, y: 244 })));
+    await page.mouse.move(bStart.x, bStart.y);
+    await page.mouse.down();
+    try {
+        await page.keyboard.down('Shift');
+        await page.mouse.move(bStart.x + 48, bStart.y + 34, { steps: 4 });
+        const shiftState = await page.evaluate(() => {
+            const b = items.find((i) => i.id === 'f2-drag-b');
+            return {
+                x: b.x,
+                y: b.y,
+                indicator: document.getElementById('canvas-snap-indicator')?.textContent?.trim(),
+                axisLockActive,
+                hasAxisGuide: Array.isArray(activeSnapGuides) && activeSnapGuides.some((g) => g.type === 'axis'),
+            };
+        });
+        assert.ok(Math.abs(shiftState.y - 204) < 0.5, `Shift must lock Y axis while moving horizontally, got y=${shiftState.y}`);
+        assert.equal(shiftState.indicator, 'Axis lock (Shift)');
+        assert.equal(shiftState.axisLockActive, true);
+        assert.equal(shiftState.hasAxisGuide, true, 'Shift axis lock must populate axis guide');
+
+        await page.keyboard.up('Shift');
+        await page.keyboard.down('Control');
+        // Move so B's top (orig 204 -> 201, deltaY=-3) is within 8px of A's top (200)
+        await page.mouse.move(bStart.x + 20, bStart.y - 3, { steps: 4 });
+        const ctrlMoveState = await page.evaluate(() => {
+            const b = items.find((i) => i.id === 'f2-drag-b');
+            return {
+                y: b.y,
+                indicator: document.getElementById('canvas-snap-indicator')?.textContent?.trim(),
+                hasLineGuide: Array.isArray(activeSnapGuides) && activeSnapGuides.some((g) => g.type === 'line'),
+            };
+        });
+        assert.ok(Math.abs(ctrlMoveState.y - 200) < 0.5, `Ctrl move snap must align B.y to A.y=200, got ${ctrlMoveState.y}`);
+        assert.equal(ctrlMoveState.indicator, 'Smart snap (Ctrl)');
+        assert.equal(ctrlMoveState.hasLineGuide, true, 'Ctrl move snap must populate alignment line guide');
+        await page.keyboard.up('Control');
+    } finally {
+        try { await page.keyboard.up('Shift'); } catch { /* noop */ }
+        try { await page.keyboard.up('Control'); } catch { /* noop */ }
+        await page.mouse.up();
+    }
+
+    // Scale gizmo Ctrl smart snap
+    const scaleHandlePos = toPage(await page.evaluate(() => {
+        items.length = 0;
+        items.push(
+            { id: 'f2-scale-target', type: 'box', color: '#D4A359', x: 360, y: 340, width: 120, height: 120, rotation: 0, isPinned: false, style: 'fill', opacity: 1, scaleX: 1, scaleY: 1 },
+            { id: 'f2-scale-src', type: 'box', color: '#7A6E60', x: 160, y: 340, width: 100, height: 80, rotation: 0, isPinned: false, style: 'fill', opacity: 1, scaleX: 1, scaleY: 1 }
+        );
+        const src = items.find((i) => i.id === 'f2-scale-src');
+        selectedItems = [src];
+        setActiveGizmo('scale');
+        draw();
+        return worldToScreen({ x: 260, y: 420 });
+    }));
+    await page.mouse.move(scaleHandlePos.x, scaleHandlePos.y);
+    await page.mouse.down();
+    try {
+        await page.keyboard.down('Control');
+        // Drag scale handle to target width ~121px (within 8px of f2-scale-target width 120px)
+        await page.mouse.move(scaleHandlePos.x + 21, scaleHandlePos.y + 16, { steps: 4 });
+        const scaleSnapRes = await page.evaluate(() => {
+            const src = items.find((i) => i.id === 'f2-scale-src');
+            return {
+                width: src.width,
+                guidesCount: Array.isArray(activeSnapGuides) ? activeSnapGuides.length : 0,
+            };
+        });
+        assert.ok(Math.abs(scaleSnapRes.width - 120) < 1.5, `Ctrl scale snap should snap src.width to 120, got ${scaleSnapRes.width}`);
+        assert.ok(scaleSnapRes.guidesCount > 0, 'Ctrl scale snap must produce snap guides');
+    } finally {
+        try { await page.keyboard.up('Control'); } catch { /* noop */ }
+        await page.mouse.up();
+        await page.evaluate(() => setActiveGizmo(null));
+    }
+
+    // 3. Clip Mask 2.0 (side crop bar drag + double-click inline mode + slider + reset/cancel/done)
+    const imgCoords = await page.evaluate(async () => {
+        const img = new Image();
+        img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+        await img.decode();
+        globalImageCache['f2-crop-img-id'] = img.src;
+        items.length = 0;
+        const imgItem = {
+            id: 'f2-crop-img',
+            type: 'image',
+            img,
+            imageId: 'f2-crop-img-id',
+            x: 200,
+            y: 160,
+            width: 200,
+            height: 150,
+            rotation: 0,
+            isPinned: false,
+            opacity: 1,
+            scaleX: 1,
+            scaleY: 1,
+        };
+        items.push(imgItem);
+        selectedItems = [imgItem];
+        setActiveGizmo(null);
+        draw();
+        return {
+            eastBar: worldToScreen({ x: 400, y: 235 }),
+            center: worldToScreen({ x: 275, y: 235 }),
+        };
+    });
+
+    const eastPt = toPage(imgCoords.eastBar);
+    await page.mouse.move(eastPt.x, eastPt.y);
+    await page.mouse.down();
+    await page.mouse.move(eastPt.x - 50, eastPt.y, { steps: 4 });
+    await page.mouse.up();
+
+    const afterSideCrop = await page.evaluate(() => {
+        const it = items.find((i) => i.id === 'f2-crop-img');
+        return { x: it.x, width: it.width, height: it.height, crop: it.crop };
+    });
+    assert.ok(Math.abs(afterSideCrop.x - 200) < 1, 'dragging east crop bar should keep left edge x stationary');
+    assert.ok(Math.abs(afterSideCrop.width - 150) < 3, `dragging east crop bar -50px should narrow width to ~150, got ${afterSideCrop.width}`);
+    assert.ok(afterSideCrop.crop && Math.abs(afterSideCrop.crop.w - 0.75) < 0.03, `crop.w should be ~0.75, got ${JSON.stringify(afterSideCrop.crop)}`);
+
+    const imgDblPt = toPage(imgCoords.center);
+    await page.mouse.move(imgDblPt.x, imgDblPt.y);
+    await page.mouse.click(imgDblPt.x, imgDblPt.y, { count: 2 });
+    await page.waitForFunction(() => !document.getElementById('image-crop-toolbar').hidden, { timeout: 5000 });
+
+    const cropUiCheck = await page.evaluate(() => {
+        const tb = document.getElementById('image-crop-toolbar');
+        const ov = document.getElementById('crop-overlay');
+        const selTb = document.getElementById('selection-toolbar');
+        const st = getComputedStyle(tb);
+        return {
+            hidden: tb.hidden,
+            borderRadius: st.borderRadius,
+            boxShadow: st.boxShadow,
+            overlayHidden: ov.hidden,
+            selToolbarDisplay: st.display !== 'none' ? getComputedStyle(selTb).display : 'none',
+            editingId: editingCropItem?.id,
+        };
+    });
+    assert.equal(cropUiCheck.hidden, false);
+    assert.equal(cropUiCheck.borderRadius, '0px', '#image-crop-toolbar must be flat square');
+    assert.equal(cropUiCheck.boxShadow, 'none', '#image-crop-toolbar must have zero shadow');
+    assert.equal(cropUiCheck.overlayHidden, true, 'legacy #crop-overlay must remain hidden in Clip Mask 2.0');
+    assert.equal(cropUiCheck.selToolbarDisplay, 'none', '#selection-toolbar must hide while editing clip mask');
+    assert.equal(cropUiCheck.editingId, 'f2-crop-img');
+
+    const zoomedInside = await page.evaluate(() => {
+        const slider = document.getElementById('crop-zoom-slider');
+        slider.value = '2';
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        const it = items.find((i) => i.id === 'f2-crop-img');
+        return {
+            readout: document.getElementById('crop-zoom-value')?.textContent?.trim(),
+            width: it.width,
+            height: it.height,
+            crop: it.crop,
+        };
+    });
+    assert.equal(zoomedInside.readout, '200%');
+    assert.ok(Math.abs(zoomedInside.width - afterSideCrop.width) < 1 && Math.abs(zoomedInside.height - afterSideCrop.height) < 1, 'crop zoom slider must scale inside mask without resizing outer bounds');
+    assert.ok(zoomedInside.crop && Math.abs(zoomedInside.crop.w - 0.375) < 0.03, `2x zoom inside 0.75 mask should yield crop.w ~0.375, got ${zoomedInside.crop?.w}`);
+
+    await page.click('#crop-reset-btn');
+    const afterReset = await page.evaluate(() => {
+        const it = items.find((i) => i.id === 'f2-crop-img');
+        return {
+            crop: it.crop || null,
+            width: it.width,
+            readout: document.getElementById('crop-zoom-value')?.textContent?.trim(),
+        };
+    });
+    assert.equal(afterReset.crop, null, 'Reset crop should remove crop rect');
+    assert.equal(afterReset.readout, '100%');
+    assert.ok(Math.abs(afterReset.width - 200) < 3, 'Reset crop should restore full image width');
+
+    await page.click('#crop-cancel-btn');
+    await page.waitForFunction(() => document.getElementById('image-crop-toolbar').hidden === true, { timeout: 5000 });
+    const afterCancel = await page.evaluate(() => {
+        const it = items.find((i) => i.id === 'f2-crop-img');
+        return { width: it.width, crop: it.crop, editing: Boolean(editingCropItem) };
+    });
+    assert.equal(afterCancel.editing, false);
+    assert.ok(Math.abs(afterCancel.width - afterSideCrop.width) < 1, 'Cancel should revert temporary edits back to pre-modal cropped width');
+
+    await page.evaluate(() => openImageCropMode(items.find((i) => i.id === 'f2-crop-img')));
+    await page.waitForFunction(() => !document.getElementById('image-crop-toolbar').hidden, { timeout: 5000 });
+    await page.evaluate(() => {
+        const slider = document.getElementById('crop-zoom-slider');
+        slider.value = '1.5';
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.click('#crop-apply-btn');
+    await page.waitForFunction(() => document.getElementById('image-crop-toolbar').hidden === true, { timeout: 5000 });
+    const afterApply = await page.evaluate(() => items.find((i) => i.id === 'f2-crop-img')?.crop);
+    assert.ok(afterApply && afterApply.w < 0.65, 'Done should commit zoomed crop');
+
+    // 4. Calligraphic Draw
+    await page.evaluate(() => {
+        items.length = 0;
+        selectedItems = [];
+        setCurrentTool('draw');
+        draw();
+    });
+    const d1 = toPage(await page.evaluate(() => worldToScreen({ x: 140, y: 460 })));
+    await page.mouse.move(d1.x, d1.y);
+    await page.mouse.down();
+    await page.mouse.move(d1.x + 80, d1.y + 15, { steps: 5 });
+    await page.mouse.move(d1.x + 160, d1.y - 10, { steps: 5 });
+    await page.mouse.up();
+
+    // Shift straight calligraphic line
+    const d2 = toPage(await page.evaluate(() => worldToScreen({ x: 140, y: 540 })));
+    await page.mouse.move(d2.x, d2.y);
+    await page.mouse.down();
+    try {
+        await page.keyboard.down('Shift');
+        await page.mouse.move(d2.x + 140, d2.y, { steps: 4 });
+    } finally {
+        try { await page.keyboard.up('Shift'); } catch { /* noop */ }
+        await page.mouse.up();
+    }
+
+    const strokeRes = await page.evaluate(() => {
+        setCurrentTool(null);
+        const strokes = items.filter((i) => i && i.type === 'stroke');
+        const free = strokes[0];
+        const straight = strokes[1];
+        const pathData = getStrokePathData(free);
+        selectedItems = [free];
+        draw();
+        return {
+            count: strokes.length,
+            style: free?.strokeStyle,
+            hasTimestamps: Array.isArray(free?.points) && free.points.every((p) => p.t == null || Number.isFinite(p.t)),
+            svgPath: pathData?.svgPath || '',
+            straightMaxDy: straight?.points?.reduce((m, p) => Math.max(m, Math.abs(p.y - straight.points[0].y)), 0) ?? 999,
+            strokeToolbarDisplay: getComputedStyle(document.getElementById('stroke-tools-container')).display,
+        };
+    });
+    assert.equal(strokeRes.count, 2, 'should have drawn 2 calligraphic strokes');
+    assert.equal(strokeRes.style, 'calligraphic');
+    assert.ok(strokeRes.svgPath.startsWith('M') && strokeRes.svgPath.endsWith('Z'), 'getStrokePathData must emit closed SVG calligraphic path');
+    assert.ok(strokeRes.straightMaxDy < 0.01, `Shift+draw should produce straight collinear points, got maxDy=${strokeRes.straightMaxDy}`);
+    assert.notEqual(strokeRes.strokeToolbarDisplay, 'none', '#stroke-tools-container must show when stroke is selected');
+
+    await page.click('.stroke-width-btn[data-stroke-width="12"]');
+    const strokeAfterWidth = await page.evaluate(() => {
+        const s = items.find((i) => i && i.type === 'stroke');
+        const btn = document.querySelector('.stroke-width-btn[data-stroke-width="12"]');
+        return {
+            width: s?.strokeWidth,
+            pressed: btn?.getAttribute('aria-pressed'),
+            svg: exportBoardAsSvg(null, { dryRun: true }),
+        };
+    });
+    assert.equal(strokeAfterWidth.width, 12);
+    assert.equal(strokeAfterWidth.pressed, 'true');
+    assert.ok(strokeAfterWidth.svg.includes('<path') && strokeAfterWidth.svg.includes('d="M'), 'exportBoardAsSvg must emit calligraphic <path>');
+
+    // 5. Stylized Zoom-Invariant Curved Arrows
+    const arrowMid = toPage(await page.evaluate(() => {
+        items.length = 0;
+        const arr = {
+            id: 'f2-arrow',
+            type: 'arrow',
+            startX: 120,
+            startY: 220,
+            endX: 320,
+            endY: 220,
+            x: 120,
+            y: 220,
+            width: 200,
+            height: 1,
+            color: '#D4A359',
+            opacity: 1,
+            rotation: 0,
+            isPinned: false,
+        };
+        items.push(arr);
+        selectedItems = [arr];
+        draw();
+        return worldToScreen({ x: 220, y: 220 });
+    }));
+    await page.mouse.move(arrowMid.x, arrowMid.y);
+    await page.mouse.down();
+    await page.mouse.move(arrowMid.x, arrowMid.y + 45, { steps: 4 });
+    await page.mouse.up();
+
+    const arrowCheck = await page.evaluate(() => {
+        const arr = items.find((i) => i.id === 'f2-arrow');
+        const g = getArrowCurveGeometry(arr);
+        cameraZoom = 0.4;
+        draw();
+        cameraZoom = 2.5;
+        draw();
+        cameraZoom = 1.0;
+        draw();
+        return {
+            bend: arr.curveOffset,
+            midY: g.midY,
+            svg: exportBoardAsSvg(null, { dryRun: true }),
+        };
+    });
+    assert.ok(arrowCheck.bend > 25, `dragging arrow bend handle down should increase curveOffset, got ${arrowCheck.bend}`);
+    assert.ok(arrowCheck.midY > 245, `curved midpoint Y should reflect bend, got ${arrowCheck.midY}`);
+    assert.ok(arrowCheck.svg.includes('<path d="M120,220 Q') && arrowCheck.svg.includes('<polygon points="320,220'), 'SVG export must include curved arrow path and sharp polygon dart');
+
+    console.log('Fase 2 tactile interactions passed.');
+}
+
+
 
 

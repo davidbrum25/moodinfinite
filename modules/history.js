@@ -7,9 +7,11 @@ import {
     callHook,
     isShareReadOnly,
     _isSafeInlineImageDataUrl,
+    _isSafeImageRenderSrc,
 } from './state.js';
 import {
     historyReplacer,
+    createGridCellImageElement,
     restoreGridCells,
     sanitizeStoredGenMeta,
     configureVideoElement,
@@ -440,10 +442,9 @@ export function saveStateForUndo(options = {}) {
     const scopeKey = getActiveHistoryScopeKey();
 
     if (!activeProject || activeProject.type === 'moodinfinite') {
-        (state.items || []).forEach((i) => {
-            if (i && typeof i === 'object') i._isDirty = true;
-        });
-        const snap = JSON.stringify(state.items || [], historyReplacer);
+        const snap = (options && typeof options.snapshotStr === 'string')
+            ? options.snapshotStr
+            : JSON.stringify(state.items || [], historyReplacer);
         const recorded = HistoryManager.record(scopeKey, snap, options);
         if (!recorded) return;
         callHook('syncActiveMoodboard');
@@ -469,6 +470,34 @@ export function loadStateFromHistory(snapStr) {
     callHook('updateSelectionToolbar');
     callHook('updateLeftBarState');
 
+    const prevImagesById = new Map();
+    const prevVideosByKey = new Map();
+    const collectPrevMedia = (list) => {
+        if (!Array.isArray(list)) return;
+        for (let i = 0; i < list.length; i++) {
+            const cur = list[i];
+            if (!cur || typeof cur !== 'object') continue;
+            if (cur.type === 'image' && cur.imageId && cur.img && !prevImagesById.has(cur.imageId)) {
+                prevImagesById.set(cur.imageId, cur.img);
+            } else if (cur.type === 'grid' && cur.cells && typeof cur.cells === 'object') {
+                for (const cell of Object.values(cur.cells)) {
+                    if (cell && cell.imageId && cell.img && !prevImagesById.has(cell.imageId)) {
+                        prevImagesById.set(cell.imageId, cell.img);
+                    }
+                }
+            } else if (cur.type === 'video' && cur.video) {
+                const vKey = cur.id || cur.videoId;
+                if (vKey && !prevVideosByKey.has(vKey)) {
+                    prevVideosByKey.set(vKey, cur);
+                }
+            } else if (cur.type === 'group' && Array.isArray(cur.items)) {
+                collectPrevMedia(cur.items);
+            }
+        }
+    };
+    collectPrevMedia(state.items);
+    const reusedVideos = new Set();
+
     const hydrateItems = (arr) => {
         if (!Array.isArray(arr)) return [];
         return arr.map((e) => {
@@ -478,28 +507,69 @@ export function loadStateFromHistory(snapStr) {
             delete t.isHidden;
             t._isDirty = true;
             if (t.type === 'image') {
-                const img = new Image();
-                img.onload = () => callHook('requestUpdate');
-                if (t.imageId && state.globalImageCache[t.imageId]) {
-                    img.src = state.globalImageCache[t.imageId];
-                } else if (t.imgSrc && _isSafeInlineImageDataUrl(t.imgSrc)) {
-                    img.src = t.imgSrc;
+                const cacheSrc = (t.imageId && state.globalImageCache[t.imageId])
+                    ? String(state.globalImageCache[t.imageId]).trim()
+                    : '';
+                const prevImg = (t.imageId && prevImagesById.get(t.imageId)) || null;
+                if (prevImg && (!cacheSrc || prevImg.src === cacheSrc)) {
+                    t.img = prevImg;
+                } else {
+                    const img = new Image();
+                    img.decoding = 'async';
+                    img.onload = () => callHook('requestUpdate');
+                    if (cacheSrc && _isSafeImageRenderSrc(cacheSrc)) {
+                        img.src = cacheSrc;
+                    } else if (t.imgSrc && _isSafeInlineImageDataUrl(t.imgSrc)) {
+                        img.src = t.imgSrc.trim();
+                    }
+                    t.img = img;
                 }
-                t.img = img;
                 sanitizeStoredGenMeta(t);
             } else if (t.type === 'video') {
-                const video = document.createElement('video');
-                const muted = t.isMuted !== false;
-                t.isMuted = muted;
-                t.isPlaying = t.isPlaying !== false;
-                t.video = video;
-                configureVideoElement(video, t);
+                const vKey = t.id || t.videoId;
+                const prevVid = (vKey && prevVideosByKey.get(vKey)) || null;
+                if (prevVid && prevVid.video) {
+                    reusedVideos.add(prevVid.video);
+                    t.isMuted = t.isMuted !== false;
+                    t.isPlaying = t.isPlaying !== false;
+                    t.video = prevVid.video;
+                    t.video.muted = t.isMuted;
+                    if (prevVid._offscreenCanvas) t._offscreenCanvas = prevVid._offscreenCanvas;
+                    if (prevVid._offscreenCtx) t._offscreenCtx = prevVid._offscreenCtx;
+                    if (prevVid._hasCachedFrame) t._hasCachedFrame = prevVid._hasCachedFrame;
+                    if (prevVid._frameCacheTime !== undefined) t._frameCacheTime = prevVid._frameCacheTime;
+                    if (prevVid._cachedFrameSeq !== undefined) t._cachedFrameSeq = prevVid._cachedFrameSeq;
+                    if (prevVid._savedTime !== undefined) t._savedTime = prevVid._savedTime;
+                } else {
+                    const video = document.createElement('video');
+                    const muted = t.isMuted !== false;
+                    t.isMuted = muted;
+                    t.isPlaying = t.isPlaying !== false;
+                    t.video = video;
+                    configureVideoElement(video, t);
+                }
             } else if (t.type === 'link') {
                 delete t.iconImage;
                 delete t.iconLoading;
                 delete t.iconError;
-            } else if (t.type === 'grid' && t.cells) {
-                restoreGridCells(t);
+            } else if (t.type === 'grid' && t.cells && typeof t.cells === 'object') {
+                for (const [k, cell] of Object.entries(t.cells)) {
+                    if (!cell || (!cell.imageId && !cell.imgSrc)) {
+                        delete t.cells[k];
+                        continue;
+                    }
+                    cell.fit = cell.fit === 'contain' ? 'contain' : 'cover';
+                    const cellCacheSrc = (cell.imageId && state.globalImageCache[cell.imageId])
+                        ? String(state.globalImageCache[cell.imageId]).trim()
+                        : '';
+                    const prevCellImg = (cell.imageId && prevImagesById.get(cell.imageId)) || null;
+                    if (prevCellImg && (!cellCacheSrc || prevCellImg.src === cellCacheSrc)) {
+                        cell.img = prevCellImg;
+                    } else {
+                        cell.img = createGridCellImageElement(cell.imageId, cell.imgSrc || '');
+                    }
+                    delete cell.imgSrc;
+                }
             } else if (t.type === 'moodtone' || t.type === 'genNode') {
                 _normalizeHydratedNode(t);
             } else if (t.type === 'group') {
@@ -510,6 +580,12 @@ export function loadStateFromHistory(snapStr) {
     };
 
     state.items = hydrateItems(parsed);
+    for (const prevVid of prevVideosByKey.values()) {
+        if (prevVid.video && !reusedVideos.has(prevVid.video)) {
+            try { if (!prevVid.video.paused) prevVid.video.pause(); } catch (_) {}
+        }
+    }
+    state._graphMutationSeq = (state._graphMutationSeq || 0) + 1;
     const scopeKey = getActiveHistoryScopeKey();
     HistoryManager.alignCurrentSnapshot(scopeKey, JSON.stringify(state.items, historyReplacer));
     callHook('syncActiveMoodboard');

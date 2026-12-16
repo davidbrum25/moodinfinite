@@ -116,12 +116,16 @@ h3,
 .new-board-option,
 .new-board-option-swatch,
 .new-board-empty-btn,
-.set-default-btn {
+.set-default-btn,
+#image-crop-toolbar,
+.crop-zoom-slider,
+.crop-action-btn {
     border-radius: 0;
 }
 #tabs-bar,
 #left-bar,
 #selection-toolbar,
+#image-crop-toolbar,
 #palette-panel,
 #new-board-panel,
 #icon-picker-panel,
@@ -143,7 +147,8 @@ h3,
 #gantt-detail-panel,
 .cloud-sync-indicator,
 #cloud-sync-indicator,
-.footer-btn {
+.footer-btn,
+.crop-action-btn {
     box-shadow: none;
 }
 #note-editor-modal,

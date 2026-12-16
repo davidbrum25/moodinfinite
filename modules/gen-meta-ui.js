@@ -8,6 +8,7 @@ import {
     hasHook,
     isShareReadOnly,
     _isSafeInlineImageDataUrl,
+    _isSafeImageRenderSrc,
 } from './state.js';
 import {
     openModal,
@@ -242,12 +243,12 @@ export function saveCurrentGenMetaToMoodprompts() {
 
     let imageId = (item && typeof item.imageId === 'string' && item.imageId.trim()) ? item.imageId.trim() : null;
     const imgSrc = item && item.img && typeof item.img.src === 'string' ? item.img.src.trim() : '';
-    if (!imageId && imgSrc && _isSafeInlineImageDataUrl(imgSrc)) {
+    if (!imageId && imgSrc && _isSafeImageRenderSrc(imgSrc)) {
         imageId = ensureImageInCache(imgSrc);
     } else if (
         imageId
         && imgSrc
-        && _isSafeInlineImageDataUrl(imgSrc)
+        && _isSafeImageRenderSrc(imgSrc)
         && state.globalImageCache
         && !Object.prototype.hasOwnProperty.call(state.globalImageCache, imageId)
     ) {

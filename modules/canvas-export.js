@@ -8,6 +8,7 @@ import {
     hasHook,
     isShareReadOnly,
     _isSafeInlineImageDataUrl,
+    isItemHidden,
 } from './state.js';
 import {
     showToast,
@@ -17,7 +18,9 @@ import {
 import {
     getItemBoundingBox,
     getCollectiveBoundingBox,
+    getArrowCurveGeometry,
 } from './canvas-core.js';
+import { getStrokePathData } from './freehand.js';
 import {
     drawImageItem,
     drawVideoItem,
@@ -111,7 +114,7 @@ export function _computeExportCanvasMetrics(rawW, rawH) {
 }
 
 export function drawItemToExportCtx(e, exportCtx) {
-    if (!e || !exportCtx || e.isHidden) return;
+    if (!e || !exportCtx || isItemHidden(e)) return;
     exportCtx.save();
     try {
         exportCtx.globalAlpha = e.opacity ?? 1;
@@ -161,7 +164,7 @@ export async function copyToClipboard() {
         copyBoardPlainText(activeBoard);
         return;
     }
-    const visibleItems = state.items.filter((i) => i && !i.isHidden);
+    const visibleItems = state.items.filter((i) => i && !isItemHidden(i));
     if (visibleItems.length === 0) {
         showToast('Board is empty, nothing to copy.', 'error');
         return;
@@ -231,7 +234,7 @@ export function saveAsPng() {
         return;
     }
 
-    const visibleItems = state.items.filter((i) => i && !i.isHidden);
+    const visibleItems = state.items.filter((i) => i && !isItemHidden(i));
     if (visibleItems.length === 0) {
         showToast('Board is empty, nothing to export.', 'error');
         return;
@@ -304,7 +307,7 @@ export function exportSelectionAsPng() {
     const activeProject = state.projects.find((p) => p.id === state.activeProjectId);
     if (!activeProject) return;
 
-    const visibleSel = state.selectedItems.filter((i) => i && !i.isHidden);
+    const visibleSel = state.selectedItems.filter((i) => i && !isItemHidden(i));
     if (visibleSel.length === 0) {
         showToast('No items selected to export.', 'error');
         return;
@@ -333,7 +336,7 @@ export function exportSelectionAsPng() {
         n.translate(-bbox.x + padding, -bbox.y + padding);
 
         const selectedSet = new Set(visibleSel);
-        const toDraw = state.items.filter((e) => e && !e.isHidden && selectedSet.has(e));
+        const toDraw = state.items.filter((e) => e && !isItemHidden(e) && selectedSet.has(e));
         visibleSel.forEach((e) => { if (!toDraw.includes(e)) toDraw.push(e); });
 
         toDraw.forEach((item) => { if (item.type === 'frame') drawItemToExportCtx(item, n); });
@@ -523,7 +526,7 @@ function _resolveImageDataHref(item) {
 
 export function exportBoardAsSvg(targetItems = null, options = {}) {
     const activeProject = state.projects.find((p) => p.id === state.activeProjectId);
-    const list = (Array.isArray(targetItems) ? targetItems : (state.items || [])).filter((i) => i && !i.isHidden);
+    const list = (Array.isArray(targetItems) ? targetItems : (state.items || [])).filter((i) => i && !isItemHidden(i));
     if (list.length === 0) {
         showToast('Board is empty, nothing to export.', 'error');
         return;
@@ -550,7 +553,7 @@ export function exportBoardAsSvg(targetItems = null, options = {}) {
     const allLookup = Array.isArray(state.items) ? state.items : list;
 
     const serializeItem = (item) => {
-        if (!item || item.isHidden) return '';
+        if (!item || isItemHidden(item)) return '';
         const x = Number(item.x) || 0;
         const y = Number(item.y) || 0;
         const w = Number(item.width) || 0;
@@ -650,10 +653,36 @@ export function exportBoardAsSvg(targetItems = null, options = {}) {
             return `<g${op}${tf}>${imgMarkup}${capEl}</g>`;
         }
         if (item.type === 'stroke' && Array.isArray(item.points) && item.points.length > 0) {
+            if (item.strokeStyle !== 'classic') {
+                const pathData = getStrokePathData(item);
+                if (pathData && pathData.svgPath) {
+                    return `<path${op} d="${pathData.svgPath}" fill="${_escSvgXml(color)}" />`;
+                }
+            }
             const pts = item.points.map((p) => `${Number(p.x) || 0},${Number(p.y) || 0}`).join(' ');
-            return `<polyline${op} fill="none" stroke="${_escSvgXml(color)}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="${pts}" />`;
+            const sw = Math.max(1.5, Number(item.strokeWidth) || 3);
+            return `<polyline${op} fill="none" stroke="${_escSvgXml(color)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" points="${pts}" />`;
         }
-        if (item.type === 'arrow' || item.type === 'measure') {
+        if (item.type === 'arrow') {
+            const g = getArrowCurveGeometry(item);
+            if (g.len < 0.5) return '';
+            const baseW = Math.max(1.25, Number(item.strokeWidth) || 2.25);
+            const headLength = Math.min(g.len * 0.45, baseW * 4.8);
+            const spread = 0.40;
+            const notchDist = headLength * 0.78;
+            const innerBaseX = g.ex - notchDist * Math.cos(g.endAngle);
+            const innerBaseY = g.ey - notchDist * Math.sin(g.endAngle);
+            const rightBaseX = g.ex - headLength * Math.cos(g.endAngle - spread);
+            const rightBaseY = g.ey - headLength * Math.sin(g.endAngle - spread);
+            const leftBaseX = g.ex - headLength * Math.cos(g.endAngle + spread);
+            const leftBaseY = g.ey - headLength * Math.sin(g.endAngle + spread);
+            const shaftD = Math.abs(g.bend) > 0.5
+                ? `M${g.sx},${g.sy} Q${g.cpX},${g.cpY} ${innerBaseX},${innerBaseY}`
+                : `M${g.sx},${g.sy} L${innerBaseX},${innerBaseY}`;
+            const escapedColor = _escSvgXml(color);
+            return `<g${op}><path d="${shaftD}" fill="none" stroke="${escapedColor}" stroke-width="${baseW}" stroke-linecap="round" /><polygon points="${g.ex},${g.ey} ${rightBaseX},${rightBaseY} ${innerBaseX},${innerBaseY} ${leftBaseX},${leftBaseY}" fill="${escapedColor}" /></g>`;
+        }
+        if (item.type === 'measure') {
             return `<line${op} x1="${Number(item.startX) || 0}" y1="${Number(item.startY) || 0}" x2="${Number(item.endX) || 0}" y2="${Number(item.endY) || 0}" stroke="${_escSvgXml(color)}" stroke-width="3" />`;
         }
         if (item.type === 'connector') {
@@ -692,6 +721,10 @@ export function exportBoardAsSvg(targetItems = null, options = {}) {
         `</svg>`,
     ].join('');
 
+    if (options && options.dryRun) {
+        return svgString;
+    }
+
     const filename = (options && options.filename)
         ? String(options.filename)
         : `${activeProject && activeProject.name ? activeProject.name : 'moodboard'}.svg`;
@@ -703,6 +736,7 @@ export function exportBoardAsSvg(targetItems = null, options = {}) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('Board exported as SVG.');
+    return svgString;
 }
 
 export function setupCanvasExportListeners() {

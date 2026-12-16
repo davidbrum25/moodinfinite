@@ -197,6 +197,12 @@
     <div id="content-area">
         <div id="moodinfinite-container" class="tab-content">
             <canvas id="moodboard-canvas"></canvas>
+            <div id="canvas-world-dom" aria-hidden="true">
+                <div id="canvas-world-camera">
+                    <div id="canvas-video-layer"></div>
+                </div>
+            </div>
+            <canvas id="moodboard-overlay-canvas"></canvas>
             <div id="canvas-empty-guide" hidden>
                 <p class="canvas-empty-title" data-i18n="boardEmptyTitle">This board is empty</p>
                 <p>Press <kbd>T</kbd> for text, <kbd>I</kbd> for an image, or <kbd>B</kbd> for a box. Middle-click drags the canvas.</p>
@@ -307,6 +313,15 @@
                 <button type="submit" class="gen-meta-visually-hidden">Save</button>
             </form>
             <div id="crop-overlay" class="crop-overlay" hidden></div>
+            <div id="image-crop-toolbar" class="image-crop-toolbar" role="toolbar" aria-label="Image crop controls" hidden>
+                <label for="crop-zoom-slider" class="crop-zoom-label">Zoom</label>
+                <input type="range" id="crop-zoom-slider" class="crop-zoom-slider" min="1" max="4" step="0.01" value="1" aria-label="Zoom inside crop" aria-valuetext="100%">
+                <span id="crop-zoom-value" class="crop-zoom-value" aria-live="off">100%</span>
+                <span role="separator" aria-orientation="vertical" class="crop-toolbar-sep"></span>
+                <button type="button" id="crop-reset-btn" class="crop-action-btn" title="Reset crop">Reset</button>
+                <button type="button" id="crop-apply-btn" class="crop-action-btn crop-action-btn--primary" data-action="apply-crop">Done</button>
+                <button type="button" id="crop-cancel-btn" class="crop-action-btn">Cancel</button>
+            </div>
             <aside id="layers-panel" class="layers-panel" aria-label="Layers / Outliner" hidden>
                 <div class="layers-panel-header">
                     <span>Layers</span>
@@ -590,6 +605,12 @@
                     <button id="open-link-btn" class="selection-tool-btn" title="Open Link" aria-label="Open Link">
                         <iconify-icon icon="lucide:external-link" width="18" height="18"></iconify-icon>
                     </button>
+                </div>
+                <div id="stroke-tools-container" role="group" aria-label="Stroke weight"
+                    style="display: none; align-items: center; gap: 0.2rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;">
+                    <button type="button" class="selection-tool-btn stroke-width-btn" data-stroke-width="4" title="Thin stroke" aria-label="Thin stroke" aria-pressed="false">S</button>
+                    <button type="button" class="selection-tool-btn stroke-width-btn" data-stroke-width="7" title="Medium stroke" aria-label="Medium stroke" aria-pressed="false">M</button>
+                    <button type="button" class="selection-tool-btn stroke-width-btn" data-stroke-width="12" title="Thick stroke" aria-label="Thick stroke" aria-pressed="false">L</button>
                 </div>
                 <button type="button" id="open-gantt-link-btn" class="selection-tool-btn selection-tool-btn--label" data-action="open-gantt-link" title="Open in Moodgantt" aria-label="Open in Moodgantt" style="display: none;">
                     <iconify-icon icon="lucide:gantt-chart" width="16" height="16" aria-hidden="true"></iconify-icon>

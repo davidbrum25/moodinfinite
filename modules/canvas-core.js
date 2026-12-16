@@ -26,9 +26,11 @@ import {
     callHook,
     hasHook,
     isShareReadOnly,
+    isItemHidden,
     _hasLiveGanttLink,
     _resolveGanttLinkDisplay,
 } from './state.js';
+import { SpatialHashGrid } from './spatial-index.js';
 import {
     showConfirmationModal,
     showToast,
@@ -57,10 +59,14 @@ import {
     positionNewBoardPanel,
 } from './projects.js';
 
+export const spatialIndex = new SpatialHashGrid(512);
 let minimapFrame = null;
+const _lastMinimapCache = { key: '', width: 0, height: 0 };
+const _lastViewportStyleCache = { left: '', top: '', width: '', height: '' };
 const _lastToolbarCssCache = { bottom: '', width: '', right: '' };
 let _canvasCoreListenersBound = false;
 let _hScrollHintsBound = false;
+let _cachedCanvasRect = null;
 
 export const H_SCROLL_HINT_EPS = 2;
 const hScrollHintPairs = [
@@ -72,11 +78,41 @@ function _canvasEl() {
     return dom.canvas || state.canvas || (typeof document !== 'undefined' ? document.getElementById('moodboard-canvas') : null);
 }
 
+function _overlayCanvasEl() {
+    return dom.overlayCanvas || (typeof document !== 'undefined' ? document.getElementById('moodboard-overlay-canvas') : null);
+}
+
 function _ctx2d() {
     if (dom.ctx) return dom.ctx;
     if (state.ctx) return state.ctx;
     const cv = _canvasEl();
     return cv && typeof cv.getContext === 'function' ? cv.getContext('2d') : null;
+}
+
+export function invalidateCanvasRect() {
+    _cachedCanvasRect = null;
+}
+
+export function getCachedCanvasRect() {
+    const canvas = _canvasEl();
+    if (!canvas) return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+    if (!_cachedCanvasRect || _cachedCanvasRect.width < 1 || _cachedCanvasRect.height < 1) {
+        _cachedCanvasRect = canvas.getBoundingClientRect();
+    }
+    return _cachedCanvasRect;
+}
+
+export function getCanvasViewSize(canvas = _canvasEl()) {
+    if (!canvas) return { width: 0, height: 0, dpr: 1 };
+    const dpr = (state.canvasDpr && Number.isFinite(state.canvasDpr) && state.canvasDpr > 0) ? state.canvasDpr : 1;
+    const width = state.canvasCssWidth > 0 ? state.canvasCssWidth : (canvas.clientWidth || (canvas.width / dpr) || 0);
+    const height = state.canvasCssHeight > 0 ? state.canvasCssHeight : (canvas.clientHeight || (canvas.height / dpr) || 0);
+    return { width, height, dpr };
+}
+
+export function syncSpatialIndex() {
+    spatialIndex.sync(state.items, getItemBoundingBox, state._graphMutationSeq || 0);
+    return spatialIndex;
 }
 
 function _invokeHookOrWindow(name, ...args) {
@@ -100,8 +136,163 @@ export function markCanvasNavigating() {
     scheduleVideoMaintenance();
 }
 
+export function prefersReducedMotion() {
+    return typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+export function stopCameraMotion() {
+    state._cameraAnim = null;
+    state._cameraInertia = null;
+    state._wheelZoomTarget = null;
+}
+
+export function hasActiveCameraMotion() {
+    return Boolean(state._cameraAnim || state._cameraInertia || state._wheelZoomTarget);
+}
+
 export function isCanvasNavigating() {
-    return Boolean(state.isDragging || state.isPinching || (_nowMs() - (state.lastCanvasNavAt || 0) < 140));
+    return Boolean(state.isDragging || state.isPinching || hasActiveCameraMotion() || (_nowMs() - (state.lastCanvasNavAt || 0) < 140));
+}
+
+export function animateCameraTo(targetWorldCenter, targetZoom, { duration = 220, animate = true } = {}) {
+    const canvas = _canvasEl();
+    if (!canvas || !targetWorldCenter) return;
+    stopCameraMotion();
+    const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
+    const curZoom = Math.max(1e-4, Number(state.cameraZoom) || 1);
+    const endZoom = Math.min(MAX_ZOOM, Math.max(1e-4, Number(targetZoom) || curZoom));
+    const toCx = Number(targetWorldCenter.x) || 0;
+    const toCy = Number(targetWorldCenter.y) || 0;
+
+    if (!animate || prefersReducedMotion() || duration <= 0) {
+        state.cameraZoom = endZoom;
+        state.cameraOffset.x = viewW / 2 - toCx;
+        state.cameraOffset.y = viewH / 2 - toCy;
+        syncCanvasChrome();
+        requestUpdate();
+        return;
+    }
+
+    const fromCx = viewW / 2 - (Number(state.cameraOffset?.x) || 0);
+    const fromCy = viewH / 2 - (Number(state.cameraOffset?.y) || 0);
+    if (Math.hypot(toCx - fromCx, toCy - fromCy) < 0.5 && Math.abs(Math.log(endZoom) - Math.log(curZoom)) < 0.002) {
+        state.cameraZoom = endZoom;
+        state.cameraOffset.x = viewW / 2 - toCx;
+        state.cameraOffset.y = viewH / 2 - toCy;
+        syncCanvasChrome();
+        requestUpdate();
+        return;
+    }
+
+    state._cameraAnim = {
+        startTime: _nowMs(),
+        duration,
+        fromCx,
+        fromCy,
+        toCx,
+        toCy,
+        fromLogZ: Math.log(curZoom),
+        toLogZ: Math.log(endZoom),
+        viewW,
+        viewH,
+    };
+    markCanvasNavigating();
+    requestUpdate();
+}
+
+export function startCameraInertia(vxWorldPerMs, vyWorldPerMs) {
+    if (prefersReducedMotion()) return;
+    const speed = Math.hypot(vxWorldPerMs || 0, vyWorldPerMs || 0);
+    if (!Number.isFinite(speed) || speed <= 0.12) return;
+    const maxSpeed = 4.5;
+    const scale = speed > maxSpeed ? (maxSpeed / speed) : 1;
+    state._cameraAnim = null;
+    state._wheelZoomTarget = null;
+    state._cameraInertia = {
+        vx: vxWorldPerMs * scale,
+        vy: vyWorldPerMs * scale,
+        lastTime: _nowMs(),
+    };
+    markCanvasNavigating();
+    scheduleFrame();
+}
+
+function stepCameraMotion(now) {
+    let settled = false;
+
+    if (state._cameraAnim) {
+        const a = state._cameraAnim;
+        const rawT = a.duration > 0 ? Math.min(1, Math.max(0, (now - a.startTime) / a.duration)) : 1;
+        const ease = 1 - Math.pow(1 - rawT, 3);
+        const cx = a.fromCx + (a.toCx - a.fromCx) * ease;
+        const cy = a.fromCy + (a.toCy - a.fromCy) * ease;
+        const logZ = a.fromLogZ + (a.toLogZ - a.fromLogZ) * ease;
+        state.cameraZoom = Math.min(MAX_ZOOM, Math.max(1e-4, Math.exp(logZ)));
+        state.cameraOffset.x = a.viewW / 2 - cx;
+        state.cameraOffset.y = a.viewH / 2 - cy;
+        markCanvasNavigating();
+        state.needsSceneUpdate = true;
+        state.needsOverlayUpdate = true;
+        state.chromeDirty = true;
+        if (rawT >= 1) {
+            state._cameraAnim = null;
+            settled = true;
+        }
+    }
+
+    if (state._wheelZoomTarget) {
+        const wz = state._wheelZoomTarget;
+        const dt = Math.max(1, Math.min(48, now - wz.lastTime));
+        wz.lastTime = now;
+        const curLog = Math.log(Math.max(1e-4, state.cameraZoom || 1));
+        const tgtLog = Math.log(Math.max(1e-4, wz.targetZoom));
+        const diff = tgtLog - curLog;
+        const before = screenToWorld(wz.anchorScreen);
+        if (Math.abs(diff) < 0.002) {
+            state.cameraZoom = clampCameraZoom(wz.targetZoom);
+            state._wheelZoomTarget = null;
+            settled = true;
+        } else {
+            const k = 1 - Math.exp(-dt / 55);
+            state.cameraZoom = clampCameraZoom(Math.exp(curLog + diff * k));
+        }
+        const after = screenToWorld(wz.anchorScreen);
+        if (before && after) {
+            state.cameraOffset.x += after.x - before.x;
+            state.cameraOffset.y += after.y - before.y;
+        }
+        markCanvasNavigating();
+        state.needsSceneUpdate = true;
+        state.needsOverlayUpdate = true;
+        state.chromeDirty = true;
+    }
+
+    if (state._cameraInertia) {
+        const ci = state._cameraInertia;
+        const dt = Math.max(1, Math.min(48, now - ci.lastTime));
+        ci.lastTime = now;
+        state.cameraOffset.x += ci.vx * dt;
+        state.cameraOffset.y += ci.vy * dt;
+        const decay = Math.exp(-dt / 120);
+        ci.vx *= decay;
+        ci.vy *= decay;
+        markCanvasNavigating();
+        state.needsSceneUpdate = true;
+        state.needsOverlayUpdate = true;
+        state.chromeDirty = true;
+        if (Math.hypot(ci.vx, ci.vy) < 0.02) {
+            state._cameraInertia = null;
+            settled = true;
+        }
+    }
+
+    if (settled && !hasActiveCameraMotion()) {
+        state.lastCanvasNavAt = 0;
+        scheduleVideoMaintenance();
+        _invokeHookOrWindow('syncActiveMoodboard');
+    }
 }
 
 export function scheduleFrame() {
@@ -112,15 +303,21 @@ export function scheduleFrame() {
 
 export function requestUpdate() {
     state.needsUpdate = true;
+    state.needsSceneUpdate = true;
+    state.needsOverlayUpdate = true;
     state.chromeDirty = true;
-    if (state.pointerHeld) schedulePresentedDraw();
-    else scheduleFrame();
+    scheduleFrame();
+}
+
+export function requestOverlayUpdate() {
+    state.needsOverlayUpdate = true;
+    scheduleFrame();
 }
 
 export function requestVideoFrameUpdate() {
     state.needsUpdate = true;
-    if (state.pointerHeld) schedulePresentedDraw();
-    else scheduleFrame();
+    state.needsSceneUpdate = true;
+    scheduleFrame();
 }
 
 export function scheduleVideoSpinnerFrame() {
@@ -132,21 +329,11 @@ export function scheduleVideoSpinnerFrame() {
 }
 
 export function schedulePresentedDraw() {
-    if (state.presentedDrawTimer) return;
-    const elapsed = _nowMs() - (state.lastPresentedDrawAt || 0);
-    const delay = elapsed >= 14 ? 0 : Math.ceil(14 - elapsed);
-    state.presentedDrawTimer = setTimeout(flushPresentedDraw, delay);
+    scheduleFrame();
 }
 
 export function flushPresentedDraw() {
-    state.presentedDrawTimer = 0;
-    if (!state.needsUpdate && !hasPlayingVideoInViewport()) return;
-    state.lastPresentedDrawAt = _nowMs();
-    const videoTickOnly = !state.chromeDirty;
-    state.chromeDirty = false;
-    state.needsUpdate = false;
-    _invokeHookOrWindow('draw', { videoTickOnly });
-    if (state.needsUpdate && state.pointerHeld) schedulePresentedDraw();
+    gameLoop();
 }
 
 export function setPointerHeldFromEvent(e) {
@@ -160,15 +347,44 @@ export function resizeCanvas() {
     const t = typeof document !== 'undefined' ? document.getElementById('content-area') : null;
     const canvas = _canvasEl();
     if (!t || !canvas) return;
-    const o = canvas.width, a = canvas.height, i = t.clientWidth, r = t.clientHeight;
+    const prevView = getCanvasViewSize(canvas);
+    const prevW = prevView.width || canvas.width;
+    const prevH = prevView.height || canvas.height;
+    const i = t.clientWidth, r = t.clientHeight;
     // A hidden board reports 0x0. Writing that into the canvas leaves a blank board after the next show.
     if (i < 1 || r < 1) return;
-    if (o === i && a === r) return;
+    const rawDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
+    const dpr = Math.max(1, Math.min(2, Number.isFinite(rawDpr) ? rawDpr : 1));
+    const targetW = Math.round(i * dpr);
+    const targetH = Math.round(r * dpr);
+    const overlay = _overlayCanvasEl();
+    if (
+        state.canvasCssWidth === i &&
+        state.canvasCssHeight === r &&
+        state.canvasDpr === dpr &&
+        canvas.width === targetW &&
+        canvas.height === targetH &&
+        (!overlay || (overlay.width === targetW && overlay.height === targetH))
+    ) {
+        return;
+    }
     if (!state.cameraZoom || isNaN(state.cameraZoom)) state.cameraZoom = 1;
-    state.cameraOffset.x -= (i - o) / (2 * state.cameraZoom);
-    state.cameraOffset.y -= (r - a) / (2 * state.cameraZoom);
-    canvas.width = i;
-    canvas.height = r;
+    state.cameraOffset.x -= (i - prevW) / (2 * state.cameraZoom);
+    state.cameraOffset.y -= (r - prevH) / (2 * state.cameraZoom);
+    state.canvasCssWidth = i;
+    state.canvasCssHeight = r;
+    state.canvasDpr = dpr;
+    canvas.width = targetW;
+    canvas.height = targetH;
+    canvas.style.width = `${i}px`;
+    canvas.style.height = `${r}px`;
+    if (overlay) {
+        overlay.width = targetW;
+        overlay.height = targetH;
+        overlay.style.width = `${i}px`;
+        overlay.style.height = `${r}px`;
+    }
+    invalidateCanvasRect();
     requestUpdate();
 }
 
@@ -193,7 +409,9 @@ export function registerVideoFrameCallback(video) {
                     lastMediaTime = metadata.mediaTime;
                     lastPresented = metadata.presentedFrames;
                 }
-                requestVideoFrameUpdate();
+                if (!video._inGpuVideoLayer) {
+                    requestVideoFrameUpdate();
+                }
                 video.requestVideoFrameCallback(cb);
             } else {
                 video._hasFrameCallback = false;
@@ -210,10 +428,11 @@ export function hasPlayingVideoInViewport() {
     const canvas = _canvasEl();
     if (!canvas) return false;
 
+    const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
     const checkVideoList = (list) => Array.isArray(list) && list.some((e) => {
-        if (!e) return false;
+        if (!e || isItemHidden(e)) return false;
         if (e.type === 'group' && Array.isArray(e.items)) return checkVideoList(e.items);
-        if (e.type !== 'video' || !e.video || e.video.paused) return false;
+        if (e.type !== 'video' || !e.video || e.video.paused || e._inGpuVideoLayer) return false;
 
         if (e.video.requestVideoFrameCallback) {
             registerVideoFrameCallback(e.video);
@@ -222,7 +441,7 @@ export function hasPlayingVideoInViewport() {
 
         const padding = 50 / (state.cameraZoom || 1);
         const vStart = screenToWorld({ x: -padding, y: -padding });
-        const vEnd = screenToWorld({ x: canvas.width + padding, y: canvas.height + padding });
+        const vEnd = screenToWorld({ x: viewW + padding, y: viewH + padding });
         if (!vStart || !vEnd) return false;
 
         const minX = Math.min(vStart.x, vEnd.x);
@@ -257,10 +476,11 @@ export function runVideoMaintenance() {
 
     const canvas = _canvasEl();
     if (!canvas) return;
+    const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
     const zoom = state.cameraZoom || 1;
     const padding = 50 / zoom;
     const vStart = screenToWorld({ x: -padding, y: -padding });
-    const vEnd = screenToWorld({ x: canvas.width + padding, y: canvas.height + padding });
+    const vEnd = screenToWorld({ x: viewW + padding, y: viewH + padding });
     if (!vStart || !vEnd) return;
     const minX = Math.min(vStart.x, vEnd.x);
     const minY = Math.min(vStart.y, vEnd.y);
@@ -275,7 +495,7 @@ export function runVideoMaintenance() {
     const hydrateGroupVideos = (list) => {
         if (!Array.isArray(list)) return;
         for (const child of list) {
-            if (!child || child.isHidden) continue;
+            if (!child || isItemHidden(child)) continue;
             if (child.type === 'group') {
                 hydrateGroupVideos(child.items);
             } else if (child.type === 'video' && child.video) {
@@ -325,7 +545,7 @@ export function runVideoMaintenance() {
 
     for (let i = 0; i < state.items.length; i++) {
         const e = state.items[i];
-        if (!e || e.isHidden) continue;
+        if (!e || isItemHidden(e)) continue;
         if (e.type !== 'video' && e.type !== 'group') continue;
         const box = (e._cachedBox && !e._isDirty) ? e._cachedBox : getItemBoundingBox(e);
         const offscreen = (
@@ -393,17 +613,23 @@ export function runVideoMaintenance() {
 
 export function gameLoop() {
     state.rafId = 0;
-    if (state.needsUpdate || hasPlayingVideoInViewport()) {
-        if (state.pointerHeld) {
-            schedulePresentedDraw();
-        } else {
-            const videoTickOnly = !state.chromeDirty;
-            state.chromeDirty = false;
-            state.needsUpdate = false;
-            _invokeHookOrWindow('draw', { videoTickOnly });
-        }
+    if (hasActiveCameraMotion()) {
+        stepCameraMotion(_nowMs());
     }
-    if (state.needsUpdate || hasPlayingVideoInViewport()) {
+    const needScene = Boolean(state.needsSceneUpdate || state.needsUpdate || hasPlayingVideoInViewport() || hasActiveCameraMotion());
+    const needOverlay = Boolean(state.needsOverlayUpdate);
+    if (needScene) {
+        const videoTickOnly = !state.chromeDirty;
+        state.chromeDirty = false;
+        state.needsUpdate = false;
+        state.needsSceneUpdate = false;
+        state.needsOverlayUpdate = false;
+        _invokeHookOrWindow('draw', { videoTickOnly });
+    } else if (needOverlay) {
+        state.needsOverlayUpdate = false;
+        _invokeHookOrWindow('drawOverlay');
+    }
+    if (state.needsSceneUpdate || state.needsOverlayUpdate || state.needsUpdate || hasPlayingVideoInViewport() || hasActiveCameraMotion()) {
         scheduleFrame();
     }
 }
@@ -437,6 +663,7 @@ export function syncCanvasChrome() {
     _invokeHookOrWindow('syncGridCellOverlay');
     _invokeHookOrWindow('syncFlowNodeOverlay');
     _invokeHookOrWindow('syncTextListOverlay');
+    _invokeHookOrWindow('syncCropToolbarPosition');
     if (typeof window !== 'undefined') {
         if (window.ComfyGenNodeManager && typeof window.ComfyGenNodeManager.syncAllNodes === 'function') {
             window.ComfyGenNodeManager.syncAllNodes();
@@ -557,19 +784,22 @@ export function _realSyncCanvasMinimap() {
     if (!root || !map || !view || !canvas) return;
     if (!state.items.length) {
         minimapFrame = null;
+        _lastMinimapCache.key = '';
         if (!root.hidden) root.hidden = true;
         return;
     }
     if (root.hidden) root.hidden = false;
 
+    const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
     const tl = screenToWorld({ x: 0, y: 0 });
-    const br = screenToWorld({ x: canvas.width, y: canvas.height });
+    const br = screenToWorld({ x: viewW, y: viewH });
     let minX = Math.min(tl.x, br.x);
     let minY = Math.min(tl.y, br.y);
     let maxX = Math.max(tl.x, br.x);
     let maxY = Math.max(tl.y, br.y);
     for (let i = 0; i < state.items.length; i++) {
-        const box = state.items[i] && state.items[i]._cachedBox;
+        const item = state.items[i];
+        const box = item && !isItemHidden(item) && item._cachedBox;
         if (!box) continue;
         if (box.x < minX) minX = box.x;
         if (box.y < minY) minY = box.y;
@@ -583,27 +813,37 @@ export function _realSyncCanvasMinimap() {
     minimapFrame = { minX, minY, worldW, worldH };
     const mw = map.width;
     const mh = map.height;
-    const mctx = map.getContext('2d');
-    mctx.clearRect(0, 0, mw, mh);
-    mctx.fillStyle = state.accentColor || '#D4A359';
-    for (let i = 0; i < state.items.length; i++) {
-        const box = state.items[i] && state.items[i]._cachedBox;
-        if (!box || box.width <= 0 || box.height <= 0) continue;
-        const x = ((box.x - minX) / worldW) * mw;
-        const y = ((box.y - minY) / worldH) * mh;
-        const w = Math.max(1.5, (box.width / worldW) * mw);
-        const h = Math.max(1.5, (box.height / worldH) * mh);
-        mctx.fillRect(x, y, w, h);
+    const accent = state.accentColor || '#D4A359';
+    const minimapKey = `${Math.round(minX)}:${Math.round(minY)}:${Math.round(worldW)}:${Math.round(worldH)}:${mw}x${mh}:${accent}:${state.items.length}:${state._graphMutationSeq || 0}`;
+    if (_lastMinimapCache.key !== minimapKey) {
+        _lastMinimapCache.key = minimapKey;
+        const mctx = map.getContext('2d');
+        mctx.clearRect(0, 0, mw, mh);
+        mctx.fillStyle = accent;
+        for (let i = 0; i < state.items.length; i++) {
+            const item = state.items[i];
+            const box = item && !isItemHidden(item) && item._cachedBox;
+            if (!box || box.width <= 0 || box.height <= 0) continue;
+            const x = ((box.x - minX) / worldW) * mw;
+            const y = ((box.y - minY) / worldH) * mh;
+            const w = Math.max(1.5, (box.width / worldW) * mw);
+            const h = Math.max(1.5, (box.height / worldH) * mh);
+            mctx.fillRect(x, y, w, h);
+        }
     }
     const pad = 4;
     const vx = ((Math.min(tl.x, br.x) - minX) / worldW) * mw;
     const vy = ((Math.min(tl.y, br.y) - minY) / worldH) * mh;
     const vw = (Math.abs(br.x - tl.x) / worldW) * mw;
     const vh = (Math.abs(br.y - tl.y) / worldH) * mh;
-    view.style.left = (pad + vx) + 'px';
-    view.style.top = (pad + vy) + 'px';
-    view.style.width = Math.max(6, vw) + 'px';
-    view.style.height = Math.max(6, vh) + 'px';
+    const nextLeft = (pad + vx) + 'px';
+    const nextTop = (pad + vy) + 'px';
+    const nextWidth = Math.max(6, vw) + 'px';
+    const nextHeight = Math.max(6, vh) + 'px';
+    if (_lastViewportStyleCache.left !== nextLeft) { _lastViewportStyleCache.left = nextLeft; view.style.left = nextLeft; }
+    if (_lastViewportStyleCache.top !== nextTop) { _lastViewportStyleCache.top = nextTop; view.style.top = nextTop; }
+    if (_lastViewportStyleCache.width !== nextWidth) { _lastViewportStyleCache.width = nextWidth; view.style.width = nextWidth; }
+    if (_lastViewportStyleCache.height !== nextHeight) { _lastViewportStyleCache.height = nextHeight; view.style.height = nextHeight; }
 }
 
 let _syncCanvasMinimapImpl = _realSyncCanvasMinimap;
@@ -620,12 +860,10 @@ export function __setSyncCanvasMinimap(next) {
     _syncCanvasMinimapImpl = typeof next === 'function' ? next : _realSyncCanvasMinimap;
 }
 
-export function panCanvasToWorldPoint(world) {
+export function panCanvasToWorldPoint(world, { animate = false, duration = 200 } = {}) {
     const canvas = _canvasEl();
     if (!world || !canvas) return;
-    state.cameraOffset.x = canvas.width / 2 - world.x;
-    state.cameraOffset.y = canvas.height / 2 - world.y;
-    requestUpdate();
+    animateCameraTo(world, state.cameraZoom || 1, { duration, animate });
 }
 
 export function worldPointOnMinimap(clientX, clientY, frame) {
@@ -639,7 +877,7 @@ export function worldPointOnMinimap(clientX, clientY, frame) {
     return { x: frame.minX + u * frame.worldW, y: frame.minY + v * frame.worldH };
 }
 
-export function syncSnapIndicator(active, shiftKey) {
+export function syncSnapIndicator(active, optsOrShift = false) {
     if (typeof document === 'undefined') return;
     const el = document.getElementById('canvas-snap-indicator');
     if (!el) return;
@@ -647,25 +885,30 @@ export function syncSnapIndicator(active, shiftKey) {
         if (!el.hidden) el.hidden = true;
         return;
     }
-    const snapping = shiftKey ? !state.snapToGrid : state.snapToGrid;
-    const text = snapping
-        ? (shiftKey ? 'Snap on (Shift)' : 'Snap on')
-        : (shiftKey ? 'Snap off (Shift)' : 'Snap off');
+    const opts = (optsOrShift && typeof optsOrShift === 'object')
+        ? optsOrShift
+        : { shiftKey: Boolean(optsOrShift) };
+    const ctrlKey = Boolean(opts.ctrlKey);
+    const shiftKey = Boolean(opts.shiftKey);
+    const isScaling = Boolean(opts.isScaling);
+    let text;
+    if (ctrlKey && shiftKey && !isScaling) text = 'Smart snap + Axis lock';
+    else if (ctrlKey) text = 'Smart snap (Ctrl)';
+    else if (shiftKey && !isScaling) text = 'Axis lock (Shift)';
+    else text = state.snapToGrid ? 'Snap on' : 'Snap off';
     if (el.hidden) el.hidden = false;
     if (el.textContent !== text) el.textContent = text;
 }
 
-export function resetCanvasZoom() {
+export function resetCanvasZoom({ animate = false, duration = 220 } = {}) {
     const canvas = _canvasEl();
     if (!canvas) return;
-    const mid = { x: canvas.width / 2, y: canvas.height / 2 };
-    const before = screenToWorld(mid);
-    state.cameraZoom = 1;
-    const after = screenToWorld(mid);
-    state.cameraOffset.x += after.x - before.x;
-    state.cameraOffset.y += after.y - before.y;
-    syncCanvasChrome();
-    requestUpdate();
+    const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
+    const centerWorld = {
+        x: viewW / 2 - (Number(state.cameraOffset?.x) || 0),
+        y: viewH / 2 - (Number(state.cameraOffset?.y) || 0),
+    };
+    animateCameraTo(centerWorld, 1, { duration, animate });
 }
 
 // ── Templates & Board Creation ──────────────────────────────────────────────
@@ -677,7 +920,8 @@ export function applyCanvasTemplate(kind) {
     if (!project || project.type !== 'moodinfinite' || state.items.length || !canvas) return;
     const accent = state.accentColor || '#D4A359';
     const stamp = Date.now();
-    const mid = screenToWorld({ x: canvas.width / 2, y: canvas.height / 2 });
+    const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
+    const mid = screenToWorld({ x: viewW / 2, y: viewH / 2 });
     const ox = mid.x - 300;
     const oy = mid.y - 90;
     const base = { rotation: 0, isPinned: false, opacity: 1, scaleX: 1, scaleY: 1 };
@@ -946,6 +1190,12 @@ export function _measureTextNoteLayout(measureCtx, item, displayTitle, displayTe
         };
     }
 
+    const fontStatus = (typeof document !== 'undefined' && document.fonts && document.fonts.status) ? document.fonts.status : 'na';
+    const cacheKey = `${safeTitle}\0${safeText}\0${baseSize}\0${safeFont}\0${Math.round(innerW * 100)}\0${fontStatus}`;
+    if (item && item._textLayoutCache && item._textLayoutCache.key === cacheKey) {
+        return item._textLayoutCache.layout;
+    }
+
     measureCtx.save();
     try {
         let relY = 35;
@@ -1007,7 +1257,7 @@ export function _measureTextNoteLayout(measureCtx, item, displayTitle, displayTe
             };
         });
 
-        return {
+        const layout = {
             pX,
             innerW,
             safeFont,
@@ -1016,6 +1266,12 @@ export function _measureTextNoteLayout(measureCtx, item, displayTitle, displayTe
             parsedBodyLines,
             necessaryHeight: Math.ceil(relY + 15),
         };
+        try {
+            if (item && typeof item === 'object' && !Object.isFrozen(item)) {
+                item._textLayoutCache = { key: cacheKey, layout };
+            }
+        } catch (_) {}
+        return layout;
     } finally {
         measureCtx.restore();
     }
@@ -1203,9 +1459,6 @@ export function getItemPorts(e) {
         const w = (Number.isFinite(e.width) && e.width > 0) ? e.width : 340;
         const ex = Number.isFinite(e.x) ? e.x : 0;
         const ey = Number.isFinite(e.y) ? e.y : 0;
-        const domEl = typeof document !== 'undefined' ? document.getElementById(`gen-dom-${e.id}`) : null;
-        const zoom = state.cameraZoom || 1;
-
         const wfId = typeof e.workflowId === 'string' ? e.workflowId : '';
         const isEditWf = wfId === 'qwen-image-2.1-edit';
         const isRemoveBgWf = wfId === 'qwen-image-2.1-remove-bg';
@@ -1217,32 +1470,51 @@ export function getItemPorts(e) {
         let seedY = null;
         let nodeHeight = (Number.isFinite(e.height) && e.height > 0) ? e.height : 340;
 
-        if (domEl) {
-            const rect = domEl.getBoundingClientRect();
-            if (rect.height > 0) {
-                nodeHeight = rect.height / zoom;
-            }
-            if (hasRef) {
-                const refSec = domEl.querySelector('.gen-node-refs-section');
-                if (refSec && refSec.offsetParent !== null) {
-                    refY = refSec.offsetTop + refSec.offsetHeight / 2;
+        const cachedOffsets = e._cachedPortOffsets;
+        if (cachedOffsets && cachedOffsets.workflowId === wfId) {
+            nodeHeight = cachedOffsets.nodeHeight;
+            refY = cachedOffsets.refY;
+            promptY = cachedOffsets.promptY;
+            seedY = cachedOffsets.seedY;
+        } else {
+            const domEl = typeof document !== 'undefined' ? document.getElementById(`gen-dom-${e.id}`) : null;
+            const zoom = state.cameraZoom || 1;
+            let measuredDom = false;
+
+            if (domEl && domEl.style.display !== 'none') {
+                const rect = domEl.getBoundingClientRect();
+                if (rect.height > 0) {
+                    nodeHeight = rect.height / zoom;
+                    measuredDom = true;
+                }
+                if (hasRef) {
+                    const refSec = domEl.querySelector('.gen-node-refs-section');
+                    if (refSec && refSec.offsetParent !== null) {
+                        refY = refSec.offsetTop + refSec.offsetHeight / 2;
+                    }
+                }
+                if (hasPrompt) {
+                    const pWrap = domEl.querySelector('.gen-node-prompt-wrap');
+                    if (pWrap && pWrap.offsetParent !== null) {
+                        promptY = pWrap.offsetTop + pWrap.offsetHeight / 2;
+                    }
+                }
+                const sRow = domEl.querySelector('.gen-node-seed-row');
+                if (sRow && sRow.offsetParent !== null) {
+                    seedY = sRow.offsetTop + sRow.offsetHeight / 2;
                 }
             }
-            if (hasPrompt) {
-                const pWrap = domEl.querySelector('.gen-node-prompt-wrap');
-                if (pWrap && pWrap.offsetParent !== null) {
-                    promptY = pWrap.offsetTop + pWrap.offsetHeight / 2;
-                }
-            }
-            const sRow = domEl.querySelector('.gen-node-seed-row');
-            if (sRow && sRow.offsetParent !== null) {
-                seedY = sRow.offsetTop + sRow.offsetHeight / 2;
+
+            if (hasRef && refY == null) refY = 110;
+            if (hasPrompt && promptY == null) promptY = hasRef ? 190 : 115;
+            if (seedY == null) seedY = hasRef ? (hasPrompt ? 280 : 190) : (hasPrompt ? 195 : 120);
+
+            if (measuredDom) {
+                try {
+                    e._cachedPortOffsets = { workflowId: wfId, nodeHeight, refY, promptY, seedY };
+                } catch (_) {}
             }
         }
-
-        if (hasRef && refY == null) refY = 110;
-        if (hasPrompt && promptY == null) promptY = hasRef ? 190 : 115;
-        if (seedY == null) seedY = hasRef ? (hasPrompt ? 280 : 190) : (hasPrompt ? 195 : 120);
 
         const ports = [];
         if (hasRef && refY != null) {
@@ -1389,6 +1661,13 @@ export function createSimpleConnector(source, target) {
 
 export function findItemAndGroupRecursively(id, arr, currentGroup = null) {
     if (!Array.isArray(arr)) return null;
+    if (arr === state.items && currentGroup === null) {
+        if (spatialIndex._lastItemsRef !== state.items || spatialIndex._lastItemsLen !== state.items.length) {
+            syncSpatialIndex();
+        }
+        const indexed = spatialIndex.findById(id);
+        if (indexed) return indexed;
+    }
     for (const item of arr) {
         if (!item || typeof item !== 'object') continue;
         if (item.id === id) return { item, group: currentGroup };
@@ -1638,7 +1917,7 @@ export function getEventLocation(e) {
     if (!e) return { x: 0, y: 0 };
     const canvas = _canvasEl();
     if (!canvas) return { x: 0, y: 0 };
-    const rect = canvas.getBoundingClientRect();
+    const rect = getCachedCanvasRect();
     return {
         x: (e.clientX || (e.touches && e.touches[0] ? e.touches[0].clientX : 0)) - rect.left,
         y: (e.clientY || (e.touches && e.touches[0] ? e.touches[0].clientY : 0)) - rect.top,
@@ -1668,6 +1947,7 @@ export function resetBoard() {
     e.data.accentColor = '#D4A359';
     e.data.gridColor = '#F4F1EA';
     state.items = e.data.items;
+    state._graphMutationSeq = (state._graphMutationSeq || 0) + 1;
     HistoryManager.resetScope('board:' + String(e.id), null);
     markBoardDirty(e.id);
     pruneUnusedMediaCaches();
@@ -1687,6 +1967,7 @@ export function addItemToLayeredItems(item) {
             state.items.splice(firstCommentIdx, 0, item);
         }
     }
+    state._graphMutationSeq = (state._graphMutationSeq || 0) + 1;
 }
 
 export function reorderSelectedToFront() {
@@ -1699,6 +1980,7 @@ export function reorderSelectedToFront() {
     const selectedRegular = selected.filter((s) => s.type !== 'comment');
     const selectedComments = selected.filter((s) => s.type === 'comment');
     state.items = [...otherRegular, ...selectedRegular, ...otherComments, ...selectedComments];
+    state._graphMutationSeq = (state._graphMutationSeq || 0) + 1;
     return true;
 }
 
@@ -2273,9 +2555,7 @@ export function ungroupSelectedItems() {
 export function screenToWorld(e, yArg) {
     const pt = (typeof e === 'number' && typeof yArg === 'number') ? { x: e, y: yArg } : e;
     if (!pt) return { x: 0, y: 0 };
-    const canvas = _canvasEl();
-    const w = canvas ? canvas.width : 0;
-    const h = canvas ? canvas.height : 0;
+    const { width: w, height: h } = getCanvasViewSize();
     const zoom = state.cameraZoom || 1;
     return {
         x: (pt.x - w / 2) / zoom - state.cameraOffset.x + w / 2,
@@ -2286,9 +2566,7 @@ export function screenToWorld(e, yArg) {
 export function worldToScreen(e, yArg) {
     const pt = (typeof e === 'number' && typeof yArg === 'number') ? { x: e, y: yArg } : e;
     if (!pt) return { x: 0, y: 0 };
-    const canvas = _canvasEl();
-    const w = canvas ? canvas.width : 0;
-    const h = canvas ? canvas.height : 0;
+    const { width: w, height: h } = getCanvasViewSize();
     const zoom = state.cameraZoom || 1;
     return {
         x: (pt.x + state.cameraOffset.x - w / 2) * zoom + w / 2,
@@ -2319,20 +2597,35 @@ export function reattachImages(e, t) {
     }
 }
 
+export function _isImageInCropBarMode(item) {
+    return Boolean(
+        item
+        && item.type === 'image'
+        && !item.isPinned
+        && (
+            state.editingCropItem === item
+            || (!state.activeGizmo && !state.isDraggingConnector && state.selectedItems.length === 1 && state.selectedItems[0] === item)
+        )
+    );
+}
+
 export function getHoveredPort(mousePos) {
     const zoom = state.cameraZoom || 1;
     const hitRadius = 15 / zoom;
     if (state.hoveredItem || state.selectedItems.length > 0) {
         const itemToCheck = state.hoveredItem || state.selectedItems[0];
-        const ports = getItemPorts(itemToCheck);
-        for (const p of ports) {
-            if (Math.hypot(p.x - mousePos.x, p.y - mousePos.y) <= hitRadius) {
-                return p;
+        if (!_isImageInCropBarMode(itemToCheck)) {
+            const ports = getItemPorts(itemToCheck);
+            for (const p of ports) {
+                if (Math.hypot(p.x - mousePos.x, p.y - mousePos.y) <= hitRadius) {
+                    return p;
+                }
             }
         }
     }
     for (let i = state.items.length - 1; i >= 0; i--) {
         const item = state.items[i];
+        if (_isImageInCropBarMode(item)) continue;
         const ports = getItemPorts(item);
         for (const p of ports) {
             if (Math.hypot(p.x - mousePos.x, p.y - mousePos.y) <= hitRadius) {
@@ -2346,36 +2639,60 @@ export function getHoveredPort(mousePos) {
 export function getHoveredConnector(mousePos) {
     if (!mousePos || !Number.isFinite(mousePos.x) || !Number.isFinite(mousePos.y)) return null;
     const hitRadius = 10 / (state.cameraZoom || 1);
-    for (let i = state.items.length - 1; i >= 0; i--) {
-        const item = state.items[i];
-        if (item && item.type === 'connector' && Array.isArray(item.route)) {
-            for (let j = 0; j < item.route.length - 1; j++) {
-                const p1 = item.route[j];
-                const p2 = item.route[j + 1];
-                if (!p1 || !p2 || typeof p1 !== 'object' || typeof p2 !== 'object') continue;
-                if (!Number.isFinite(p1.x) || !Number.isFinite(p1.y) || !Number.isFinite(p2.x) || !Number.isFinite(p2.y)) continue;
+    syncSpatialIndex();
+    const connectors = spatialIndex.getConnectors();
+    for (let i = connectors.length - 1; i >= 0; i--) {
+        const item = connectors[i];
+        if (!item || isItemHidden(item) || !Array.isArray(item.route)) continue;
+        for (let j = 0; j < item.route.length - 1; j++) {
+            const p1 = item.route[j];
+            const p2 = item.route[j + 1];
+            if (!p1 || !p2 || typeof p1 !== 'object' || typeof p2 !== 'object') continue;
+            if (!Number.isFinite(p1.x) || !Number.isFinite(p1.y) || !Number.isFinite(p2.x) || !Number.isFinite(p2.y)) continue;
 
-                const l2 = (p1.x - p2.x) ** 2 + (p1.y - p2.y) ** 2;
-                if (l2 === 0) continue;
-                let t = ((mousePos.x - p1.x) * (p2.x - p1.x) + (mousePos.y - p1.y) * (p2.y - p1.y)) / l2;
-                t = Math.max(0, Math.min(1, t));
-                const projX = p1.x + t * (p2.x - p1.x);
-                const projY = p1.y + t * (p2.y - p1.y);
+            const l2 = (p1.x - p2.x) ** 2 + (p1.y - p2.y) ** 2;
+            if (l2 === 0) continue;
+            let t = ((mousePos.x - p1.x) * (p2.x - p1.x) + (mousePos.y - p1.y) * (p2.y - p1.y)) / l2;
+            t = Math.max(0, Math.min(1, t));
+            const projX = p1.x + t * (p2.x - p1.x);
+            const projY = p1.y + t * (p2.y - p1.y);
 
-                if (Math.hypot(mousePos.x - projX, mousePos.y - projY) <= hitRadius) {
-                    return item;
-                }
+            if (Math.hypot(mousePos.x - projX, mousePos.y - projY) <= hitRadius) {
+                return item;
             }
         }
     }
     return null;
 }
 
+export function getArrowCurveGeometry(item) {
+    const sx = Number(item?.startX) || 0;
+    const sy = Number(item?.startY) || 0;
+    const ex = Number(item?.endX) || 0;
+    const ey = Number(item?.endY) || 0;
+    const dx = ex - sx;
+    const dy = ey - sy;
+    const len = Math.hypot(dx, dy);
+    const bend = Number.isFinite(Number(item?.curveOffset)) ? Number(item.curveOffset) : 0;
+    const nx = len > 1e-4 ? -dy / len : 0;
+    const ny = len > 1e-4 ? dx / len : -1;
+    const midX = (sx + ex) / 2 + nx * bend;
+    const midY = (sy + ey) / 2 + ny * bend;
+    const cpX = (sx + ex) / 2 + nx * (bend * 2);
+    const cpY = (sy + ey) / 2 + ny * (bend * 2);
+    const endAngle = Math.abs(bend) > 0.5 ? Math.atan2(ey - cpY, ex - cpX) : Math.atan2(dy, dx);
+    return { sx, sy, ex, ey, dx, dy, len, bend, nx, ny, midX, midY, cpX, cpY, endAngle };
+}
+
 export function getItemAtPosition(pos) {
     if (!pos) return null;
     const zoom = state.cameraZoom || 1;
+    syncSpatialIndex();
+    const candidates = spatialIndex.queryPoint(pos.x, pos.y, 12 / zoom);
+    const frames = spatialIndex.getFrames();
+
     const checkItem = (item) => {
-        if (!item || item.isHidden) return null;
+        if (!item || isItemHidden(item)) return null;
         const headerExtra = item.type === 'frame' ? (26 / zoom) : 0;
         const bbox = getItemBoundingBox(item);
         if (pos.x >= bbox.x && pos.x <= bbox.x + bbox.width && pos.y >= bbox.y - headerExtra && pos.y <= bbox.y + bbox.height) {
@@ -2390,7 +2707,7 @@ export function getItemAtPosition(pos) {
                 if (Array.isArray(item.items)) {
                     for (let i = item.items.length - 1; i >= 0; i--) {
                         const subItem = item.items[i];
-                        if (!subItem || typeof subItem !== 'object') continue;
+                        if (!subItem || typeof subItem !== 'object' || isItemHidden(subItem)) continue;
                         const subBox = getItemBoundingBox(subItem);
                         if (localX >= subBox.x && localX <= subBox.x + subBox.width && localY >= subBox.y && localY <= subBox.y + subBox.height) return item;
                     }
@@ -2401,14 +2718,32 @@ export function getItemAtPosition(pos) {
                 if (pos.x >= bboxExt.x - 10 / zoom && pos.x <= bboxExt.x + bboxExt.width + 10 / zoom && pos.y >= bboxExt.y - 10 / zoom && pos.y <= bboxExt.y + bboxExt.height + 10 / zoom) {
                     if (item.type === 'stroke') {
                         if (Array.isArray(item.points)) {
+                            const strokeThresh = Math.max(10 / zoom, ((Number(item.strokeWidth) || 6) * 0.5) + 4 / zoom);
                             for (let i = 0; i < item.points.length - 1; i++) {
                                 const p1 = item.points[i], p2 = item.points[i + 1];
                                 if (!p1 || !p2 || typeof p1 !== 'object' || typeof p2 !== 'object') continue;
-                                if (Math.sqrt(distToSegmentSquared(pos, p1, p2)) < 10 / zoom) return item;
+                                if (!Number.isFinite(Number(p1.x)) || !Number.isFinite(Number(p1.y)) || !Number.isFinite(Number(p2.x)) || !Number.isFinite(Number(p2.y))) continue;
+                                if (Math.sqrt(distToSegmentSquared(pos, p1, p2)) < strokeThresh) return item;
                             }
                         }
                     } else if (item.type === 'arrow' || item.type === 'measure') {
-                        if (Math.sqrt(distToSegmentSquared(pos, { x: item.startX, y: item.startY }, { x: item.endX, y: item.endY })) < 10 / zoom) return item;
+                        if (item.type === 'arrow' && Math.abs(Number(item.curveOffset) || 0) > 1) {
+                            const g = getArrowCurveGeometry(item);
+                            let prev = { x: g.sx, y: g.sy };
+                            const threshSq = Math.pow(10 / zoom, 2);
+                            for (let seg = 1; seg <= 10; seg++) {
+                                const t = seg / 10;
+                                const inv = 1 - t;
+                                const cur = {
+                                    x: inv * inv * g.sx + 2 * inv * t * g.cpX + t * t * g.ex,
+                                    y: inv * inv * g.sy + 2 * inv * t * g.cpY + t * t * g.ey,
+                                };
+                                if (distToSegmentSquared(pos, prev, cur) < threshSq) return item;
+                                prev = cur;
+                            }
+                        } else if (Math.sqrt(distToSegmentSquared(pos, { x: item.startX, y: item.startY }, { x: item.endX, y: item.endY })) < 10 / zoom) {
+                            return item;
+                        }
                     }
                 }
             } else if (item.type === 'reroute') {
@@ -2446,29 +2781,28 @@ export function getItemAtPosition(pos) {
         }
         return null;
     };
-    for (let t = state.items.length - 1; t >= 0; t--) {
-        const it = state.items[t];
-        if (!it || it.isHidden) continue;
+
+    for (let t = candidates.length - 1; t >= 0; t--) {
+        const it = candidates[t];
+        if (!it || isItemHidden(it)) continue;
         if (it.type === 'comment') {
             const res = checkItem(it);
             if (res) return res;
         }
     }
-    for (let t = state.items.length - 1; t >= 0; t--) {
-        const it = state.items[t];
-        if (!it || it.isHidden) continue;
+    for (let t = candidates.length - 1; t >= 0; t--) {
+        const it = candidates[t];
+        if (!it || isItemHidden(it)) continue;
         if (it.type !== 'comment' && it.type !== 'frame') {
             const res = checkItem(it);
             if (res) return res;
         }
     }
-    for (let t = state.items.length - 1; t >= 0; t--) {
-        const it = state.items[t];
-        if (!it || it.isHidden) continue;
-        if (it.type === 'frame') {
-            const res = checkItem(it);
-            if (res) return res;
-        }
+    for (let t = frames.length - 1; t >= 0; t--) {
+        const it = frames[t];
+        if (!it || isItemHidden(it)) continue;
+        const res = checkItem(it);
+        if (res) return res;
     }
     return null;
 }
@@ -2496,10 +2830,58 @@ export function getGizmoAtPosition(e) {
 export function getArrowHandleAtPosition(e) {
     if (!e || state.selectedItems.length !== 1) return null;
     const t = state.selectedItems[0];
-    if (t.isPinned || (t.type !== 'arrow' && t.type !== 'measure')) return null;
-    const o = 12 / (state.cameraZoom || 1);
+    if (!t || t.isPinned || (t.type !== 'arrow' && t.type !== 'measure')) return null;
+    const zoom = state.cameraZoom || 1;
+    const o = 12 / zoom;
     if (Math.hypot(e.x - t.startX, e.y - t.startY) < o) return 'start';
     if (Math.hypot(e.x - t.endX, e.y - t.endY) < o) return 'end';
+    if (t.type === 'arrow') {
+        const g = getArrowCurveGeometry(t);
+        if (g.len >= 24 / zoom && Math.hypot(e.x - g.midX, e.y - g.midY) < o) return 'bend';
+    }
+    return null;
+}
+
+export function getCropHandleAtPosition(pos) {
+    if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return null;
+    const item = state.editingCropItem
+        || (state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' && !state.activeGizmo ? state.selectedItems[0] : null);
+    if (!item || item.isPinned || item.type !== 'image') return null;
+    const zoom = state.cameraZoom || 1;
+    const w = Number(item.width) || 0;
+    const h = Number(item.height) || 0;
+    const sx = Number(item.scaleX) || 1;
+    const sy = Number(item.scaleY) || 1;
+    const hw = Math.abs(w * sx) / 2;
+    const hh = Math.abs(h * sy) / 2;
+    if (hw < 8 || hh < 8) return null;
+    const cx = (Number(item.x) || 0) + w / 2;
+    const cy = (Number(item.y) || 0) + h / 2;
+    const rot = -(Number(item.rotation) || 0);
+    const cos = Math.cos(rot), sin = Math.sin(rot);
+    const dx = pos.x - cx, dy = pos.y - cy;
+    const lx = dx * cos - dy * sin;
+    const ly = dx * sin + dy * cos;
+
+    const edgeHit = 10 / zoom;
+    const cornerHit = 12 / zoom;
+    const isEditing = state.editingCropItem === item;
+
+    if (isEditing) {
+        if (Math.hypot(lx + hw, ly + hh) <= cornerHit) return 'nw';
+        if (Math.hypot(lx - hw, ly + hh) <= cornerHit) return 'ne';
+        if (Math.hypot(lx + hw, ly - hh) <= cornerHit) return 'sw';
+        if (Math.hypot(lx - hw, ly - hh) <= cornerHit) return 'se';
+    }
+
+    const barHalfW = isEditing ? hw : Math.max(8 / zoom, Math.min(24 / zoom, hw * 0.45));
+    const barHalfH = isEditing ? hh : Math.max(8 / zoom, Math.min(24 / zoom, hh * 0.45));
+    if (Math.abs(lx) <= barHalfW && Math.abs(ly + hh) <= edgeHit) return 'n';
+    if (Math.abs(lx) <= barHalfW && Math.abs(ly - hh) <= edgeHit) return 's';
+    if (Math.abs(ly) <= barHalfH && Math.abs(lx + hw) <= edgeHit) return 'w';
+    if (Math.abs(ly) <= barHalfH && Math.abs(lx - hw) <= edgeHit) return 'e';
+
+    if (isEditing && Math.abs(lx) <= hw && Math.abs(ly) <= hh) return 'pan';
     return null;
 }
 
@@ -2610,14 +2992,32 @@ function _realGetItemBoundingBox(item) {
                 maxX = Math.max(maxX, px);
                 maxY = Math.max(maxY, py);
             });
-            box = hasValidPt
-                ? { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) }
-                : { x: Number(item.x) || 0, y: Number(item.y) || 0, width: 0, height: 0 };
+            if (hasValidPt) {
+                const strokePad = Math.max(2, (Number(item.strokeWidth) || 6) * 0.6);
+                box = {
+                    x: minX - strokePad,
+                    y: minY - strokePad,
+                    width: Math.max(1, (maxX - minX) + strokePad * 2),
+                    height: Math.max(1, (maxY - minY) + strokePad * 2),
+                };
+            } else {
+                box = { x: Number(item.x) || 0, y: Number(item.y) || 0, width: 0, height: 0 };
+            }
         } else {
             box = { x: Number(item.x) || 0, y: Number(item.y) || 0, width: 0, height: 0 };
         }
     } else if (item.type === 'arrow' || item.type === 'measure') {
-        box = { x: Math.min(item.startX, item.endX), y: Math.min(item.startY, item.endY), width: Math.abs(item.startX - item.endX), height: Math.abs(item.startY - item.endY) };
+        if (item.type === 'arrow' && Math.abs(Number(item.curveOffset) || 0) > 0.5) {
+            const g = getArrowCurveGeometry(item);
+            const pad = 6;
+            const minX = Math.min(g.sx, g.ex, g.midX) - pad;
+            const minY = Math.min(g.sy, g.ey, g.midY) - pad;
+            const maxX = Math.max(g.sx, g.ex, g.midX) + pad;
+            const maxY = Math.max(g.sy, g.ey, g.midY) + pad;
+            box = { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+        } else {
+            box = { x: Math.min(item.startX, item.endX), y: Math.min(item.startY, item.endY), width: Math.abs(item.startX - item.endX), height: Math.abs(item.startY - item.endY) };
+        }
     } else if (item.type === 'text') {
         const { modelW, modelH, renderW, renderH } = _getTextNoteRenderDims(item);
         const itemX = Number.isFinite(Number(item.x)) ? Number(item.x) : 0;
@@ -2723,19 +3123,45 @@ export function adjustZoom(e, t) {
     const evLoc = getEventLocation(e);
     if (!evLoc) return;
     markCanvasNavigating();
+    const baseZoom = state._wheelZoomTarget ? state._wheelZoomTarget.targetZoom : state.cameraZoom;
+    const targetZoom = clampCameraZoom(baseZoom * (1 + t));
+
+    if (prefersReducedMotion() || !e || e.isTrusted === false) {
+        stopCameraMotion();
+        const o = screenToWorld(evLoc);
+        state.cameraZoom = targetZoom;
+        const a = screenToWorld(evLoc);
+        state.cameraOffset.x += a.x - o.x;
+        state.cameraOffset.y += a.y - o.y;
+        requestUpdate();
+        return;
+    }
+
+    state._cameraAnim = null;
+    state._cameraInertia = null;
     const o = screenToWorld(evLoc);
-    state.cameraZoom = clampCameraZoom(state.cameraZoom * (1 + t));
+    const curLog = Math.log(Math.max(1e-4, state.cameraZoom || 1));
+    const tgtLog = Math.log(Math.max(1e-4, targetZoom));
+    const stepZoom = clampCameraZoom(Math.exp(curLog + (tgtLog - curLog) * 0.45));
+    state.cameraZoom = stepZoom;
     const a = screenToWorld(evLoc);
     state.cameraOffset.x += a.x - o.x;
     state.cameraOffset.y += a.y - o.y;
+    state._wheelZoomTarget = {
+        targetZoom,
+        anchorScreen: { x: evLoc.x, y: evLoc.y },
+        lastTime: _nowMs(),
+    };
     requestUpdate();
 }
 
 export function centerView() {
+    stopCameraMotion();
     const canvas = _canvasEl();
+    const { width: viewW, height: viewH } = getCanvasViewSize(canvas);
     state.cameraZoom = 1;
-    state.cameraOffset.x = canvas ? canvas.width / 2 : 0;
-    state.cameraOffset.y = canvas ? canvas.height / 2 : 0;
+    state.cameraOffset.x = viewW / 2;
+    state.cameraOffset.y = viewH / 2;
     showToast('View centered.');
     requestUpdate();
 }
@@ -2754,9 +3180,10 @@ export function fitChromeRect(el) {
 export function computeFitSafeRect() {
     const canvas = _canvasEl();
     if (!canvas) return { left: 32, top: 32, width: 800, height: 600, bufW: 800, bufH: 600 };
-    const canvasRect = canvas.getBoundingClientRect();
-    const viewW = canvasRect.width || canvas.clientWidth || canvas.width;
-    const viewH = canvasRect.height || canvas.clientHeight || canvas.height;
+    const canvasRect = getCachedCanvasRect();
+    const viewSize = getCanvasViewSize(canvas);
+    const viewW = canvasRect.width || viewSize.width || canvas.clientWidth || canvas.width;
+    const viewH = canvasRect.height || viewSize.height || canvas.clientHeight || canvas.height;
     const originX = canvasRect.width ? canvasRect.left : 0;
     const originY = canvasRect.height ? canvasRect.top : 0;
     const GAP = 20;
@@ -2837,8 +3264,8 @@ export function computeFitSafeRect() {
         padTop = room * (padTop / sum);
         padBottom = room - padTop;
     }
-    const bufW = canvas.width || viewW;
-    const bufH = canvas.height || viewH;
+    const bufW = viewSize.width || viewW;
+    const bufH = viewSize.height || viewH;
     const toBufX = viewW > 0 ? bufW / viewW : 1;
     const toBufY = viewH > 0 ? bufH / viewH : 1;
     return {
@@ -2851,7 +3278,7 @@ export function computeFitSafeRect() {
     };
 }
 
-export function focusOnSelection() {
+export function focusOnSelection({ animate = false, duration = 240 } = {}) {
     const targets = state.selectedItems.length > 0 ? state.selectedItems : state.items;
     if (targets.length === 0) { centerView(); return; }
     const dropBoxCache = (item) => {
@@ -2869,20 +3296,42 @@ export function focusOnSelection() {
     const scaleY = safe.height / Math.max(1, bbox.height);
     let zoom = Math.min(scaleX, scaleY);
     if (!Number.isFinite(zoom) || zoom <= 0) zoom = 1;
-    state.cameraZoom = Math.min(MAX_ZOOM, Math.max(1e-4, zoom));
+    const targetZoom = Math.min(MAX_ZOOM, Math.max(1e-4, zoom));
 
     const centerX = bbox.x + bbox.width / 2;
     const centerY = bbox.y + bbox.height / 2;
     const safeCenterX = safe.left + safe.width / 2;
     const safeCenterY = safe.top + safe.height / 2;
-    state.cameraOffset.x = (safeCenterX - safe.bufW / 2) / state.cameraZoom + safe.bufW / 2 - centerX;
-    state.cameraOffset.y = (safeCenterY - safe.bufH / 2) / state.cameraZoom + safe.bufH / 2 - centerY;
-    requestUpdate();
+    const targetOffsetX = (safeCenterX - safe.bufW / 2) / targetZoom + safe.bufW / 2 - centerX;
+    const targetOffsetY = (safeCenterY - safe.bufH / 2) / targetZoom + safe.bufH / 2 - centerY;
+    const targetWorldCenter = {
+        x: safe.bufW / 2 - targetOffsetX,
+        y: safe.bufH / 2 - targetOffsetY,
+    };
+    animateCameraTo(targetWorldCenter, targetZoom, { duration, animate });
 }
 
 export function setupCanvasCoreListeners() {
     if (_canvasCoreListenersBound || typeof document === 'undefined') return;
     _canvasCoreListenersBound = true;
+
+    if (typeof window !== 'undefined') {
+        window.addEventListener('scroll', invalidateCanvasRect, { passive: true });
+        let _dprMql = null;
+        const watchDpr = () => {
+            if (typeof window.matchMedia !== 'function') return;
+            const cur = window.devicePixelRatio || 1;
+            const mql = window.matchMedia(`(resolution: ${cur}dppx)`);
+            const onDprChange = () => {
+                resizeCanvas();
+                watchDpr();
+            };
+            _dprMql = mql;
+            if (typeof mql.addEventListener === 'function') mql.addEventListener('change', onDprChange, { once: true });
+            else if (typeof mql.addListener === 'function') mql.addListener(onDprChange);
+        };
+        watchDpr();
+    }
 
     const canvasMinimap = document.getElementById('canvas-minimap');
     if (canvasMinimap) {
@@ -2893,17 +3342,18 @@ export function setupCanvasCoreListeners() {
             e.stopPropagation();
             dragFrame = minimapFrame;
             try { canvasMinimap.setPointerCapture(e.pointerId); } catch (_) {}
-            panCanvasToWorldPoint(worldPointOnMinimap(e.clientX, e.clientY, dragFrame));
+            panCanvasToWorldPoint(worldPointOnMinimap(e.clientX, e.clientY, dragFrame), { animate: Boolean(e.isTrusted) });
         });
         canvasMinimap.addEventListener('pointermove', (e) => {
             if (!dragFrame) return;
-            panCanvasToWorldPoint(worldPointOnMinimap(e.clientX, e.clientY, dragFrame));
+            panCanvasToWorldPoint(worldPointOnMinimap(e.clientX, e.clientY, dragFrame), { animate: false });
         });
         const endMinimapDrag = () => { dragFrame = null; };
         canvasMinimap.addEventListener('pointerup', endMinimapDrag);
         canvasMinimap.addEventListener('pointercancel', endMinimapDrag);
         if (typeof window !== 'undefined') {
             window.addEventListener('resize', () => {
+                invalidateCanvasRect();
                 _invokeHookOrWindow('markToolbarSizeDirty');
                 updateMobileBottomToolbarHeight();
                 updateHScrollOverflowHints();
@@ -2914,9 +3364,16 @@ export function setupCanvasCoreListeners() {
             const leftBar = document.getElementById('left-bar');
             if (leftBar) {
                 new ResizeObserver(() => {
+                    invalidateCanvasRect();
                     updateMobileBottomToolbarHeight();
                     updateHScrollOverflowHints();
                 }).observe(leftBar);
+            }
+            const contentArea = document.getElementById('content-area');
+            if (contentArea) {
+                new ResizeObserver(() => {
+                    invalidateCanvasRect();
+                }).observe(contentArea);
             }
         }
         updateMobileBottomToolbarHeight();
@@ -2924,12 +3381,14 @@ export function setupCanvasCoreListeners() {
     }
 
     const canvasZoomReadout = document.getElementById('canvas-zoom-readout');
-    if (canvasZoomReadout) canvasZoomReadout.addEventListener('click', resetCanvasZoom);
+    if (canvasZoomReadout) {
+        canvasZoomReadout.addEventListener('click', (ev) => resetCanvasZoom({ animate: Boolean(ev && ev.isTrusted) }));
+    }
 
     const canvasFitViewBtn = document.getElementById('canvas-fit-view-btn');
     if (canvasFitViewBtn) {
-        canvasFitViewBtn.addEventListener('click', () => {
-            focusOnSelection();
+        canvasFitViewBtn.addEventListener('click', (ev) => {
+            focusOnSelection({ animate: Boolean(ev && ev.isTrusted) });
             syncCanvasChrome();
         });
     }
