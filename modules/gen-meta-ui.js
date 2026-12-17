@@ -1,6 +1,7 @@
 // Layer 3 (Rank R31) — Generation Metadata Side Panel, Search Filter & Share Export Dialog (<dialog>)
 // Imports strictly <= R22 (state, ui-modals, storage, history, bundle). Uses callHook for canvas updates.
 
+import { t } from './i18n.js';
 import {
     state,
     dom,
@@ -69,7 +70,7 @@ export function syncGenMetaSearchVisibility() {
     const show = !isShareReadOnly() && !!(project && project.type === 'moodinfinite' && moodboardHasImageCard(state.items));
     form.hidden = !show;
     if (!show && form.contains(document.activeElement)) {
-        const fallback = document.getElementById('select-tool-btn');
+        const fallback = document.getElementById('pointer-tools-btn') || document.getElementById('select-tool-btn');
         if (fallback && typeof fallback.focus === 'function') fallback.focus();
     }
 }
@@ -309,10 +310,10 @@ export function closeGenMetaPanel() {
 
 export function copyGenMetaText(text) {
     if (!text) {
-        showToast('No hay nada para copiar.', 'error');
+        showToast(t('nothingToCopy'), 'error');
         return;
     }
-    const done = () => showToast('Copiado.');
+    const done = () => showToast(t('copiedShort'));
     const fallback = () => {
         if (typeof document === 'undefined') return;
         const area = document.createElement('textarea');
@@ -326,7 +327,7 @@ export function copyGenMetaText(text) {
             document.execCommand('copy');
             done();
         } catch (_err) {
-            showToast('No se pudo copiar.', 'error');
+            showToast(t('copyFailed'), 'error');
         }
         area.remove();
     };

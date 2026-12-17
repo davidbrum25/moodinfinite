@@ -60,6 +60,7 @@ import {
     positionNewBoardPanel,
 } from './projects.js';
 import { computeTableDimensions } from './canvas-widgets.js';
+import { t } from './i18n.js';
 
 export const spatialIndex = new SpatialHashGrid(512);
 let minimapFrame = null;
@@ -82,6 +83,10 @@ function _canvasEl() {
 
 function _overlayCanvasEl() {
     return dom.overlayCanvas || (typeof document !== 'undefined' ? document.getElementById('moodboard-overlay-canvas') : null);
+}
+
+function _laserCanvasEl() {
+    return dom.laserCanvas || (typeof document !== 'undefined' ? document.getElementById('moodboard-laser-canvas') : null);
 }
 
 function _ctx2d() {
@@ -360,13 +365,15 @@ export function resizeCanvas() {
     const targetW = Math.round(i * dpr);
     const targetH = Math.round(r * dpr);
     const overlay = _overlayCanvasEl();
+    const laser = _laserCanvasEl();
     if (
         state.canvasCssWidth === i &&
         state.canvasCssHeight === r &&
         state.canvasDpr === dpr &&
         canvas.width === targetW &&
         canvas.height === targetH &&
-        (!overlay || (overlay.width === targetW && overlay.height === targetH))
+        (!overlay || (overlay.width === targetW && overlay.height === targetH)) &&
+        (!laser || (laser.width === targetW && laser.height === targetH))
     ) {
         return;
     }
@@ -385,6 +392,12 @@ export function resizeCanvas() {
         overlay.height = targetH;
         overlay.style.width = `${i}px`;
         overlay.style.height = `${r}px`;
+    }
+    if (laser) {
+        laser.width = targetW;
+        laser.height = targetH;
+        laser.style.width = `${i}px`;
+        laser.style.height = `${r}px`;
     }
     invalidateCanvasRect();
     requestUpdate();
@@ -636,6 +649,17 @@ export function gameLoop() {
     }
 }
 
+function _syncViewNavButtons() {
+    if (typeof document === 'undefined') return;
+    const centerSelectedBtn = dom.centerSelectedBtn || document.getElementById('center-selected-btn');
+    if (!centerSelectedBtn) return;
+    const hasSel = Array.isArray(state.selectedItems) && state.selectedItems.length > 0;
+    centerSelectedBtn.setAttribute('aria-disabled', hasSel ? 'false' : 'true');
+    const label = t(hasSel ? 'focusObject' : 'focusObjectEmpty');
+    centerSelectedBtn.title = label;
+    centerSelectedBtn.setAttribute('aria-label', label);
+}
+
 export function syncToolActiveOverlays() {
     if (typeof document === 'undefined') return;
     const active = state.currentTool !== null;
@@ -643,6 +667,8 @@ export function syncToolActiveOverlays() {
     if (mtOverlay) mtOverlay.classList.toggle('tool-active', active);
     const genOverlay = document.getElementById('comfy-gen-nodes-overlay');
     if (genOverlay) genOverlay.classList.toggle('tool-active', active);
+    const container = document.getElementById('moodinfinite-container');
+    if (container) container.classList.toggle('laser-active', state.currentTool === 'laser');
 }
 
 // ── Canvas Chrome, Minimap & Scroll Hints ───────────────────────────────────
@@ -659,6 +685,7 @@ export function syncCanvasChrome() {
     if (zoomOutBtn) zoomOutBtn.disabled = curZoom <= MIN_ZOOM + 1e-4;
     const zoomInBtn = document.getElementById('canvas-zoom-in-btn');
     if (zoomInBtn) zoomInBtn.disabled = curZoom >= MAX_ZOOM - 1e-4;
+    _syncViewNavButtons();
 
     const minimapToggleBtn = document.getElementById('canvas-minimap-toggle-btn');
     if (minimapToggleBtn) {
@@ -2321,6 +2348,7 @@ export function updateLeftBarState() {
     const ids = ['align-grid-btn', 'align-row-btn', 'align-col-btn', 'align-left-btn', 'align-center-h-btn', 'align-right-btn', 'align-top-btn', 'align-middle-v-btn', 'align-bottom-btn'];
     ids.forEach((id) => { const b = document.getElementById(id); if (b) b.disabled = needsTwo; });
     ['distribute-h-btn', 'distribute-v-btn'].forEach((id) => { const b = document.getElementById(id); if (b) b.disabled = needsThree; });
+    _syncViewNavButtons();
 }
 
 export function syncColorInput(input, value) {
@@ -3244,7 +3272,7 @@ export function centerView() {
     state.cameraZoom = 1;
     state.cameraOffset.x = viewW / 2;
     state.cameraOffset.y = viewH / 2;
-    showToast('View centered.');
+    showToast(t('toastViewCentered'));
     requestUpdate();
 }
 
@@ -3360,8 +3388,8 @@ export function computeFitSafeRect() {
     };
 }
 
-export function focusOnSelection({ animate = false, duration = 240 } = {}) {
-    const targets = state.selectedItems.length > 0 ? state.selectedItems : state.items;
+export function focusOnSelection({ animate = false, duration = 240, all = false } = {}) {
+    const targets = (!all && state.selectedItems.length > 0) ? state.selectedItems : state.items;
     if (targets.length === 0) { centerView(); return; }
     const dropBoxCache = (item) => {
         if (!item) return;
@@ -3391,6 +3419,10 @@ export function focusOnSelection({ animate = false, duration = 240 } = {}) {
         y: safe.bufH / 2 - targetOffsetY,
     };
     animateCameraTo(targetWorldCenter, targetZoom, { duration, animate });
+}
+
+export function fitAllToView(opts = {}) {
+    return focusOnSelection({ ...(opts || {}), all: true });
 }
 
 export function setupCanvasCoreListeners() {
@@ -3523,7 +3555,15 @@ export function setupCanvasCoreListeners() {
             const val = btn.dataset.zoomPreset;
             closeZoomMenu();
             if (val === 'fit') {
-                focusOnSelection({ animate: Boolean(ev && ev.isTrusted) });
+                fitAllToView({ animate: Boolean(ev && ev.isTrusted) });
+            } else if (val === 'focus') {
+                if (Array.isArray(state.selectedItems) && state.selectedItems.length > 0) {
+                    focusOnSelection({ animate: Boolean(ev && ev.isTrusted) });
+                } else {
+                    showToast(t('toastSelectObjectToFocus'), 'info');
+                }
+            } else if (val === 'center') {
+                centerView();
             } else if (val === 'reset') {
                 resetCanvasZoom({ animate: Boolean(ev && ev.isTrusted) });
             } else {
@@ -3547,9 +3587,29 @@ export function setupCanvasCoreListeners() {
         });
     }
 
+    const centerViewBtn = document.getElementById('center-view-btn');
+    if (centerViewBtn) {
+        centerViewBtn.addEventListener('click', () => {
+            centerView();
+            syncCanvasChrome();
+        });
+    }
+
     const canvasFitViewBtn = document.getElementById('canvas-fit-view-btn');
     if (canvasFitViewBtn) {
         canvasFitViewBtn.addEventListener('click', (ev) => {
+            fitAllToView({ animate: Boolean(ev && ev.isTrusted) });
+            syncCanvasChrome();
+        });
+    }
+
+    const centerSelectedBtn = document.getElementById('center-selected-btn');
+    if (centerSelectedBtn) {
+        centerSelectedBtn.addEventListener('click', (ev) => {
+            if (!Array.isArray(state.selectedItems) || state.selectedItems.length === 0) {
+                showToast(t('toastSelectObjectToFocus'), 'info');
+                return;
+            }
             focusOnSelection({ animate: Boolean(ev && ev.isTrusted) });
             syncCanvasChrome();
         });
@@ -3565,7 +3625,7 @@ export function setupCanvasCoreListeners() {
     const returnContentBtn = document.getElementById('canvas-return-to-content-btn');
     if (returnContentBtn) {
         returnContentBtn.addEventListener('click', (ev) => {
-            focusOnSelection({ animate: Boolean(ev && ev.isTrusted) });
+            fitAllToView({ animate: Boolean(ev && ev.isTrusted) });
             syncCanvasChrome();
         });
     }

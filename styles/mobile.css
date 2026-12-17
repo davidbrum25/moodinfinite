@@ -236,6 +236,23 @@
                 right: 1rem;
             }
 
+            #canvas-nav-panel .canvas-nav-btn,
+            #canvas-fit-view-btn {
+                width: 1.75rem;
+                min-width: 1.75rem;
+            }
+
+            #canvas-nav-panel #canvas-zoom-menu-btn {
+                width: 1.2rem;
+                min-width: 1.2rem;
+            }
+
+            #canvas-nav-panel #canvas-zoom-readout {
+                min-width: 2.45rem;
+                padding: 0 0.25rem;
+                font-size: 0.72rem;
+            }
+
             #canvas-zoom-out-btn,
             #canvas-zoom-in-btn,
             .canvas-nav-sep {
@@ -250,7 +267,8 @@
             #legal-links-pill,
             .legal-links-pill {
                 bottom: calc(var(--bottom-toolbar-height, 66px) + 1.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 92px);
-                right: 10.5rem;
+                right: 12.75rem;
+                padding: 0 0.5rem;
             }
 
             #canvas-empty-guide {

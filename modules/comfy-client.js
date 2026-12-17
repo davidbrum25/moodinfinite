@@ -4,6 +4,8 @@
  * error categorization, image upload and prompt lifecycle.
  */
 
+import { t } from './i18n.js';
+
 const STORAGE_KEY = 'mi.comfy.v1';
 export const DEFAULT_WATCH_TIMEOUT_MS = 15 * 60 * 1000;
 export const DEFAULT_WATCH_MAX_CONSECUTIVE_ERRORS = 12;
@@ -142,10 +144,10 @@ export class ComfyClient {
                 const effectiveProto = url.startsWith('https://') ? 'https' : 'http';
                 if (isHttps && effectiveProto === 'http') {
                     err.classifiedType = 'MIXED_CONTENT_OR_LNA_DENIED';
-                    err.userMessage = 'Conexión bloqueada. Verifica los permisos de Red Local (LNA) en tu navegador o que ComfyUI tenga CORS activado.';
+                    err.userMessage = t('comfyErrBlockedLna');
                 } else {
                     err.classifiedType = 'CONNECTION_REFUSED_OR_CORS';
-                    err.userMessage = 'No se pudo conectar a ComfyUI. Asegúrate de que esté abierto y con --enable-cors-header configurado.';
+                    err.userMessage = t('comfyErrConnect');
                 }
             }
             throw err;
@@ -280,7 +282,7 @@ export class ComfyClient {
 
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.error || (data.node_errors && Object.keys(data.node_errors).length > 0)) {
-            const error = new Error('ComfyUI rechazó la ejecución del prompt');
+            const error = new Error(t('comfyErrPromptRejected'));
             error.details = data;
             throw error;
         }
@@ -419,7 +421,7 @@ export class ComfyClient {
 
         return new Promise((resolve, reject) => {
             if (signal?.aborted) {
-                const err = new Error('Generación cancelada');
+                const err = new Error(t('comfyGenCancelled'));
                 err.name = 'AbortError';
                 reject(err);
                 return;
@@ -482,7 +484,7 @@ export class ComfyClient {
             };
 
             const onAbort = () => {
-                const err = new Error('Generación cancelada');
+                const err = new Error(t('comfyGenCancelled'));
                 err.name = 'AbortError';
                 fail(err, false);
             };
@@ -492,7 +494,7 @@ export class ComfyClient {
             }
 
             timeoutTimer = setTimeout(() => {
-                const err = new Error(`Tiempo de espera agotado (${Math.max(1, Math.round(timeoutMs / 1000))}s) esperando respuesta de ComfyUI.`);
+                const err = new Error(t('comfyErrTimeout', { seconds: Math.max(1, Math.round(timeoutMs / 1000)) }));
                 err.code = 'COMFY_TIMEOUT';
                 fail(err, true);
             }, timeoutMs);
@@ -500,7 +502,7 @@ export class ComfyClient {
             const checkHistory = async () => {
                 if (finished) return;
                 if ((Date.now() - startedAt) >= timeoutMs) {
-                    const err = new Error(`Tiempo de espera agotado (${Math.max(1, Math.round(timeoutMs / 1000))}s) esperando respuesta de ComfyUI.`);
+                    const err = new Error(t('comfyErrTimeout', { seconds: Math.max(1, Math.round(timeoutMs / 1000)) }));
                     err.code = 'COMFY_TIMEOUT';
                     fail(err, true);
                     return;
@@ -512,7 +514,7 @@ export class ComfyClient {
                     if (hist && hist[promptId]) {
                         const entry = hist[promptId];
                         if (entry.status && entry.status.status_str === 'error') {
-                            fail(new Error(`ComfyUI error en ejecución: ${extractHistoryErrorMessage(entry)}`), true);
+                            fail(new Error(t('comfyErrExecution', { detail: extractHistoryErrorMessage(entry) })), true);
                         } else if (entry.status && entry.status.completed) {
                             succeed(entry);
                         }
@@ -521,8 +523,8 @@ export class ComfyClient {
                     if (finished) return;
                     consecutiveErrors += 1;
                     if (consecutiveErrors >= maxConsecutiveErrors) {
-                        const detail = e?.userMessage || e?.message || 'Error de conexión';
-                        const err = new Error(`ComfyUI dejó de responder tras ${consecutiveErrors} errores consecutivos al consultar /history (${detail}).`);
+                        const detail = e?.userMessage || e?.message || t('comfyStatusConnectionError');
+                        const err = new Error(t('comfyErrHistoryUnreachable', { count: consecutiveErrors, detail }));
                         err.code = 'COMFY_POLL_ERRORS';
                         fail(err, true);
                     }
@@ -549,7 +551,7 @@ export class ComfyClient {
                                     if (h && h[promptId]) {
                                         const entry = h[promptId];
                                         if (entry.status && entry.status.status_str === 'error') {
-                                            fail(new Error(`ComfyUI error en ejecución: ${extractHistoryErrorMessage(entry)}`), true);
+                                            fail(new Error(t('comfyErrExecution', { detail: extractHistoryErrorMessage(entry) })), true);
                                         } else {
                                             succeed(entry);
                                         }
@@ -562,13 +564,13 @@ export class ComfyClient {
                         }
                     } else if (msg.type === 'execution_interrupted') {
                         if (msg.data && msg.data.prompt_id === promptId) {
-                            const err = new Error('Generación interrumpida');
+                            const err = new Error(t('comfyGenInterrupted'));
                             err.name = 'AbortError';
                             fail(err, false);
                         }
                     } else if (msg.type === 'execution_error') {
                         if (msg.data && msg.data.prompt_id === promptId) {
-                            fail(new Error(`Error de ejecución: ${msg.data.exception_message || 'ComfyUI Execution Error'}`), true);
+                            fail(new Error(t('comfyErrExecutionDetail', { detail: msg.data.exception_message || 'ComfyUI Execution Error' })), true);
                         }
                     }
                 });

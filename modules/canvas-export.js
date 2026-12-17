@@ -670,7 +670,7 @@ export function exportBoardAsSvg(targetItems = null, options = {}) {
                 }
             }
             const pts = item.points.map((p) => `${Number(p.x) || 0},${Number(p.y) || 0}`).join(' ');
-            const sw = Math.max(1.5, Number(item.strokeWidth) || 3);
+            const sw = Math.max(0.75, Number(item.strokeWidth) || 3);
             return `<polyline${op} fill="none" stroke="${_escSvgXml(color)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" points="${pts}" />`;
         }
         if (item.type === 'arrow') {

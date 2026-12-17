@@ -2141,6 +2141,7 @@ try {
     await assertLayerHiddenPersistence(page);
     await assertFase2TactileInteractions(page);
     await assertFase3And4Features(page);
+    await assertUiReorgI18nLaserStrokeUpdates(page, browser, PORT);
 
     const lateErrors = pageErrors.filter(isFirstParty);
     assert.deepEqual(lateErrors, [], `first-party errors:\n${lateErrors.join('\n')}`);
@@ -14448,6 +14449,8 @@ async function assertLayerHiddenPersistence(page) {
         return { boardId };
     });
 
+    await page.click('#stage-tools-btn');
+    await page.waitForSelector('#stage-tools-group.flyout-open');
     await page.click('#layers-toggle-btn');
     await page.waitForSelector('.layer-row[data-item-id="layer-hidden-box"] .layer-vis-btn');
     await page.click('.layer-row[data-item-id="layer-hidden-box"] .layer-vis-btn');
@@ -15241,7 +15244,481 @@ async function assertFase3And4Features(page) {
     }
 
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await page.waitForFunction(() => window.__moodinfiniteBootReady === true, { timeout: 15000 });
     console.log('Fase 3 & 4 features verification passed.');
+}
+
+async function assertUiReorgI18nLaserStrokeUpdates(page, browser, port) {
+    console.log('\nRunning UI reorganization, i18n default/toggle, laser stacking & thin draw stroke verification...');
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // 1. View Tools relocated from #left-bar to #canvas-nav-panel & #canvas-zoom-menu + Focus Object + non-overlap
+    await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    const navPlacement = await page.evaluate(() => {
+        const mi = createNewProject('moodinfinite');
+        switchTab(mi.id, { force: true });
+        items.length = 0;
+        selectedItems = [];
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        const box = {
+            id: 'focus_target_box',
+            type: 'box',
+            x: -200,
+            y: -180,
+            width: 140,
+            height: 100,
+            color: '#3b82f6',
+            style: 'fill',
+            opacity: 1,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+        };
+        items.push(box);
+        updateSelectionToolbar();
+        draw();
+        syncCanvasChrome();
+        return {
+            centerInLeftBar: Boolean(document.querySelector('#left-bar #center-view-btn')),
+            focusInLeftBar: Boolean(document.querySelector('#left-bar #center-selected-btn')),
+            centerInNav: Boolean(document.querySelector('#canvas-nav-panel #center-view-btn')),
+            focusInNav: Boolean(document.querySelector('#canvas-nav-panel #center-selected-btn')),
+            fitInNav: Boolean(document.querySelector('#canvas-nav-panel #canvas-fit-view-btn')),
+            minimapInNav: Boolean(document.querySelector('#canvas-nav-panel #canvas-minimap-toggle-btn')),
+            focusDisabledWhenEmpty: document.getElementById('center-selected-btn')?.getAttribute('aria-disabled'),
+        };
+    });
+    assert.equal(navPlacement.centerInLeftBar, false, '#center-view-btn must not remain in #left-bar');
+    assert.equal(navPlacement.focusInLeftBar, false, '#center-selected-btn must not remain in #left-bar');
+    assert.equal(navPlacement.centerInNav, true, '#center-view-btn must live in #canvas-nav-panel');
+    assert.equal(navPlacement.focusInNav, true, '#center-selected-btn must live in #canvas-nav-panel');
+    assert.equal(navPlacement.fitInNav, true);
+    assert.equal(navPlacement.minimapInNav, true);
+    assert.equal(navPlacement.focusDisabledWhenEmpty, 'true', 'Focus Object must indicate aria-disabled="true" with no selection');
+
+    const focusSelDiag = await page.evaluate(() => {
+        const box = items.find((i) => i && i.id === 'focus_target_box');
+        selectedItems = box ? [box] : [];
+        updateSelectionToolbar();
+        draw();
+        syncCanvasChrome();
+        return {
+            itemsLen: items.length,
+            hasBox: Boolean(box),
+            selLen: selectedItems.length,
+            attr: document.getElementById('center-selected-btn')?.getAttribute('aria-disabled'),
+            projType: projects.find((p) => p && String(p.id) === String(activeProjectId))?.type,
+        };
+    });
+    assert.equal(focusSelDiag.attr, 'false', `Focus Object must enable when an item is selected: ${JSON.stringify(focusSelDiag)}`);
+
+    await page.click('#center-selected-btn');
+    await page.waitForFunction(() => window._cameraAnim == null, { timeout: 5000 });
+    await settleForHitTest(page);
+    const afterFocusClick = await page.evaluate(() => {
+        const box = items.find((i) => i && i.id === 'focus_target_box');
+        const cx = box.x + box.width / 2;
+        const cy = box.y + box.height / 2;
+        const pt = worldToScreen({ x: cx, y: cy });
+        const cvs = document.getElementById('moodboard-canvas');
+        return {
+            sx: pt.x,
+            sy: pt.y,
+            vw: cvs.clientWidth,
+            vh: cvs.clientHeight,
+            zoom: cameraZoom,
+        };
+    });
+    assert.ok(Math.abs(afterFocusClick.sx - afterFocusClick.vw / 2) < 90, `Expected selected X near safe-area center, got ${afterFocusClick.sx} vs ${afterFocusClick.vw / 2}`);
+    assert.ok(Math.abs(afterFocusClick.sy - afterFocusClick.vh / 2) < 80, `Expected selected Y near safe-area center, got ${afterFocusClick.sy} vs ${afterFocusClick.vh / 2}`);
+
+    // Zoom presets menu also includes Fit all items, Focus Object, and Center View
+    await page.evaluate(() => {
+        cameraZoom = 0.5;
+        cameraOffset = { x: -600, y: -500 };
+        draw();
+        syncCanvasChrome();
+    });
+    await page.click('#canvas-zoom-menu-btn');
+    await page.waitForFunction(() => document.getElementById('canvas-zoom-menu')?.hidden === false, { timeout: 5000 });
+    const zoomMenuItems = await page.evaluate(() => ({
+        hasFit: Boolean(document.querySelector('#canvas-zoom-menu [data-zoom-preset="fit"]')),
+        hasFocus: Boolean(document.querySelector('#canvas-zoom-menu [data-zoom-preset="focus"]')),
+        hasCenter: Boolean(document.querySelector('#canvas-zoom-menu [data-zoom-preset="center"]')),
+    }));
+    assert.equal(zoomMenuItems.hasFit, true);
+    assert.equal(zoomMenuItems.hasFocus, true);
+    assert.equal(zoomMenuItems.hasCenter, true);
+    await page.click('#canvas-zoom-menu [data-zoom-preset="focus"]');
+    await page.waitForFunction(() => window._cameraAnim == null, { timeout: 5000 });
+    await settleForHitTest(page);
+    const afterMenuFocus = await page.evaluate(() => {
+        const box = items.find((i) => i && i.id === 'focus_target_box');
+        const cx = box.x + box.width / 2;
+        const cy = box.y + box.height / 2;
+        const pt = worldToScreen({ x: cx, y: cy });
+        const cvs = document.getElementById('moodboard-canvas');
+        return {
+            menuHidden: document.getElementById('canvas-zoom-menu')?.hidden,
+            sx: pt.x,
+            sy: pt.y,
+            vw: cvs.clientWidth,
+            vh: cvs.clientHeight,
+        };
+    });
+    assert.equal(afterMenuFocus.menuHidden, true, 'Choosing Focus Object from zoom menu must close menu');
+    assert.ok(Math.abs(afterMenuFocus.sx - afterMenuFocus.vw / 2) < 90, 'Zoom menu Focus Object must center selected item X');
+    assert.ok(Math.abs(afterMenuFocus.sy - afterMenuFocus.vh / 2) < 80, 'Zoom menu Focus Object must center selected item Y');
+
+    for (const vp of [
+        { name: 'desktop-1280x720', width: 1280, height: 720, isMobile: false, hasTouch: false },
+        { name: 'mobile-390x844', width: 390, height: 844, isMobile: true, hasTouch: true },
+        { name: 'mobile-390x626', width: 390, height: 626, isMobile: true, hasTouch: true },
+        { name: 'landscape-667x375', width: 667, height: 375, isMobile: true, hasTouch: true },
+    ]) {
+        await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.isMobile, hasTouch: vp.hasTouch });
+        await page.waitForFunction(() => window.__moodinfiniteBootReady === true, { timeout: 15000 });
+        await page.evaluate(() => {
+            if (typeof updateMobileBottomToolbarHeight === 'function') updateMobileBottomToolbarHeight();
+            syncCanvasChrome();
+        });
+        await settleForHitTest(page);
+        const navBox = await page.evaluate(() => {
+            const pill = document.getElementById('legal-links-pill').getBoundingClientRect();
+            const nav = document.getElementById('canvas-nav-panel').getBoundingClientRect();
+            const overlap = !(pill.right <= nav.left || pill.left >= nav.right || pill.bottom <= nav.top || pill.top >= nav.bottom);
+            return {
+                overlap,
+                pillInside: pill.left >= 0 && pill.right <= window.innerWidth + 1 && pill.top >= 0 && pill.bottom <= window.innerHeight + 1,
+                navInside: nav.left >= 0 && nav.right <= window.innerWidth + 1 && nav.top >= 0 && nav.bottom <= window.innerHeight + 1,
+            };
+        });
+        assert.equal(navBox.overlap, false, `${vp.name}: #legal-links-pill must not overlap #canvas-nav-panel`);
+        assert.equal(navBox.pillInside, true, `${vp.name}: #legal-links-pill clipped outside viewport`);
+        assert.equal(navBox.navInside, true, `${vp.name}: #canvas-nav-panel clipped outside viewport`);
+    }
+    await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await page.waitForFunction(() => window.__moodinfiniteBootReady === true, { timeout: 15000 });
+
+    // 2. Unified #pointer-tools-group & #stage-tools-group
+    const unifiedGroups = await page.evaluate(() => ({
+        pointerSelect: Boolean(document.querySelector('#pointer-tools-group #select-tool-btn')),
+        pointerHand: Boolean(document.querySelector('#pointer-tools-group #hand-tool-btn')),
+        pointerLaser: Boolean(document.querySelector('#pointer-tools-group #laser-tool-btn')),
+        stageFrame: Boolean(document.querySelector('#stage-tools-group #add-frame-btn')),
+        stageLayers: Boolean(document.querySelector('#stage-tools-group #layers-toggle-btn')),
+        stagePresentation: Boolean(document.querySelector('#stage-tools-group #presentation-mode-btn')),
+    }));
+    assert.deepEqual(unifiedGroups, {
+        pointerSelect: true,
+        pointerHand: true,
+        pointerLaser: true,
+        stageFrame: true,
+        stageLayers: true,
+        stagePresentation: true,
+    });
+
+    await page.click('#pointer-tools-btn');
+    await page.waitForSelector('#pointer-tools-group.flyout-open');
+    await page.click('#hand-tool-btn');
+    const handCheck = await page.evaluate(() => ({
+        tool: getCurrentTool(),
+        icon: document.getElementById('pointer-tools-icon')?.getAttribute('icon'),
+    }));
+    assert.equal(handCheck.tool, 'hand');
+    assert.equal(handCheck.icon, 'lucide:hand');
+
+    await page.click('#pointer-tools-btn');
+    await page.waitForSelector('#pointer-tools-group.flyout-open');
+    await page.click('#laser-tool-btn');
+    const laserToolCheck = await page.evaluate(() => ({
+        tool: getCurrentTool(),
+        icon: document.getElementById('pointer-tools-icon')?.getAttribute('icon'),
+        triggerLaserClass: document.getElementById('pointer-tools-btn')?.classList.contains('laser-active'),
+    }));
+    assert.equal(laserToolCheck.tool, 'laser');
+    assert.equal(laserToolCheck.icon, 'lucide:flame');
+    assert.equal(laserToolCheck.triggerLaserClass, true);
+
+    await page.click('#pointer-tools-btn');
+    await page.waitForSelector('#pointer-tools-group.flyout-open');
+    await page.click('#select-tool-btn');
+    const selectResetCheck = await page.evaluate(() => ({
+        tool: getCurrentTool(),
+        icon: document.getElementById('pointer-tools-icon')?.getAttribute('icon'),
+        triggerLaserClass: document.getElementById('pointer-tools-btn')?.classList.contains('laser-active'),
+    }));
+    assert.equal(selectResetCheck.tool, null);
+    assert.equal(selectResetCheck.icon, 'lucide:mouse-pointer-2');
+    assert.equal(selectResetCheck.triggerLaserClass, false);
+
+    await page.click('#stage-tools-btn');
+    await page.waitForSelector('#stage-tools-group.flyout-open');
+    await page.click('#layers-toggle-btn');
+    await page.waitForSelector('#layers-panel:not([hidden])');
+    const layersOpenTriggerActive = await page.$eval('#stage-tools-btn', (el) => el.classList.contains('active'));
+    assert.equal(layersOpenTriggerActive, true, '#stage-tools-btn must stay active while #layers-panel is open');
+    await page.click('#stage-tools-btn');
+    await page.waitForSelector('#stage-tools-group.flyout-open');
+    await page.click('#layers-toggle-btn');
+    await page.waitForFunction(() => document.getElementById('layers-panel')?.hidden === true);
+
+    // 3. Default English even with Spanish navigator.language + Avatar popup i18n toggle while logged out
+    const langCtx = await browser.createBrowserContext();
+    try {
+        const langPage = await langCtx.newPage();
+        await langPage.evaluateOnNewDocument(() => {
+            Object.defineProperty(navigator, 'language', { get: () => 'es-AR', configurable: true });
+            Object.defineProperty(navigator, 'languages', { get: () => ['es-AR', 'es'], configurable: true });
+            try {
+                if (!sessionStorage.getItem('__test_lang_cleared')) {
+                    sessionStorage.setItem('__test_lang_cleared', '1');
+                    localStorage.removeItem('moodinfinite_lang');
+                }
+            } catch (_) {}
+        });
+        await langPage.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
+        await langPage.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await langPage.waitForFunction(() => window.__moodinfiniteBootReady === true && Boolean(window.CloudSync), { timeout: 15000 });
+
+        const bootEn = await langPage.evaluate(() => ({
+            lang: document.documentElement.lang,
+            stored: localStorage.getItem('moodinfinite_lang'),
+            loggedIn: window.CloudSync.isLoggedIn,
+            title: document.title,
+        }));
+        assert.equal(bootEn.lang, 'en', 'App must default to English even when browser locale is es-AR');
+        assert.equal(bootEn.stored, null, 'Default boot must not overwrite unset moodinfinite_lang');
+        assert.equal(bootEn.loggedIn, false);
+        assert.ok(bootEn.title.includes('Moodboards & Moodflows'), `Document title must be English, got "${bootEn.title}"`);
+
+        await langPage.click('#cloud-login-btn');
+        await langPage.waitForSelector('#cloud-user-menu.open', { timeout: 5000 });
+        const loggedOutMenu = await langPage.evaluate(() => {
+            const menu = document.getElementById('cloud-user-menu');
+            const signInBtn = document.getElementById('cloud-menu-signin');
+            const driveSaveBtn = document.getElementById('cloud-menu-save');
+            return {
+                isLoggedOutClass: menu?.classList.contains('is-logged-out'),
+                signInVisible: Boolean(signInBtn && getComputedStyle(signInBtn).display !== 'none'),
+                driveSaveDisplay: driveSaveBtn ? getComputedStyle(driveSaveBtn).display : '',
+                enPressed: menu?.querySelector('#lang-switcher [data-lang-btn="en"]')?.getAttribute('aria-pressed'),
+                esPressed: menu?.querySelector('#lang-switcher [data-lang-btn="es"]')?.getAttribute('aria-pressed'),
+            };
+        });
+        assert.equal(loggedOutMenu.isLoggedOutClass, true);
+        assert.equal(loggedOutMenu.signInVisible, true, '#cloud-menu-signin must be visible when signed out');
+        assert.equal(loggedOutMenu.driveSaveDisplay, 'none', 'Signed-in Drive menu items must hide when signed out');
+        assert.equal(loggedOutMenu.enPressed, 'true');
+        assert.equal(loggedOutMenu.esPressed, 'false');
+
+        await langPage.click('#cloud-user-menu #lang-switcher [data-lang-btn="es"]');
+        const switchedEs = await langPage.evaluate(() => ({
+            lang: document.documentElement.lang,
+            stored: localStorage.getItem('moodinfinite_lang'),
+            signInText: document.getElementById('cloud-menu-signin')?.textContent?.trim(),
+        }));
+        assert.equal(switchedEs.lang, 'es');
+        assert.equal(switchedEs.stored, 'es');
+        assert.ok(switchedEs.signInText.includes('Iniciar sesión'), `Expected Spanish sign-in copy, got "${switchedEs.signInText}"`);
+
+        await langPage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+        await langPage.waitForFunction(() => window.__moodinfiniteBootReady === true, { timeout: 15000 });
+        assert.equal(await langPage.evaluate(() => document.documentElement.lang), 'es', 'Selected Spanish language must persist across reload');
+
+        await langPage.click('#cloud-login-btn');
+        await langPage.waitForSelector('#cloud-user-menu.open', { timeout: 5000 });
+        await langPage.click('#cloud-user-menu #lang-switcher [data-lang-btn="en"]');
+        assert.equal(await langPage.evaluate(() => document.documentElement.lang), 'en');
+    } finally {
+        await langCtx.close();
+    }
+
+    // 4. Laser canvas renders above Moodtone nodes and passes pointer events through overlays
+    await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await page.evaluate(async () => {
+        const idx = projects.findIndex((p) => p && p.type === 'moodinfinite');
+        if (idx >= 0) switchTab(projects[idx].id, { force: true });
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        items.length = 0;
+        selectedItems = [];
+        items.push({
+            id: 'mt_laser_overlay_node',
+            type: 'moodtone',
+            x: 320,
+            y: 180,
+            width: 400,
+            height: 220,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
+            opacity: 1,
+            mode: 'shades',
+            baseColor: '#D4A359',
+            colors: ['#D4A359', '#3A342C', '#2589BD'],
+        });
+        draw();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    await page.waitForSelector('#moodtone-nodes-overlay > *', { timeout: 5000 });
+    const mtCenter = await page.evaluate(() => {
+        const node = document.querySelector('#moodtone-nodes-overlay > *');
+        const r = node.getBoundingClientRect();
+        return {
+            mx: Math.round(r.left + r.width / 2),
+            my: Math.round(r.top + r.height / 2),
+        };
+    });
+
+    await page.click('#pointer-tools-btn');
+    await page.waitForSelector('#pointer-tools-group.flyout-open');
+    await page.click('#laser-tool-btn');
+
+    const laserStackCheck = await page.evaluate(({ mx, my }) => {
+        const laserCanvas = document.getElementById('moodboard-laser-canvas');
+        const mtOverlay = document.getElementById('moodtone-nodes-overlay');
+        const mtChild = mtOverlay?.firstElementChild;
+        const container = document.getElementById('moodinfinite-container');
+        const hitEl = document.elementFromPoint(mx, my);
+        return {
+            laserZ: Number(getComputedStyle(laserCanvas).zIndex) || 0,
+            mtZ: Number(getComputedStyle(mtOverlay).zIndex) || 0,
+            hasLaserClass: container?.classList.contains('laser-active'),
+            mtOverlayPointer: getComputedStyle(mtOverlay).pointerEvents,
+            mtChildPointer: mtChild ? getComputedStyle(mtChild).pointerEvents : null,
+            hitTag: hitEl?.tagName,
+            insideMoodtoneOverlay: Boolean(mtOverlay?.contains(hitEl)),
+        };
+    }, mtCenter);
+    assert.ok(laserStackCheck.laserZ > laserStackCheck.mtZ, `Laser canvas z-index (${laserStackCheck.laserZ}) must exceed Moodtone overlay (${laserStackCheck.mtZ})`);
+    assert.equal(laserStackCheck.hasLaserClass, true);
+    assert.equal(laserStackCheck.mtOverlayPointer, 'none');
+    assert.equal(laserStackCheck.mtChildPointer, 'none');
+    assert.equal(laserStackCheck.insideMoodtoneOverlay, false, 'Moodtone node must not intercept pointer while laser tool is active');
+
+    await page.mouse.move(mtCenter.mx - 80, mtCenter.my);
+    await page.mouse.down();
+    await page.mouse.move(mtCenter.mx + 80, mtCenter.my, { steps: 10 });
+    const laserPixels = await page.evaluate(({ mx, my }) => {
+        if (typeof drawLaserOverlay === 'function') drawLaserOverlay();
+        const cvs = document.getElementById('moodboard-laser-canvas');
+        const rect = cvs.getBoundingClientRect();
+        const scaleX = cvs.width / Math.max(1, rect.width);
+        const scaleY = cvs.height / Math.max(1, rect.height);
+        const ctx = cvs.getContext('2d');
+        const x0 = Math.max(0, Math.floor((mx - 70 - rect.left) * scaleX));
+        const y0 = Math.max(0, Math.floor((my - 8 - rect.top) * scaleY));
+        const w = Math.max(1, Math.floor(140 * scaleX));
+        const h = Math.max(1, Math.floor(16 * scaleY));
+        const data = ctx.getImageData(x0, y0, w, h).data;
+        let crimson = 0;
+        for (let i = 0; i < data.length; i += 4) {
+            if (data[i] > 180 && data[i + 3] > 20) crimson++;
+        }
+        return { crimson };
+    }, mtCenter);
+    await page.mouse.up();
+    assert.ok(laserPixels.crimson > 20, `Expected visible crimson laser pixels on #moodboard-laser-canvas over Moodtone node, got ${laserPixels.crimson}`);
+
+    await page.click('#pointer-tools-btn');
+    await page.waitForSelector('#pointer-tools-group.flyout-open');
+    await page.click('#select-tool-btn');
+
+    // 5. Thin Draw stroke preset is 50% (2) and renders visibly thinner than M (7)
+    const strokeBtnState = await page.evaluate(() => ({
+        has2: Boolean(document.querySelector('.stroke-width-btn[data-stroke-width="2"]')),
+        has4: Boolean(document.querySelector('.stroke-width-btn[data-stroke-width="4"]')),
+        has7: Boolean(document.querySelector('.stroke-width-btn[data-stroke-width="7"]')),
+    }));
+    assert.equal(strokeBtnState.has2, true, 'Thin stroke S preset must have data-stroke-width="2"');
+    assert.equal(strokeBtnState.has4, false, 'Old 4px preset must be replaced by 2px');
+    assert.equal(strokeBtnState.has7, true);
+
+    await page.click('#draw-btn');
+    await page.mouse.move(180, 140);
+    await page.mouse.down();
+    await page.mouse.move(340, 140, { steps: 10 });
+    await page.mouse.up();
+    await settleForHitTest(page);
+
+    const thinMeasure = await page.evaluate(() => {
+        const stroke = items.find((i) => i && i.type === 'stroke');
+        if (!stroke) return null;
+        selectedItems = [stroke];
+        updateSelectionToolbar();
+        draw();
+        return stroke.id;
+    });
+    assert.ok(thinMeasure, 'Drawing with #draw-btn must create a stroke item');
+    await page.waitForSelector('#stroke-tools-container .stroke-width-btn[data-stroke-width="2"]');
+    await page.click('#stroke-tools-container .stroke-width-btn[data-stroke-width="2"]');
+    await settleForHitTest(page);
+
+    const spanS = await page.evaluate(() => {
+        const stroke = items.find((i) => i && i.type === 'stroke');
+        items.length = 0;
+        items.push(stroke);
+        selectedItems = [];
+        const prevShowGrid = showGrid;
+        showGrid = false;
+        let thickRows = 0;
+        try {
+            draw();
+            const cvs = document.getElementById('moodboard-canvas');
+            const rect = cvs.getBoundingClientRect();
+            const sx = cvs.width / Math.max(1, rect.width);
+            const sy = cvs.height / Math.max(1, rect.height);
+            const ctx = cvs.getContext('2d');
+            const xSample = Math.floor((260 - rect.left) * sx);
+            const yStart = Math.floor((120 - rect.top) * sy);
+            const yHeight = Math.floor(40 * sy);
+            const col = ctx.getImageData(xSample, yStart, 1, yHeight).data;
+            for (let r = 0; r < yHeight; r++) {
+                if (col[r * 4 + 3] > 30) thickRows++;
+            }
+        } finally {
+            showGrid = prevShowGrid;
+        }
+        selectedItems = [stroke];
+        updateSelectionToolbar();
+        return { widthProp: stroke.strokeWidth, thickRows };
+    });
+    assert.equal(spanS.widthProp, 2, 'Clicking S preset must set strokeWidth to 2');
+
+    await page.click('#stroke-tools-container .stroke-width-btn[data-stroke-width="7"]');
+    await settleForHitTest(page);
+    const spanM = await page.evaluate(() => {
+        const stroke = items.find((i) => i && i.type === 'stroke');
+        selectedItems = [];
+        const prevShowGrid = showGrid;
+        showGrid = false;
+        let thickRows = 0;
+        try {
+            draw();
+            const cvs = document.getElementById('moodboard-canvas');
+            const rect = cvs.getBoundingClientRect();
+            const sx = cvs.width / Math.max(1, rect.width);
+            const sy = cvs.height / Math.max(1, rect.height);
+            const ctx = cvs.getContext('2d');
+            const xSample = Math.floor((260 - rect.left) * sx);
+            const yStart = Math.floor((120 - rect.top) * sy);
+            const yHeight = Math.floor(40 * sy);
+            const col = ctx.getImageData(xSample, yStart, 1, yHeight).data;
+            for (let r = 0; r < yHeight; r++) {
+                if (col[r * 4 + 3] > 30) thickRows++;
+            }
+        } finally {
+            showGrid = prevShowGrid;
+            draw();
+        }
+        return { widthProp: stroke.strokeWidth, thickRows };
+    });
+    assert.equal(spanM.widthProp, 7);
+    assert.ok(spanS.thickRows > 0 && spanS.thickRows < spanM.thickRows, `Expected S (${spanS.thickRows}px) to render thinner than M (${spanM.thickRows}px)`);
+
+    console.log('UI reorganization, i18n default/toggle, laser stacking & thin draw stroke verification passed.');
 }
 
 

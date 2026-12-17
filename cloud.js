@@ -25,9 +25,16 @@ const CloudSync = (() => {
         'moodlist': 'Moodlist (Legacy)',
         'moodprompt': 'Moodprompt (Legacy)',
         'moodprompts_global': 'Moodprompts (Global)',
-        'moodbundle': 'Proyecto',
+        'moodbundle': 'Project',
         'unknown': 'Unknown Board'
     };
+
+    function _ct(key, params = null, fallback = '') {
+        if (typeof window !== 'undefined' && window.MoodI18n && typeof window.MoodI18n.t === 'function') {
+            return window.MoodI18n.t(key, params);
+        }
+        return fallback || key;
+    }
 
     const BOARD_TYPE_ICONS = {
         'moodinfinite': 'lucide:image',
@@ -920,7 +927,7 @@ const CloudSync = (() => {
             const confirmBtn  = document.getElementById('cloud-delete-confirm-btn');
             const cancelBtn   = document.getElementById('cloud-delete-cancel-btn');
 
-            if (descEl) descEl.textContent = `Are you sure you want to permanently delete "${fileName}" from Google Drive? This action cannot be undone.`;
+            if (descEl) descEl.textContent = _ct('cloudDeleteConfirm', { name: fileName }, `Are you sure you want to permanently delete "${fileName}" from Google Drive? This action cannot be undone.`);
 
             const isNativeDialog = typeof HTMLDialogElement !== 'undefined' && overlay instanceof HTMLDialogElement;
             let settled = false;
@@ -1243,7 +1250,7 @@ const CloudSync = (() => {
         if (!group) throw new Error('Project group not found for Share');
         const synced = await saveProjectBundle(group.id, false, options);
         const fileId = synced?.fileId || group._cloudBundleFileId;
-        if (!fileId) throw new Error('No se pudo sincronizar el paquete .moodbundle con Drive.');
+        if (!fileId) throw new Error(_ct('cloudBundleSyncError', null, 'Could not sync the .moodbundle project with Google Drive.'));
         return { fileId, name: group.name, type: 'moodbundle', driveFileId: fileId, boardTitle: group.name, boardType: 'moodbundle' };
     }
 
@@ -1398,7 +1405,13 @@ const CloudSync = (() => {
             function _updateStorageLabel() {
                 const totalAppBytes = currentFiles.reduce((s, f) => s + parseInt(f.size || 0, 10), 0);
                 if (storageEl) {
-                    storageEl.textContent = `${currentFiles.length} project${currentFiles.length !== 1 ? 's' : ''} · ${_fmtBytes(totalAppBytes)} used by Moodinfinite`;
+                    const count = currentFiles.length;
+                    const projectsWord = _ct(count === 1 ? 'projectSingular' : 'projectPlural', null, count === 1 ? 'project' : 'projects');
+                    storageEl.textContent = _ct(
+                        'storageSummary',
+                        { count, projectsWord, size: _fmtBytes(totalAppBytes) },
+                        `${count} ${projectsWord} · ${_fmtBytes(totalAppBytes)} used by Moodinfinite`
+                    );
                 }
             }
             _updateStorageLabel();
@@ -2520,21 +2533,21 @@ const CloudSync = (() => {
         const textEl = indicator.querySelector('.cloud-sync-text');
         if (textEl) {
             if (state === 'remote-change') {
-                textEl.textContent = 'Remote changes detected. Save to merge or reload.';
+                textEl.textContent = _ct('syncConflictsStatus', null, 'Remote changes detected. Save to merge or reload.');
             } else if (state === 'syncing') {
-                textEl.textContent = 'Syncing with Drive...';
+                textEl.textContent = _ct('syncingStatus', null, 'Syncing with Drive...');
             } else if (state === 'error') {
-                textEl.textContent = 'Sync error';
+                textEl.textContent = _ct('syncErrorStatus', null, 'Sync error');
             } else if (state === 'not-synced') {
-                textEl.textContent = 'Local board. Click to sync to Drive.';
+                textEl.textContent = _ct('syncLocalBoard', null, 'Local board. Click to sync to Drive.');
             } else if (state === 'not-logged-in') {
-                textEl.textContent = 'Sign in to sync with Google Drive.';
+                textEl.textContent = _ct('syncSignInPrompt', null, 'Sign in to sync with Google Drive.');
             } else if (state === 'paused') {
                 textEl.textContent = _suspendReason === 'offline'
-                    ? 'Offline · Sync paused'
-                    : 'Sync paused (idle) · Click to sync';
+                    ? _ct('syncOfflineStatus', null, 'Offline — auto-sync paused')
+                    : _ct('syncTabHiddenStatus', null, 'Auto-sync paused (tab hidden)');
             } else {
-                textEl.textContent = 'Cloud Synced';
+                textEl.textContent = _ct('cloudSyncedStatus', null, 'Cloud Synced');
             }
         }
 
@@ -2932,12 +2945,14 @@ const CloudSync = (() => {
         const loginBtn = document.getElementById('cloud-login-btn');
         const avatarImg = document.getElementById('cloud-avatar-img');
         const avatarIcon = document.getElementById('cloud-avatar-icon');
+        const menu = document.getElementById('cloud-user-menu');
         const menuAvatar = document.getElementById('cloud-menu-avatar');
         const menuEmail = document.getElementById('cloud-menu-email');
         const menuName = document.getElementById('cloud-menu-name');
 
         if (!_userInfo) return;
 
+        if (menu) menu.classList.remove('is-logged-out');
         if (avatarImg) {
             avatarImg.src = _userInfo.picture || '';
             avatarImg.style.display = _userInfo.picture ? 'block' : 'none';
@@ -2949,7 +2964,11 @@ const CloudSync = (() => {
         if (avatarIcon) avatarIcon.style.display = _userInfo.picture ? 'none' : 'flex';
         if (menuEmail) menuEmail.textContent = _userInfo.email;
         if (menuName) menuName.textContent = _userInfo.name;
-        if (loginBtn) loginBtn.title = `Signed in as ${_userInfo.email}`;
+        if (loginBtn) {
+            const signedLabel = _ct('cloudSignedInAs', { email: _userInfo.email }, `Signed in as ${_userInfo.email}`);
+            loginBtn.title = signedLabel;
+            loginBtn.setAttribute('aria-label', signedLabel);
+        }
         updateBottomLeftIndicator();
         _refreshMoodpromptsSyncIndicator();
         window.MoodMetrics?.refreshAdminMenu?.(_accessToken);
@@ -2967,7 +2986,7 @@ const CloudSync = (() => {
             storageMeter.innerHTML = `
                 <div class="cloud-storage-row">
                     <iconify-icon icon="lucide:database" width="13" height="13"></iconify-icon>
-                    <span class="cloud-storage-label">Drive Storage</span>
+                    <span class="cloud-storage-label">${_ct('cloudStorageTitle', null, 'Drive Storage')}</span>
                     <span class="cloud-storage-value">${_fmtBytes(usedBytes)} / ${_fmtBytes(totalBytes)}</span>
                 </div>
                 <div class="cloud-storage-track">
@@ -2988,7 +3007,7 @@ const CloudSync = (() => {
             return;
         }
 
-        storageMeter.innerHTML = `<span class="cloud-storage-label">Loading storage…</span>`;
+        storageMeter.innerHTML = `<span class="cloud-storage-label">${_ct('storageLoading', null, 'Loading Drive storage...')}</span>`;
         try {
             if (!_storageInFlight || forceRefresh) {
                 _storageInFlight = getDriveStorageInfo().finally(() => {
@@ -3005,6 +3024,8 @@ const CloudSync = (() => {
     }
 
     function _updateUI_loggedOut() {
+        const menu = document.getElementById('cloud-user-menu');
+        const loginBtn = document.getElementById('cloud-login-btn');
         const avatarImg = document.getElementById('cloud-avatar-img');
         const avatarIcon = document.getElementById('cloud-avatar-icon');
         const menuAvatar = document.getElementById('cloud-menu-avatar');
@@ -3012,11 +3033,17 @@ const CloudSync = (() => {
         const menuName = document.getElementById('cloud-menu-name');
         const storageMeter = document.getElementById('cloud-menu-storage');
 
+        if (menu) menu.classList.add('is-logged-out');
         if (avatarImg) { avatarImg.removeAttribute('src'); avatarImg.style.display = 'none'; }
         if (menuAvatar) { menuAvatar.removeAttribute('src'); menuAvatar.style.display = 'none'; }
         if (avatarIcon) avatarIcon.style.display = 'flex';
-        if (menuEmail) menuEmail.textContent = '';
-        if (menuName) menuName.textContent = '';
+        if (menuName) menuName.textContent = _ct('notSignedIn', null, 'Not signed in');
+        if (menuEmail) menuEmail.textContent = _ct('guestModeDesc', null, 'Local workspace · Sign in to sync');
+        if (loginBtn) {
+            const label = _ct('accountMenu', null, 'Account, Sign in & Settings');
+            loginBtn.title = label;
+            loginBtn.setAttribute('aria-label', label);
+        }
         if (storageMeter) { storageMeter.innerHTML = ''; storageMeter.style.display = 'none'; }
         window.MoodMetrics?.refreshAdminMenu?.(null);
         updateBottomLeftIndicator();
@@ -3072,29 +3099,33 @@ const CloudSync = (() => {
         _wireLifecycleEvents();
     }
 
+    function _closeUserMenu() {
+        document.getElementById('cloud-user-menu')?.classList.remove('open');
+        document.getElementById('cloud-login-btn')?.setAttribute('aria-expanded', 'false');
+    }
+
     function _wireMenuEvents() {
-        // Login button → toggle menu if logged in, else sign in
+        // Avatar button -> always toggle account menu (signed-in or logged-out guest state)
         document.getElementById('cloud-login-btn')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (_userInfo) {
-                const menu = document.getElementById('cloud-user-menu');
-                if (menu) {
-                    const isOpening = !menu.classList.contains('open');
-                    
-                    if (isOpening) {
-                        const btn = e.currentTarget;
-                        const rect = btn.getBoundingClientRect();
-                        menu.style.top = (rect.bottom + 8) + 'px';
-                        menu.style.right = (window.innerWidth - rect.right) + 'px';
-                        _loadStorageMeter();
-                    }
-                    
-                    menu.classList.toggle('open');
-                }
-            } else {
-                signIn();
+            const menu = document.getElementById('cloud-user-menu');
+            const btn = e.currentTarget;
+            if (!menu) return;
+            const isOpening = !menu.classList.contains('open');
+            if (isOpening) {
+                const rect = btn.getBoundingClientRect();
+                menu.style.top = (rect.bottom + 8) + 'px';
+                menu.style.right = (window.innerWidth - rect.right) + 'px';
+                if (_userInfo) _loadStorageMeter();
             }
+            menu.classList.toggle('open', isOpening);
+            btn.setAttribute('aria-expanded', isOpening ? 'true' : 'false');
+        });
 
+        // Menu item: Sign in (signed-out mode)
+        document.getElementById('cloud-menu-signin')?.addEventListener('click', () => {
+            _closeUserMenu();
+            signIn();
         });
 
         // Close menu on outside click (keep open when interacting with embedded preference/autosave controls)
@@ -3107,12 +3138,12 @@ const CloudSync = (() => {
             if (targetEl && menu.contains(targetEl) && targetEl.closest('.cloud-menu-prefs, .cloud-menu-autosave-section')) {
                 return;
             }
-            menu.classList.remove('open');
+            _closeUserMenu();
         });
 
         // Menu item: Save to Drive
         document.getElementById('cloud-menu-save')?.addEventListener('click', async () => {
-            document.getElementById('cloud-user-menu')?.classList.remove('open');
+            _closeUserMenu();
             if (!_userInfo) {
                 const ok = await signIn();
                 if (!ok) return;
@@ -3122,7 +3153,7 @@ const CloudSync = (() => {
 
         // Menu item: Open from Drive
         document.getElementById('cloud-menu-open')?.addEventListener('click', () => {
-            document.getElementById('cloud-user-menu')?.classList.remove('open');
+            _closeUserMenu();
             openFromDrive();
         });
 
@@ -3132,15 +3163,16 @@ const CloudSync = (() => {
             const mpSyncMenuBtn = document.createElement('button');
             mpSyncMenuBtn.type = 'button';
             mpSyncMenuBtn.id = 'cloud-menu-sync-moodprompts';
-            mpSyncMenuBtn.className = 'cloud-menu-item';
-            const syncLabel = window.MoodI18n?.t?.('syncMoodpromptsDrive') || 'Sync Moodprompts to Drive';
+            mpSyncMenuBtn.className = 'cloud-menu-item cloud-menu-signed-in-only';
+            mpSyncMenuBtn.setAttribute('role', 'menuitem');
+            const syncLabel = _ct('syncMoodpromptsDrive', null, 'Sync Moodprompts to Drive');
             mpSyncMenuBtn.innerHTML = `<iconify-icon icon="lucide:sparkles" width="16" height="16"></iconify-icon><span data-i18n="syncMoodpromptsDrive"></span>`;
             const lblSpan = mpSyncMenuBtn.querySelector('span');
             if (lblSpan) lblSpan.textContent = syncLabel;
             openMenuBtn.insertAdjacentElement('afterend', mpSyncMenuBtn);
         }
         document.getElementById('cloud-menu-sync-moodprompts')?.addEventListener('click', async () => {
-            document.getElementById('cloud-user-menu')?.classList.remove('open');
+            _closeUserMenu();
             await syncMoodpromptsToDrive(false);
         });
         document.getElementById('mp-drive-sync-btn')?.addEventListener('click', async () => {
@@ -3150,20 +3182,28 @@ const CloudSync = (() => {
 
         // Menu item: ComfyUI Settings
         document.getElementById('cloud-menu-settings')?.addEventListener('click', () => {
-            document.getElementById('cloud-user-menu')?.classList.remove('open');
+            _closeUserMenu();
             if (window.MoodComfy) window.MoodComfy.openSettingsDialog();
         });
 
         // Menu item: Switch account
         document.getElementById('cloud-menu-switch')?.addEventListener('click', () => {
-            document.getElementById('cloud-user-menu')?.classList.remove('open');
+            _closeUserMenu();
             switchAccount();
         });
 
         // Menu item: Sign out
         document.getElementById('cloud-menu-signout')?.addEventListener('click', () => {
-            document.getElementById('cloud-user-menu')?.classList.remove('open');
+            _closeUserMenu();
             signOut();
+        });
+
+        window.addEventListener('moodinfinite:lang-change', () => {
+            if (_userInfo) _updateUI_loggedIn();
+            else _updateUI_loggedOut();
+            if (_userInfo && document.getElementById('cloud-user-menu')?.classList.contains('open')) {
+                _loadStorageMeter();
+            }
         });
 
         // Bottom-left sync indicator click
@@ -3337,7 +3377,7 @@ const CloudSync = (() => {
 
     async function ensureSyncedForShare(project, options = {}) {
         await _ensureAuth();
-        if (!project) throw new Error('No hay ningún tablero activo para compartir.');
+        if (!project) throw new Error(_ct('cloudNoActiveBoardToShare', null, 'There is no active board to share.'));
         if (!project.data) project.data = {};
 
         const optShare = Boolean(options && options.optimizeForShare);
@@ -3353,7 +3393,7 @@ const CloudSync = (() => {
                 await saveCurrentProject(false, optShare ? { optimizeForShare: true } : null);
             } else {
                 const blob = await _buildProjectBlob(project, optShare ? { optimizeForShare: true } : null);
-                if (!blob) throw new Error('No se pudo empaquetar el tablero para subir a Drive.');
+                if (!blob) throw new Error(_ct('cloudPackBoardError', null, 'Could not package the board for Google Drive.'));
                 const fileName = `${(project.name || 'moodboard').replace(/[^a-z0-9 _-]/gi, '_')}.mood`;
                 const result = await uploadFile(
                     blob,
@@ -3373,7 +3413,7 @@ const CloudSync = (() => {
         }
 
         if (!project.data._cloudFileId) {
-            throw new Error('No se pudo guardar el tablero en Google Drive.');
+            throw new Error(_ct('cloudSaveBoardError', null, 'Could not save the board to Google Drive.'));
         }
 
         return {
@@ -3385,7 +3425,7 @@ const CloudSync = (() => {
     }
 
     async function setFilePublicReadable(fileId) {
-        if (!fileId) throw new Error('Falta el ID de archivo de Drive.');
+        if (!fileId) throw new Error(_ct('cloudMissingFileIdError', null, 'Missing Google Drive file ID.'));
         await _ensureAuth();
         return _fetchJSON(`${DRIVE_API}/files/${encodeURIComponent(fileId)}/permissions?fields=id,type,role`, {
             method: 'POST',

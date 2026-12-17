@@ -156,6 +156,7 @@ import {
     buildConnectorRoute,
     centerView,
     createSimpleConnector,
+    fitAllToView,
     focusOnSelection,
     getArrowCurveGeometry,
     getCanvasSettings,
@@ -197,6 +198,7 @@ import {
     __getDrawBoxItem,
     __setDrawBoxItem,
     draw,
+    drawLaserOverlay,
     drawOverlay,
     drawTextItem,
     getVideoPlayButtonRadius,
@@ -578,6 +580,7 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         buildConnectorRoute,
         centerView,
         createSimpleConnector,
+        fitAllToView,
         focusOnSelection,
         getArrowCurveGeometry,
         getCanvasSettings,
@@ -625,6 +628,7 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
 
         // canvas-render.js
         draw,
+        drawLaserOverlay,
         drawOverlay,
         drawTextItem,
         getVideoPlayButtonRadius,

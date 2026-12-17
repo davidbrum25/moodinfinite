@@ -526,6 +526,9 @@ function setupLangRefreshListeners() {
     if (typeof window === 'undefined' || _langRefreshBound) return;
     _langRefreshBound = true;
     window.addEventListener('moodinfinite:lang-change', () => {
+        if (!getBootShareId() && typeof document !== 'undefined') {
+            document.title = t('pageTitle');
+        }
         buildPaletteMenu();
         buildNewBoardMenu();
         renderTabs();
@@ -533,6 +536,11 @@ function setupLangRefreshListeners() {
         if (mobilePopup && !mobilePopup.hidden) {
             renderMobileTabsPopup();
         }
+        const layersPanel = document.getElementById('layers-panel');
+        if (layersPanel && !layersPanel.hidden) {
+            LayersFramesManager.renderLayers();
+        }
+        syncCanvasChrome();
         syncMetricsOptOutUI();
     });
 }

@@ -116,6 +116,20 @@ function _overlayCtx() {
     return null;
 }
 
+function _laserCanvasEl() {
+    return dom.laserCanvas || (typeof document !== 'undefined' ? document.getElementById('moodboard-laser-canvas') : null);
+}
+
+function _laserCtx() {
+    if (dom.laserCtx) return dom.laserCtx;
+    const lc = _laserCanvasEl();
+    if (lc && typeof lc.getContext === 'function') {
+        dom.laserCtx = lc.getContext('2d');
+        return dom.laserCtx;
+    }
+    return null;
+}
+
 function isLiveCanvasCtx(targetCtx) {
     if (!targetCtx) return false;
     return targetCtx === dom.ctx
@@ -663,14 +677,57 @@ function _drawHoveredPortsAndSelection(targetCtx, zoom) {
     }
 }
 
+export function drawLaserOverlay(precomputed = null) {
+    const activeProj = state.projects.find((e) => e.id === state.activeProjectId);
+    const laserCanvas = _laserCanvasEl();
+    const lctx = _laserCtx();
+    if (!laserCanvas || !lctx) return;
+    if (!state.activeProjectId || !activeProj || activeProj.type !== 'moodinfinite') {
+        lctx.setTransform(1, 0, 0, 1, 0, 0);
+        lctx.clearRect(0, 0, laserCanvas.width, laserCanvas.height);
+        return;
+    }
+
+    const canvas = _canvasEl();
+    const view = precomputed || (canvas ? getCanvasViewSize(canvas) : { width: laserCanvas.width, height: laserCanvas.height, dpr: state.canvasDpr || 1 });
+    const viewW = precomputed ? precomputed.viewW : (view.width || laserCanvas.clientWidth || laserCanvas.width);
+    const viewH = precomputed ? precomputed.viewH : (view.height || laserCanvas.clientHeight || laserCanvas.height);
+    const dpr = precomputed ? precomputed.dpr : (view.dpr || 1);
+    const zoom = precomputed ? precomputed.zoom : ((state.cameraZoom === 0 || isNaN(state.cameraZoom)) ? 1 : state.cameraZoom);
+
+    const targetW = Math.round(viewW * dpr);
+    const targetH = Math.round(viewH * dpr);
+    if (targetW > 0 && targetH > 0 && (laserCanvas.width !== targetW || laserCanvas.height !== targetH)) {
+        laserCanvas.width = targetW;
+        laserCanvas.height = targetH;
+    }
+
+    lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    lctx.clearRect(0, 0, viewW, viewH);
+    lctx.save();
+    try {
+        lctx.setLineDash([]);
+        lctx.translate(viewW / 2, viewH / 2);
+        lctx.scale(zoom, zoom);
+        lctx.translate(-viewW / 2 + state.cameraOffset.x, -viewH / 2 + state.cameraOffset.y);
+        LaserManager.draw(lctx, 'canvas', zoom);
+    } finally {
+        lctx.restore();
+    }
+}
+
 export function drawOverlay(precomputed = null) {
     const activeProj = state.projects.find((e) => e.id === state.activeProjectId);
     const overlayCanvas = _overlayCanvasEl();
     const octx = _overlayCtx();
-    if (!overlayCanvas || !octx) return;
+    if (!overlayCanvas || !octx) {
+        drawLaserOverlay(precomputed);
+        return;
+    }
     if (!state.activeProjectId || !activeProj || activeProj.type !== 'moodinfinite') {
         octx.setTransform(1, 0, 0, 1, 0, 0);
         octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+        drawLaserOverlay(precomputed);
         return;
     }
 
@@ -752,10 +809,10 @@ export function drawOverlay(precomputed = null) {
         }
 
         _drawHoveredPortsAndSelection(octx, zoom);
-        LaserManager.draw(octx, 'canvas', zoom);
     } finally {
         octx.restore();
     }
+    drawLaserOverlay({ viewW, viewH, dpr, zoom });
 }
 
 // ── Main Render Frame ───────────────────────────────────────────────────────

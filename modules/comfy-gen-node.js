@@ -5,6 +5,7 @@
  * and output image placement.
  */
 
+import { t } from './i18n.js';
 import { comfyClient } from './comfy-client.js';
 import { normalizeUserWorkflowEntry } from './comfy-ui.js';
 import {
@@ -132,7 +133,7 @@ export class ComfyGenNodeManager {
             'qwen-image-2.1-remove-bg': {
                 id: 'qwen-image-2.1-remove-bg',
                 task: 'removeBg',
-                title: 'Qwen Image 2.1 Quitar Fondo (Turbo)',
+                title: t('comfyWfRemoveBgTitle'),
                 path: 'workflows/qwen-image-2.1-remove-bg.api.json',
                 sidecar: 'workflows/qwen-image-2.1-remove-bg.moodinfinite.json'
             }
@@ -173,6 +174,11 @@ export class ComfyGenNodeManager {
             parent.appendChild(overlay);
         }
         this.container = overlay;
+        if (typeof window !== 'undefined' && typeof window.syncToolActiveOverlays === 'function') {
+            window.syncToolActiveOverlays();
+        } else if (typeof window !== 'undefined') {
+            overlay.classList.toggle('tool-active', window.currentTool !== null && window.currentTool !== undefined);
+        }
     }
 
     setupGlobalEvents() {
@@ -841,10 +847,10 @@ export class ComfyGenNodeManager {
             const placeFromSrc = (imgSrc) => {
                 const img = new Image();
                 img.decoding = 'async';
-                img.onerror = () => reject(new Error('La imagen generada es inválida o está corrupta.'));
+                img.onerror = () => reject(new Error(t('comfyErrImgCorrupt')));
                 img.onload = () => {
                     if (!img.width || !img.height) {
-                        reject(new Error('Dimensiones inválidas en la imagen generada.'));
+                        reject(new Error(t('comfyErrImgDims')));
                         return;
                     }
                     const aspectRatio = img.width / img.height;
@@ -920,7 +926,7 @@ export class ComfyGenNodeManager {
                 placeFromSrc(objUrl);
             } else {
                 const reader = new FileReader();
-                reader.onerror = () => reject(new Error('No se pudo leer la imagen generada.'));
+                reader.onerror = () => reject(new Error(t('comfyGenImageReadError')));
                 reader.onload = (readEvent) => placeFromSrc(readEvent.target.result);
                 reader.readAsDataURL(imageFile);
             }
@@ -941,11 +947,11 @@ export class ComfyGenNodeManager {
         }
         await this.client.interrupt();
         node._runtime.status = 'idle';
-        node._runtime.statusText = 'Cancelado';
+        node._runtime.statusText = t('comfyGenCancelled');
         node._runtime.progressPercent = 0;
         node._runtime.currentPromptId = null;
         this.syncSingleNodeDom(node);
-        if (window.showToast) window.showToast('Generación cancelada');
+        if (window.showToast) window.showToast(t('comfyGenCancelled'));
     }
 
     /**
@@ -1743,7 +1749,7 @@ export class ComfyGenNodeManager {
 
             ctx.fillStyle = '#F4F1EA';
             ctx.font = '12px "Plus Jakarta Sans", sans-serif';
-            const rawPrompt = (node.prompt != null && String(node.prompt) !== '') ? String(node.prompt) : 'Sin prompt...';
+            const rawPrompt = (node.prompt != null && String(node.prompt) !== '') ? String(node.prompt) : t('comfyNoPrompt');
             const promptSnippet = rawPrompt.slice(0, 60);
             ctx.fillText(promptSnippet, 22, 112);
 

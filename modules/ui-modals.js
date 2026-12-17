@@ -338,6 +338,8 @@ function _runNonModalEscapeCascade(e) {
     }
     if (cloudUserMenu && cloudUserMenu.classList.contains('open')) {
         cloudUserMenu.classList.remove('open');
+        const loginBtn = document.getElementById('cloud-login-btn');
+        if (loginBtn) loginBtn.setAttribute('aria-expanded', 'false');
         closed = true;
     }
 

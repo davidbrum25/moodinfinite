@@ -42,7 +42,7 @@ export function getCalligraphicOutline(rawPoints, options = {}) {
     const pts = sanitizeStrokePoints(rawPoints);
     if (pts.length === 0) return [];
 
-    const size = Math.max(1.5, Number(options.size) || DEFAULT_STROKE_WIDTH);
+    const size = Math.max(0.75, Number(options.size) || DEFAULT_STROKE_WIDTH);
     const thinning = options.thinning !== undefined ? Number(options.thinning) : 0.55;
     const streamline = options.streamline !== undefined ? Number(options.streamline) : 0.45;
     const taperStart = options.taperStart !== undefined ? Number(options.taperStart) : 18;
@@ -162,7 +162,7 @@ export function getCalligraphicOutline(rawPoints, options = {}) {
         }
 
         const rBase = (size * 0.5) * (1 - thinning * (0.5 - smoothP[i]));
-        const r = Math.max(0.45, rBase * Math.min(tStartFactor, tEndFactor));
+        const r = Math.max(0.22, rBase * Math.min(tStartFactor, tEndFactor));
         radii[i] = r;
 
         leftPts.push([cur.x + nx * r, cur.y + ny * r]);
@@ -225,7 +225,7 @@ export function getStrokePathData(item) {
         return { svgPath: '', path2D: null, outline: [], radius: DEFAULT_STROKE_WIDTH * 0.5 };
     }
     const len = item.points.length;
-    const strokeWidth = Math.max(1.5, Number(item.strokeWidth) || DEFAULT_STROKE_WIDTH);
+    const strokeWidth = Math.max(0.75, Number(item.strokeWidth) || DEFAULT_STROKE_WIDTH);
     const strokeStyle = item.strokeStyle || 'calligraphic';
     const first = len > 0 ? item.points[0] : null;
     const last = len > 0 ? item.points[len - 1] : null;

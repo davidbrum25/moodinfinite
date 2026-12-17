@@ -559,6 +559,8 @@ export const dom = {
     strokeToolsContainer: null,
     overlayCanvas: null,
     overlayCtx: null,
+    laserCanvas: null,
+    laserCtx: null,
     worldDom: null,
     worldCamera: null,
     videoLayer: null,
@@ -768,6 +770,7 @@ export function initDomRefs() {
     dom.cropApplyBtn = byId('crop-apply-btn');
     dom.cropCancelBtn = byId('crop-cancel-btn');
     dom.strokeToolsContainer = byId('stroke-tools-container');
+    dom.laserCanvas = byId('moodboard-laser-canvas');
 
     return dom;
 }

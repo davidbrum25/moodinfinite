@@ -5209,6 +5209,28 @@ export function setCurrentTool(e) {
         shareCommentPinBtn.setAttribute('aria-pressed', isCommentPin ? 'true' : 'false');
     }
 
+    const ptrBtn = document.getElementById('pointer-tools-btn');
+    const ptrIcon = document.getElementById('pointer-tools-icon');
+    if (ptrBtn) {
+        ptrBtn.classList.toggle('laser-active', state.currentTool === 'laser');
+    }
+    if (ptrIcon) {
+        const nextIcon = state.currentTool === 'hand'
+            ? 'lucide:hand'
+            : (state.currentTool === 'laser' ? 'lucide:flame' : 'lucide:mouse-pointer-2');
+        if (ptrIcon.getAttribute('icon') !== nextIcon) {
+            ptrIcon.setAttribute('icon', nextIcon);
+        }
+    }
+
+    const layersPanelEl = document.getElementById('layers-panel');
+    const layersOpen = Boolean(layersPanelEl && !layersPanelEl.hidden);
+    const layersBtnEl = document.getElementById('layers-toggle-btn');
+    if (layersBtnEl) {
+        layersBtnEl.classList.toggle('active', layersOpen);
+        layersBtnEl.setAttribute('aria-pressed', layersOpen ? 'true' : 'false');
+    }
+
     document.querySelectorAll('.tool-group').forEach((group) => {
         const flyout = group.querySelector('.tool-group-flyout');
         if (flyout && flyout.querySelector('.tool-button.active')) {
@@ -5521,7 +5543,7 @@ export function updateSelectionToolbar() {
             strokeToolsEl.style.display = isAllStrokes ? 'flex' : 'none';
             if (isAllStrokes) {
                 const w = Number(state.selectedItems[0].strokeWidth) || Number(state.activeStrokeWidth) || 6;
-                const nearest = w <= 5 ? 4 : (w >= 9.5 ? 12 : 7);
+                const nearest = w <= 4.5 ? 2 : (w >= 9.5 ? 12 : 7);
                 strokeToolsEl.querySelectorAll('.stroke-width-btn[data-stroke-width]').forEach((btn) => {
                     const match = Number(btn.dataset.strokeWidth) === nearest;
                     btn.setAttribute('aria-pressed', match ? 'true' : 'false');
@@ -5677,6 +5699,7 @@ export function updateSelectionToolbar() {
         _syncProSelectionToolbarButtons();
         state.activeGizmo = null;
     }
+    callHook('updateLeftBarState');
 }
 
 let _activeCropState = null;
@@ -6808,6 +6831,16 @@ export function getCounterButtonHit(item, worldPos) {
 
 // ── Flyout Positioning & GenNode/Comfy Helpers ──────────────────────────────
 
+function _syncGroupAriaExpanded(group) {
+    if (!group) return;
+    const trigger = group.querySelector(':scope > .tool-button') || group.querySelector('.tool-button');
+    if (trigger && trigger.hasAttribute('aria-haspopup')) {
+        const isOpen = (group.classList.contains('flyout-open') || group.classList.contains('flyout-hover-open'))
+            && !group.classList.contains('flyout-dismissed');
+        trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    }
+}
+
 function _closeToolGroup(group, { keepClickOpen = false, dismissHover = false } = {}) {
     if (!group) return;
     if (group._flyoutCloseTimer) {
@@ -6821,6 +6854,7 @@ function _closeToolGroup(group, { keepClickOpen = false, dismissHover = false } 
     } else if (!group.matches(':hover') && !group.matches(':focus-within')) {
         group.classList.remove('flyout-dismissed');
     }
+    _syncGroupAriaExpanded(group);
 }
 
 export function closeAllToolGroupFlyouts(exceptGroup = null, opts = {}) {
@@ -7306,6 +7340,7 @@ export function setupCanvasInteractListeners() {
         group.addEventListener('focusout', (e) => {
             if (!group.contains(e.relatedTarget) && !group.matches(':hover')) {
                 group.classList.remove('flyout-dismissed');
+                _syncGroupAriaExpanded(group);
             }
         });
         if (typeof MutationObserver !== 'undefined') {
@@ -7313,9 +7348,11 @@ export function setupCanvasInteractListeners() {
                 if (group.classList.contains('flyout-open') || group.classList.contains('flyout-hover-open')) {
                     positionToolGroupFlyout(group);
                 }
+                _syncGroupAriaExpanded(group);
             });
             mo.observe(group, { attributes: true, attributeFilter: ['class'] });
         }
+        _syncGroupAriaExpanded(group);
     });
 
     const leftBarEl = document.getElementById('left-bar');
@@ -7343,6 +7380,7 @@ export function setupCanvasInteractListeners() {
             closeAllToolGroupFlyouts(group);
             group.classList.toggle('flyout-open', willOpen);
             if (willOpen) positionToolGroupFlyout(group);
+            _syncGroupAriaExpanded(group);
             return;
         }
         if (!btn) return;
@@ -7386,9 +7424,6 @@ export function setupCanvasInteractListeners() {
     document.getElementById('align-bottom-btn')?.addEventListener('click', alignBottom);
     document.getElementById('distribute-h-btn')?.addEventListener('click', distributeHorizontally);
     document.getElementById('distribute-v-btn')?.addEventListener('click', distributeVertically);
-
-    document.getElementById('center-view-btn')?.addEventListener('click', centerView);
-    if (dom.centerSelectedBtn) dom.centerSelectedBtn.addEventListener('click', focusOnSelection);
 
     if (dom.showGridToggle) dom.showGridToggle.addEventListener('change', (e) => { state.showGrid = e.target.checked; saveSettings(); requestUpdate(); });
     if (dom.snapGridToggle) dom.snapGridToggle.addEventListener('change', (e) => { state.snapToGrid = e.target.checked; saveSettings(); });

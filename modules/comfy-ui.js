@@ -3,6 +3,7 @@
  * for ComfyUI integration in moodinfinite.
  */
 
+import { t, applyTranslations } from './i18n.js';
 import { ComfyClient, comfyClient } from './comfy-client.js';
 import {
     detectWorkflowFormat,
@@ -68,25 +69,25 @@ class MoodComfyUI {
             <div class="comfy-modal-header">
                 <div class="comfy-modal-title-row">
                     <iconify-icon icon="lucide:settings" width="20" height="20" aria-hidden="true"></iconify-icon>
-                    <h3 id="comfy-settings-title">Configuración de ComfyUI</h3>
+                    <h3 id="comfy-settings-title" data-i18n="comfySettingsTitle">${t('comfySettingsTitle')}</h3>
                 </div>
-                <button type="button" class="comfy-close-btn" id="comfy-settings-close-btn" aria-label="Cerrar">
+                <button type="button" class="comfy-close-btn" id="comfy-settings-close-btn" aria-label="${escapeHtml(t('close'))}" data-i18n-aria-label="close">
                     <iconify-icon icon="lucide:x" width="18" height="18" aria-hidden="true"></iconify-icon>
                 </button>
             </div>
             <div class="comfy-modal-body">
                 <div class="comfy-form-group">
-                    <label for="comfy-host-input">Host o IP</label>
+                    <label for="comfy-host-input" data-i18n="comfyHostLabel">${t('comfyHostLabel')}</label>
                     <input type="text" id="comfy-host-input" class="comfy-input" placeholder="127.0.0.1" value="${escapeHtml(this.client.config.host)}">
-                    <span class="comfy-input-hint">Para usar en red local pon tu IP (ej. 192.168.1.50), un nombre .local o tu dirección de Tailscale (*.ts.net)</span>
+                    <span class="comfy-input-hint" data-i18n="comfyServerHint">${t('comfyServerHint')}</span>
                 </div>
                 <div class="comfy-form-row">
                     <div class="comfy-form-group" style="flex: 1;">
-                        <label for="comfy-port-input">Puerto</label>
+                        <label for="comfy-port-input" data-i18n="comfyPortLabel">${t('comfyPortLabel')}</label>
                         <input type="number" id="comfy-port-input" class="comfy-input" placeholder="8188" value="${escapeHtml(this.client.config.port)}">
                     </div>
                     <div class="comfy-form-group" style="flex: 1;">
-                        <label for="comfy-protocol-select">Protocolo</label>
+                        <label for="comfy-protocol-select" data-i18n="comfyProtocolLabel">${t('comfyProtocolLabel')}</label>
                         <select id="comfy-protocol-select" class="comfy-input">
                             <option value="http" ${this.client.config.protocol === 'http' ? 'selected' : ''}>HTTP</option>
                             <option value="https" ${this.client.config.protocol === 'https' ? 'selected' : ''}>HTTPS</option>
@@ -97,26 +98,26 @@ class MoodComfyUI {
                 <div class="comfy-form-group">
                     <label class="comfy-checkbox-label">
                         <input type="checkbox" id="comfy-unload-toggle" ${this.client.config.autoUnloadOnSwitch ? 'checked' : ''}>
-                        <span>Descargar modelos de VRAM al alternar workflows (evita saturar los 16 GB)</span>
+                        <span data-i18n="comfyAutoUnload">${t('comfyAutoUnload')}</span>
                     </label>
                 </div>
 
                 <div class="comfy-actions-row">
                     <button type="button" id="comfy-test-btn" class="comfy-btn comfy-btn-secondary">
                         <iconify-icon icon="lucide:activity" width="16" height="16" aria-hidden="true"></iconify-icon>
-                        Probar conexión
+                        <span data-i18n="comfyTestConnection">${t('comfyTestConnection')}</span>
                     </button>
-                    <span id="comfy-test-status" class="comfy-status-badge">Sin verificar</span>
+                    <span id="comfy-test-status" class="comfy-status-badge" data-i18n="comfyStatusUnverified">${t('comfyStatusUnverified')}</span>
                 </div>
 
                 <div id="comfy-device-info" class="comfy-device-info-box" style="display: none;"></div>
 
                 <div class="comfy-workflows-section" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-color, #7A6E60);">
                     <div class="comfy-actions-row" style="justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                        <span class="comfy-command-title" style="margin: 0;">Workflows personalizados (API JSON)</span>
-                        <button type="button" id="comfy-import-wf-btn" class="comfy-btn comfy-btn-secondary" title="Importar workflow JSON en formato API">
+                        <span class="comfy-command-title" style="margin: 0;" data-i18n="comfyCustomWorkflows">${t('comfyCustomWorkflows')}</span>
+                        <button type="button" id="comfy-import-wf-btn" class="comfy-btn comfy-btn-secondary" title="${escapeHtml(t('comfyImportWfTitle'))}" data-i18n-title="comfyImportWfTitle">
                             <iconify-icon icon="lucide:upload" width="15" height="15" aria-hidden="true"></iconify-icon>
-                            Importar API JSON
+                            <span data-i18n="comfyImportApiJson">${t('comfyImportApiJson')}</span>
                         </button>
                         <input type="file" id="comfy-wf-file-input" accept=".json,application/json" style="display: none;">
                     </div>
@@ -125,21 +126,21 @@ class MoodComfyUI {
                 </div>
 
                 <div class="comfy-cors-command-box">
-                    <span class="comfy-command-title">Comando para arrancar ComfyUI con CORS para este sitio:</span>
+                    <span class="comfy-command-title" data-i18n="comfyLaunchHintTitle">${t('comfyLaunchHintTitle')}</span>
                     <div class="comfy-code-block">
                         <code id="comfy-cors-snippet"></code>
-                        <button type="button" id="comfy-copy-snippet-btn" class="comfy-icon-btn" title="Copiar comando" aria-label="Copiar comando">
+                        <button type="button" id="comfy-copy-snippet-btn" class="comfy-icon-btn" title="${escapeHtml(t('comfyCopyCmd'))}" aria-label="${escapeHtml(t('comfyCopyCmd'))}" data-i18n-title="comfyCopyCmd" data-i18n-aria-label="comfyCopyCmd">
                             <iconify-icon icon="lucide:copy" width="16" height="16" aria-hidden="true"></iconify-icon>
                         </button>
                     </div>
                     <p class="comfy-security-warning">
                         <iconify-icon icon="lucide:alert-triangle" width="14" height="14" aria-hidden="true"></iconify-icon>
-                        <strong>Seguridad:</strong> Nunca abras puertos hacia Internet ni uses <code>*</code> en CORS. ComfyUI no tiene contraseña.
+                        <strong data-i18n="comfySecurityLabel">${t('comfySecurityLabel')}</strong> <span data-i18n="comfySecurityNote">${t('comfySecurityNote')}</span>
                     </p>
                 </div>
             </div>
             <div class="comfy-modal-footer">
-                <button type="button" id="comfy-settings-save-btn" class="comfy-btn comfy-btn-primary">Guardar</button>
+                <button type="button" id="comfy-settings-save-btn" class="comfy-btn comfy-btn-primary" data-i18n="save">${t('save')}</button>
             </div>
         `;
         document.body.appendChild(settingsDialog);
@@ -172,16 +173,16 @@ class MoodComfyUI {
 
             this.client.saveConfig({ host, port, protocol, autoUnloadOnSwitch: autoUnload });
             document.getElementById('comfy-settings-dialog')?.close();
-            if (window.showToast) window.showToast('Configuración guardada');
+            if (window.showToast) window.showToast(t('comfySettingsSaved'));
         });
 
         document.getElementById('comfy-copy-snippet-btn')?.addEventListener('click', async () => {
             const snippet = document.getElementById('comfy-cors-snippet')?.textContent || '';
             try {
                 await navigator.clipboard.writeText(snippet);
-                if (window.showToast) window.showToast('Comando copiado al portapapeles');
+                if (window.showToast) window.showToast(t('comfyCmdCopied'));
             } catch (_) {
-                if (window.showToast) window.showToast('No se pudo copiar al portapapeles', 'error');
+                if (window.showToast) window.showToast(t('comfyCmdCopyFailed'), 'error');
             }
         });
 
@@ -191,6 +192,12 @@ class MoodComfyUI {
             fileInput?.click();
         });
         fileInput?.addEventListener('change', (e) => this.handleImportWorkflowFile(e));
+
+        window.addEventListener('moodinfinite:lang-change', () => {
+            const dialog = document.getElementById('comfy-settings-dialog');
+            if (dialog) applyTranslations(dialog);
+            this.renderUserWorkflowsList();
+        });
     }
 
     getUserWorkflowEntries() {
@@ -227,7 +234,7 @@ class MoodComfyUI {
         if (entries.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'comfy-input-hint';
-            empty.textContent = 'No hay workflows personalizados importados todavía.';
+            empty.textContent = t('comfyNoCustomWf');
             listEl.appendChild(empty);
             return;
         }
@@ -256,15 +263,15 @@ class MoodComfyUI {
 
             const metaEl = document.createElement('span');
             metaEl.className = 'comfy-user-workflow-meta comfy-input-hint';
-            metaEl.textContent = `${nodeCount} nodos${caps.length ? ` · ${caps.join(', ')}` : ''}`;
+            metaEl.textContent = `${t('comfyWfNodeCount', { count: nodeCount })}${caps.length ? ` · ${caps.join(', ')}` : ''}`;
 
             info.append(nameEl, metaEl);
 
             const delBtn = document.createElement('button');
             delBtn.type = 'button';
             delBtn.className = 'comfy-icon-btn comfy-user-workflow-delete-btn';
-            delBtn.title = `Eliminar ${entry.title}`;
-            delBtn.setAttribute('aria-label', `Eliminar workflow ${entry.title}`);
+            delBtn.title = t('comfyDeleteWfTitle', { title: entry.title });
+            delBtn.setAttribute('aria-label', t('comfyDeleteWfAria', { title: entry.title }));
             const delIcon = document.createElement('iconify-icon');
             delIcon.setAttribute('icon', 'lucide:trash-2');
             delIcon.setAttribute('width', '14');
@@ -293,13 +300,13 @@ class MoodComfyUI {
     importWorkflowJson(json, fileName = '', targetNodeId = null) {
         const format = detectWorkflowFormat(json);
         if (format === WORKFLOW_FORMATS.UI) {
-            const msg = 'El archivo está en formato UI (con enlaces visuales). Exportalo desde ComfyUI usando "Export (API)" o "Save (API format)".';
+            const msg = t('comfyUiFormatError');
             this.setImportStatus(msg, true);
             if (window.showToast) window.showToast(msg, 'error');
             return { ok: false, error: msg };
         }
         if (format !== WORKFLOW_FORMATS.API) {
-            const msg = 'Formato de workflow JSON no reconocido (se requiere formato API de ComfyUI).';
+            const msg = t('comfyUnknownFormatError');
             this.setImportStatus(msg, true);
             if (window.showToast) window.showToast(msg, 'error');
             return { ok: false, error: msg };
@@ -310,7 +317,7 @@ class MoodComfyUI {
             .replace(/\.json$/i, '')
             .replace(/[\u0000-\u001F\u007F]/g, '')
             .trim()
-            .slice(0, 64) || 'Workflow personalizado';
+            .slice(0, 64) || t('comfyCustomWfDefault');
 
         const customId = 'user_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
         const userWfs = { ...(this.client.config.userWorkflows || {}) };
@@ -325,8 +332,8 @@ class MoodComfyUI {
             window.ComfyGenNodeManager.selectWorkflowForNode(targetNodeId, customId);
         }
 
-        this.setImportStatus(`Workflow "${baseName}" importado y disponible en los nodos generadores.`, false);
-        if (window.showToast) window.showToast(`Workflow API "${baseName}" importado con éxito`, 'success');
+        this.setImportStatus(t('comfyWfImportedStatus', { name: baseName }), false);
+        if (window.showToast) window.showToast(t('comfyWfImported', { name: baseName }), 'success');
         return { ok: true, id: customId, title: userWfs[customId].title };
     }
 
@@ -337,8 +344,8 @@ class MoodComfyUI {
         const removed = normalizeUserWorkflowEntry(workflowId, userWfs[workflowId]);
         delete userWfs[workflowId];
         this.client.saveConfig({ userWorkflows: userWfs });
-        this.setImportStatus(`Workflow "${removed?.title || workflowId}" eliminado.`, false);
-        if (window.showToast) window.showToast('Workflow personalizado eliminado', 'info');
+        this.setImportStatus(t('comfyWfDeletedStatus', { name: removed?.title || workflowId }), false);
+        if (window.showToast) window.showToast(t('comfyWfDeleted'), 'info');
         return true;
     }
 
@@ -354,7 +361,7 @@ class MoodComfyUI {
             const json = JSON.parse(text);
             this.importWorkflowJson(json, file.name, targetNodeId);
         } catch (err) {
-            const msg = `Error leyendo el archivo JSON: ${err?.message || 'JSON inválido'}`;
+            const msg = t('comfyJsonReadError', { detail: err?.message || t('comfyInvalidJson') });
             this.setImportStatus(msg, true);
             if (window.showToast) window.showToast(msg, 'error');
         } finally {
@@ -376,6 +383,7 @@ class MoodComfyUI {
         this.renderUserWorkflowsList();
         this.updateCorsSnippet();
         const dialog = document.getElementById('comfy-settings-dialog');
+        if (dialog) applyTranslations(dialog);
         if (dialog && typeof dialog.showModal === 'function') {
             if (!dialog.open) dialog.showModal();
         }
@@ -386,7 +394,7 @@ class MoodComfyUI {
         const box = document.getElementById('comfy-device-info');
         if (badge) {
             badge.className = 'comfy-status-badge comfy-status-loading';
-            badge.textContent = 'Conectando...';
+            badge.textContent = t('comfyStatusConnecting');
         }
 
         const host = (document.getElementById('comfy-host-input')?.value || this.client.config.host || '127.0.0.1').trim() || '127.0.0.1';
@@ -402,7 +410,7 @@ class MoodComfyUI {
             const res = await probeClient.testConnection();
             if (badge) {
                 badge.className = 'comfy-status-badge comfy-status-success';
-                badge.textContent = 'Conectado';
+                badge.textContent = t('comfyStatusConnected');
             }
             if (box && res.stats) {
                 const sys = res.stats.system || {};
@@ -410,10 +418,10 @@ class MoodComfyUI {
                 box.style.display = 'block';
                 box.replaceChildren();
                 const rows = [
-                    ['Versión:', `ComfyUI ${sys.comfyui_version || 'Desconocida'}`],
-                    ['Dispositivo:', dev.name || 'CPU'],
-                    ['VRAM libre:', dev.vram_free ? `${(dev.vram_free / (1024 ** 3)).toFixed(2)} GB` : 'N/A'],
-                    ['WebSocket:', res.webSocketOk ? 'OK' : 'Error (se usará polling)'],
+                    [t('comfyVersionLabel'), `ComfyUI ${sys.comfyui_version || t('comfyVersionUnknown')}`],
+                    [t('comfyDeviceLabel'), dev.name || 'CPU'],
+                    [t('comfyFreeVramLabel'), dev.vram_free ? `${(dev.vram_free / (1024 ** 3)).toFixed(2)} GB` : 'N/A'],
+                    [t('comfyWsLabel'), res.webSocketOk ? t('comfyWsOk') : t('comfyWsFallback')],
                 ];
                 for (const [label, value] of rows) {
                     const line = document.createElement('div');
@@ -426,14 +434,14 @@ class MoodComfyUI {
         } catch (err) {
             if (badge) {
                 badge.className = 'comfy-status-badge comfy-status-error';
-                badge.textContent = 'Error';
+                badge.textContent = t('comfyStatusError');
             }
             if (box) {
                 box.style.display = 'block';
                 box.replaceChildren();
                 const span = document.createElement('span');
                 span.style.color = 'var(--color-error, #E8A0A0)';
-                span.textContent = err?.userMessage || err?.message || 'Error de conexión';
+                span.textContent = err?.userMessage || err?.message || t('comfyStatusConnectionError');
                 box.appendChild(span);
             }
         }

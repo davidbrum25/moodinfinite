@@ -698,6 +698,26 @@
             background: var(--bg-ui-hover);
         }
 
+        .cloud-menu-item--primary {
+            background: rgba(212, 163, 89, 0.14);
+            border: 1px solid rgba(212, 163, 89, 0.45);
+            color: var(--switch-bg-checked);
+            font-weight: 600;
+            margin: 0.25rem 0;
+        }
+
+        .cloud-menu-item--primary:hover {
+            background: rgba(212, 163, 89, 0.24);
+        }
+
+        .cloud-user-menu.is-logged-out .cloud-menu-signed-in-only {
+            display: none !important;
+        }
+
+        .cloud-user-menu:not(.is-logged-out) .cloud-menu-signed-out-only {
+            display: none !important;
+        }
+
         .cloud-menu-item--danger {
             color: #E8A0A0;
         }

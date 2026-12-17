@@ -86,14 +86,15 @@
             letter-spacing: 0.03em;
         }
 
-        .canvas-nav-btn:hover:not(:disabled),
+        .canvas-nav-btn:hover:not(:disabled):not([aria-disabled="true"]),
         #canvas-zoom-readout:hover,
         #canvas-fit-view-btn:hover {
             background: var(--bg-ui-hover, #3A342C);
             color: var(--switch-bg-checked);
         }
 
-        .canvas-nav-btn:disabled {
+        .canvas-nav-btn:disabled,
+        .canvas-nav-btn[aria-disabled="true"] {
             opacity: 0.4;
             cursor: not-allowed;
         }
@@ -161,7 +162,7 @@
         #legal-links-pill,
         .legal-links-pill {
             position: absolute;
-            right: 15rem;
+            right: 19.5rem;
             bottom: 1rem;
             z-index: 40;
             display: inline-flex;
@@ -420,6 +421,16 @@
             background: transparent;
             pointer-events: none;
             z-index: 3;
+        }
+
+        #moodboard-laser-canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            pointer-events: none;
+            z-index: 39;
         }
 
         canvas.grabbing {
@@ -1150,10 +1161,22 @@
 }
 
 .moodtone-nodes-overlay.tool-active,
-.moodtone-nodes-overlay.tool-active .moodtone-node-dom,
+.moodtone-nodes-overlay.tool-active *,
 .comfy-gen-nodes-overlay.tool-active,
-.comfy-gen-nodes-overlay.tool-active .comfy-gen-node-dom {
-    pointer-events: none;
+.comfy-gen-nodes-overlay.tool-active *,
+#moodinfinite-container.laser-active .moodtone-nodes-overlay,
+#moodinfinite-container.laser-active .moodtone-nodes-overlay *,
+#moodinfinite-container.laser-active .comfy-gen-nodes-overlay,
+#moodinfinite-container.laser-active .comfy-gen-nodes-overlay *,
+#moodinfinite-container.laser-active #grid-cell-overlay,
+#moodinfinite-container.laser-active #grid-cell-overlay *,
+#moodinfinite-container.laser-active #flow-node-overlay,
+#moodinfinite-container.laser-active #flow-node-overlay *,
+#moodinfinite-container.laser-active #textlist-overlay,
+#moodinfinite-container.laser-active #textlist-overlay *,
+#moodinfinite-container.laser-active #canvas-comment-pins-layer,
+#moodinfinite-container.laser-active #canvas-comment-pins-layer * {
+    pointer-events: none !important;
 }
 
 .comfy-gen-node-dom {
@@ -2736,7 +2759,8 @@
 
 #presentation-laser-btn.active,
 #share-viewer-laser-btn.active,
-#laser-tool-btn.active {
+#laser-tool-btn.active,
+#pointer-tools-btn.laser-active {
     border-color: #EF4444;
     color: #EF4444;
     background: rgba(239, 68, 68, 0.14);

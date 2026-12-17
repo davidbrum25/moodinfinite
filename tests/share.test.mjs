@@ -789,6 +789,8 @@ async function runBrowserE2ETests(baseUrl) {
                     return true;
                 },
             };
+            window.CloudSync.isLoggedIn = true;
+            document.getElementById('cloud-user-menu')?.classList.remove('is-logged-out');
         });
 
         await ownerPage.click('#share-board-btn');
@@ -803,7 +805,7 @@ async function runBrowserE2ETests(baseUrl) {
         assert.ok(ownerSlug, 'Owner share slug missing');
 
         await ownerPage.click('#share-copy-link-btn');
-        await ownerPage.waitForFunction(() => document.getElementById('share-copy-status')?.textContent?.includes('Copiado'));
+        await ownerPage.waitForFunction(() => document.getElementById('share-copy-status')?.textContent?.includes('Copied'));
 
         const badgeActive = await ownerPage.$eval('#share-board-btn', (el) => el.classList.contains('has-active-share'));
         assert.equal(badgeActive, true, 'Share button badge must activate');
@@ -982,13 +984,13 @@ async function runBrowserE2ETests(baseUrl) {
         await visitorPage.click('#share-review-submit-btn');
         await visitorPage.waitForFunction(() => {
             const pill = document.getElementById('share-viewer-status-pill');
-            return pill && pill.textContent.includes('Cambios pedidos');
+            return pill && pill.textContent.includes('Changes requested');
         });
         const contactCleared = await visitorPage.$eval('#share-review-contact', (el) => el.value);
         assert.equal(contactCleared, '', 'M-42: #share-review-contact must reset after submission');
         await visitorPage.click('#share-review-close-btn');
 
-        // Verify owner sees private comment + safe textContent reviewerContact, and "Marcar nueva ronda" syncs Drive (M-17)
+        // Verify owner sees private comment + safe textContent reviewerContact, and Start new round syncs Drive (M-17)
         await ownerPage.evaluate(() => document.getElementById('cloud-user-menu')?.classList.add('open'));
         await ownerPage.click('#cloud-menu-shares');
         await ownerPage.waitForSelector('#share-manager-dialog[open] .share-manager-row');
@@ -1010,17 +1012,17 @@ async function runBrowserE2ETests(baseUrl) {
         await ownerPage.click('#share-new-round-btn');
         await ownerPage.waitForFunction(() => {
             const meta = document.querySelector('#share-board-dialog .share-status-pill');
-            return meta && meta.textContent.includes('Ronda 2') && meta.textContent.includes('En revisión');
+            return meta && meta.textContent.includes('Round 2') && meta.textContent.includes('In review');
         });
         const ensureSyncedAfterNewRound = await ownerPage.evaluate(() => window.__ensureSyncedCalls);
         assert.equal(
             ensureSyncedAfterNewRound,
             ownerR1Check.ensureSyncedBefore + 1,
-            'M-17: Marcar nueva ronda must call CloudSync.ensureSyncedForShare(project) before PATCH'
+            'M-17: Start new round must call CloudSync.ensureSyncedForShare(project) before PATCH'
         );
         await ownerPage.click('#share-dialog-close-btn');
 
-        // M-08: Submit a Round 2 review from visitor UI and verify owner UI groups "Ronda 2" separately from "Ronda 1"!
+        // M-08: Submit a Round 2 review from visitor UI and verify owner UI groups "Round 2" separately from "Round 1"!
         await visitorPage.click('#share-viewer-review-btn');
         await visitorPage.waitForSelector('#share-review-dialog[open]');
         await visitorPage.type('#share-review-name', 'Directora Arte');
@@ -1030,7 +1032,7 @@ async function runBrowserE2ETests(baseUrl) {
         await visitorPage.click('#share-review-submit-btn');
         await visitorPage.waitForFunction(() => {
             const pill = document.getElementById('share-viewer-status-pill');
-            return pill && pill.textContent.includes('Aprobado') && pill.textContent.includes('Ronda 2');
+            return pill && pill.textContent.includes('Approved') && pill.textContent.includes('Round 2');
         });
         await visitorPage.click('#share-review-close-btn');
 
@@ -1044,11 +1046,11 @@ async function runBrowserE2ETests(baseUrl) {
                 contacts: Array.from(g.querySelectorAll('.share-review-contact')).map((c) => c.textContent),
             }))
         ));
-        assert.equal(roundGroups.length, 2, 'M-08: Owner UI must render separate round groups for Ronda 2 and Ronda 1');
-        assert.ok(roundGroups[0].heading.includes('Ronda 2'), `Expected first group heading to include "Ronda 2", got "${roundGroups[0].heading}"`);
+        assert.equal(roundGroups.length, 2, 'M-08: Owner UI must render separate round groups for Round 2 and Round 1');
+        assert.ok(roundGroups[0].heading.includes('Round 2'), `Expected first group heading to include "Round 2", got "${roundGroups[0].heading}"`);
         assert.deepEqual(roundGroups[0].comments, ['Ronda 2 aprobada sin cambios']);
         assert.deepEqual(roundGroups[0].contacts, ['@directora']);
-        assert.equal(roundGroups[1].heading, 'Ronda 1', `Expected second group heading "Ronda 1", got "${roundGroups[1].heading}"`);
+        assert.equal(roundGroups[1].heading, 'Round 1', `Expected second group heading "Round 1", got "${roundGroups[1].heading}"`);
         assert.deepEqual(roundGroups[1].comments, ['Cambiar tono dorado a cobre']);
         await ownerPage.click('#share-dialog-close-btn');
 
@@ -1074,7 +1076,7 @@ async function runBrowserE2ETests(baseUrl) {
         await visitorPage.waitForFunction(async () => {
             const p = await window.MoodStorage.getAllProjects();
             const c = await window.MoodStorage.getAllMediaMap('image');
-            return Array.isArray(p) && p.some((x) => x.name && x.name.includes('(Copia)')) && c && Object.keys(c).length >= 2;
+            return Array.isArray(p) && p.some((x) => x.name && x.name.includes('(Copy)')) && c && Object.keys(c).length >= 2;
         });
 
         const afterClone = await visitorPage.evaluate(async () => {
@@ -1088,7 +1090,7 @@ async function runBrowserE2ETests(baseUrl) {
             };
         });
         assert.ok(afterClone.projectNames.includes('Visitor Private Board'));
-        assert.ok(afterClone.projectNames.some((n) => n.includes('(Copia)')));
+        assert.ok(afterClone.projectNames.some((n) => n.includes('(Copy)')));
         assert.equal(afterClone.visitorOriginalImgIntact, true, 'Existing visitor media key must not be overwritten');
         assert.equal(afterClone.clonedItemHasNewImageKey, true, 'Colliding imageId must be remapped on clone');
         assert.ok(afterClone.imageKeyCount >= 2);
@@ -1111,7 +1113,7 @@ async function runBrowserE2ETests(baseUrl) {
             await retryTab.goto(`${baseUrl}/?share=${encodeURIComponent(storyShare.id)}`, { waitUntil: 'domcontentloaded' });
             await retryTab.waitForSelector('#share-viewer-retry-btn', { timeout: 10000 });
             const gateTitle = await retryTab.$eval('#share-viewer-gate .share-gate-title', (el) => el.textContent);
-            assert.ok(gateTitle.includes('Error al cargar'), `Expected retryable error gate, got "${gateTitle}"`);
+            assert.ok(gateTitle.includes('Failed to load board'), `Expected retryable error gate, got "${gateTitle}"`);
 
             // Click Retry -> recovers and opens Storyflow viewer cleanly!
             await retryTab.click('#share-viewer-retry-btn');
@@ -1166,7 +1168,7 @@ async function runBrowserE2ETests(baseUrl) {
             // M-42: Storyflow share viewer export button displays "PDF"
             assert.equal(state.exportLabel, 'PDF', 'M-42: Storyflow viewer export button must display "PDF"');
             assert.equal(state.exportIcon, 'lucide:file-text');
-            assert.equal(state.exportAria, 'Exportar PDF');
+            assert.equal(state.exportAria, 'Export PDF');
         });
 
         await checkViewBoard(promptShare.id, 'moodprompt', async (tab) => {
@@ -1270,7 +1272,7 @@ async function runBrowserE2ETests(baseUrl) {
         await ownerPage.click('#share-reset-cache-btn');
         await ownerPage.waitForFunction(() => {
             const status = document.getElementById('share-dialog-status');
-            return status && !status.hidden && status.classList.contains('is-success') && status.textContent.includes('Caché reseteado');
+            return status && !status.hidden && status.classList.contains('is-success') && status.textContent.includes('Cache reset');
         });
 
         const afterResetFile = await fetch(`${baseUrl}/api/share/${ownerSlug}/file`, {
@@ -1331,7 +1333,7 @@ async function runBrowserE2ETests(baseUrl) {
         const revokedCheck = await visitorCtx.newPage();
         trackErrors(revokedCheck);
         await revokedCheck.goto(`${baseUrl}/?share=${encodeURIComponent(ownerSlug)}`, { waitUntil: 'domcontentloaded' });
-        await revokedCheck.waitForFunction(() => document.getElementById('share-viewer-gate')?.textContent?.includes('Link no disponible'));
+        await revokedCheck.waitForFunction(() => document.getElementById('share-viewer-gate')?.textContent?.includes('Link unavailable'));
         await revokedCheck.close();
 
         const permCalls = await ownerPage.evaluate(() => window.__drivePermCalls);

@@ -9,16 +9,23 @@
     const DEFAULT_WIDTH = 660;
     const DEFAULT_HEIGHT = 360;
 
+    function _mt(key, fallback, params = null) {
+        if (typeof window !== 'undefined' && window.MoodI18n && typeof window.MoodI18n.t === 'function') {
+            return window.MoodI18n.t(key, params);
+        }
+        return fallback || key;
+    }
+
     const MODES = [
-        { value: 'shades', label: 'Color Shades' },
-        { value: 'tones', label: 'Color Tones' },
-        { value: 'harmonies', label: 'Analogous' },
-        { value: 'complementary', label: 'Complementary' },
-        { value: 'split-complementary', label: 'Split-Comp' },
-        { value: 'triadic', label: 'Triadic' },
-        { value: 'tetradic', label: 'Tetradic' },
-        { value: 'monochromatic', label: 'Monochromatic' },
-        { value: 'tints', label: 'Tints & Shades' },
+        { value: 'shades', labelKey: 'mtModeShades', label: 'Color Shades' },
+        { value: 'tones', labelKey: 'mtModeTones', label: 'Color Tones' },
+        { value: 'harmonies', labelKey: 'mtModeAnalogous', label: 'Analogous' },
+        { value: 'complementary', labelKey: 'mtModeComplementary', label: 'Complementary' },
+        { value: 'split-complementary', labelKey: 'mtModeSplitComplementary', label: 'Split-Comp' },
+        { value: 'triadic', labelKey: 'mtModeTriadic', label: 'Triadic' },
+        { value: 'tetradic', labelKey: 'mtModeTetradic', label: 'Tetradic' },
+        { value: 'monochromatic', labelKey: 'mtModeMonochromatic', label: 'Monochromatic' },
+        { value: 'tints', labelKey: 'mtModeTints', label: 'Tints & Shades' },
     ];
     const VALID_MODES = new Set(MODES.map(m => m.value));
 
@@ -42,6 +49,11 @@
                 parent.appendChild(overlay);
             }
             this.container = overlay;
+            if (typeof window !== 'undefined' && typeof window.syncToolActiveOverlays === 'function') {
+                window.syncToolActiveOverlays();
+            } else if (typeof window !== 'undefined') {
+                overlay.classList.toggle('tool-active', window.currentTool !== null && window.currentTool !== undefined);
+            }
             return overlay;
         }
 
@@ -286,7 +298,7 @@
             node.lockedColors = anyLocked ? node.colors.map(() => null) : node.colors.slice();
             this.commitChange(node);
             if (typeof window.showToast === 'function') {
-                window.showToast(anyLocked ? 'All colors unlocked.' : 'All colors locked.');
+                window.showToast(anyLocked ? _mt('mtToastAllUnlocked', 'All colors unlocked.') : _mt('mtToastAllLocked', 'All colors locked.'));
             }
         }
 
@@ -362,9 +374,9 @@
             const ok = await this.writeClipboard(`:root {\n${cssLines}\n}`);
             if (ok) {
                 this.flashBadge(btnEl, 'CSS Copied');
-                if (typeof window.showToast === 'function') window.showToast('Copied CSS variables to clipboard!');
+                if (typeof window.showToast === 'function') window.showToast(_mt('mtToastCssCopied', 'Copied CSS variables to clipboard!'));
             } else {
-                if (typeof window.showToast === 'function') window.showToast('Could not copy CSS variables to clipboard.', 'error');
+                if (typeof window.showToast === 'function') window.showToast(_mt('mtToastCssCopyFailed', 'Could not copy CSS variables to clipboard.'), 'error');
             }
             return ok;
         }
@@ -375,9 +387,9 @@
             const ok = await this.writeClipboard(hexString);
             if (ok) {
                 this.flashBadge(btnEl, 'Hex Copied', 'moodtone-hex-copied');
-                if (typeof window.showToast === 'function') window.showToast('Hex codes copied to clipboard!');
+                if (typeof window.showToast === 'function') window.showToast(_mt('mtToastHexCopied', 'Hex codes copied to clipboard!'));
             } else {
-                if (typeof window.showToast === 'function') window.showToast('Could not copy hex codes to clipboard.', 'error');
+                if (typeof window.showToast === 'function') window.showToast(_mt('mtToastHexCopyFailed', 'Could not copy hex codes to clipboard.'), 'error');
             }
             return ok;
         }
@@ -425,7 +437,7 @@
             this._pickerOpenIds.delete(String(node.id));
             this.ensureData(node);
             this.commitChange(node);
-            if (typeof window.showToast === 'function') window.showToast('Palette built from the canvas image.');
+            if (typeof window.showToast === 'function') window.showToast(_mt('mtToastFromImage', 'Palette built from the canvas image.'));
         }
 
         sendToCanvas(node) {
@@ -465,13 +477,13 @@
             if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
             if (typeof window.syncActiveMoodboard === 'function') window.syncActiveMoodboard();
             if (typeof window.requestUpdate === 'function') window.requestUpdate();
-            if (typeof window.showToast === 'function') window.showToast('Palette sent to the canvas.');
+            if (typeof window.showToast === 'function') window.showToast(_mt('mtToastSentToCanvas', 'Palette sent to the canvas.'));
         }
 
         downloadPng(node) {
             if (!node) return;
             const d = this._resolveDisplayData(node);
-            if (typeof window.showToast === 'function') window.showToast('Generating palette image...');
+            if (typeof window.showToast === 'function') window.showToast(_mt('mtToastGeneratingPng', 'Generating palette image...'));
             const w = 1920;
             const h = 1080;
             const off = document.createElement('canvas');
@@ -496,7 +508,7 @@
             link.download = `palette_${(proj && proj.name) || 'moodtone'}.png`;
             link.href = off.toDataURL('image/png');
             link.click();
-            if (typeof window.showToast === 'function') window.showToast('Palette downloaded.');
+            if (typeof window.showToast === 'function') window.showToast(_mt('mtToastDownloaded', 'Palette downloaded.'));
         }
 
         isBaseSwatchIndex(nodeOrDisplay, index) {
@@ -530,7 +542,10 @@
             const sid = String(node?.id ?? '');
             let lockBits = '';
             for (let i = 0; i < d.lockedColors.length; i++) lockBits += d.lockedColors[i] ? '1' : '0';
-            return `${d.colors.join(',')}|${lockBits}|${d.mode}|${d.baseColor}|${this._pickerOpenIds.has(sid) ? 1 : 0}${this._contrastOpenIds.has(sid) ? 1 : 0}${this._tokensMenuOpenIds.has(sid) ? 1 : 0}|${node?.isPinned ? 1 : 0}|${this.isReadOnly() ? 1 : 0}`;
+            const lang = (typeof window !== 'undefined' && window.MoodI18n && typeof window.MoodI18n.getLanguage === 'function')
+                ? window.MoodI18n.getLanguage()
+                : 'en';
+            return `${d.colors.join(',')}|${lockBits}|${d.mode}|${d.baseColor}|${this._pickerOpenIds.has(sid) ? 1 : 0}${this._contrastOpenIds.has(sid) ? 1 : 0}${this._tokensMenuOpenIds.has(sid) ? 1 : 0}|${node?.isPinned ? 1 : 0}|${this.isReadOnly() ? 1 : 0}|${lang}`;
         }
 
         syncAllNodes() {
@@ -732,12 +747,12 @@
 
             const modeSelect = document.createElement('select');
             modeSelect.className = 'moodtone-mode-select';
-            modeSelect.title = 'Harmony mode';
-            modeSelect.setAttribute('aria-label', 'Harmony mode');
+            modeSelect.title = _mt('mtHarmonyMode', 'Harmony mode');
+            modeSelect.setAttribute('aria-label', modeSelect.title);
             MODES.forEach(m => {
                 const opt = document.createElement('option');
                 opt.value = m.value;
-                opt.textContent = m.label;
+                opt.textContent = _mt(m.labelKey, m.label);
                 if (d.mode === m.value) opt.selected = true;
                 modeSelect.appendChild(opt);
             });
@@ -756,8 +771,8 @@
             basePicker.type = 'color';
             basePicker.className = 'moodtone-base-picker';
             basePicker.value = d.baseColor;
-            basePicker.title = 'Base Color';
-            basePicker.setAttribute('aria-label', 'Base Color');
+            basePicker.title = _mt('mtBaseColor', 'Base Color');
+            basePicker.setAttribute('aria-label', basePicker.title);
             basePicker.disabled = readOnly;
             basePicker.hidden = readOnly;
             basePicker.addEventListener('input', (e) => {
@@ -780,18 +795,18 @@
             controls.appendChild(basePicker);
 
             const actions = [
-                { action: 'randomize', icon: 'lucide:shuffle', title: 'Randomize palette (Space)', editOnly: true, fn: (live) => this.randomize(live) },
-                { action: 'add', icon: 'lucide:plus', title: 'Add swatch', editOnly: true, fn: (live) => this.addSwatch(live) },
-                { action: 'reverse', icon: 'lucide:arrow-left-right', title: 'Reverse palette', editOnly: true, fn: (live) => this.reverse(live) },
-                { action: 'toggle-locks', icon: 'lucide:lock', title: 'Lock / Unlock all', editOnly: true, fn: (live) => this.toggleAllLocks(live) },
-                { action: 'from-image', icon: 'lucide:image-plus', title: 'From canvas image', editOnly: true, fn: (live) => this.toggleImagePicker(live, pickerEl) },
-                { action: 'to-canvas', icon: 'lucide:layout-grid', title: 'Send swatches to canvas', editOnly: true, fn: (live) => this.sendToCanvas(live) },
-                { action: 'contrast', className: 'moodtone-contrast-btn', icon: 'lucide:check-check', title: 'WCAG Contrast Matrix', editOnly: false, fn: (live) => this.toggleContrastPopover(live, contrastEl) },
-                { action: 'apply-theme', className: 'moodtone-apply-theme-btn', icon: 'lucide:palette', title: 'Apply to Board Theme', editOnly: true, fn: (live) => this.applyBoardTheme(live) },
-                { action: 'copy-css', icon: 'lucide:code', title: 'Copy CSS variables', editOnly: false, fn: (live, btn) => this.copyCss(live, btn) },
-                { action: 'copy-hex', icon: 'lucide:copy', title: 'Copy hex codes', editOnly: false, fn: (live, btn) => this.copyHex(live, btn) },
-                { action: 'tokens-menu', className: 'moodtone-export-btn', icon: 'lucide:file-code-2', title: 'Export Design Tokens', editOnly: false, fn: (live) => this.toggleTokensMenu(live, tokensMenuEl) },
-                { action: 'download-png', icon: 'lucide:download', title: 'Download PNG', editOnly: false, fn: (live) => this.downloadPng(live) },
+                { action: 'randomize', icon: 'lucide:shuffle', title: _mt('mtRandomizeTitle', 'Randomize unlocked colors (R)'), editOnly: true, fn: (live) => this.randomize(live) },
+                { action: 'add', icon: 'lucide:plus', title: _mt('mtAddColorTitle', 'Add a new color swatch'), editOnly: true, fn: (live) => this.addSwatch(live) },
+                { action: 'reverse', icon: 'lucide:arrow-left-right', title: _mt('mtReversePalette', 'Reverse palette'), editOnly: true, fn: (live) => this.reverse(live) },
+                { action: 'toggle-locks', icon: 'lucide:lock', title: _mt('mtLockAllTitle', 'Lock or unlock all colors'), editOnly: true, fn: (live) => this.toggleAllLocks(live) },
+                { action: 'from-image', icon: 'lucide:image-plus', title: _mt('mtFromImageTitle', 'Extract palette from a canvas image'), editOnly: true, fn: (live) => this.toggleImagePicker(live, pickerEl) },
+                { action: 'to-canvas', icon: 'lucide:layout-grid', title: _mt('mtSendToCanvasTitle', 'Send palette swatches to canvas as Color Cards'), editOnly: true, fn: (live) => this.sendToCanvas(live) },
+                { action: 'contrast', className: 'moodtone-contrast-btn', icon: 'lucide:check-check', title: _mt('mtContrastTitle', 'Toggle WCAG contrast panel'), editOnly: false, fn: (live) => this.toggleContrastPopover(live, contrastEl) },
+                { action: 'apply-theme', className: 'moodtone-apply-theme-btn', icon: 'lucide:palette', title: _mt('mtApplyThemeTitle', 'Apply palette to current board background/accent'), editOnly: true, fn: (live) => this.applyBoardTheme(live) },
+                { action: 'copy-css', icon: 'lucide:code', title: _mt('mtCopyCssTitle', 'Copy CSS custom properties to clipboard'), editOnly: false, fn: (live, btn) => this.copyCss(live, btn) },
+                { action: 'copy-hex', icon: 'lucide:copy', title: _mt('mtCopyHexTitle', 'Copy comma-separated HEX list'), editOnly: false, fn: (live, btn) => this.copyHex(live, btn) },
+                { action: 'tokens-menu', className: 'moodtone-export-btn', icon: 'lucide:file-code-2', title: _mt('mtExportTokens', 'Export Design Tokens'), editOnly: false, fn: (live) => this.toggleTokensMenu(live, tokensMenuEl) },
+                { action: 'download-png', icon: 'lucide:download', title: _mt('mtSavePngTitle', 'Export palette strip as PNG image'), editOnly: false, fn: (live) => this.downloadPng(live) },
             ];
 
             actions.forEach(def => {
@@ -862,7 +877,7 @@
             const hexListEl = document.createElement('button');
             hexListEl.type = 'button';
             hexListEl.className = 'moodtone-hex-list';
-            hexListEl.title = 'Click to copy all HEX values';
+            hexListEl.title = _mt('mtClickCopyAllHex', 'Click to copy all HEX values');
             hexListEl.textContent = d.colors.map(c => String(c).toUpperCase()).join(',');
             hexListEl.addEventListener('click', async (ev) => {
                 ev.stopPropagation();
@@ -870,8 +885,8 @@
                 if (!text) return;
                 const ok = await this.writeClipboard(text);
                 if (typeof window.showToast === 'function') {
-                    if (ok) window.showToast('Copied palette to clipboard!');
-                    else window.showToast('Could not copy palette to clipboard.', 'error');
+                    if (ok) window.showToast(_mt('mtToastPaletteCopied', 'Copied palette to clipboard!'));
+                    else window.showToast(_mt('mtToastPaletteCopyFailed', 'Could not copy palette to clipboard.'), 'error');
                 }
             });
             footer.appendChild(hexListEl);
@@ -879,8 +894,8 @@
             const resizeHandle = document.createElement('button');
             resizeHandle.type = 'button';
             resizeHandle.className = 'moodtone-resize-handle';
-            resizeHandle.title = 'Resize palette';
-            resizeHandle.setAttribute('aria-label', 'Resize palette');
+            resizeHandle.title = _mt('mtResizePalette', 'Resize palette');
+            resizeHandle.setAttribute('aria-label', resizeHandle.title);
             resizeHandle.hidden = readOnly;
             resizeHandle.disabled = readOnly;
             resizeHandle.innerHTML = '<iconify-icon icon="lucide:move-diagonal-2" width="12" height="12" aria-hidden="true"></iconify-icon>';
@@ -929,7 +944,7 @@
             contrastEl.innerHTML = '';
             const d = this._resolveDisplayData(node);
             const title = document.createElement('div');
-            title.textContent = 'WCAG Contrast vs Dark (#121110) / Light (#F4F1EA)';
+            title.textContent = _mt('mtWcagTitle', 'WCAG Contrast vs Dark (#121110) / Light (#F4F1EA)');
             contrastEl.appendChild(title);
             const grid = document.createElement('div');
             grid.className = 'moodtone-contrast-grid';
@@ -941,7 +956,7 @@
                     const cell = document.createElement('div');
                     cell.className = 'moodtone-contrast-cell';
                     const pairLabel = document.createElement('span');
-                    pairLabel.textContent = `${String(cHex).toUpperCase()} / ${bgHex === '#121110' ? 'Dark' : 'Light'} (${ratio.toFixed(1)})`;
+                    pairLabel.textContent = `${String(cHex).toUpperCase()} / ${bgHex === '#121110' ? _mt('mtDark', 'Dark') : _mt('mtLight', 'Light')} (${ratio.toFixed(1)})`;
                     const badge = document.createElement('span');
                     badge.className = `wcag-badge wcag-badge-${tier.toLowerCase()}`;
                     badge.textContent = tier;
@@ -981,7 +996,7 @@
                 window.applyBoardThemeColors({ bg, accent, grid });
             }
             if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
-                window.showToast('Palette applied to board theme.');
+                window.showToast(_mt('mtToastAppliedTheme', 'Palette applied to board theme.'));
             }
         }
 
@@ -1135,7 +1150,7 @@
                 this._pickerOpenIds.delete(stringId);
                 if (pickerEl) pickerEl.hidden = true;
                 if (root) root.dataset.renderSig = this.buildRenderSignature(node);
-                if (typeof window.showToast === 'function') window.showToast('Add an image to a canvas board first.', 'error');
+                if (typeof window.showToast === 'function') window.showToast(_mt('mtToastAddImageFirst', 'Add an image to a canvas board first.'), 'error');
                 return;
             }
             this._pickerOpenIds.add(stringId);
@@ -1158,7 +1173,7 @@
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'moodtone-image-choice';
-                btn.title = 'Build a palette from this image';
+                btn.title = _mt('mtBuildFromThisImage', 'Build a palette from this image');
                 const thumb = document.createElement('img');
                 thumb.src = img.src;
                 thumb.alt = 'Canvas image';
@@ -1197,8 +1212,8 @@
                 const removeBtn = document.createElement('button');
                 removeBtn.type = 'button';
                 removeBtn.className = 'moodtone-remove';
-                removeBtn.title = 'Remove swatch';
-                removeBtn.textContent = 'Remove';
+                removeBtn.title = _mt('mtRemoveSwatch', 'Remove swatch');
+                removeBtn.textContent = _mt('mtRemove', 'Remove');
                 removeBtn.hidden = readOnly;
                 removeBtn.disabled = readOnly || d.colors.length <= 2;
                 removeBtn.addEventListener('click', (ev) => {
@@ -1215,8 +1230,8 @@
                 const setBaseBtn = document.createElement('button');
                 setBaseBtn.type = 'button';
                 setBaseBtn.className = 'moodtone-set-base' + (isBase ? ' is-base' : '');
-                setBaseBtn.title = isBase ? 'Current base color' : 'Set as base color';
-                setBaseBtn.textContent = isBase ? '★ Base' : 'Set base';
+                setBaseBtn.title = isBase ? _mt('mtCurrentBaseColor', 'Current base color') : _mt('mtSetAsBaseColor', 'Set as base color');
+                setBaseBtn.textContent = isBase ? _mt('mtBaseBadge', '★ Base') : _mt('mtSetBase', 'Set base');
                 setBaseBtn.hidden = readOnly;
                 setBaseBtn.disabled = readOnly;
                 setBaseBtn.addEventListener('click', (ev) => {
@@ -1230,7 +1245,7 @@
                     live.baseColor = (Array.isArray(live.colors) && live.colors[i]) || cHex;
                     this.regenerate(live);
                     this.commitChange(live);
-                    if (typeof window.showToast === 'function') window.showToast('Base color set.');
+                    if (typeof window.showToast === 'function') window.showToast(_mt('mtToastBaseSet', 'Base color set.'));
                 });
                 swatch.appendChild(setBaseBtn);
 
@@ -1255,7 +1270,7 @@
                 if (isLocked) {
                     const lockLabel = document.createElement('div');
                     lockLabel.className = 'moodtone-locked-tag';
-                    lockLabel.textContent = 'Locked';
+                    lockLabel.textContent = _mt('mtLocked', 'Locked');
                     info.appendChild(lockLabel);
                 }
                 swatch.appendChild(info);
@@ -1274,8 +1289,8 @@
                 const moveLeftBtn = document.createElement('button');
                 moveLeftBtn.type = 'button';
                 moveLeftBtn.className = 'moodtone-move-btn moodtone-move-left';
-                moveLeftBtn.title = 'Move left';
-                moveLeftBtn.setAttribute('aria-label', 'Move swatch left');
+                moveLeftBtn.title = _mt('mtMoveLeft', 'Move left');
+                moveLeftBtn.setAttribute('aria-label', moveLeftBtn.title);
                 moveLeftBtn.disabled = readOnly || i === 0;
                 moveLeftBtn.innerHTML = '<iconify-icon icon="lucide:chevron-left" width="12" height="12" aria-hidden="true"></iconify-icon>';
                 moveLeftBtn.addEventListener('click', (ev) => {
@@ -1291,7 +1306,7 @@
                 const lockBtn = document.createElement('button');
                 lockBtn.type = 'button';
                 lockBtn.className = 'moodtone-lock-btn' + (isLocked ? ' is-locked' : '');
-                lockBtn.title = isLocked ? 'Unlock color (L)' : 'Lock color (L)';
+                lockBtn.title = isLocked ? _mt('mtUnlockColor', 'Unlock color (L)') : _mt('mtLockColor', 'Lock color (L)');
                 lockBtn.setAttribute('aria-label', lockBtn.title);
                 lockBtn.disabled = readOnly;
                 lockBtn.innerHTML = isLocked
@@ -1310,8 +1325,8 @@
                 const moveRightBtn = document.createElement('button');
                 moveRightBtn.type = 'button';
                 moveRightBtn.className = 'moodtone-move-btn moodtone-move-right';
-                moveRightBtn.title = 'Move right';
-                moveRightBtn.setAttribute('aria-label', 'Move swatch right');
+                moveRightBtn.title = _mt('mtMoveRight', 'Move right');
+                moveRightBtn.setAttribute('aria-label', moveRightBtn.title);
                 moveRightBtn.disabled = readOnly || i === d.colors.length - 1;
                 moveRightBtn.innerHTML = '<iconify-icon icon="lucide:chevron-right" width="12" height="12" aria-hidden="true"></iconify-icon>';
                 moveRightBtn.addEventListener('click', (ev) => {
@@ -1378,17 +1393,17 @@
                             live.baseColor = curHex;
                             this.regenerate(live);
                             this.commitChange(live);
-                            if (typeof window.showToast === 'function') window.showToast('Base color set.');
+                            if (typeof window.showToast === 'function') window.showToast(_mt('mtToastBaseSet', 'Base color set.'));
                             return;
                         }
                     }
                     const upper = String(curHex).toUpperCase();
                     const ok = await this.writeClipboard(upper);
                     if (ok) {
-                        this.flashBadge(swatch, 'Copied');
-                        if (typeof window.showToast === 'function') window.showToast(`Copied ${upper}`);
+                        this.flashBadge(swatch, _mt('shareCopied', 'Copied'));
+                        if (typeof window.showToast === 'function') window.showToast(_mt('mtToastColorCopied', `Copied ${upper}`, { color: upper }));
                     } else if (typeof window.showToast === 'function') {
-                        window.showToast(`Could not copy ${upper} to clipboard.`, 'error');
+                        window.showToast(_mt('mtToastColorCopyFailed', `Could not copy ${upper} to clipboard.`, { color: upper }), 'error');
                     }
                 });
 
@@ -1475,6 +1490,10 @@
     }
 
     if (typeof window !== 'undefined') {
-        window.MoodtoneNodeManager = new MoodtoneNodeManager();
+        const mgr = new MoodtoneNodeManager();
+        window.MoodtoneNodeManager = mgr;
+        window.addEventListener('moodinfinite:lang-change', () => {
+            if (mgr.container) mgr.syncAllNodes();
+        });
     }
 })();

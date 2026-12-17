@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 let swRegistration = null;
 let deferredInstallPrompt = null;
 
@@ -89,9 +91,9 @@ function setupInstallUI() {
     window.addEventListener('appinstalled', () => {
         deferredInstallPrompt = null;
         if (installBtn) installBtn.hidden = true;
-        setInstallStatus('Moodinfinite instalada correctamente.');
+        setInstallStatus(t('pwaInstalled'));
         if (typeof window.showToast === 'function') {
-            window.showToast('Moodinfinite instalada correctamente.', 'success');
+            window.showToast(t('pwaInstalled'), 'success');
         }
     });
 
@@ -108,7 +110,7 @@ function setupInstallUI() {
             try {
                 if (supportsWebInstall) {
                     await navigator.install();
-                    setInstallStatus('Moodinfinite instalada o abierta.');
+                    setInstallStatus(t('pwaInstalledOrOpen'));
                     installBtn.hidden = true;
                 } else if (deferredInstallPrompt) {
                     const promptEvent = deferredInstallPrompt;
@@ -117,8 +119,8 @@ function setupInstallUI() {
                     const { outcome } = await promptEvent.userChoice;
                     setInstallStatus(
                         outcome === 'accepted'
-                            ? 'Moodinfinite instalada correctamente.'
-                            : 'Instalación cancelada.'
+                            ? t('pwaInstalled')
+                            : t('pwaInstallCancelled')
                     );
                     if (!deferredInstallPrompt) {
                         installBtn.hidden = true;
@@ -126,9 +128,9 @@ function setupInstallUI() {
                 }
             } catch (error) {
                 if (error && error.name === 'AbortError') {
-                    setInstallStatus('Instalación cancelada.');
+                    setInstallStatus(t('pwaInstallCancelled'));
                 } else {
-                    setInstallStatus('No se pudo iniciar la instalación.');
+                    setInstallStatus(t('pwaInstallFailed'));
                     console.error(error);
                 }
             } finally {

@@ -1,16 +1,31 @@
-const BOARD_TYPE_LABELS = {
-    moodinfinite: 'Moodinfinite',
-    storyflow: 'Moodflow',
-    moodprompt: 'Moodprompt (Legacy)',
-    moodgantt: 'Moodgantt',
-    moodbundle: 'Proyecto',
+const _st = (key, params, fallback) => {
+    const fn = typeof window !== 'undefined' ? window.MoodI18n?.t : null;
+    if (typeof fn === 'function') {
+        const res = fn(key, params);
+        if (res && res !== key) return res;
+    }
+    if (fallback && params) {
+        return Object.entries(params).reduce((acc, [k, v]) => acc.replaceAll(`{${k}}`, String(v)), fallback);
+    }
+    return fallback || key;
 };
 
-const APPROVAL_LABELS = {
-    pending: 'En revisión',
-    changes_requested: 'Cambios pedidos',
-    approved: 'Aprobado',
-};
+const VALID_APPROVAL_STATUSES = new Set(['pending', 'changes_requested', 'approved']);
+
+function getBoardTypeLabel(type) {
+    if (type === 'moodinfinite') return 'Moodinfinite';
+    if (type === 'storyflow') return 'Moodflow';
+    if (type === 'moodprompt') return 'Moodprompt (Legacy)';
+    if (type === 'moodgantt') return 'Moodgantt';
+    if (type === 'moodbundle') return _st('shareTypeMoodbundle', null, 'Project');
+    return type || '';
+}
+
+function getApprovalLabel(status) {
+    if (status === 'approved') return _st('shareStatusApproved', null, 'Approved');
+    if (status === 'changes_requested') return _st('shareStatusChangesRequested', null, 'Changes requested');
+    return _st('shareStatusPending', null, 'In review');
+}
 
 let _initialized = false;
 let _viewerBooted = false;
@@ -156,11 +171,12 @@ function formatShortDate(iso) {
 
 function createStatusBadgeEl(status, round) {
     const span = document.createElement('span');
-    const cleanStatus = APPROVAL_LABELS[status] ? status : 'pending';
+    const cleanStatus = VALID_APPROVAL_STATUSES.has(status) ? status : 'pending';
     span.className = `share-status-pill is-${cleanStatus}`;
-    const label = APPROVAL_LABELS[cleanStatus];
-    const roundText = round ? ` · Ronda ${round}` : '';
-    span.textContent = `${label}${roundText}`;
+    const label = getApprovalLabel(cleanStatus);
+    span.textContent = round
+        ? _st('shareRoundPill', { status: label, round }, `${label} · Round ${round}`)
+        : label;
     return span;
 }
 
@@ -259,35 +275,44 @@ function renderDriveRevokeWarning(containerEl, driveFileId, boardTitle, errorDet
     containerEl.setAttribute('role', 'alert');
     containerEl.hidden = false;
 
+    const safeTitle = boardTitle || _st('shareDefaultBoard', null, 'Board');
     const msg = document.createElement('p');
     msg.style.margin = '0 0 8px 0';
     const detailSuffix = errorDetail ? ` (${errorDetail})` : '';
-    msg.textContent = `El enlace de "${boardTitle || 'Tablero'}" fue revocado en Moodinfinite, pero no se pudo quitar el permiso público en Google Drive${detailSuffix}. El archivo en Drive puede seguir siendo accesible con su enlace directo.`;
+    msg.textContent = _st(
+        'shareRevokedDriveWarning',
+        { title: safeTitle, detail: detailSuffix },
+        `The link for "${safeTitle}" was revoked in Moodinfinite, but public permission could not be removed from Google Drive${detailSuffix}. The Drive file may still be accessible via direct link.`,
+    );
 
     const retryBtn = document.createElement('button');
     retryBtn.type = 'button';
     retryBtn.className = 'share-btn share-btn--secondary share-btn--sm';
     retryBtn.dataset.retryDriveRevoke = '1';
-    retryBtn.textContent = 'Reintentar quitar permiso en Drive';
+    retryBtn.textContent = _st('shareRetryDriveRevoke', null, 'Retry removing Drive permission');
     retryBtn.addEventListener('click', async () => {
         retryBtn.disabled = true;
-        retryBtn.textContent = 'Quitando permiso en Drive...';
+        retryBtn.textContent = _st('shareRemovingDrivePerm', null, 'Removing Drive permission...');
         try {
             if (!window.CloudSync?.revokeFilePublicReadable) {
-                throw new Error('CloudSync no disponible.');
+                throw new Error(_st('shareCloudSyncUnavailable', null, 'CloudSync is not available.'));
             }
             await window.CloudSync.revokeFilePublicReadable(driveFileId);
             clearEl(containerEl);
             containerEl.className = 'share-live-feedback is-success';
             containerEl.setAttribute('role', 'status');
-            containerEl.textContent = `Permiso público eliminado en Google Drive para "${boardTitle || 'Tablero'}".`;
-            window.showToast?.('Permiso público eliminado en Google Drive.', 'success');
+            containerEl.textContent = _st('shareDrivePermissionRemoved', { title: safeTitle }, `Public permission removed from Google Drive for "${safeTitle}".`);
+            window.showToast?.(_st('shareDrivePermissionRemovedToast', null, 'Public permission removed from Google Drive.'), 'success');
         } catch (retryErr) {
             retryBtn.disabled = false;
-            retryBtn.textContent = 'Reintentar quitar permiso en Drive';
+            retryBtn.textContent = _st('shareRetryDriveRevoke', null, 'Retry removing Drive permission');
             const errSuffix = retryErr?.message ? ` (${retryErr.message})` : '';
-            msg.textContent = `Sigue sin poder quitarse el permiso público en Google Drive para "${boardTitle || 'Tablero'}"${errSuffix}. Reintentá o revisá el archivo directamente en Drive.`;
-            window.showToast?.('No se pudo quitar el permiso público en Google Drive.', 'error');
+            msg.textContent = _st(
+                'shareDrivePermissionFailed',
+                { title: safeTitle, detail: errSuffix },
+                `Still could not remove public permission from Google Drive for "${safeTitle}"${errSuffix}. Retry or inspect the file in Drive.`,
+            );
+            window.showToast?.(_st('shareDrivePermissionFailedToast', null, 'Could not remove public permission from Google Drive.'), 'error');
         }
     });
 
@@ -311,14 +336,14 @@ function updateTopBarBadgeForProject(project) {
         else btn.classList.add('share-status-pending');
     }
     if (share) {
-        const modeLabel = share.accessMode === 'copy' ? 'Ver y copiar' : 'Solo ver';
-        const statusLabel = share.allowApproval ? ` · ${APPROVAL_LABELS[share.approvalStatus] || 'En revisión'}` : '';
-        btn.title = `Compartido (${modeLabel}${statusLabel})`;
-        btn.setAttribute('aria-label', `Compartir tablero (activo: ${modeLabel}${statusLabel})`);
+        const modeLabel = share.accessMode === 'copy'
+            ? _st('shareViewAndCopyShort', null, 'View & copy')
+            : _st('shareViewOnly', null, 'View only');
+        const statusLabel = share.allowApproval ? ` · ${getApprovalLabel(share.approvalStatus)}` : '';
+        btn.title = _st('shareSharedBadgeTitle', { mode: modeLabel, status: statusLabel }, `Shared (${modeLabel}${statusLabel})`);
+        btn.setAttribute('aria-label', _st('shareBtnAriaActive', { mode: modeLabel, status: statusLabel }, `Share board (active: ${modeLabel}${statusLabel})`));
     } else {
-        const shareLabel = (typeof window !== 'undefined' && window.MoodI18n && typeof window.MoodI18n.t === 'function')
-            ? window.MoodI18n.t('shareBoard')
-            : 'Share Board';
+        const shareLabel = _st('shareBoard', null, 'Share Board');
         btn.title = shareLabel;
         btn.setAttribute('aria-label', shareLabel);
     }
@@ -379,7 +404,7 @@ async function copyShareLinkToClipboard() {
     if (statusEl) {
         _copyRepeatToggle = !_copyRepeatToggle;
         const suffix = _copyRepeatToggle ? '\u00A0' : '';
-        statusEl.textContent = (copied ? 'Copiado' : 'Seleccionado para copiar') + suffix;
+        statusEl.textContent = _st(copied ? 'shareCopied' : 'shareSelectedToCopy', null, copied ? 'Copied' : 'Selected to copy') + suffix;
         statusEl.classList.add('is-visible');
         clearTimeout(_copyFeedbackTimer);
         _copyFeedbackTimer = setTimeout(() => {
@@ -399,7 +424,7 @@ function renderReviewsSection(container, share, reviews, onNewRound) {
     titleGroup.className = 'share-reviews-title-group';
     const heading = document.createElement('h3');
     heading.className = 'share-section-title';
-    heading.textContent = 'Revisiones del cliente (privado)';
+    heading.textContent = _st('shareReviewsHeading', null, 'Client reviews (private)');
     titleGroup.appendChild(heading);
 
     if (share.allowApproval) {
@@ -413,7 +438,7 @@ function renderReviewsSection(container, share, reviews, onNewRound) {
         newRoundBtn.type = 'button';
         newRoundBtn.id = 'share-new-round-btn';
         newRoundBtn.className = 'share-btn share-btn--secondary share-btn--sm';
-        newRoundBtn.textContent = 'Marcar nueva ronda';
+        newRoundBtn.textContent = _st('shareMarkNewRound', null, 'Start new round');
         newRoundBtn.addEventListener('click', () => onNewRound(newRoundBtn));
         headerRow.appendChild(newRoundBtn);
     }
@@ -423,7 +448,7 @@ function renderReviewsSection(container, share, reviews, onNewRound) {
     if (!share.allowApproval) {
         const note = document.createElement('p');
         note.className = 'share-muted-note';
-        note.textContent = 'La aprobación del cliente está desactivada para este enlace.';
+        note.textContent = _st('shareApprovalDisabledNote', null, 'Client approval is disabled for this link.');
         container.appendChild(note);
         return;
     }
@@ -431,7 +456,7 @@ function renderReviewsSection(container, share, reviews, onNewRound) {
     if (!Array.isArray(reviews) || reviews.length === 0) {
         const empty = document.createElement('p');
         empty.className = 'share-muted-note';
-        empty.textContent = `Todavía no hay revisiones en la Ronda ${share.currentRound || 1}.`;
+        empty.textContent = _st('shareNoReviewsRound', { round: share.currentRound || 1 }, `No reviews yet in Round ${share.currentRound || 1}.`);
         container.appendChild(empty);
         return;
     }
@@ -451,8 +476,8 @@ function renderReviewsSection(container, share, reviews, onNewRound) {
         const roundTitle = document.createElement('div');
         roundTitle.className = 'share-round-heading';
         roundTitle.textContent = roundNum === share.currentRound
-            ? `Ronda ${roundNum} (actual)`
-            : `Ronda ${roundNum}`;
+            ? _st('shareRoundCurrent', { round: roundNum }, `Round ${roundNum} (current)`)
+            : _st('shareRoundLabel', { round: roundNum }, `Round ${roundNum}`);
         groupEl.appendChild(roundTitle);
 
         byRound.get(roundNum).forEach((rev) => {
@@ -464,11 +489,13 @@ function renderReviewsSection(container, share, reviews, onNewRound) {
 
             const who = document.createElement('strong');
             who.className = 'share-review-author';
-            who.textContent = rev.reviewerName || 'Visitante';
+            who.textContent = rev.reviewerName || _st('shareVisitorDefault', null, 'Visitor');
 
             const badge = document.createElement('span');
             badge.className = `share-decision-badge ${rev.decision === 'approved' ? 'is-approved' : 'is-changes'}`;
-            badge.textContent = rev.decision === 'approved' ? 'Aprobado' : 'Cambios pedidos';
+            badge.textContent = rev.decision === 'approved'
+                ? _st('shareStatusApproved', null, 'Approved')
+                : _st('shareStatusChangesRequested', null, 'Changes requested');
 
             const when = document.createElement('span');
             when.className = 'share-review-date';
@@ -506,14 +533,14 @@ async function openShareDialog(explicitShare = null) {
 
     const project = explicitShare ? null : getActiveProject();
     if (!explicitShare && !project) {
-        window.showToast?.('No hay un tablero activo para compartir.', 'error');
+        window.showToast?.(_st('shareNoActiveBoard', null, 'There is no active board to share.'), 'error');
         return;
     }
 
     clearEl(body);
     const loading = document.createElement('p');
     loading.className = 'share-muted-note';
-    loading.textContent = 'Cargando estado de compartido...';
+    loading.textContent = _st('shareLoadingState', null, 'Loading sharing settings...');
     body.appendChild(loading);
     showDialogWithFallback(dialog);
 
@@ -523,12 +550,12 @@ async function openShareDialog(explicitShare = null) {
         const box = document.createElement('div');
         box.className = 'share-signin-prompt';
         const p = document.createElement('p');
-        p.textContent = 'Para generar un link compartido primero necesitás conectar tu Google Drive. Así el archivo .mood se guarda en tu nube y el link siempre refleja la última versión.';
+        p.textContent = _st('shareConnectDrivePrompt', null, 'Connect your Google Drive first to create a share link. Your .mood file stays in your cloud and the link always reflects the latest version.');
         const signBtn = document.createElement('button');
         signBtn.type = 'button';
         signBtn.id = 'share-connect-drive-btn';
         signBtn.className = 'share-btn share-btn--primary';
-        signBtn.textContent = 'Conectar Google Drive';
+        signBtn.textContent = _st('shareConnectDriveBtn', null, 'Connect Google Drive');
         signBtn.addEventListener('click', async () => {
             signBtn.disabled = true;
             const ok = await window.CloudSync?.signIn?.();
@@ -575,20 +602,22 @@ async function openShareDialog(explicitShare = null) {
 function renderShareDialogContent({ dialog, body, project, share, reviews, token }) {
     clearEl(body);
     const titleEl = document.getElementById('share-board-dialog-title');
-    const boardTitle = share ? share.boardTitle : (project?.name || 'Tablero sin título');
+    const boardTitle = share ? share.boardTitle : (project?.name || _st('shareUntitledBoard', null, 'Untitled Board'));
     const boardType = share ? share.boardType : (project?.type || 'moodinfinite');
-    if (titleEl) titleEl.textContent = `Compartir: ${boardTitle}`;
+    if (titleEl) titleEl.textContent = _st('shareDialogHeading', { title: boardTitle }, `Share: ${boardTitle}`);
 
     const metaRow = document.createElement('div');
     metaRow.className = 'share-dialog-meta';
     const typePill = document.createElement('span');
     typePill.className = 'share-viewer-pill';
-    typePill.textContent = BOARD_TYPE_LABELS[boardType] || boardType;
+    typePill.textContent = getBoardTypeLabel(boardType) || boardType;
     metaRow.appendChild(typePill);
 
     const statePill = document.createElement('span');
     statePill.className = `share-viewer-pill ${share ? 'is-live' : ''}`;
-    statePill.textContent = share ? 'Link activo' : 'Sin link activo';
+    statePill.textContent = share
+        ? _st('shareStateActive', null, 'Link active')
+        : _st('shareStateInactive', null, 'No active link');
     metaRow.appendChild(statePill);
 
     if (share && share.allowApproval) {
@@ -620,7 +649,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
         const linkLabel = document.createElement('label');
         linkLabel.htmlFor = 'share-link-url';
         linkLabel.className = 'share-field-label';
-        linkLabel.textContent = 'Enlace para compartir';
+        linkLabel.textContent = _st('shareCopyLinkLabel', null, 'Share link');
 
         const copyRow = document.createElement('div');
         copyRow.className = 'share-copy-row';
@@ -638,7 +667,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
         copyBtn.className = 'share-btn share-btn--secondary';
         copyBtn.setAttribute('command', '--copy');
         copyBtn.setAttribute('commandfor', 'share-link-url');
-        copyBtn.textContent = 'Copiar link';
+        copyBtn.textContent = _st('shareCopyLink', null, 'Copy link');
 
         if ('CommandEvent' in window && 'commandForElement' in HTMLButtonElement.prototype) {
             linkInput.addEventListener('command', (e) => {
@@ -662,32 +691,32 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
         cacheHint.id = 'share-cache-hint';
         cacheHint.className = 'share-cache-hint';
         const ttlMinutes = Math.max(1, Math.round((Number(share.cacheTtlSeconds) || 600) / 60));
-        cacheHint.textContent = `Caché del archivo: ${ttlMinutes} min. Resetealo para mostrar cambios recientes al instante.`;
+        cacheHint.textContent = _st('shareCacheHint', { minutes: ttlMinutes }, `File cache: ${ttlMinutes} min. Reset it to show recent changes immediately.`);
 
         const resetCacheBtn = document.createElement('button');
         resetCacheBtn.id = 'share-reset-cache-btn';
         resetCacheBtn.type = 'button';
         resetCacheBtn.className = 'share-btn share-btn--secondary share-btn--sm';
         resetCacheBtn.setAttribute('aria-describedby', 'share-cache-hint');
-        resetCacheBtn.textContent = 'Resetear caché';
+        resetCacheBtn.textContent = _st('shareResetCache', null, 'Reset cache');
         resetCacheBtn.addEventListener('click', async () => {
             resetCacheBtn.disabled = true;
-            resetCacheBtn.textContent = 'Reseteando...';
+            resetCacheBtn.textContent = _st('shareResettingCacheBtn', null, 'Resetting...');
             announceStatus('');
             try {
                 const shareSyncOpts = { optimizeForShare: Boolean(document.getElementById('share-optimize-media')?.checked) };
                 if (project && typeof window.CloudSync?.ensureSyncedForShare === 'function') {
-                    announceStatus('Sincronizando últimos cambios con Google Drive...');
+                    announceStatus(_st('shareSyncingLatest', null, 'Syncing latest changes with Google Drive...'));
                     await window.CloudSync.ensureSyncedForShare(project, shareSyncOpts);
                 }
-                announceStatus('Reseteando caché del enlace...');
+                announceStatus(_st('shareResettingCache', null, 'Resetting link cache...'));
                 const { res, payload } = await apiFetch(`/api/share/${encodeURIComponent(share.id)}`, {
                     method: 'PATCH',
                     token,
                     jsonBody: { action: 'reset_cache' },
                 });
                 if (!res.ok) {
-                    throw new Error(payload?.error || 'No se pudo resetear el caché.');
+                    throw new Error(payload?.error || _st('shareResetCacheError', null, 'Could not reset cache.'));
                 }
                 if (payload?.share) {
                     _activeDialogShare = payload.share;
@@ -695,12 +724,12 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                 }
                 await fetchOwnerShares(token, { force: true });
                 updateTopBarBadgeForProject(getActiveProject());
-                announceStatus('Caché reseteado. Los clientes verán la última versión al abrir el link.', 'success');
-                window.showToast?.('Caché reseteado. El link ya sirve la última versión.', 'success');
+                announceStatus(_st('shareResetCacheSuccess', null, 'Cache reset. Clients will see the latest version when opening the link.'), 'success');
+                window.showToast?.(_st('shareResetCacheToast', null, 'Cache reset. The link now serves the latest version.'), 'success');
             } catch (err) {
-                announceStatus(err?.message || 'No se pudo resetear el caché.', 'error');
+                announceStatus(err?.message || _st('shareResetCacheError', null, 'Could not reset cache.'), 'error');
             } finally {
-                resetCacheBtn.textContent = 'Resetear caché';
+                resetCacheBtn.textContent = _st('shareResetCache', null, 'Reset cache');
                 resetCacheBtn.disabled = false;
             }
         });
@@ -714,7 +743,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
         previewLink.href = buildShareUrl(share.id);
         previewLink.target = '_blank';
         previewLink.rel = 'noopener noreferrer';
-        previewLink.textContent = 'Abrir vista de revisión en pestaña nueva';
+        previewLink.textContent = _st('shareOpenPreviewTab', null, 'Open review view in a new tab');
         previewActions.appendChild(previewLink);
 
         linkSection.append(linkLabel, copyRow, cacheRow, previewActions);
@@ -730,7 +759,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
     modeField.className = 'share-fieldset';
     const modeLegend = document.createElement('legend');
     modeLegend.className = 'share-field-label';
-    modeLegend.textContent = 'Permisos del enlace';
+    modeLegend.textContent = _st('sharePermissionsLegend', null, 'Link permissions');
     modeField.appendChild(modeLegend);
 
     const buildModeOption = (value, titleText, descText, checked) => {
@@ -756,14 +785,14 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
     modeField.append(
         buildModeOption(
             'view',
-            'Solo ver',
-            'Pueden navegar, reproducir video/animatic, copiar colores/prompts y exportar PNG/PDF. No pueden editar ni bajar .mood.',
+            _st('shareModeViewTitle', null, 'View only'),
+            _st('shareModeViewDesc', null, 'Client can view, zoom, and review on screen, without cloning or downloading the file.'),
             currentMode !== 'copy',
         ),
         buildModeOption(
             'copy',
-            'Ver y permitir copia',
-            'Igual vista protegida, con el botón "Hacer copia editable" para clonar una copia independiente en su navegador.',
+            _st('shareModeCopyTitle', null, 'View and make editable copy'),
+            _st('shareModeCopyDesc', null, 'Protected view plus a "Make editable copy" button to clone an independent copy in their browser.'),
             currentMode === 'copy',
         ),
     );
@@ -776,7 +805,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
     approvalCb.id = 'share-allow-approval';
     approvalCb.checked = share ? Boolean(share.allowApproval) : true;
     const approvalText = document.createElement('span');
-    approvalText.textContent = 'Permitir aprobación y comentarios de revisión del cliente';
+    approvalText.textContent = _st('shareAllowApproval', null, 'Allow client approval & review comments');
     approvalLabel.append(approvalCb, approvalText);
     form.appendChild(approvalLabel);
 
@@ -787,7 +816,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
     optimizeCb.id = 'share-optimize-media';
     optimizeCb.checked = false;
     const optimizeText = document.createElement('span');
-    optimizeText.textContent = 'Optimizar imágenes al compartir (WebP máx. 2048px)';
+    optimizeText.textContent = _st('shareOptimizeImages', null, 'Optimize images when sharing (WebP max 2048px)');
     optimizeLabel.append(optimizeCb, optimizeText);
     form.appendChild(optimizeLabel);
 
@@ -796,7 +825,9 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
     const pinLabel = document.createElement('label');
     pinLabel.htmlFor = 'share-config-pin';
     pinLabel.className = 'share-field-label';
-    pinLabel.textContent = share && share.hasPasscode ? 'PIN / Clave (activo)' : 'PIN / Clave opcional';
+    pinLabel.textContent = share && share.hasPasscode
+        ? _st('sharePinActiveLabel', null, 'PIN / Passcode (active)')
+        : _st('sharePinOptionalLabel', null, 'Optional PIN / Passcode');
 
     const pinInput = document.createElement('input');
     pinInput.id = 'share-config-pin';
@@ -805,8 +836,8 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
     pinInput.autocomplete = 'new-password';
     pinInput.maxLength = 64;
     pinInput.placeholder = share && share.hasPasscode
-        ? 'Dejar vacío para mantener el PIN actual'
-        : 'Opcional (4 a 64 caracteres)';
+        ? _st('shareKeepPinPlaceholder', null, 'Leave blank to keep current PIN')
+        : _st('shareSetPinPlaceholder', null, 'Min. 4 characters (optional)');
 
     const pinErr = document.createElement('span');
     pinErr.id = 'share-config-pin-error';
@@ -823,7 +854,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
         clearPinCb.type = 'checkbox';
         clearPinCb.id = 'share-clear-pin';
         const clearSpan = document.createElement('span');
-        clearSpan.textContent = 'Quitar PIN actual y dejar el enlace sin clave';
+        clearSpan.textContent = _st('shareClearPinLabel', null, 'Remove current PIN and leave the link unlocked');
         clearLabel.append(clearPinCb, clearSpan);
         clearPinCb.addEventListener('change', () => {
             pinInput.disabled = clearPinCb.checked;
@@ -838,7 +869,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
     pinInput.addEventListener('blur', () => {
         const val = pinInput.value.trim();
         if (val && (val.length < 4 || val.length > 64)) {
-            setFieldValidationError(pinInput, pinErr, 'share-config-pin-error', 'El PIN debe tener entre 4 y 64 caracteres.');
+            setFieldValidationError(pinInput, pinErr, 'share-config-pin-error', _st('sharePinRangeError', null, 'PIN must be between 4 and 64 characters.'));
         } else {
             setFieldValidationError(pinInput, pinErr, 'share-config-pin-error', '');
         }
@@ -859,7 +890,9 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
     saveBtn.type = 'submit';
     saveBtn.id = 'share-save-btn';
     saveBtn.className = 'share-btn share-btn--primary';
-    saveBtn.textContent = share ? 'Guardar cambios' : 'Crear link compartido';
+    saveBtn.textContent = share
+        ? _st('shareSaveChanges', null, 'Save changes')
+        : _st('shareCreateLink', null, 'Create share link');
     footerActions.appendChild(saveBtn);
 
     if (share && share.id) {
@@ -867,18 +900,18 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
         revokeBtn.type = 'button';
         revokeBtn.id = 'share-revoke-btn';
         revokeBtn.className = 'share-btn share-btn--danger';
-        revokeBtn.textContent = 'Revocar link';
+        revokeBtn.textContent = _st('shareRevokeLink', null, 'Revoke link');
         revokeBtn.addEventListener('click', async () => {
             revokeBtn.disabled = true;
             saveBtn.disabled = true;
-            announceStatus('Revocando enlace...');
+            announceStatus(_st('shareRevokingLink', null, 'Revoking link...'));
             try {
                 const { res, payload } = await apiFetch(`/api/share/${encodeURIComponent(share.id)}`, {
                     method: 'DELETE',
                     token,
                 });
                 if (!res.ok) {
-                    throw new Error(payload?.error || 'No se pudo revocar el link.');
+                    throw new Error(payload?.error || _st('shareRevokeError', null, 'Error revoking link.'));
                 }
                 let driveRevokeFailed = false;
                 let driveRevokeError = '';
@@ -894,7 +927,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                 updateTopBarBadgeForProject(getActiveProject());
                 if (driveRevokeFailed) {
                     window.showToast?.(
-                        'Link revocado en Moodinfinite, pero no se pudo quitar el permiso público en Google Drive.',
+                        _st('shareRevokedLinkDriveWarn', null, 'Link revoked in Moodinfinite, but public permission could not be removed from Google Drive.'),
                         'error'
                     );
                     if (project) {
@@ -914,7 +947,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                         saveBtn.disabled = true;
                     }
                 } else {
-                    window.showToast?.('Link revocado.', 'info');
+                    window.showToast?.(_st('shareLinkRevokedToast', null, 'Link revoked.'), 'info');
                     if (project) {
                         renderShareDialogContent({
                             dialog,
@@ -929,7 +962,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                     }
                 }
             } catch (err) {
-                announceStatus(err.message || 'Error al revocar el enlace.', true);
+                announceStatus(err.message || _st('shareRevokeError', null, 'Error revoking link.'), true);
                 revokeBtn.disabled = false;
                 saveBtn.disabled = false;
             }
@@ -951,8 +984,8 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
             passcodePayload = null;
         } else if (rawPin.length > 0) {
             if (rawPin.length < 4 || rawPin.length > 64) {
-                setFieldValidationError(pinInput, pinErr, 'share-config-pin-error', 'El PIN debe tener entre 4 y 64 caracteres.');
-                announceStatus('Revisá el largo del PIN antes de guardar.', true);
+                setFieldValidationError(pinInput, pinErr, 'share-config-pin-error', _st('sharePinRangeError', null, 'PIN must be between 4 and 64 characters.'));
+                announceStatus(_st('shareCheckPinLength', null, 'Check the PIN length before saving.'), true);
                 pinInput.focus();
                 return;
             }
@@ -962,7 +995,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
         saveBtn.disabled = true;
         try {
             if (share && share.id) {
-                announceStatus('Guardando configuración...');
+                announceStatus(_st('shareSavingSettings', null, 'Saving settings...'));
                 const bodyPayload = {
                     boardTitle: project ? (project.name || share.boardTitle) : share.boardTitle,
                     boardType: project ? (project.type || share.boardType) : share.boardType,
@@ -975,10 +1008,10 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                     token,
                     jsonBody: bodyPayload,
                 });
-                if (!res.ok) throw new Error(payload?.error || 'Error al guardar cambios.');
+                if (!res.ok) throw new Error(payload?.error || _st('shareSaveError', null, 'Could not save settings.'));
                 await fetchOwnerShares(token, { force: true });
                 updateTopBarBadgeForProject(getActiveProject());
-                window.showToast?.('Configuración actualizada.', 'success');
+                window.showToast?.(_st('shareSettingsUpdated', null, 'Settings updated.'), 'success');
                 renderShareDialogContent({
                     dialog,
                     body,
@@ -989,12 +1022,12 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                 });
             } else {
                 const shareSyncOpts = { optimizeForShare: Boolean(optimizeCb && optimizeCb.checked) };
-                announceStatus('Sincronizando tablero en Google Drive...');
+                announceStatus(_st('shareSyncingBoardDrive', null, 'Syncing board with Google Drive...'));
                 const syncInfo = project?.isProjectBundle
                     ? await window.CloudSync.ensureBundleSyncedForShare(project.groupId, shareSyncOpts)
                     : await window.CloudSync.ensureSyncedForShare(project, shareSyncOpts);
                 await window.CloudSync.setFilePublicReadable(syncInfo.fileId);
-                announceStatus('Generando enlace...');
+                announceStatus(_st('shareGeneratingLink', null, 'Generating link...'));
                 const postBody = {
                     driveFileId: syncInfo.fileId,
                     boardTitle: project.name || syncInfo.name || 'Moodboard',
@@ -1008,11 +1041,11 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                     token,
                     jsonBody: postBody,
                 });
-                if (!res.ok) throw new Error(payload?.error || 'No se pudo crear el link.');
+                if (!res.ok) throw new Error(payload?.error || _st('shareCreateError', null, 'Could not create the share link.'));
                 await fetchOwnerShares(token, { force: true });
                 updateTopBarBadgeForProject(getActiveProject());
                 window.MoodMetrics?.track?.('share_create', { boardType: postBody.boardType });
-                window.showToast?.('Link compartido listo.', 'success');
+                window.showToast?.(_st('shareLinkCreated', null, 'Share link created.'), 'success');
                 renderShareDialogContent({
                     dialog,
                     body,
@@ -1023,7 +1056,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                 });
             }
         } catch (err) {
-            announceStatus(err.message || 'No se pudo completar la operación.', true);
+            announceStatus(err.message || _st('shareOperationFailed', null, 'Could not complete the operation.'), true);
             saveBtn.disabled = false;
         }
     });
@@ -1043,7 +1076,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                         ? { id: project.groupId }
                         : (window.projectGroups || []).find((g) => g && g._cloudBundleFileId === share.driveFileId);
                     if (targetGroup) {
-                        announceStatus('Sincronizando paquete .moodbundle con Google Drive...');
+                        announceStatus(_st('shareSyncingBundleDrive', null, 'Syncing project with Google Drive...'));
                         await window.CloudSync.ensureBundleSyncedForShare(targetGroup.id, shareSyncOpts);
                     }
                 } else {
@@ -1052,17 +1085,17 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                             ? (window.projects || []).find((p) => p && p.data && p.data._cloudFileId === share.driveFileId)
                             : null);
                     if (targetProject && typeof window.CloudSync?.ensureSyncedForShare === 'function') {
-                        announceStatus('Sincronizando últimos cambios con Google Drive...');
+                        announceStatus(_st('shareSyncingLatest', null, 'Syncing latest changes with Google Drive...'));
                         await window.CloudSync.ensureSyncedForShare(targetProject, shareSyncOpts);
                     }
                 }
-                announceStatus('Abriendo nueva ronda de revisión...');
+                announceStatus(_st('shareOpeningNewRound', null, 'Opening new review round...'));
                 const { res, payload } = await apiFetch(`/api/share/${encodeURIComponent(share.id)}`, {
                     method: 'PATCH',
                     token,
                     jsonBody: { action: 'new_round' },
                 });
-                if (!res.ok) throw new Error(payload?.error || 'Error al abrir nueva ronda.');
+                if (!res.ok) throw new Error(payload?.error || _st('shareNewRoundError', null, 'Could not start a new round.'));
                 await fetchOwnerShares(token, { force: true });
                 updateTopBarBadgeForProject(getActiveProject());
                 renderShareDialogContent({
@@ -1074,7 +1107,7 @@ function renderShareDialogContent({ dialog, body, project, share, reviews, token
                     token,
                 });
             } catch (err) {
-                announceStatus(err.message || 'No se pudo iniciar una nueva ronda.', true);
+                announceStatus(err.message || _st('shareNewRoundFailed', null, 'Could not start a new round.'), true);
                 btn.disabled = false;
             }
         });
@@ -1096,7 +1129,7 @@ async function openSharesManager() {
     }
     const loading = document.createElement('p');
     loading.className = 'share-muted-note';
-    loading.textContent = 'Cargando links compartidos...';
+    loading.textContent = _st('shareLoadingLinks', null, 'Loading shared links...');
     listEl.appendChild(loading);
     showDialogWithFallback(dialog);
 
@@ -1106,11 +1139,11 @@ async function openSharesManager() {
         const prompt = document.createElement('div');
         prompt.className = 'share-signin-prompt';
         const p = document.createElement('p');
-        p.textContent = 'Conectá Google Drive para ver y administrar tus links compartidos.';
+        p.textContent = _st('shareConnectDriveManager', null, 'Connect Google Drive to view and manage your shared links.');
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'share-btn share-btn--primary';
-        btn.textContent = 'Conectar Google Drive';
+        btn.textContent = _st('shareConnectDriveBtn', null, 'Connect Google Drive');
         btn.addEventListener('click', async () => {
             btn.disabled = true;
             const ok = await window.CloudSync?.signIn?.();
@@ -1132,7 +1165,7 @@ function renderSharesManagerList(dialog, listEl, statusEl, shares, token) {
     if (activeShares.length === 0) {
         const empty = document.createElement('p');
         empty.className = 'share-muted-note';
-        empty.textContent = 'Todavía no tenés tableros compartidos activos.';
+        empty.textContent = _st('shareNoActiveShares', null, 'You have no active shared boards yet.');
         listEl.appendChild(empty);
         return;
     }
@@ -1148,13 +1181,15 @@ function renderSharesManagerList(dialog, listEl, statusEl, shares, token) {
         const titleLine = document.createElement('div');
         titleLine.className = 'share-manager-title-line';
         const title = document.createElement('strong');
-        title.textContent = share.boardTitle || 'Tablero';
+        title.textContent = share.boardTitle || _st('shareDefaultBoard', null, 'Board');
         const typePill = document.createElement('span');
         typePill.className = 'share-viewer-pill';
-        typePill.textContent = BOARD_TYPE_LABELS[share.boardType] || share.boardType;
+        typePill.textContent = getBoardTypeLabel(share.boardType) || share.boardType;
         const modePill = document.createElement('span');
         modePill.className = 'share-viewer-pill';
-        modePill.textContent = share.accessMode === 'copy' ? 'Ver y copiar' : 'Solo ver';
+        modePill.textContent = share.accessMode === 'copy'
+            ? _st('shareViewAndCopyShort', null, 'View & copy')
+            : _st('shareViewOnly', null, 'View only');
         titleLine.append(title, typePill, modePill);
 
         if (share.hasPasscode) {
@@ -1172,7 +1207,9 @@ function renderSharesManagerList(dialog, listEl, statusEl, shares, token) {
         const countSpan = document.createElement('span');
         countSpan.className = 'share-review-count';
         const countNum = Number(share.reviewCount) || 0;
-        countSpan.textContent = countNum === 1 ? '1 revisión' : `${countNum} revisiones`;
+        countSpan.textContent = countNum === 1
+            ? _st('shareReviewsOne', null, '1 review')
+            : _st('shareReviewsMany', { count: countNum }, `${countNum} reviews`);
         subLine.appendChild(countSpan);
 
         info.append(titleLine, subLine);
@@ -1183,22 +1220,22 @@ function renderSharesManagerList(dialog, listEl, statusEl, shares, token) {
         const copyBtn = document.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = 'share-btn share-btn--secondary share-btn--sm';
-        copyBtn.textContent = 'Copiar';
+        copyBtn.textContent = _st('shareCopy', null, 'Copy');
         copyBtn.addEventListener('click', async () => {
             try {
                 await navigator.clipboard?.writeText(buildShareUrl(share.id));
             } catch (_) {}
             if (statusEl) {
-                statusEl.textContent = `Link de "${share.boardTitle}" copiado.`;
+                statusEl.textContent = _st('shareLinkCopiedNamed', { title: share.boardTitle }, `Link for "${share.boardTitle}" copied.`);
                 statusEl.hidden = false;
             }
-            window.showToast?.('Link copiado.', 'success');
+            window.showToast?.(_st('shareLinkCopiedToast', null, 'Link copied.'), 'success');
         });
 
         const manageBtn = document.createElement('button');
         manageBtn.type = 'button';
         manageBtn.className = 'share-btn share-btn--secondary share-btn--sm';
-        manageBtn.textContent = 'Administrar';
+        manageBtn.textContent = _st('shareManage', null, 'Manage');
         manageBtn.addEventListener('click', () => {
             closeDialogSafely(dialog);
             void openShareDialog(share);
@@ -1207,7 +1244,7 @@ function renderSharesManagerList(dialog, listEl, statusEl, shares, token) {
         const revokeBtn = document.createElement('button');
         revokeBtn.type = 'button';
         revokeBtn.className = 'share-btn share-btn--danger share-btn--sm';
-        revokeBtn.textContent = 'Revocar';
+        revokeBtn.textContent = _st('shareRevoke', null, 'Revoke');
         revokeBtn.addEventListener('click', async () => {
             revokeBtn.disabled = true;
             const { res, payload } = await apiFetch(`/api/share/${encodeURIComponent(share.id)}`, {
@@ -1216,7 +1253,7 @@ function renderSharesManagerList(dialog, listEl, statusEl, shares, token) {
             });
             if (!res.ok) {
                 if (statusEl) {
-                    statusEl.textContent = payload?.error || 'Error al revocar.';
+                    statusEl.textContent = payload?.error || _st('shareRevokeErrorShort', null, 'Error revoking.');
                     statusEl.hidden = false;
                 }
                 revokeBtn.disabled = false;
@@ -1237,17 +1274,17 @@ function renderSharesManagerList(dialog, listEl, statusEl, shares, token) {
             renderSharesManagerList(dialog, listEl, statusEl, refreshed, token);
             if (driveRevokeFailed) {
                 window.showToast?.(
-                    'Link revocado en Moodinfinite, pero no se pudo quitar el permiso público en Google Drive.',
+                    _st('shareRevokedLinkDriveWarn', null, 'Link revoked in Moodinfinite, but public permission could not be removed from Google Drive.'),
                     'error'
                 );
                 if (statusEl) {
-                    renderDriveRevokeWarning(statusEl, share.driveFileId, share.boardTitle || 'Tablero', driveRevokeError);
+                    renderDriveRevokeWarning(statusEl, share.driveFileId, share.boardTitle || _st('shareDefaultBoard', null, 'Board'), driveRevokeError);
                 }
             } else if (statusEl) {
                 clearEl(statusEl);
                 statusEl.className = 'share-live-feedback is-success';
                 statusEl.setAttribute('role', 'status');
-                statusEl.textContent = `Link de "${share.boardTitle}" revocado.`;
+                statusEl.textContent = _st('shareRevokedNamed', { title: share.boardTitle }, `Link for "${share.boardTitle}" revoked.`);
                 statusEl.hidden = false;
             }
         });
@@ -1284,12 +1321,16 @@ function renderViewerGateCard(titleText, descText, extraEl = null) {
     gate.appendChild(card);
 }
 
-function showRevokedOrMissingGate(message = 'Este link compartible ya no está disponible o fue revocado por su autor.') {
+function showRevokedOrMissingGate(message = null) {
     const link = document.createElement('a');
     link.href = getAppBaseUrl().toString();
     link.className = 'share-btn share-btn--secondary';
-    link.textContent = 'Ir a Moodinfinite';
-    renderViewerGateCard('Link no disponible', message, link);
+    link.textContent = _st('shareGoHome', null, 'Go to Moodinfinite');
+    renderViewerGateCard(
+        _st('shareLinkUnavailableTitle', null, 'Link unavailable'),
+        message || _st('shareRevokedDefaultMsg', null, 'This share link is no longer available or was revoked by its author.'),
+        link,
+    );
 }
 
 function showPasscodeGate(shareId, boardTitle) {
@@ -1301,14 +1342,14 @@ function showPasscodeGate(shareId, boardTitle) {
     const label = document.createElement('label');
     label.htmlFor = 'share-pin-input';
     label.className = 'share-field-label';
-    label.textContent = 'PIN de acceso';
+    label.textContent = _st('sharePinAccessLabel', null, 'Access PIN');
 
     const input = document.createElement('input');
     input.id = 'share-pin-input';
     input.type = 'password';
     input.className = 'share-text-input';
     input.style.userSelect = 'text';
-    input.placeholder = 'Ingresá el PIN compartido';
+    input.placeholder = _st('sharePinPlaceholder', null, 'Enter shared PIN');
     input.required = true;
     input.minLength = 4;
     input.maxLength = 64;
@@ -1330,7 +1371,7 @@ function showPasscodeGate(shareId, boardTitle) {
     submitBtn.id = 'share-pin-submit-btn';
     submitBtn.type = 'submit';
     submitBtn.className = 'share-btn share-btn--primary';
-    submitBtn.textContent = 'Desbloquear tablero';
+    submitBtn.textContent = _st('shareUnlockBtn', null, 'Unlock board');
 
     let selectAllOnNextClick = false;
     input.addEventListener('mousedown', (ev) => {
@@ -1359,8 +1400,10 @@ function showPasscodeGate(shareId, boardTitle) {
     form.append(label, input, errorEl, liveStatus, submitBtn);
 
     renderViewerGateCard(
-        boardTitle ? `Tablero protegido: ${boardTitle}` : 'Tablero protegido con PIN',
-        'El autor protegió este enlace. Ingresá el PIN para verlo.',
+        boardTitle
+            ? _st('shareProtectedBoardTitle', { title: boardTitle }, `Protected board: ${boardTitle}`)
+            : _st('shareProtectedPinTitle', null, 'PIN-protected board'),
+        _st('sharePinPromptDesc', null, 'The author protected this link. Enter the PIN to view it.'),
         form,
     );
     setTimeout(() => input.focus(), 20);
@@ -1369,12 +1412,12 @@ function showPasscodeGate(shareId, boardTitle) {
         e.preventDefault();
         const passcode = input.value.trim();
         if (!passcode) {
-            setFieldValidationError(input, errorEl, 'share-pin-error', 'Ingresá el PIN para continuar.');
+            setFieldValidationError(input, errorEl, 'share-pin-error', _st('shareEnterPinError', null, 'Enter the PIN to continue.'));
             input.focus();
             return;
         }
         submitBtn.disabled = true;
-        liveStatus.textContent = 'Verificando...';
+        liveStatus.textContent = _st('shareVerifyingPin', null, 'Verifying...');
         liveStatus.hidden = false;
 
         try {
@@ -1383,14 +1426,14 @@ function showPasscodeGate(shareId, boardTitle) {
                 jsonBody: { passcode },
             });
             if (res.status === 429) {
-                const msg = 'Demasiados intentos fallidos. Esperá unos minutos e intentá de nuevo.';
+                const msg = _st('shareTooManyAttempts', null, 'Too many failed attempts. Wait a few minutes and try again.');
                 setFieldValidationError(input, errorEl, 'share-pin-error', msg);
                 liveStatus.textContent = msg;
                 submitBtn.disabled = false;
                 return;
             }
             if (!res.ok || !payload?.unlockToken) {
-                const msg = payload?.error || 'PIN incorrecto.';
+                const msg = payload?.error || _st('shareIncorrectPin', null, 'Incorrect PIN.');
                 setFieldValidationError(input, errorEl, 'share-pin-error', msg);
                 liveStatus.textContent = msg;
                 selectAllOnNextClick = true;
@@ -1403,7 +1446,7 @@ function showPasscodeGate(shareId, boardTitle) {
             _viewerBooted = false;
             await bootViewer(shareId, { retry: true });
         } catch (err) {
-            const msg = err.message || 'Error de conexión al verificar el PIN.';
+            const msg = err.message || _st('sharePinConnError', null, 'Connection error while verifying the PIN.');
             setFieldValidationError(input, errorEl, 'share-pin-error', msg);
             liveStatus.textContent = msg;
             submitBtn.disabled = false;
@@ -1423,20 +1466,21 @@ function updateViewerBar(share) {
     const reviewBtn = document.getElementById('share-viewer-review-btn');
     const cloneBtn = document.getElementById('share-viewer-clone-btn');
 
-    if (titleEl) titleEl.textContent = share.boardTitle || 'Tablero compartido';
-    if (typePill) typePill.textContent = BOARD_TYPE_LABELS[share.boardType] || share.boardType || 'Board';
+    if (titleEl) titleEl.textContent = share.boardTitle || _st('shareSharedBoardTitle', null, 'Shared Board');
+    if (typePill) typePill.textContent = getBoardTypeLabel(share.boardType) || 'Board';
     if (modePill) {
         modePill.textContent = share.accessMode === 'copy'
-            ? 'Solo ver · Copia habilitada'
-            : 'Solo ver';
+            ? _st('shareViewAndCopy', null, 'View only · Copy enabled')
+            : _st('shareViewOnly', null, 'View only');
     }
 
     if (statusPill) {
         if (share.allowApproval) {
             statusPill.hidden = false;
-            const st = APPROVAL_LABELS[share.approvalStatus] ? share.approvalStatus : 'pending';
+            const st = VALID_APPROVAL_STATUSES.has(share.approvalStatus) ? share.approvalStatus : 'pending';
+            const stLabel = getApprovalLabel(st);
             statusPill.className = `share-status-pill is-${st}`;
-            statusPill.textContent = `${APPROVAL_LABELS[st]} · Ronda ${share.currentRound || 1}`;
+            statusPill.textContent = _st('shareRoundPill', { status: stLabel, round: share.currentRound || 1 }, `${stLabel} · Round ${share.currentRound || 1}`);
         } else {
             statusPill.hidden = true;
         }
@@ -1484,13 +1528,15 @@ function updateViewerBar(share) {
             if (isStoryflow) {
                 if (exportIcon) exportIcon.setAttribute('icon', 'lucide:file-text');
                 if (exportLabel) exportLabel.textContent = 'PDF';
-                exportBtn.title = 'Exportar PDF';
-                exportBtn.setAttribute('aria-label', 'Exportar PDF');
+                const pdfTitle = _st('shareExportPdfTitle', null, 'Export PDF');
+                exportBtn.title = pdfTitle;
+                exportBtn.setAttribute('aria-label', pdfTitle);
             } else {
                 if (exportIcon) exportIcon.setAttribute('icon', 'lucide:image-down');
                 if (exportLabel) exportLabel.textContent = 'PNG';
-                exportBtn.title = 'Exportar PNG';
-                exportBtn.setAttribute('aria-label', 'Exportar PNG');
+                const pngTitle = _st('shareExportPngTitle', null, 'Export PNG');
+                exportBtn.title = pngTitle;
+                exportBtn.setAttribute('aria-label', pngTitle);
             }
         }
     }
@@ -1521,7 +1567,7 @@ function updateViewerBar(share) {
                 tabBtn.setAttribute('aria-selected', isActive ? 'true' : 'false');
                 tabBtn.dataset.boardId = String(b.id);
                 tabBtn.dataset.boardType = String(b.type || 'moodinfinite');
-                tabBtn.textContent = b.name || BOARD_TYPE_LABELS[b.type] || b.type || 'Tablero';
+                tabBtn.textContent = b.name || getBoardTypeLabel(b.type) || b.type || _st('shareDefaultBoard', null, 'Board');
                 const activateBundleTab = () => {
                     if (typeof window.switchTab === 'function') {
                         window.switchTab(b.id, { force: true });
@@ -1555,7 +1601,7 @@ function showRetryableViewerError(shareId, message) {
     retryBtn.id = 'share-viewer-retry-btn';
     retryBtn.type = 'button';
     retryBtn.className = 'share-btn share-btn--primary';
-    retryBtn.textContent = 'Reintentar';
+    retryBtn.textContent = _st('shareRetry', null, 'Retry');
     retryBtn.addEventListener('click', () => {
         _viewerBooted = false;
         void bootViewer(shareId, { retry: true });
@@ -1564,10 +1610,10 @@ function showRetryableViewerError(shareId, message) {
     const homeLink = document.createElement('a');
     homeLink.href = getAppBaseUrl().toString();
     homeLink.className = 'share-btn share-btn--secondary';
-    homeLink.textContent = 'Ir a Moodinfinite';
+    homeLink.textContent = _st('shareGoHome', null, 'Go to Moodinfinite');
 
     actions.append(retryBtn, homeLink);
-    renderViewerGateCard('Error al cargar el tablero', message, actions);
+    renderViewerGateCard(_st('shareLoadErrorTitle', null, 'Error loading board'), message, actions);
 }
 
 async function bootViewer(shareId, opts = {}) {
@@ -1577,7 +1623,10 @@ async function bootViewer(shareId, opts = {}) {
     _viewerBooted = true;
 
     try {
-        renderViewerGateCard('Cargando tablero compartido...', 'Obteniendo el archivo desde Google Drive.');
+        renderViewerGateCard(
+            _st('shareLoadingBoardTitle', null, 'Loading shared board...'),
+            _st('shareLoadingBoardDesc', null, 'Fetching file from Google Drive.'),
+        );
 
         const unlockToken = getStoredUnlockToken(shareId);
         const metaResp = await apiFetch(`/api/share/${encodeURIComponent(shareId)}`, {
@@ -1592,7 +1641,7 @@ async function bootViewer(shareId, opts = {}) {
             _viewerBooted = false;
             showRetryableViewerError(
                 shareId,
-                metaResp.payload?.error || `No pudimos obtener la información del enlace compartido (HTTP ${metaResp.res.status}).`
+                metaResp.payload?.error || _st('shareFetchMetaFailed', { status: metaResp.res.status }, `Could not fetch share link details (HTTP ${metaResp.res.status}).`)
             );
             return;
         }
@@ -1625,7 +1674,7 @@ async function bootViewer(shareId, opts = {}) {
             _viewerBooted = false;
             showRetryableViewerError(
                 shareId,
-                `No pudimos descargar el archivo del tablero desde Google Drive (HTTP ${fileRes.status}).`
+                _st('shareDownloadFileFailed', { status: fileRes.status }, `Could not download the shared file from Google Drive (HTTP ${fileRes.status}).`)
             );
             return;
         }
@@ -1633,7 +1682,7 @@ async function bootViewer(shareId, opts = {}) {
         const blob = await fileRes.blob();
         if (typeof window.loadSharedProjectFromBlob !== 'function') {
             _viewerBooted = false;
-            showRetryableViewerError(shareId, 'Error al inicializar el visor de tableros.');
+            showRetryableViewerError(shareId, _st('shareViewerInitError', null, 'Could not initialize the board viewer.'));
             return;
         }
 
@@ -1651,7 +1700,7 @@ async function bootViewer(shareId, opts = {}) {
         const detail = err?.message ? ` (${err.message})` : '';
         showRetryableViewerError(
             shareId,
-            `No se pudo cargar el tablero compartido${detail}. Revisá tu conexión e intentá nuevamente.`
+            _st('shareLoadBoardFailed', { detail }, `Could not load shared board${detail}. Check your connection and try again.`)
         );
     }
 }
@@ -1754,10 +1803,10 @@ function wireStaticListeners() {
             try {
                 await window.cloneSharedBoardToLocalWorkspace();
                 window.MoodMetrics?.track?.('share_copy', { boardType: _currentViewerShare?.boardType });
-                window.showToast?.('Copia editable guardada en tu workspace.', 'success');
+                window.showToast?.(_st('shareEditableCopySaved', null, 'Editable copy saved in your workspace.'), 'success');
                 void refreshBadgeSilently();
             } catch (err) {
-                window.showToast?.(err?.message || 'No se pudo copiar el tablero.', 'error');
+                window.showToast?.(err?.message || _st('shareCopyFailed', null, 'Could not copy the board.'), 'error');
                 cloneBtn.disabled = false;
             }
         });
@@ -1775,7 +1824,7 @@ function wireStaticListeners() {
 
         nameInput?.addEventListener('blur', () => {
             if (!nameInput.value.trim()) {
-                setFieldValidationError(nameInput, nameErr, 'share-review-name-error', 'Ingresá tu nombre.');
+                setFieldValidationError(nameInput, nameErr, 'share-review-name-error', _st('shareEnterNameError', null, 'Enter your name.'));
             } else {
                 setFieldValidationError(nameInput, nameErr, 'share-review-name-error', '');
             }
@@ -1789,7 +1838,7 @@ function wireStaticListeners() {
         commentInput?.addEventListener('blur', () => {
             const dec = reviewForm.querySelector('input[name="decision"]:checked')?.value;
             if (dec === 'changes_requested' && !commentInput.value.trim()) {
-                setFieldValidationError(commentInput, commentErr, 'share-review-comment-error', 'Contanos qué cambios necesitás.');
+                setFieldValidationError(commentInput, commentErr, 'share-review-comment-error', _st('shareNeedChangesError', null, 'Tell us what changes you need.'));
             } else {
                 setFieldValidationError(commentInput, commentErr, 'share-review-comment-error', '');
             }
@@ -1824,16 +1873,16 @@ function wireStaticListeners() {
 
             let hasErr = false;
             if (!reviewerName) {
-                setFieldValidationError(nameInput, nameErr, 'share-review-name-error', 'Ingresá tu nombre.');
+                setFieldValidationError(nameInput, nameErr, 'share-review-name-error', _st('shareEnterNameError', null, 'Enter your name.'));
                 hasErr = true;
             }
             if (decision === 'changes_requested' && !comment) {
-                setFieldValidationError(commentInput, commentErr, 'share-review-comment-error', 'El comentario es obligatorio si pedís cambios.');
+                setFieldValidationError(commentInput, commentErr, 'share-review-comment-error', _st('shareCommentRequiredError', null, 'A comment is required when requesting changes.'));
                 hasErr = true;
             }
             if (hasErr) {
                 if (feedback) {
-                    feedback.textContent = 'Revisá los campos marcados antes de enviar.';
+                    feedback.textContent = _st('shareCheckHighlightedFields', null, 'Check the highlighted fields before submitting.');
                     feedback.className = 'share-live-feedback is-error';
                     feedback.hidden = false;
                 }
@@ -1851,7 +1900,7 @@ function wireStaticListeners() {
                     jsonBody: reviewPayload,
                 });
                 if (!res.ok || !payload) {
-                    throw new Error(payload?.error || 'No se pudo enviar tu revisión.');
+                    throw new Error(payload?.error || _st('shareSubmitReviewFailed', null, 'Could not submit your review.'));
                 }
                 if (contactInput) contactInput.value = '';
                 _currentViewerShare.approvalStatus = payload.approvalStatus;
@@ -1861,12 +1910,12 @@ function wireStaticListeners() {
 
                 if (feedback) {
                     feedback.textContent = decision === 'approved'
-                        ? `¡Gracias, ${reviewerName}! Tu aprobación quedó registrada (Ronda ${payload.currentRound}).`
-                        : `¡Gracias, ${reviewerName}! Tus comentarios de cambios quedaron enviados al autor (Ronda ${payload.currentRound}).`;
+                        ? _st('shareThanksApproved', { name: reviewerName, round: payload.currentRound }, `Thanks, ${reviewerName}! Your approval was recorded (Round ${payload.currentRound}).`)
+                        : _st('shareThanksChanges', { name: reviewerName, round: payload.currentRound }, `Thanks, ${reviewerName}! Your change notes were sent to the creator (Round ${payload.currentRound}).`);
                     feedback.className = 'share-live-feedback is-success';
                     feedback.hidden = false;
                 }
-                window.showToast?.('Revisión enviada.', 'success');
+                window.showToast?.(_st('shareReviewSentToast', null, 'Review submitted.'), 'success');
                 const meta = document.getElementById('share-review-meta');
                 if (meta) {
                     clearEl(meta);
@@ -1874,7 +1923,7 @@ function wireStaticListeners() {
                 }
             } catch (err) {
                 if (feedback) {
-                    feedback.textContent = err.message || 'No se pudo enviar tu revisión.';
+                    feedback.textContent = err.message || _st('shareSubmitReviewFailed', null, 'Could not submit your review.');
                     feedback.className = 'share-live-feedback is-error';
                     feedback.hidden = false;
                 }
@@ -1885,6 +1934,10 @@ function wireStaticListeners() {
 
     window.addEventListener('cloudsync:auth-changed', () => {
         void refreshBadgeSilently();
+    });
+    window.addEventListener('moodinfinite:lang-change', () => {
+        updateTopBarBadgeForProject(getActiveProject());
+        if (_currentViewerShare) updateViewerBar(_currentViewerShare);
     });
 }
 
@@ -1934,7 +1987,7 @@ async function openBundleShareDialog(groupId) {
     const group = window.getProjectGroup?.(groupId)
         || (Array.isArray(window.projectGroups) ? window.projectGroups.find((g) => g && String(g.id) === String(groupId)) : null);
     if (!group) {
-        window.showToast?.('Proyecto no encontrado.', 'error');
+        window.showToast?.(_st('shareProjectNotFoundToast', null, 'Project not found.'), 'error');
         return;
     }
 

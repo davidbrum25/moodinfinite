@@ -1917,7 +1917,7 @@ async function _loadSharedBundleFromZip(zip, bundleKey, meta = {}) {
     const groupObj = normalizeProjectGroup({
         ...(manifest.projectGroup && typeof manifest.projectGroup === 'object' ? manifest.projectGroup : {}),
         id: (manifest.projectGroup && manifest.projectGroup.id) ? String(manifest.projectGroup.id) : nextProjectGroupId(),
-        name: (manifest.projectGroup && manifest.projectGroup.name) || meta.boardTitle || 'Proyecto compartido',
+        name: (manifest.projectGroup && manifest.projectGroup.name) || meta.boardTitle || t('bundleSharedProject'),
         collapsed: false,
     });
     loadedBoards.forEach((b) => { b.groupId = groupObj.id; });
@@ -2097,7 +2097,7 @@ export async function loadSharedProjectFromBlob(blob, meta = {}) {
     const proj = {
         id: nextProjectId(),
         type: boardType,
-        name: (meta && meta.boardTitle) || envelopeName || 'Tablero compartido',
+        name: (meta && meta.boardTitle) || envelopeName || t('bundleSharedBoard'),
         pinned: false,
         data,
     };
@@ -2697,7 +2697,7 @@ export async function cloneSharedBoardToLocalWorkspace() {
     state.projects = mergedProjects;
     state.sharedWorkers = getSharedWorkers();
 
-    const baseCopyName = `${activeProj.name || 'Tablero compartido'} (Copia)`;
+    const baseCopyName = `${activeProj.name || t('bundleSharedBoard')} (${t('bundleCopySuffix')})`;
     const clonedProj = {
         id: nextProjectId(),
         type: activeProj.type,

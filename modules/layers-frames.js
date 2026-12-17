@@ -23,6 +23,7 @@ import {
     exportBoardAsSvg,
 } from './canvas-export.js';
 import { LaserManager } from './laser.js';
+import { t } from './i18n.js';
 
 let _layersListenersBound = false;
 let _lastLayersSig = '';
@@ -41,15 +42,15 @@ function _invokeHookOrWindow(name, ...args) {
 }
 
 function _getItemDisplayLabel(item) {
-    if (!item || typeof item !== 'object') return 'Item';
+    if (!item || typeof item !== 'object') return t('layerDefaultItem');
     const candidate = item.title || item.fileName || item.text || item.caption || item.url || '';
     const trimmed = String(candidate).replace(/\s+/g, ' ').trim();
     if (trimmed) return trimmed.length > 36 ? trimmed.slice(0, 35) + '…' : trimmed;
     const typeMap = {
-        frame: 'Frame',
-        image: 'Image',
+        frame: t('layerDefaultFrame'),
+        image: t('layerDefaultImage'),
         video: 'Video',
-        text: 'Note',
+        text: t('layerDefaultNote'),
         comment: 'Comment',
         textList: 'Checklist',
         link: 'Link',
@@ -70,7 +71,7 @@ function _getItemDisplayLabel(item) {
         moodtone: 'Moodtone',
         genNode: 'AI Gen',
     };
-    return typeMap[item.type] || String(item.type || 'Item');
+    return typeMap[item.type] || String(item.type || t('layerDefaultItem'));
 }
 
 function _getItemIconName(item) {
@@ -168,7 +169,7 @@ export function renderLayersPanel() {
     if (items.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'layers-empty';
-        empty.textContent = 'No canvas items yet.';
+        empty.textContent = t('noCanvasItems');
         list.appendChild(empty);
         return;
     }
@@ -205,8 +206,9 @@ export function renderLayersPanel() {
         visBtn.className = 'layer-action-btn layer-vis-btn';
         visBtn.dataset.layerAction = 'visibility';
         const isHiddenNow = Boolean(item.layerHidden);
-        visBtn.title = isHiddenNow ? 'Show layer' : 'Hide layer';
-        visBtn.setAttribute('aria-label', isHiddenNow ? 'Show layer' : 'Hide layer');
+        const visLabel = t(isHiddenNow ? 'showLayer' : 'hideLayer');
+        visBtn.title = visLabel;
+        visBtn.setAttribute('aria-label', visLabel);
         visBtn.setAttribute('aria-pressed', isHiddenNow ? 'true' : 'false');
         const visIcon = document.createElement('iconify-icon');
         visIcon.setAttribute('icon', isHiddenNow ? 'lucide:eye-off' : 'lucide:eye');
@@ -229,8 +231,9 @@ export function renderLayersPanel() {
         pinBtn.type = 'button';
         pinBtn.className = 'layer-action-btn layer-pin-btn';
         pinBtn.dataset.layerAction = 'pin';
-        pinBtn.title = item.isPinned ? 'Unpin layer' : 'Pin layer';
-        pinBtn.setAttribute('aria-label', item.isPinned ? 'Unpin layer' : 'Pin layer');
+        const pinLabel = t(item.isPinned ? 'unpinLayer' : 'pinLayer');
+        pinBtn.title = pinLabel;
+        pinBtn.setAttribute('aria-label', pinLabel);
         pinBtn.setAttribute('aria-pressed', item.isPinned ? 'true' : 'false');
         pinBtn.disabled = ro;
         const pinIcon = document.createElement('iconify-icon');
@@ -298,8 +301,10 @@ export function openLayersPanel() {
     const btn = dom.layersToggleBtn || document.getElementById('layers-toggle-btn');
     if (btn) {
         btn.classList.add('active');
-        btn.setAttribute('aria-expanded', 'true');
+        btn.setAttribute('aria-pressed', 'true');
     }
+    const stageBtn = document.getElementById('stage-tools-btn');
+    if (stageBtn) stageBtn.classList.add('active');
     renderLayersPanel();
 }
 
@@ -310,7 +315,11 @@ export function closeLayersPanel() {
     const btn = dom.layersToggleBtn || document.getElementById('layers-toggle-btn');
     if (btn) {
         btn.classList.remove('active');
-        btn.setAttribute('aria-expanded', 'false');
+        btn.setAttribute('aria-pressed', 'false');
+    }
+    const stageBtn = document.getElementById('stage-tools-btn');
+    if (stageBtn) {
+        stageBtn.classList.toggle('active', state.currentTool === 'frame');
     }
 }
 
@@ -333,7 +342,7 @@ function _collectFrameExportSet(frame) {
 export function exportFrameAsPng(frame) {
     const target = frame || (state.selectedItems?.length === 1 && state.selectedItems[0]?.type === 'frame' ? state.selectedItems[0] : null);
     if (!target) {
-        showToast('Select a Frame first to export.', 'error');
+        showToast(t('toastSelectFramePng'), 'error');
         return;
     }
     const { enclosed, connectors } = _collectFrameExportSet(target);
@@ -347,7 +356,7 @@ export function exportFrameAsPng(frame) {
     canvas.height = metrics.height;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-        showToast('Failed to export frame PNG.', 'error');
+        showToast(t('toastFailedFramePng'), 'error');
         return;
     }
 
@@ -375,7 +384,7 @@ export function exportFrameAsPng(frame) {
         dataUrl = '';
     }
     if (!dataUrl || !dataUrl.startsWith('data:image/png;base64,')) {
-        showToast('Failed to export frame PNG.', 'error');
+        showToast(t('toastFailedFramePng'), 'error');
         return;
     }
     const safeName = String(target.title || 'frame').replace(/[^\w.-]+/g, '_');
@@ -383,13 +392,13 @@ export function exportFrameAsPng(frame) {
     a.download = `${safeName}.png`;
     a.href = dataUrl;
     a.click();
-    showToast('Frame exported as PNG.');
+    showToast(t('toastExportedFramePng'));
 }
 
 export function exportFrameAsSvg(frame) {
     const target = frame || (state.selectedItems?.length === 1 && state.selectedItems[0]?.type === 'frame' ? state.selectedItems[0] : null);
     if (!target) {
-        showToast('Select a Frame first to export SVG.', 'error');
+        showToast(t('toastSelectFrameSvg'), 'error');
         return;
     }
     const { allItems } = _collectFrameExportSet(target);
@@ -418,7 +427,7 @@ function _renderPresentationSlide() {
     _presentationIndex = Math.max(0, Math.min(total - 1, _presentationIndex));
     const slide = _presentationSlides[_presentationIndex];
 
-    if (titleEl) titleEl.textContent = slide.title || `Slide ${_presentationIndex + 1}`;
+    if (titleEl) titleEl.textContent = slide.title || `${t('slidePrefix')} ${_presentationIndex + 1}`;
     if (counterEl) counterEl.textContent = `${_presentationIndex + 1} / ${total}`;
 
     const prevBtn = document.getElementById('presentation-prev-btn');
