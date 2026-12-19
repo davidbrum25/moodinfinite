@@ -602,7 +602,7 @@ export function openLightbox(src) {
     dialog.id = 'image-lightbox-overlay';
     dialog.className = 'modal-overlay';
     dialog.setAttribute('closedby', 'any');
-    dialog.setAttribute('aria-label', 'Enlarged image preview');
+    dialog.setAttribute('aria-label', t('enlargedImagePreviewAria'));
     dialog.innerHTML = `
         <div id="image-lightbox-modal" class="app-modal" style="width: auto; max-width: 90vw; height: auto; max-height: 90vh; padding: 1rem; position: relative;">
             <button type="button" id="close-lightbox-btn" class="modal-button cancel" aria-label="Close image preview" style="position: absolute; top: -10px; right: -10px; width: 30px; height: 30px; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; z-index: 10;">&times;</button>

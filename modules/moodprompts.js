@@ -1463,7 +1463,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
             keyInput.className = 'form-input var-key';
             keyInput.value = key;
             keyInput.placeholder = 'Name (e.g. subject)';
-            keyInput.setAttribute('aria-label', 'Variable name');
+            keyInput.setAttribute('aria-label', t('mpVarNameAria'));
             keyInput.style.width = '32%';
             keyInput.addEventListener('change', commitVarsFromDom);
             keyInput.addEventListener('keydown', (e) => {
@@ -1478,7 +1478,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
             valInput.className = 'form-input var-val';
             valInput.value = val ?? '';
             valInput.placeholder = 'Value';
-            valInput.setAttribute('aria-label', `Value for ${key}`);
+            valInput.setAttribute('aria-label', t('mpVarValAria', { name: key }));
             valInput.style.flexGrow = '1';
             valInput.addEventListener('input', commitVarsFromDom);
             valInput.addEventListener('change', commitVarsFromDom);
@@ -1497,7 +1497,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
             delBtn.type = 'button';
             delBtn.className = 'modal-button cancel delete-var-btn';
             delBtn.style.padding = '0.5rem';
-            delBtn.setAttribute('aria-label', 'Delete variable');
+            delBtn.setAttribute('aria-label', t('mpDeleteVarAria'));
             delBtn.textContent = '×';
             delBtn.addEventListener('click', () => {
                 if (isGlobal) _ensureMoodpromptsHistoryBaseline();
@@ -1531,7 +1531,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
         quickKeyInput.name = 'varKey';
         quickKeyInput.className = 'form-input var-key-input';
         quickKeyInput.placeholder = 'Name (e.g. subject)';
-        quickKeyInput.setAttribute('aria-label', 'New variable name');
+        quickKeyInput.setAttribute('aria-label', t('mpNewVarNameAria'));
         quickKeyInput.style.width = '32%';
 
         const quickValInput = document.createElement('input');
@@ -1540,7 +1540,7 @@ export function openVariableManager(targetOrOpts = null, maybeOpts = {}) {
         quickValInput.name = 'varValue';
         quickValInput.className = 'form-input var-val-input';
         quickValInput.placeholder = 'Value';
-        quickValInput.setAttribute('aria-label', 'New variable value');
+        quickValInput.setAttribute('aria-label', t('mpNewVarValAria'));
         quickValInput.style.flexGrow = '1';
 
         const quickAddBtn = document.createElement('button');
@@ -2378,7 +2378,7 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
 
     const dragHandle = document.createElement('span');
     dragHandle.className = 'mp-drag-handle';
-    dragHandle.title = 'Drag to reorder';
+    dragHandle.title = t('mpDragReorder');
     dragHandle.setAttribute('aria-hidden', 'true');
     dragHandle.hidden = ro;
     dragHandle.appendChild(_makeIcon('lucide:grip-vertical', 15));
@@ -2761,7 +2761,7 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
     promptText.dataset.role = 'positive';
     promptText.placeholder = ro ? '' : t('promptTextPlaceholder');
     promptText.value = prompt.text || '';
-    promptText.setAttribute('aria-label', 'Prompt text');
+    promptText.setAttribute('aria-label', t('mpPromptTextAria'));
     promptText.readOnly = ro;
 
     const counterBadge = document.createElement('div');
@@ -2778,8 +2778,8 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
     const expandBtn = document.createElement('button');
     expandBtn.type = 'button';
     expandBtn.className = 'mp-expand-btn';
-    expandBtn.title = 'Expand/Collapse';
-    expandBtn.setAttribute('aria-label', 'Expand or collapse prompt editor');
+    expandBtn.title = t('mpExpandCollapse');
+    expandBtn.setAttribute('aria-label', t('mpExpandCollapseAria'));
     expandBtn.setAttribute('aria-expanded', 'false');
     expandBtn.appendChild(_makeIcon('lucide:maximize-2', 13));
     expandBtn.addEventListener('click', () => {
@@ -3009,7 +3009,7 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
                 const rmTagBtn = document.createElement('button');
                 rmTagBtn.type = 'button';
                 rmTagBtn.className = 'mp-tag-remove';
-                rmTagBtn.setAttribute('aria-label', `Remove tag ${tag}`);
+                rmTagBtn.setAttribute('aria-label', t('mpRemoveTagAria', { tag }));
                 rmTagBtn.appendChild(_makeIcon('lucide:x', 11));
                 rmTagBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -3123,8 +3123,8 @@ function _buildCardElement(prompt, index, { filteredTotal = 1 } = {}) {
         card.classList.toggle('collapsed', isCollapsed);
         card.dataset.collapsed = isCollapsed ? 'true' : 'false';
         body.hidden = isCollapsed;
-        collapseBtn.title = isCollapsed ? 'Expand card' : 'Collapse card';
-        collapseBtn.setAttribute('aria-label', isCollapsed ? 'Expand card' : 'Collapse card');
+        collapseBtn.title = t(isCollapsed ? 'mpExpandCard' : 'mpCollapseCard');
+        collapseBtn.setAttribute('aria-label', t(isCollapsed ? 'mpExpandCard' : 'mpCollapseCard'));
         collapseBtn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
         collapseBtn.replaceChildren(_makeIcon(isCollapsed ? 'lucide:chevron-up' : 'lucide:chevron-down', 15));
     };
@@ -5009,7 +5009,7 @@ export function renderLegacyMoodpromptShareViewer(containerOrProject, maybeProje
         const resolvedText = resolveTemplateString(p.text || '', project);
         textArea.textContent = resolvedText;
         textArea.value = resolvedText;
-        textArea.setAttribute('aria-label', 'Prompt text');
+        textArea.setAttribute('aria-label', t('mpPromptTextAria'));
         contentRow.appendChild(textArea);
 
         card.append(header, contentRow);

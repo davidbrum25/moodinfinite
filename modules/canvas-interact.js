@@ -1,6 +1,7 @@
 // Layer 3 (Rank R33) — Canvas Pointer/Keyboard/Touch Interaction, Editing, Clipboard & Overlays
 // Strictly imports only <= R32 (color-utils, state, ui-modals, storage, history, projects, bundle, canvas-core, canvas-export).
 
+import { t } from './i18n.js';
 import {
     getLuminance,
     getDarkMineralInk,
@@ -251,6 +252,13 @@ let _lastGridOverlayCache = {
     hasImg: null,
     fit: null,
 };
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('moodinfinite:lang-change', () => {
+        _lastGridOverlayCache.fit = null;
+        if (typeof syncGridCellOverlay === 'function') syncGridCellOverlay();
+    });
+}
 
 const _lastFlowOverlayCache = { visible: false, sides: {} };
 
@@ -785,7 +793,7 @@ export function syncGridCellOverlay() {
         const removeBtn = gridCellOverlay.querySelector('[data-grid-action="remove"]');
         if (fitBtn) {
             fitBtn.hidden = !hasImg;
-            fitBtn.title = fitMode === 'contain' ? 'Fit: Contain (click for Cover)' : 'Fit: Cover (click for Contain)';
+            fitBtn.title = t(fitMode === 'contain' ? 'fitContainTitle' : 'fitCoverTitle');
             const iconEl = fitBtn.querySelector('iconify-icon');
             if (iconEl) iconEl.setAttribute('icon', fitMode === 'contain' ? 'lucide:maximize-2' : 'lucide:minimize-2');
         }
@@ -5487,7 +5495,7 @@ export function updateSelectionToolbar() {
                 setDisabled('list-sort-pending-btn', listRows.length < 2);
                 const toggleBtn = document.getElementById('list-toggle-all-btn');
                 if (toggleBtn) {
-                    const nextTip = allDone ? 'Uncheck all' : 'Check all';
+                    const nextTip = t(allDone ? 'uncheckAll' : 'checkAll');
                     toggleBtn.title = nextTip;
                     toggleBtn.setAttribute('aria-label', nextTip);
                 }
@@ -5508,13 +5516,19 @@ export function updateSelectionToolbar() {
                     const iconEl = dom.connectorArrowBtn.querySelector('iconify-icon');
                     if (arrowMode === 'both') {
                         if (iconEl) iconEl.setAttribute('icon', 'lucide:move-horizontal');
-                        dom.connectorArrowBtn.title = 'Arrow style: Both';
+                        const arrowTip = t('arrowStyleBoth');
+                        dom.connectorArrowBtn.title = arrowTip;
+                        dom.connectorArrowBtn.setAttribute('aria-label', arrowTip);
                     } else if (arrowMode === 'none') {
                         if (iconEl) iconEl.setAttribute('icon', 'lucide:minus');
-                        dom.connectorArrowBtn.title = 'Arrow style: Line';
+                        const arrowTip = t('arrowStyleLine');
+                        dom.connectorArrowBtn.title = arrowTip;
+                        dom.connectorArrowBtn.setAttribute('aria-label', arrowTip);
                     } else {
                         if (iconEl) iconEl.setAttribute('icon', 'lucide:move-right');
-                        dom.connectorArrowBtn.title = 'Arrow style: End';
+                        const arrowTip = t('arrowStyleEnd');
+                        dom.connectorArrowBtn.title = arrowTip;
+                        dom.connectorArrowBtn.setAttribute('aria-label', arrowTip);
                     }
                 }
             }

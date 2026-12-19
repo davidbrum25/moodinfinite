@@ -925,7 +925,7 @@ function _renderProjectSettingsWorkersAndVars() {
             label.textContent = w;
             const rmBtn = document.createElement('button');
             rmBtn.type = 'button';
-            rmBtn.setAttribute('aria-label', `Remove ${w}`);
+            rmBtn.setAttribute('aria-label', t('removeWorkerAria', { name: w }));
             rmBtn.textContent = '×';
             rmBtn.onclick = () => {
                 _draftSettingsWorkers.splice(idx, 1);
@@ -951,7 +951,7 @@ function _renderProjectSettingsWorkersAndVars() {
             rmBtn.className = 'modal-button cancel';
             rmBtn.style.padding = '2px 6px';
             rmBtn.textContent = '×';
-            rmBtn.setAttribute('aria-label', `Remove variable ${k}`);
+            rmBtn.setAttribute('aria-label', t('removeVariableAria', { name: k }));
             rmBtn.onclick = () => {
                 delete _draftSettingsVariables[k];
                 _renderProjectSettingsWorkersAndVars();
@@ -1528,7 +1528,9 @@ function _realSwitchTab(projectId, options) {
     }
 
     if (dom.savePngBtn) {
-        dom.savePngBtn.title = newActiveProject.type === 'storyflow' ? t('exportPdf') : t('exportPng');
+        const exportLabel = newActiveProject.type === 'storyflow' ? t('exportPdf') : t('exportPng');
+        dom.savePngBtn.title = exportLabel;
+        dom.savePngBtn.setAttribute('aria-label', exportLabel);
     }
 
     const exportSheetBtnEl = document.getElementById('export-sheet-btn');
@@ -3140,7 +3142,7 @@ export function renderAssetGrid(imagesSet, callback) {
             item.className = 'asset-library-item asset-tile';
             item.tabIndex = 0;
             item.setAttribute('role', 'button');
-            item.setAttribute('aria-label', 'Select asset image');
+            item.setAttribute('aria-label', t('selectAssetImageAria'));
 
             const img = document.createElement('img');
             img.src = imgData;

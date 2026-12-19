@@ -471,7 +471,7 @@ function _updateFullscreenTransportUI(project, index) {
         playBtn.classList.toggle('active', _fullscreenPlaying);
         playBtn.setAttribute('aria-pressed', _fullscreenPlaying ? 'true' : 'false');
         playBtn.dataset.playing = _fullscreenPlaying ? 'true' : 'false';
-        playBtn.title = _fullscreenPlaying ? 'Pause Animatic (Space)' : 'Play Animatic (Space)';
+        playBtn.title = t(_fullscreenPlaying ? 'animaticPauseTitle' : 'animaticPlayTitle');
         setStoryflowIcon(playBtn, _fullscreenPlaying ? 'pause' : 'play');
     }
 
@@ -1184,19 +1184,19 @@ export function renderStoryflowView(project) {
             const lightsGroup = document.createElement('div');
             lightsGroup.className = 'minimap-status-lights';
             lightsGroup.setAttribute('role', 'group');
-            lightsGroup.setAttribute('aria-label', 'Status');
+            lightsGroup.setAttribute('aria-label', t('storyStatusAria'));
 
             const approvedLight = document.createElement('span');
             approvedLight.className = `minimap-status-light light-approved status-approved-light ${isApproved ? 'on is-on' : 'off is-off'}`;
             approvedLight.dataset.status = 'approved';
-            const approvedLabel = `Approved: ${isApproved ? 'on' : 'off'}`;
+            const approvedLabel = t(isApproved ? 'storyStatusApprovedOn' : 'storyStatusApprovedOff');
             approvedLight.setAttribute('aria-label', approvedLabel);
             approvedLight.title = approvedLabel;
 
             const wipLight = document.createElement('span');
             wipLight.className = `minimap-status-light light-wip status-wip-light ${isWip ? 'on is-on' : 'off is-off'}`;
             wipLight.dataset.status = 'wip';
-            const wipLabel = `WIP: ${isWip ? 'on' : 'off'}`;
+            const wipLabel = t(isWip ? 'storyStatusWipOn' : 'storyStatusWipOff');
             wipLight.setAttribute('aria-label', wipLabel);
             wipLight.title = wipLabel;
 
@@ -1418,7 +1418,7 @@ export function createStoryCard(project, frame, index, shotCode = '') {
     const dupBtn = document.createElement('button');
     dupBtn.type = 'button';
     dupBtn.className = 'story-card-duplicate-btn';
-    dupBtn.title = 'Duplicate Frame';
+    dupBtn.title = t('duplicateFrame');
     dupBtn.hidden = ro;
     dupBtn.innerHTML = '<iconify-icon icon="lucide:copy-plus" width="14" height="14"></iconify-icon>';
     dupBtn.onclick = (e) => {
@@ -1437,7 +1437,7 @@ export function createStoryCard(project, frame, index, shotCode = '') {
     const moveLeftBtn = document.createElement('button');
     moveLeftBtn.type = 'button';
     moveLeftBtn.className = 'story-card-move-left-btn';
-    moveLeftBtn.title = 'Move frame left';
+    moveLeftBtn.title = t('storyMoveFrameLeft');
     moveLeftBtn.hidden = ro;
     moveLeftBtn.innerHTML = '<iconify-icon icon="lucide:chevron-left" width="14" height="14"></iconify-icon>';
     if (index === 0 || ro) {
@@ -1458,7 +1458,7 @@ export function createStoryCard(project, frame, index, shotCode = '') {
     const moveRightBtn = document.createElement('button');
     moveRightBtn.type = 'button';
     moveRightBtn.className = 'story-card-move-right-btn';
-    moveRightBtn.title = 'Move frame right';
+    moveRightBtn.title = t('storyMoveFrameRight');
     moveRightBtn.hidden = ro;
     moveRightBtn.innerHTML = '<iconify-icon icon="lucide:chevron-right" width="14" height="14"></iconify-icon>';
     if (index === project.data.frames.length - 1 || ro) {
@@ -1599,7 +1599,7 @@ export function createStoryCard(project, frame, index, shotCode = '') {
     const durationValueDisplay = document.createElement('div');
     durationValueDisplay.className = 'story-duration-value';
     durationValueDisplay.textContent = currentDuration + 's';
-    if (!ro) durationValueDisplay.title = 'Double-click to type exact number';
+    if (!ro) durationValueDisplay.title = t('storyDurationDblClick');
 
     durationSlider.oninput = (e) => {
         if (ro) return;
@@ -1737,8 +1737,8 @@ export function createStoryCard(project, frame, index, shotCode = '') {
     const artistApplyAll = document.createElement('button');
     artistApplyAll.type = 'button';
     artistApplyAll.className = 'story-apply-artist-all';
-    artistApplyAll.title = 'Assign this worker to all cards';
-    artistApplyAll.setAttribute('aria-label', 'Assign this worker to all cards');
+    artistApplyAll.title = t('storyAssignWorkerAll');
+    artistApplyAll.setAttribute('aria-label', t('storyAssignWorkerAll'));
     artistApplyAll.hidden = ro;
     artistApplyAll.innerHTML = '<iconify-icon icon="lucide:check-check" width="14" height="14"></iconify-icon>';
     artistApplyAll.addEventListener('click', (e) => {
@@ -1767,7 +1767,7 @@ export function createStoryCard(project, frame, index, shotCode = '') {
     const artistManage = document.createElement('button');
     artistManage.type = 'button';
     artistManage.className = 'story-manage-artists';
-    artistManage.title = 'Manage workers';
+    artistManage.title = t('storyManageWorkers');
     artistManage.hidden = ro;
     artistManage.innerHTML = '<iconify-icon icon="lucide:users" width="14" height="14"></iconify-icon>';
     artistManage.addEventListener('click', (e) => {
@@ -1836,14 +1836,14 @@ export function createStoryCard(project, frame, index, shotCode = '') {
             const approvedLight = miniframe.querySelector('.light-approved');
             if (approvedLight) {
                 approvedLight.className = `minimap-status-light light-approved status-approved-light ${isApproved ? 'on is-on' : 'off is-off'}`;
-                const lbl = `Approved: ${isApproved ? 'on' : 'off'}`;
+                const lbl = t(isApproved ? 'storyStatusApprovedOn' : 'storyStatusApprovedOff');
                 approvedLight.setAttribute('aria-label', lbl);
                 approvedLight.title = lbl;
             }
             const wipLight = miniframe.querySelector('.light-wip');
             if (wipLight) {
                 wipLight.className = `minimap-status-light light-wip status-wip-light ${isWip ? 'on is-on' : 'off is-off'}`;
-                const lbl = `WIP: ${isWip ? 'on' : 'off'}`;
+                const lbl = t(isWip ? 'storyStatusWipOn' : 'storyStatusWipOff');
                 wipLight.setAttribute('aria-label', lbl);
                 wipLight.title = lbl;
             }
@@ -1930,7 +1930,7 @@ export function createStoryImageSlot(project, frame) {
 
     const uploadBtn = document.createElement('button');
     uploadBtn.className = 'story-image-overlay-btn';
-    uploadBtn.title = 'Upload from Computer';
+    uploadBtn.title = t('uploadFromComputer');
     uploadBtn.hidden = ro;
     uploadBtn.innerHTML = `<iconify-icon icon="lucide:upload" width="20" height="20"></iconify-icon>`;
     uploadBtn.onclick = (e) => {
@@ -1959,7 +1959,7 @@ export function createStoryImageSlot(project, frame) {
     // Zoom / preview button (only shown when an image is loaded)
     const zoomBtn = document.createElement('button');
     zoomBtn.className = 'story-image-overlay-btn';
-    zoomBtn.title = 'Preview full size';
+    zoomBtn.title = t('storyPreviewFullSize');
     zoomBtn.style.display = hasValidSlotImage ? '' : 'none';
     zoomBtn.innerHTML = `<iconify-icon icon="lucide:zoom-in" width="20" height="20"></iconify-icon>`;
     zoomBtn.onclick = (e) => {
@@ -1998,7 +1998,7 @@ export function createStoryImageSlot(project, frame) {
 
     const libraryBtn = document.createElement('button');
     libraryBtn.className = 'story-image-overlay-btn';
-    libraryBtn.title = 'Select from Asset Library';
+    libraryBtn.title = t('selectFromAssetLibrary');
     libraryBtn.hidden = ro;
     libraryBtn.innerHTML = `<iconify-icon icon="lucide:library" width="20" height="20"></iconify-icon>`;
     libraryBtn.onclick = (e) => {
@@ -2015,7 +2015,7 @@ export function createStoryImageSlot(project, frame) {
 
     const removeBtn = document.createElement('button');
     removeBtn.className = 'story-image-overlay-btn';
-    removeBtn.title = 'Remove Image';
+    removeBtn.title = t('removeImage');
     removeBtn.hidden = ro;
     removeBtn.style.display = (!ro && frame.image) ? '' : 'none';
     removeBtn.innerHTML = `<iconify-icon icon="lucide:trash-2" width="20" height="20"></iconify-icon>`;
@@ -2039,7 +2039,7 @@ export function createStoryImageSlot(project, frame) {
     const sketchToolbar = document.createElement('div');
     sketchToolbar.className = 'story-sketch-toolbar';
     sketchToolbar.setAttribute('role', 'toolbar');
-    sketchToolbar.setAttribute('aria-label', 'Sketch tools');
+    sketchToolbar.setAttribute('aria-label', t('storySketchToolsAria'));
     sketchToolbar.hidden = ro;
     sketchToolbar.addEventListener('pointerdown', (e) => e.stopPropagation());
     sketchToolbar.addEventListener('click', (e) => e.stopPropagation());
@@ -2047,14 +2047,14 @@ export function createStoryImageSlot(project, frame) {
     const swatchGroup = document.createElement('div');
     swatchGroup.className = 'story-sketch-group';
     swatchGroup.setAttribute('role', 'group');
-    swatchGroup.setAttribute('aria-label', 'Sketch color');
+    swatchGroup.setAttribute('aria-label', t('storySketchColorAria'));
     const swatchBtns = [];
     STORY_SKETCH_SWATCHES.forEach((sw, idx) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'story-sketch-swatch' + (idx === 0 ? ' is-active' : '');
         b.dataset.color = sw.color;
-        b.setAttribute('aria-label', `Sketch color: ${sw.label}`);
+        b.setAttribute('aria-label', `${t('storySketchColorAria')}: ${sw.label}`);
         b.setAttribute('aria-pressed', idx === 0 ? 'true' : 'false');
         b.title = sw.label;
         b.style.background = sw.color;
@@ -2074,14 +2074,14 @@ export function createStoryImageSlot(project, frame) {
     const widthGroup = document.createElement('div');
     widthGroup.className = 'story-sketch-group';
     widthGroup.setAttribute('role', 'group');
-    widthGroup.setAttribute('aria-label', 'Stroke width');
+    widthGroup.setAttribute('aria-label', t('storyStrokeWidthAria'));
     const widthBtns = [];
     STORY_SKETCH_WIDTHS.forEach((w) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'story-sketch-width' + (w === currentSketchWidth ? ' is-active' : '');
         b.dataset.width = String(w);
-        b.setAttribute('aria-label', `Stroke width ${w}px`);
+        b.setAttribute('aria-label', `${t('storyStrokeWidthAria')} ${w}px`);
         b.setAttribute('aria-pressed', w === currentSketchWidth ? 'true' : 'false');
         b.title = `${w}px`;
         b.textContent = `${w}`;
@@ -2101,15 +2101,15 @@ export function createStoryImageSlot(project, frame) {
     const undoSketchBtn = document.createElement('button');
     undoSketchBtn.type = 'button';
     undoSketchBtn.className = 'story-sketch-action story-sketch-undo';
-    undoSketchBtn.setAttribute('aria-label', 'Undo last stroke');
-    undoSketchBtn.title = 'Undo stroke';
+    undoSketchBtn.setAttribute('aria-label', t('storyUndoLastStrokeAria'));
+    undoSketchBtn.title = t('storyUndoStroke');
     undoSketchBtn.innerHTML = '<iconify-icon icon="lucide:undo-2" width="14" height="14" aria-hidden="true"></iconify-icon>';
 
     const clearSketchBtn = document.createElement('button');
     clearSketchBtn.type = 'button';
     clearSketchBtn.className = 'story-sketch-action story-sketch-clear';
-    clearSketchBtn.setAttribute('aria-label', 'Clear sketch');
-    clearSketchBtn.title = 'Clear sketch';
+    clearSketchBtn.setAttribute('aria-label', t('storyClearSketch'));
+    clearSketchBtn.title = t('storyClearSketch');
     clearSketchBtn.innerHTML = '<iconify-icon icon="lucide:eraser" width="14" height="14" aria-hidden="true"></iconify-icon>';
 
     const sketchDone = document.createElement('button');
@@ -2194,7 +2194,7 @@ export function createStoryImageSlot(project, frame) {
     const drawOnFrameBtn = document.createElement('button');
     drawOnFrameBtn.type = 'button';
     drawOnFrameBtn.className = 'story-image-overlay-btn story-sketch-toggle';
-    drawOnFrameBtn.title = 'Draw on frame';
+    drawOnFrameBtn.title = t('storyDrawOnFrame');
     drawOnFrameBtn.hidden = ro;
     drawOnFrameBtn.innerHTML = `<iconify-icon icon="lucide:pencil" width="20" height="20"></iconify-icon>`;
     drawOnFrameBtn.onclick = (e) => {

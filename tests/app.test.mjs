@@ -15514,14 +15514,64 @@ async function assertUiReorgI18nLaserStrokeUpdates(page, browser, port) {
         assert.equal(loggedOutMenu.esPressed, 'false');
 
         await langPage.click('#cloud-user-menu #lang-switcher [data-lang-btn="es"]');
-        const switchedEs = await langPage.evaluate(() => ({
-            lang: document.documentElement.lang,
-            stored: localStorage.getItem('moodinfinite_lang'),
-            signInText: document.getElementById('cloud-menu-signin')?.textContent?.trim(),
-        }));
+        const switchedEs = await langPage.evaluate(() => {
+            const scopes = [
+                '#tabs-bar',
+                '#left-bar',
+                '#canvas-nav-panel',
+                '#selection-toolbar',
+                '#storyflow-stats-bar',
+                '#storyflow-minimap',
+                '#gantt-stats-bar',
+                '#gantt-bottom-bar',
+                '#presentation-overlay',
+            ];
+            const skipIds = new Set(['app-logo', 'cloud-menu-save', 'cloud-menu-open', 'command-palette-btn']);
+            const missingI18nTitle = [];
+            for (const sel of scopes) {
+                const root = document.querySelector(sel);
+                if (!root) continue;
+                root.querySelectorAll('[title]').forEach((el) => {
+                    if (skipIds.has(el.id)) return;
+                    if (el.closest('.tab-item, .project-tab')) return;
+                    if (!el.hasAttribute('data-i18n-title')) {
+                        missingI18nTitle.push(`${sel} -> #${el.id || el.className} title="${el.getAttribute('title')}"`);
+                    }
+                });
+            }
+            return {
+                lang: document.documentElement.lang,
+                stored: localStorage.getItem('moodinfinite_lang'),
+                signInText: document.getElementById('cloud-menu-signin')?.textContent?.trim(),
+                missingI18nTitle,
+                samples: {
+                    addImage: document.getElementById('add-image-btn')?.title,
+                    draw: document.getElementById('draw-btn')?.title,
+                    addText: document.getElementById('add-text-btn')?.title,
+                    align: document.getElementById('align-btn')?.title,
+                    help: document.getElementById('open-help-btn')?.title,
+                    exportSvg: document.getElementById('export-svg-btn')?.title,
+                    focusEmpty: document.getElementById('center-selected-btn')?.title,
+                    delSel: document.getElementById('delete-selection-btn')?.title,
+                    exitPres: document.getElementById('presentation-exit-btn')?.title,
+                    cmdPalette: document.getElementById('command-palette-btn')?.title,
+                },
+            };
+        });
         assert.equal(switchedEs.lang, 'es');
         assert.equal(switchedEs.stored, 'es');
         assert.ok(switchedEs.signInText.includes('Iniciar sesión'), `Expected Spanish sign-in copy, got "${switchedEs.signInText}"`);
+        assert.deepEqual(switchedEs.missingI18nTitle, [], `Every static toolbar/bar [title] must have data-i18n-title: ${switchedEs.missingI18nTitle.join('; ')}`);
+        assert.equal(switchedEs.samples.addImage, 'Agregar imagen (I)');
+        assert.equal(switchedEs.samples.draw, 'Dibujar (D)');
+        assert.equal(switchedEs.samples.addText, 'Agregar texto (T)');
+        assert.equal(switchedEs.samples.align, 'Organizar automáticamente (Ctrl+Shift+A)');
+        assert.equal(switchedEs.samples.help, 'Ayuda y atajos (?)');
+        assert.equal(switchedEs.samples.exportSvg, 'Exportar como SVG (Shift+E)');
+        assert.equal(switchedEs.samples.focusEmpty, 'Selecciona un objeto para enfocar (.)');
+        assert.equal(switchedEs.samples.delSel, 'Eliminar (Del)');
+        assert.equal(switchedEs.samples.exitPres, 'Salir de la presentación (Esc)');
+        assert.ok(switchedEs.samples.cmdPalette?.includes('Búsqueda global'), `Expected Spanish Global Search tooltip, got "${switchedEs.samples.cmdPalette}"`);
 
         await langPage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
         await langPage.waitForFunction(() => window.__moodinfiniteBootReady === true, { timeout: 15000 });
@@ -15530,7 +15580,20 @@ async function assertUiReorgI18nLaserStrokeUpdates(page, browser, port) {
         await langPage.click('#cloud-login-btn');
         await langPage.waitForSelector('#cloud-user-menu.open', { timeout: 5000 });
         await langPage.click('#cloud-user-menu #lang-switcher [data-lang-btn="en"]');
-        assert.equal(await langPage.evaluate(() => document.documentElement.lang), 'en');
+        const restoredEn = await langPage.evaluate(() => ({
+            lang: document.documentElement.lang,
+            addImage: document.getElementById('add-image-btn')?.title,
+            draw: document.getElementById('draw-btn')?.title,
+            focusEmpty: document.getElementById('center-selected-btn')?.title,
+            exportSvg: document.getElementById('export-svg-btn')?.title,
+            cmdPalette: document.getElementById('command-palette-btn')?.title,
+        }));
+        assert.equal(restoredEn.lang, 'en');
+        assert.equal(restoredEn.addImage, 'Add Image (I)');
+        assert.equal(restoredEn.draw, 'Draw (D)');
+        assert.equal(restoredEn.focusEmpty, 'Select an object to focus (.)');
+        assert.equal(restoredEn.exportSvg, 'Export as SVG (Shift+E)');
+        assert.ok(restoredEn.cmdPalette?.includes('Global Search'), `Expected English Global Search tooltip, got "${restoredEn.cmdPalette}"`);
     } finally {
         await langCtx.close();
     }

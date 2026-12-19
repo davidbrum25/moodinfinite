@@ -161,6 +161,19 @@ export class ComfyGenNodeManager {
         this.setupOverlayContainer();
         this.setupGlobalEvents();
         this.preloadBuiltInWorkflows();
+        if (typeof window !== 'undefined') {
+            window.addEventListener('moodinfinite:lang-change', () => {
+                if (this.builtInWorkflows['qwen-image-2.1-remove-bg']) {
+                    this.builtInWorkflows['qwen-image-2.1-remove-bg'].title = t('comfyWfRemoveBgTitle');
+                }
+                const list = Array.isArray(state.items) ? state.items : [];
+                for (const item of list) {
+                    if (!item || item.type !== 'comfyGen') continue;
+                    const el = document.getElementById(`gen-dom-${String(item.id)}`);
+                    if (el) this.renderNodeDomContent(el, item);
+                }
+            });
+        }
     }
 
     setupOverlayContainer() {
@@ -1189,18 +1202,18 @@ export class ComfyGenNodeManager {
 
         el.innerHTML = `
             <!-- Output Square Port (right edge, vertically centered) -->
-            <div class="gen-port-square gen-port-out ${node.outputs?.length ? 'connected' : ''}" title="Image output (out)"></div>
+            <div class="gen-port-square gen-port-out ${node.outputs?.length ? 'connected' : ''}" title="${escapeHtml(t('comfyPortOutTitle'))}"></div>
 
-            <div class="gen-node-header" title="Drag to move node">
+            <div class="gen-node-header" title="${escapeHtml(t('comfyDragMoveTitle'))}">
                 <div class="gen-node-title-group">
                     <iconify-icon icon="lucide:sparkles" width="16" height="16" class="gen-sparkle"></iconify-icon>
-                    <span class="gen-node-title">Image Generator</span>
+                    <span class="gen-node-title">${escapeHtml(t('comfyNodeTitle'))}</span>
                 </div>
                 <div class="gen-node-tools">
-                    <button type="button" class="gen-btn-icon gen-settings-btn" title="Configure ComfyUI" aria-label="Configure ComfyUI">
+                    <button type="button" class="gen-btn-icon gen-settings-btn" title="${escapeHtml(t('configureComfy'))}" aria-label="${escapeHtml(t('configureComfy'))}">
                         <iconify-icon icon="lucide:settings" width="15" height="15"></iconify-icon>
                     </button>
-                    <button type="button" class="gen-btn-icon gen-delete-btn" title="Delete node" aria-label="Delete node">
+                    <button type="button" class="gen-btn-icon gen-delete-btn" title="${escapeHtml(t('comfyDeleteNode'))}" aria-label="${escapeHtml(t('comfyDeleteNode'))}">
                         <iconify-icon icon="lucide:trash-2" width="15" height="15"></iconify-icon>
                     </button>
                 </div>
@@ -1208,25 +1221,25 @@ export class ComfyGenNodeManager {
 
             <div class="gen-node-row" style="display: flex; align-items: center; gap: 6px;">
                 <select class="gen-workflow-select" style="flex: 1; min-width: 0;" aria-label="Workflow"></select>
-                <button type="button" class="gen-btn-icon gen-import-wf-btn" title="Import API JSON workflow" aria-label="Import API JSON workflow">
+                <button type="button" class="gen-btn-icon gen-import-wf-btn" title="${escapeHtml(t('comfyImportApiJson'))}" aria-label="${escapeHtml(t('comfyImportApiJson'))}">
                     <iconify-icon icon="lucide:upload" width="14" height="14" aria-hidden="true"></iconify-icon>
                 </button>
             </div>
 
             <!-- References slot (shown when workflow supports reference image) -->
             <div class="gen-node-refs-section" style="${hasRef ? '' : 'display:none;'}">
-                <div class="gen-port-square gen-port-ref ${hasInputImages ? 'connected' : ''}" title="Image input (ref-in)"></div>
-                <div class="gen-section-label">Connected reference:</div>
+                <div class="gen-port-square gen-port-ref ${hasInputImages ? 'connected' : ''}" title="${escapeHtml(t('comfyPortRefTitle'))}"></div>
+                <div class="gen-section-label">${escapeHtml(t('comfyConnectedRef'))}</div>
                 <div class="gen-refs-row">
                     ${hasInputImages ? `
                         <div class="gen-ref-thumb-wrap">
                             <img src="${escapeHtml(connected.refImages[0].img?.src || '')}" class="gen-ref-thumb" alt="Ref">
-                            <span class="gen-ref-name">${escapeHtml(connected.refImages[0].caption || 'Image')}</span>
+                            <span class="gen-ref-name">${escapeHtml(connected.refImages[0].caption || t('layerDefaultImage'))}</span>
                         </div>
                     ` : `
                         <div class="gen-ref-placeholder">
                             <iconify-icon icon="lucide:arrow-left" width="14" height="14"></iconify-icon>
-                            <span>Connect an image on the left</span>
+                            <span>${escapeHtml(t('comfyConnectImgLeft'))}</span>
                         </div>
                     `}
                 </div>
@@ -1234,12 +1247,12 @@ export class ComfyGenNodeManager {
 
             <!-- Prompt -->
             <div class="gen-node-prompt-wrap" style="${hasPrompt ? '' : 'display:none;'}">
-                <div class="gen-port-square gen-port-prompt ${hasPromptConnected ? 'connected' : 'can-add'}" data-port-action="add-prompt" title="${hasPromptConnected ? 'Prompt input (prompt-in)' : 'Add prompt note'}">
+                <div class="gen-port-square gen-port-prompt ${hasPromptConnected ? 'connected' : 'can-add'}" data-port-action="add-prompt" title="${escapeHtml(t(hasPromptConnected ? 'comfyPortPromptTitle' : 'comfyAddPromptNote'))}">
                     ${!hasPromptConnected ? '<span class="gen-port-plus">+</span>' : ''}
                 </div>
                 <textarea class="gen-node-prompt" rows="2"></textarea>
-                <textarea class="gen-node-negative" rows="1" placeholder="Negative prompt (optional)..." aria-label="Negative prompt"></textarea>
-                ${hasPromptConnected ? `<div class="gen-connected-hint">↳ Connected prompt note</div>` : ''}
+                <textarea class="gen-node-negative" rows="1" placeholder="${escapeHtml(t('negativePromptPlaceholder'))}" aria-label="${escapeHtml(t('negativePrompt'))}"></textarea>
+                ${hasPromptConnected ? `<div class="gen-connected-hint">${escapeHtml(t('comfyConnectedPromptHint'))}</div>` : ''}
             </div>
 
             <!-- Controls row: Size & Batch Stepper -->
@@ -1255,7 +1268,7 @@ export class ComfyGenNodeManager {
                         : ''}
                 </select>
 
-                <div class="gen-batch-wrap" title="Batch count">
+                <div class="gen-batch-wrap" title="${escapeHtml(t('comfyBatchCount'))}">
                     <label>Batch:</label>
                     <input type="number" class="gen-batch-input" min="1" step="1" value="${escapeHtml(node.batchCount || 1)}">
                 </div>
@@ -1263,11 +1276,11 @@ export class ComfyGenNodeManager {
 
             <!-- Seed & Advance Details -->
             <div class="gen-node-seed-row">
-                <div class="gen-port-square gen-port-seed ${hasSeedConnected ? 'connected' : 'can-add'}" data-port-action="add-seed" title="${hasSeedConnected ? 'Seed input (seed-in)' : 'Add seed note'}">
+                <div class="gen-port-square gen-port-seed ${hasSeedConnected ? 'connected' : 'can-add'}" data-port-action="add-seed" title="${escapeHtml(t(hasSeedConnected ? 'comfyPortSeedTitle' : 'comfyAddSeedNote'))}">
                     ${!hasSeedConnected ? '<span class="gen-port-plus">+</span>' : ''}
                 </div>
-                <input type="number" class="gen-seed-input" placeholder="${hasSeedConnected ? `Connected seed: ${escapeHtml(connected.seeds[0])}` : 'Seed (Random)'}" value="${node.seedMode === 'fixed' ? escapeHtml(node.seed) : ''}">
-                <button type="button" class="gen-btn-icon gen-seed-lock-btn ${node.seedMode === 'fixed' ? 'active' : ''}" title="${node.seedMode === 'fixed' ? 'Locked seed' : 'Lock seed'}">
+                <input type="number" class="gen-seed-input" placeholder="${escapeHtml(hasSeedConnected ? t('comfyConnectedSeed', { seed: connected.seeds[0] }) : t('comfySeedRandom'))}" value="${node.seedMode === 'fixed' ? escapeHtml(node.seed) : ''}">
+                <button type="button" class="gen-btn-icon gen-seed-lock-btn ${node.seedMode === 'fixed' ? 'active' : ''}" title="${escapeHtml(t(node.seedMode === 'fixed' ? 'comfyLockedSeed' : 'comfyLockSeed'))}">
                     <iconify-icon icon="${node.seedMode === 'fixed' ? 'lucide:lock' : 'lucide:unlock'}" width="15" height="15"></iconify-icon>
                 </button>
             </div>
@@ -1277,7 +1290,7 @@ export class ComfyGenNodeManager {
                 <div class="gen-progress-bar-bg">
                     <div class="gen-progress-bar-fill" style="width: 0%;"></div>
                 </div>
-                <div class="gen-progress-text">Starting...</div>
+                <div class="gen-progress-text">${escapeHtml(t('comfyStarting'))}</div>
             </div>
 
             <!-- Dedicated error / offline banner outside progress container -->
@@ -1287,11 +1300,11 @@ export class ComfyGenNodeManager {
             <div class="gen-node-footer">
                 <button type="button" class="gen-cancel-btn" style="display: none;">
                     <iconify-icon icon="lucide:square" width="14" height="14"></iconify-icon>
-                    Cancel
+                    ${escapeHtml(t('cancel'))}
                 </button>
-                <button type="button" class="gen-submit-btn" title="Generate image (Ctrl+Enter)">
+                <button type="button" class="gen-submit-btn" title="${escapeHtml(t('comfyGenerateImgTitle'))}">
                     <iconify-icon icon="lucide:sparkles" width="16" height="16"></iconify-icon>
-                    <span class="gen-submit-text">Generate</span>
+                    <span class="gen-submit-text">${escapeHtml(t('comfyGenerateBtn'))}</span>
                 </button>
             </div>
         `;

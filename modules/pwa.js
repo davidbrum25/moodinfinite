@@ -206,7 +206,7 @@ export function showUpdateBanner(waitingWorker) {
         dismissBtn.id = 'pwa-update-dismiss-btn';
         dismissBtn.className = 'pwa-update-dismiss-btn';
         dismissBtn.dataset.action = 'dismiss-update';
-        dismissBtn.setAttribute('aria-label', 'Dismiss update');
+        dismissBtn.setAttribute('aria-label', t('dismissUpdateAria'));
         dismissBtn.innerHTML = '&times;';
 
         banner.append(textSpan, applyBtn, dismissBtn);

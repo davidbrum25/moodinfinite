@@ -351,7 +351,7 @@ export function renderGanttView(project) {
         const collapseBtn = document.createElement('button');
         collapseBtn.className = 'gantt-group-collapse-btn' + (group.collapsed ? ' collapsed' : '');
         collapseBtn.innerHTML = '<iconify-icon icon="lucide:chevron-down" width="14" height="14"></iconify-icon>';
-        collapseBtn.title = group.collapsed ? 'Expand' : 'Collapse';
+        collapseBtn.title = t(group.collapsed ? 'ganttExpandGroup' : 'ganttCollapseGroup');
         collapseBtn.onclick = (e) => {
             e.stopPropagation();
             group.collapsed = !group.collapsed;
@@ -364,7 +364,7 @@ export function renderGanttView(project) {
         dot.type = 'color';
         dot.className = 'gantt-group-color-dot';
         dot.value = groupColor;
-        dot.title = ro ? 'Group color' : 'Choose group color';
+        dot.title = t(ro ? 'ganttGroupColor' : 'ganttChooseGroupColor');
         dot.disabled = ro;
         dot.onclick = (e) => e.stopPropagation();
         dot.oninput = (e) => {
@@ -405,12 +405,12 @@ export function renderGanttView(project) {
         lbl.className = 'gantt-group-label';
         lbl.textContent = group.name || 'Unnamed Group';
         if (!ro) {
-            lbl.title = 'Double-click to rename';
+            lbl.title = t('ganttDblClickRename');
             lbl.ondblclick = (e) => { e.stopPropagation(); ganttStartGroupRename(lbl, group, project); };
         }
         const delGroupBtn = document.createElement('button');
         delGroupBtn.className = 'gantt-group-del-btn';
-        delGroupBtn.title = 'Delete Group';
+        delGroupBtn.title = t('ganttDeleteGroup');
         delGroupBtn.hidden = ro;
         delGroupBtn.innerHTML = '<iconify-icon icon="lucide:trash-2" width="13" height="13"></iconify-icon>';
         delGroupBtn.onclick = (e) => {
@@ -443,7 +443,7 @@ export function renderGanttView(project) {
         };
         const addTaskBtn = document.createElement('button');
         addTaskBtn.className = 'gantt-group-add-task-btn';
-        addTaskBtn.title = 'Add Task';
+        addTaskBtn.title = t('ganttAddTask');
         addTaskBtn.hidden = ro;
         addTaskBtn.innerHTML = '<iconify-icon icon="lucide:plus" width="13" height="13"></iconify-icon>';
         addTaskBtn.onclick = (e) => { e.stopPropagation(); if (!ro) ganttAddTask(project, group.id); };
@@ -1152,7 +1152,7 @@ export function ganttFillDepends(project, task) {
             if (!ro) {
                 const rmBtn = document.createElement('button');
                 rmBtn.type = 'button';
-                rmBtn.setAttribute('aria-label', `Remove dependency ${nameMap.get(depId) || depId}`);
+                rmBtn.setAttribute('aria-label', t('ganttRemoveDepAria', { name: nameMap.get(depId) || depId }));
                 rmBtn.textContent = '×';
                 rmBtn.onclick = () => {
                     _ensureGanttHistoryBaseline(project);
@@ -1685,7 +1685,7 @@ export function renderSharedWorkersList() {
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
-        delBtn.setAttribute('aria-label', `Remove worker ${worker}`);
+        delBtn.setAttribute('aria-label', t('ganttRemoveWorkerAria', { name: worker }));
         delBtn.innerHTML = '<iconify-icon icon="lucide:trash-2" width="14" height="14"></iconify-icon>';
         delBtn.style.background = 'none';
         delBtn.style.border = 'none';

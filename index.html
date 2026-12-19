@@ -121,7 +121,7 @@
             <div id="scroll-left-indicator" class="scroll-indicator left" role="button" tabindex="0" title="Scroll tabs left" aria-label="Scroll tabs left" data-i18n-title="scrollTabsLeft" data-i18n-aria-label="scrollTabsLeft">
                 <iconify-icon icon="lucide:chevron-left" width="16" height="16" aria-hidden="true"></iconify-icon>
             </div>
-            <div class="tabs-list" id="tabs-list" role="tablist" aria-label="Boards"></div>
+            <div class="tabs-list" id="tabs-list" role="tablist" aria-label="Boards" data-i18n-aria-label="boardsTablistAria"></div>
             <div id="scroll-right-indicator" class="scroll-indicator right" role="button" tabindex="0" title="Scroll tabs right" aria-label="Scroll tabs right" data-i18n-title="scrollTabsRight" data-i18n-aria-label="scrollTabsRight">
                 <iconify-icon icon="lucide:chevron-right" width="16" height="16" aria-hidden="true"></iconify-icon>
             </div>
@@ -139,7 +139,7 @@
             <button id="save-png-btn" title="Export as PNG (Shift+S)" aria-label="Export as PNG (Shift+S)" data-i18n-title="exportPng" data-i18n-aria-label="exportPng" class="tab-add-btn">
                 <iconify-icon icon="lucide:download" width="20" height="20"></iconify-icon>
             </button>
-            <button id="export-svg-btn" type="button" data-action="export-svg" title="Export as SVG (Shift+E)" aria-label="Export as SVG (Shift+E)" class="tab-add-btn">
+            <button id="export-svg-btn" type="button" data-action="export-svg" title="Export as SVG (Shift+E)" aria-label="Export as SVG (Shift+E)" data-i18n-title="exportSvg" data-i18n-aria-label="exportSvg" class="tab-add-btn">
                 <iconify-icon icon="lucide:file-code-2" width="18" height="18" aria-hidden="true"></iconify-icon>
             </button>
             <button id="export-sheet-btn" title="Export as Sheet" aria-label="Export as Sheet" data-i18n-title="exportSheet" data-i18n-aria-label="exportSheet" class="tab-add-btn" style="display:none;">
@@ -218,7 +218,7 @@
                     <button type="button" data-template="color-palette">Color palette</button>
                 </div>
             </div>
-            <div id="legal-links-pill" class="legal-links-pill" aria-label="Legal links">
+            <div id="legal-links-pill" class="legal-links-pill" aria-label="Legal links" data-i18n-aria-label="legalLinksAria">
                 <a href="privacy.html" data-i18n="privacy">Privacy</a>
                 <span class="legal-links-pill-sep" aria-hidden="true">·</span>
                 <a href="terms.html" data-i18n="terms">Terms</a>
@@ -263,7 +263,7 @@
                 <button type="button" role="menuitem" data-zoom-preset="center" data-i18n="centerViewMenu">Center View (Home)</button>
                 <button type="button" role="menuitem" data-zoom-preset="reset" data-i18n="resetZoom100">Reset 100% (0)</button>
             </div>
-            <div id="canvas-minimap" hidden title="Board overview">
+            <div id="canvas-minimap" hidden title="Board overview" data-i18n-title="boardOverview">
                 <canvas id="canvas-minimap-map" width="160" height="96"></canvas>
                 <div id="canvas-minimap-viewport"></div>
             </div>
@@ -291,56 +291,56 @@
             </form>
 
             <textarea id="text-editor" style="display: none;"></textarea>
-            <div id="grid-cell-overlay" class="grid-cell-overlay" role="toolbar" aria-label="Grid cell image actions" hidden>
-                <button type="button" class="grid-cell-action-btn" data-grid-action="upload" title="Upload from Computer" aria-label="Upload image to cell">
+            <div id="grid-cell-overlay" class="grid-cell-overlay" role="toolbar" aria-label="Grid cell image actions" data-i18n-aria-label="gridCellActionsAria" hidden>
+                <button type="button" class="grid-cell-action-btn" data-grid-action="upload" title="Upload from Computer" aria-label="Upload image to cell" data-i18n-title="uploadFromComputer" data-i18n-aria-label="uploadImageToCellAria">
                     <iconify-icon icon="lucide:upload" width="16" height="16" aria-hidden="true"></iconify-icon>
-                    <span class="grid-cell-action-label">Upload</span>
+                    <span class="grid-cell-action-label" data-i18n="uploadShort">Upload</span>
                 </button>
-                <button type="button" class="grid-cell-action-btn" data-grid-action="library" title="Select from Asset Library" aria-label="Select image from Asset Library">
+                <button type="button" class="grid-cell-action-btn" data-grid-action="library" title="Select from Asset Library" aria-label="Select image from Asset Library" data-i18n-title="selectFromAssetLibrary" data-i18n-aria-label="selectImageFromAssetLibraryAria">
                     <iconify-icon icon="lucide:library" width="16" height="16" aria-hidden="true"></iconify-icon>
-                    <span class="grid-cell-action-label">Library</span>
+                    <span class="grid-cell-action-label" data-i18n="libraryShort">Library</span>
                 </button>
-                <button type="button" class="grid-cell-action-btn" data-grid-action="fit" title="Fit: Cover (click for Contain)" aria-label="Toggle image fit mode" hidden>
+                <button type="button" class="grid-cell-action-btn" data-grid-action="fit" title="Fit: Cover (click for Contain)" aria-label="Toggle image fit mode" data-i18n-title="fitCoverTitle" data-i18n-aria-label="toggleImageFitAria" hidden>
                     <iconify-icon icon="lucide:minimize-2" width="16" height="16" aria-hidden="true"></iconify-icon>
                 </button>
-                <button type="button" class="grid-cell-action-btn grid-cell-action-btn--danger" data-grid-action="remove" title="Remove Image" aria-label="Remove image from cell" hidden>
+                <button type="button" class="grid-cell-action-btn grid-cell-action-btn--danger" data-grid-action="remove" title="Remove Image" aria-label="Remove image from cell" data-i18n-title="removeImage" data-i18n-aria-label="removeImageCellAria" hidden>
                     <iconify-icon icon="lucide:trash-2" width="16" height="16" aria-hidden="true"></iconify-icon>
                 </button>
             </div>
-            <div id="flow-node-overlay" class="flow-node-overlay" aria-label="Add connected node" hidden>
-                <button type="button" class="flow-add-btn" data-flow-side="top" title="Add connected node above" aria-label="Add connected node above">
+            <div id="flow-node-overlay" class="flow-node-overlay" aria-label="Add connected node" data-i18n-aria-label="addConnectedNodeAria" hidden>
+                <button type="button" class="flow-add-btn" data-flow-side="top" title="Add connected node above" aria-label="Add connected node above" data-i18n-title="addConnectedNodeAbove" data-i18n-aria-label="addConnectedNodeAbove">
                     <iconify-icon icon="lucide:plus" width="14" height="14" aria-hidden="true"></iconify-icon>
                 </button>
-                <button type="button" class="flow-add-btn" data-flow-side="right" title="Add connected node to the right" aria-label="Add connected node to the right">
+                <button type="button" class="flow-add-btn" data-flow-side="right" title="Add connected node to the right" aria-label="Add connected node to the right" data-i18n-title="addConnectedNodeRight" data-i18n-aria-label="addConnectedNodeRight">
                     <iconify-icon icon="lucide:plus" width="14" height="14" aria-hidden="true"></iconify-icon>
                 </button>
-                <button type="button" class="flow-add-btn" data-flow-side="bottom" title="Add connected node below" aria-label="Add connected node below">
+                <button type="button" class="flow-add-btn" data-flow-side="bottom" title="Add connected node below" aria-label="Add connected node below" data-i18n-title="addConnectedNodeBelow" data-i18n-aria-label="addConnectedNodeBelow">
                     <iconify-icon icon="lucide:plus" width="14" height="14" aria-hidden="true"></iconify-icon>
                 </button>
-                <button type="button" class="flow-add-btn" data-flow-side="left" title="Add connected node to the left" aria-label="Add connected node to the left">
+                <button type="button" class="flow-add-btn" data-flow-side="left" title="Add connected node to the left" aria-label="Add connected node to the left" data-i18n-title="addConnectedNodeLeft" data-i18n-aria-label="addConnectedNodeLeft">
                     <iconify-icon icon="lucide:plus" width="14" height="14" aria-hidden="true"></iconify-icon>
                 </button>
             </div>
-            <div id="textlist-overlay" class="textlist-overlay" aria-label="List quick actions" hidden>
-                <button type="button" id="textlist-add-title-btn" class="textlist-add-btn textlist-add-title-btn" title="Add title" aria-label="Add list title" hidden>
+            <div id="textlist-overlay" class="textlist-overlay" aria-label="List quick actions" data-i18n-aria-label="listQuickActionsAria" hidden>
+                <button type="button" id="textlist-add-title-btn" class="textlist-add-btn textlist-add-title-btn" title="Add title" aria-label="Add list title" data-i18n-title="addTitle" data-i18n-aria-label="addListTitleAria" hidden>
                     <iconify-icon icon="lucide:plus" width="14" height="14" aria-hidden="true"></iconify-icon>
-                    <span class="textlist-add-label">Add title</span>
+                    <span class="textlist-add-label" data-i18n="addTitle">Add title</span>
                 </button>
                 <form id="textlist-title-form" class="textlist-quick-add-form textlist-title-form" hidden>
                     <label for="textlist-title-input" class="gen-meta-visually-hidden">List title</label>
-                    <input id="textlist-title-input" type="text" placeholder="Add title… (Enter)" autocomplete="off" maxlength="120">
-                    <button type="submit" id="textlist-title-submit" class="textlist-quick-add-submit" title="Save title" aria-label="Save list title">
+                    <input id="textlist-title-input" type="text" placeholder="Add title… (Enter)" data-i18n-placeholder="addTitlePlaceholder" autocomplete="off" maxlength="120">
+                    <button type="submit" id="textlist-title-submit" class="textlist-quick-add-submit" title="Save title" aria-label="Save list title" data-i18n-title="saveTitle" data-i18n-aria-label="saveListTitleAria">
                         <iconify-icon icon="lucide:check" width="14" height="14" aria-hidden="true"></iconify-icon>
                     </button>
                 </form>
-                <button type="button" id="textlist-add-btn" class="textlist-add-btn" title="Add item" aria-label="Add list item">
+                <button type="button" id="textlist-add-btn" class="textlist-add-btn" title="Add item" aria-label="Add list item" data-i18n-title="addItem" data-i18n-aria-label="addListItemAria">
                     <iconify-icon icon="lucide:plus" width="14" height="14" aria-hidden="true"></iconify-icon>
-                    <span class="textlist-add-label">Add item</span>
+                    <span class="textlist-add-label" data-i18n="addItem">Add item</span>
                 </button>
                 <form id="textlist-quick-add-form" class="textlist-quick-add-form" hidden>
                     <label for="textlist-quick-add-input" class="gen-meta-visually-hidden">New list item</label>
-                    <input id="textlist-quick-add-input" type="text" placeholder="Add item… (Enter)" autocomplete="off" maxlength="180">
-                    <button type="submit" id="textlist-quick-add-submit" class="textlist-quick-add-submit" title="Add item" aria-label="Add item">
+                    <input id="textlist-quick-add-input" type="text" placeholder="Add item… (Enter)" data-i18n-placeholder="addItemPlaceholder" autocomplete="off" maxlength="180">
+                    <button type="submit" id="textlist-quick-add-submit" class="textlist-quick-add-submit" title="Add item" aria-label="Add item" data-i18n-title="addItem" data-i18n-aria-label="addItem">
                         <iconify-icon icon="lucide:plus" width="14" height="14" aria-hidden="true"></iconify-icon>
                     </button>
                 </form>
@@ -348,17 +348,17 @@
             <form id="textlist-inline-edit-form" class="textlist-inline-edit-form" hidden>
                 <label for="textlist-inline-edit-input" class="gen-meta-visually-hidden">Edit list entry</label>
                 <input id="textlist-inline-edit-input" type="text" autocomplete="off" maxlength="200">
-                <button type="submit" class="gen-meta-visually-hidden">Save</button>
+                <button type="submit" class="gen-meta-visually-hidden" data-i18n="save">Save</button>
             </form>
             <div id="crop-overlay" class="crop-overlay" hidden></div>
-            <div id="image-crop-toolbar" class="image-crop-toolbar" role="toolbar" aria-label="Image crop controls" hidden>
+            <div id="image-crop-toolbar" class="image-crop-toolbar" role="toolbar" aria-label="Image crop controls" data-i18n-aria-label="imageCropControlsAria" hidden>
                 <label for="crop-zoom-slider" class="crop-zoom-label">Zoom</label>
-                <input type="range" id="crop-zoom-slider" class="crop-zoom-slider" min="1" max="4" step="0.01" value="1" aria-label="Zoom inside crop" aria-valuetext="100%">
+                <input type="range" id="crop-zoom-slider" class="crop-zoom-slider" min="1" max="4" step="0.01" value="1" aria-label="Zoom inside crop" data-i18n-aria-label="zoomInsideCropAria" aria-valuetext="100%">
                 <span id="crop-zoom-value" class="crop-zoom-value" aria-live="off">100%</span>
                 <span role="separator" aria-orientation="vertical" class="crop-toolbar-sep"></span>
-                <button type="button" id="crop-reset-btn" class="crop-action-btn" title="Reset crop">Reset</button>
-                <button type="button" id="crop-apply-btn" class="crop-action-btn crop-action-btn--primary" data-action="apply-crop">Done</button>
-                <button type="button" id="crop-cancel-btn" class="crop-action-btn">Cancel</button>
+                <button type="button" id="crop-reset-btn" class="crop-action-btn" title="Reset crop" data-i18n-title="resetCrop" data-i18n="reset">Reset</button>
+                <button type="button" id="crop-apply-btn" class="crop-action-btn crop-action-btn--primary" data-action="apply-crop" data-i18n="noteEditorDone">Done</button>
+                <button type="button" id="crop-cancel-btn" class="crop-action-btn" data-i18n="cancel">Cancel</button>
             </div>
             <aside id="layers-panel" class="layers-panel" aria-label="Layers / Outliner" data-i18n-aria-label="layersOutlinerTool" hidden>
                 <div class="layers-panel-header">
@@ -369,11 +369,11 @@
                 </div>
                 <div id="layers-list" class="layers-list"></div>
             </aside>
-            <nav id="portal-breadcrumb-bar" class="portal-breadcrumb-bar" aria-label="Portal navigation" hidden></nav>
+            <nav id="portal-breadcrumb-bar" class="portal-breadcrumb-bar" aria-label="Portal navigation" data-i18n-aria-label="portalNavAria" hidden></nav>
             <aside id="bookmarks-panel" class="productivity-panel" aria-label="Camera Bookmarks" data-i18n-aria-label="cameraBookmarks" hidden>
                 <div class="productivity-panel-header">
                     <span data-i18n="cameraBookmarks">Camera Bookmarks (Shift+B)</span>
-                    <button id="bookmarks-close-btn" type="button" class="layers-close-btn" title="Close Bookmarks" aria-label="Close Bookmarks">
+                    <button id="bookmarks-close-btn" type="button" class="layers-close-btn" title="Close Bookmarks" aria-label="Close Bookmarks" data-i18n-title="closeBookmarks" data-i18n-aria-label="closeBookmarks">
                         <iconify-icon icon="lucide:x" width="14" height="14"></iconify-icon>
                     </button>
                 </div>
@@ -387,7 +387,7 @@
             <aside id="snapshots-panel" class="productivity-panel" aria-label="Board Snapshots" data-i18n-aria-label="boardSnapshots" hidden>
                 <div class="productivity-panel-header">
                     <span data-i18n="boardSnapshots">Snapshots (Y)</span>
-                    <button id="snapshots-close-btn" type="button" class="layers-close-btn" title="Close Snapshots" aria-label="Close Snapshots">
+                    <button id="snapshots-close-btn" type="button" class="layers-close-btn" title="Close Snapshots" aria-label="Close Snapshots" data-i18n-title="closeSnapshots" data-i18n-aria-label="closeSnapshots">
                         <iconify-icon icon="lucide:x" width="14" height="14"></iconify-icon>
                     </button>
                 </div>
@@ -401,7 +401,7 @@
             <form id="share-comment-composer" class="share-comment-popover" hidden>
                 <div class="productivity-panel-header" style="padding: 0 0 0.35rem 0;">
                     <span data-i18n="addAnchoredComment">Add Comment</span>
-                    <button id="share-comment-cancel-btn" type="button" class="share-comment-close-x" aria-label="Cancel">&times;</button>
+                    <button id="share-comment-cancel-btn" type="button" class="share-comment-close-x" aria-label="Cancel" data-i18n-aria-label="cancel">&times;</button>
                 </div>
                 <label for="share-comment-author-input" class="gen-meta-visually-hidden">Author name</label>
                 <input id="share-comment-author-input" type="text" maxlength="80" placeholder="Your name…" data-i18n-placeholder="commentAuthorPlaceholder" autocomplete="name">
@@ -411,15 +411,15 @@
                     <button id="share-comment-submit-btn" type="submit" class="modal-button confirm" data-i18n="postComment">Post</button>
                 </div>
             </form>
-            <div id="share-comment-thread" class="share-comment-popover" role="dialog" aria-label="Comment thread" hidden></div>
+            <div id="share-comment-thread" class="share-comment-popover" role="dialog" aria-label="Comment thread" data-i18n-aria-label="commentThreadAria" hidden></div>
             <div id="left-bar" role="toolbar" aria-orientation="vertical" aria-label="Canvas tools" data-i18n-aria-label="canvasTools">
                 <div class="h-scroll-track">
                 <div id="toolbar-color-picker-container"><input type="color" id="toolbar-accent-color-picker"
-                        class="color-picker-input" title="Accent Color" aria-label="Accent Color"></div>
-                <button id="eyedropper-btn" title="Eyedropper (E)" aria-label="Eyedropper (E)" class="tool-button">
+                        class="color-picker-input" title="Accent Color" aria-label="Accent Color" data-i18n-title="accentColor" data-i18n-aria-label="accentColor"></div>
+                <button id="eyedropper-btn" title="Eyedropper (E)" aria-label="Eyedropper (E)" data-i18n-title="eyedropperTool" data-i18n-aria-label="eyedropperTool" class="tool-button">
                     <iconify-icon icon="lucide:pipette" width="18" height="18"></iconify-icon>
                 </button>
-                <button id="add-moodtone-btn" title="Add Moodtone Palette (Shift+M)" aria-label="Add Moodtone Palette (Shift+M)" class="tool-button">
+                <button id="add-moodtone-btn" title="Add Moodtone Palette (Shift+M)" aria-label="Add Moodtone Palette (Shift+M)" data-i18n-title="moodtoneTool" data-i18n-aria-label="moodtoneTool" class="tool-button">
                     <iconify-icon icon="lucide:swatch-book" width="20" height="20"></iconify-icon>
                 </button>
                 <!-- Pointer & Navigation Group (Select / Hand / Laser) -->
@@ -442,7 +442,7 @@
                 </div>
 
                 <div class="separator"></div>
-                <button id="add-image-btn" title="Add Image (I)" aria-label="Add Image (I)" class="tool-button">
+                <button id="add-image-btn" title="Add Image (I)" aria-label="Add Image (I)" data-i18n-title="uploadImageTool" data-i18n-aria-label="uploadImageTool" class="tool-button">
                     <iconify-icon icon="lucide:image" width="20" height="20"></iconify-icon>
                 </button>
                 <button id="ai-generate-btn" title="Generate with AI (Shift+G)" aria-label="Generate with AI (Shift+G)" data-i18n-title="aiGenerate" data-i18n-aria-label="aiGenerate" class="tool-button">
@@ -450,42 +450,42 @@
                 </button>
                 <!-- Video Tools Group -->
                 <div class="tool-group">
-                    <button id="add-video-btn" title="Add Video (Shift+V)" aria-label="Add Video (Shift+V)" class="tool-button">
+                    <button id="add-video-btn" title="Add Video (Shift+V)" aria-label="Add Video (Shift+V)" data-i18n-title="uploadVideoTool" data-i18n-aria-label="uploadVideoTool" class="tool-button">
                         <iconify-icon icon="lucide:video" width="20" height="20"></iconify-icon>
                         <div class="group-indicator"></div>
                     </button>
                     <div class="tool-group-flyout">
-                        <button id="video-play-all-btn" title="Play All" aria-label="Play All" class="tool-button">
+                        <button id="video-play-all-btn" title="Play All" aria-label="Play All" data-i18n-title="playAllVideos" data-i18n-aria-label="playAllVideos" class="tool-button">
                             <iconify-icon icon="lucide:play" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="video-pause-all-btn" title="Pause All" aria-label="Pause All" class="tool-button">
+                        <button id="video-pause-all-btn" title="Pause All" aria-label="Pause All" data-i18n-title="pauseAllVideos" data-i18n-aria-label="pauseAllVideos" class="tool-button">
                             <iconify-icon icon="lucide:pause" width="20" height="20"></iconify-icon>
                         </button>
                     </div>
                 </div>
                 <div class="separator"></div>
 
-                <button id="draw-btn" title="Draw (D)" aria-label="Draw (D)" class="tool-button">
+                <button id="draw-btn" title="Draw (D)" aria-label="Draw (D)" data-i18n-title="drawTool" data-i18n-aria-label="drawTool" class="tool-button">
                     <iconify-icon icon="lucide:pencil" width="20" height="20"></iconify-icon>
                 </button>
 
                 <!-- Text Tools Group -->
                 <div class="tool-group">
-                    <button class="tool-button" title="Text Tools (T, N, K, L)" aria-label="Text Tools (T, N, K, L)">
+                    <button class="tool-button" title="Text Tools (T, N, K, L)" aria-label="Text Tools (T, N, K, L)" data-i18n-title="textToolsGroup" data-i18n-aria-label="textToolsGroup">
                         <iconify-icon icon="lucide:type" width="20" height="20"></iconify-icon>
                         <div class="group-indicator"></div>
                     </button>
                     <div class="tool-group-flyout">
-                        <button id="add-text-btn" title="Add Text (T)" aria-label="Add Text (T)" class="tool-button">
+                        <button id="add-text-btn" title="Add Text (T)" aria-label="Add Text (T)" data-i18n-title="noteTool" data-i18n-aria-label="noteTool" class="tool-button">
                             <iconify-icon icon="lucide:type" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="add-comment-btn" title="Add Comment (N)" aria-label="Add Comment (N)" class="tool-button">
+                        <button id="add-comment-btn" title="Add Comment (N)" aria-label="Add Comment (N)" data-i18n-title="commentCardTool" data-i18n-aria-label="commentCardTool" class="tool-button">
                             <iconify-icon icon="lucide:message-square" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="add-link-btn" title="Add Link (K)" aria-label="Add Link (K)" class="tool-button">
+                        <button id="add-link-btn" title="Add Link (K)" aria-label="Add Link (K)" data-i18n-title="linkTool" data-i18n-aria-label="linkTool" class="tool-button">
                             <iconify-icon icon="lucide:link" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="add-text-list-btn" title="Add Text List (L)" aria-label="Add Text List (L)" class="tool-button">
+                        <button id="add-text-list-btn" title="Add Text List (L)" aria-label="Add Text List (L)" data-i18n-title="checklistTool" data-i18n-aria-label="checklistTool" class="tool-button">
                             <iconify-icon icon="lucide:list-todo" width="20" height="20"></iconify-icon>
                         </button>
                     </div>
@@ -493,21 +493,21 @@
 
                 <!-- Shapes Group -->
                 <div class="tool-group">
-                    <button class="tool-button" title="Shape Tools (Shift+A, B, C, Alt+G)" aria-label="Shape Tools (Shift+A, B, C, Alt+G)">
+                    <button class="tool-button" title="Shape Tools (Shift+A, B, C, Alt+G)" aria-label="Shape Tools (Shift+A, B, C, Alt+G)" data-i18n-title="shapesGroup" data-i18n-aria-label="shapesGroup">
                         <iconify-icon icon="lucide:shapes" width="20" height="20"></iconify-icon>
                         <div class="group-indicator"></div>
                     </button>
                     <div class="tool-group-flyout">
-                        <button id="add-arrow-btn" title="Add Arrow (Shift+A)" aria-label="Add Arrow (Shift+A)" class="tool-button">
+                        <button id="add-arrow-btn" title="Add Arrow (Shift+A)" aria-label="Add Arrow (Shift+A)" data-i18n-title="arrowTool" data-i18n-aria-label="arrowTool" class="tool-button">
                             <iconify-icon icon="lucide:arrow-up-right" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="add-box-btn" title="Add Box (B)" aria-label="Add Box (B)" class="tool-button">
+                        <button id="add-box-btn" title="Add Box (B)" aria-label="Add Box (B)" data-i18n-title="boxShapeTool" data-i18n-aria-label="boxShapeTool" class="tool-button">
                             <iconify-icon icon="lucide:square" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="add-circle-btn" title="Add Circle (C)" aria-label="Add Circle (C)" class="tool-button">
+                        <button id="add-circle-btn" title="Add Circle (C)" aria-label="Add Circle (C)" data-i18n-title="circleShapeTool" data-i18n-aria-label="circleShapeTool" class="tool-button">
                             <iconify-icon icon="lucide:circle" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="add-grid-btn" title="Add Grid (Alt+G)" aria-label="Add Grid (Alt+G)" class="tool-button">
+                        <button id="add-grid-btn" title="Add Grid (Alt+G)" aria-label="Add Grid (Alt+G)" data-i18n-title="imageGridTool" data-i18n-aria-label="imageGridTool" class="tool-button">
                             <iconify-icon icon="lucide:grid-3x3" width="20" height="20"></iconify-icon>
                         </button>
                     </div>
@@ -515,15 +515,15 @@
 
                 <!-- Measurement & Counter Group -->
                 <div class="tool-group">
-                    <button class="tool-button" title="Measurement & Counter Tools (M, #)" aria-label="Measurement & Counter Tools (M, #)">
+                    <button class="tool-button" title="Measurement &amp; Counter Tools (M, #)" aria-label="Measurement &amp; Counter Tools (M, #)" data-i18n-title="measureToolsGroup" data-i18n-aria-label="measureToolsGroup">
                         <iconify-icon icon="lucide:ruler" width="20" height="20"></iconify-icon>
                         <div class="group-indicator"></div>
                     </button>
                     <div class="tool-group-flyout">
-                        <button id="add-counter-btn" title="Add Counter (#)" aria-label="Add Counter (#)" class="tool-button">
+                        <button id="add-counter-btn" title="Add Counter (#)" aria-label="Add Counter (#)" data-i18n-title="counterTool" data-i18n-aria-label="counterTool" class="tool-button">
                             <iconify-icon icon="lucide:hash" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="add-measure-btn" title="Measure (M)" aria-label="Measure (M)" class="tool-button">
+                        <button id="add-measure-btn" title="Measure (M)" aria-label="Measure (M)" data-i18n-title="measureTool" data-i18n-aria-label="measureTool" class="tool-button">
                             <iconify-icon icon="lucide:ruler" width="20" height="20"></iconify-icon>
                         </button>
                     </div>
@@ -533,22 +533,22 @@
 
                 <!-- Arrange Tools Group -->
                 <div class="tool-group">
-                    <button id="align-btn" class="tool-button" title="Auto Arrange (Ctrl+Shift+A)" aria-label="Auto Arrange (Ctrl+Shift+A)" disabled>
+                    <button id="align-btn" class="tool-button" title="Auto Arrange (Ctrl+Shift+A)" aria-label="Auto Arrange (Ctrl+Shift+A)" data-i18n-title="autoArrange" data-i18n-aria-label="autoArrange" disabled>
                         <iconify-icon icon="lucide:layout-grid" width="22" height="22"></iconify-icon>
                         <div class="group-indicator"></div>
                     </button>
                     <div class="tool-group-flyout arrange-flyout">
                         <div class="arrange-flyout-section">
-                            <span class="arrange-flyout-label">Layout</span>
+                            <span class="arrange-flyout-label" data-i18n="arrangeLayoutLabel">Layout</span>
                             <div class="arrange-flyout-grid">
-                                <button id="align-grid-btn" class="tool-button" title="Grid (Ctrl+Shift+A)" aria-label="Grid (Ctrl+Shift+A)">
+                                <button id="align-grid-btn" class="tool-button" title="Grid (Ctrl+Shift+A)" aria-label="Grid (Ctrl+Shift+A)" data-i18n-title="arrangeGrid" data-i18n-aria-label="arrangeGrid">
                                     <iconify-icon icon="lucide:layout-grid" width="20" height="20"></iconify-icon>
                                 </button>
-                                <button id="align-row-btn" class="tool-button" title="Horizontal Row" aria-label="Horizontal Row">
+                                <button id="align-row-btn" class="tool-button" title="Horizontal Row" aria-label="Horizontal Row" data-i18n-title="arrangeRow" data-i18n-aria-label="arrangeRow">
                                     <iconify-icon icon="lucide:align-horizontal-distribute-center" width="20"
                                         height="20"></iconify-icon>
                                 </button>
-                                <button id="align-col-btn" class="tool-button" title="Vertical Column" aria-label="Vertical Column">
+                                <button id="align-col-btn" class="tool-button" title="Vertical Column" aria-label="Vertical Column" data-i18n-title="arrangeCol" data-i18n-aria-label="arrangeCol">
                                     <iconify-icon icon="lucide:align-vertical-distribute-center" width="20"
                                         height="20"></iconify-icon>
                                 </button>
@@ -556,26 +556,26 @@
                         </div>
                         <div class="arrange-flyout-divider"></div>
                         <div class="arrange-flyout-section">
-                            <span class="arrange-flyout-label">Align</span>
+                            <span class="arrange-flyout-label" data-i18n="arrangeAlignLabel">Align</span>
                             <div class="arrange-flyout-grid">
-                                <button id="align-left-btn" class="tool-button" title="Align Left" aria-label="Align Left">
+                                <button id="align-left-btn" class="tool-button" title="Align Left" aria-label="Align Left" data-i18n-title="alignLeft" data-i18n-aria-label="alignLeft">
                                     <iconify-icon icon="lucide:align-left" width="20" height="20"></iconify-icon>
                                 </button>
-                                <button id="align-center-h-btn" class="tool-button" title="Align Center (Horizontal)" aria-label="Align Center (Horizontal)">
+                                <button id="align-center-h-btn" class="tool-button" title="Align Center (Horizontal)" aria-label="Align Center (Horizontal)" data-i18n-title="alignCenterH" data-i18n-aria-label="alignCenterH">
                                     <iconify-icon icon="lucide:align-center" width="20" height="20"></iconify-icon>
                                 </button>
-                                <button id="align-right-btn" class="tool-button" title="Align Right" aria-label="Align Right">
+                                <button id="align-right-btn" class="tool-button" title="Align Right" aria-label="Align Right" data-i18n-title="alignRight" data-i18n-aria-label="alignRight">
                                     <iconify-icon icon="lucide:align-right" width="20" height="20"></iconify-icon>
                                 </button>
-                                <button id="align-top-btn" class="tool-button" title="Align Top" aria-label="Align Top">
+                                <button id="align-top-btn" class="tool-button" title="Align Top" aria-label="Align Top" data-i18n-title="alignTop" data-i18n-aria-label="alignTop">
                                     <iconify-icon icon="lucide:align-start-vertical" width="20"
                                         height="20"></iconify-icon>
                                 </button>
-                                <button id="align-middle-v-btn" class="tool-button" title="Align Middle (Vertical)" aria-label="Align Middle (Vertical)">
+                                <button id="align-middle-v-btn" class="tool-button" title="Align Middle (Vertical)" aria-label="Align Middle (Vertical)" data-i18n-title="alignMiddleV" data-i18n-aria-label="alignMiddleV">
                                     <iconify-icon icon="lucide:align-center-vertical" width="20"
                                         height="20"></iconify-icon>
                                 </button>
-                                <button id="align-bottom-btn" class="tool-button" title="Align Bottom" aria-label="Align Bottom">
+                                <button id="align-bottom-btn" class="tool-button" title="Align Bottom" aria-label="Align Bottom" data-i18n-title="alignBottom" data-i18n-aria-label="alignBottom">
                                     <iconify-icon icon="lucide:align-end-vertical" width="20"
                                         height="20"></iconify-icon>
                                 </button>
@@ -583,12 +583,12 @@
                         </div>
                         <div class="arrange-flyout-divider"></div>
                         <div class="arrange-flyout-section">
-                            <span class="arrange-flyout-label">Distribute</span>
+                            <span class="arrange-flyout-label" data-i18n="arrangeDistributeLabel">Distribute</span>
                             <div class="arrange-flyout-grid">
-                                <button id="distribute-h-btn" class="tool-button" title="Distribute Horizontally" aria-label="Distribute Horizontally">
+                                <button id="distribute-h-btn" class="tool-button" title="Distribute Horizontally" aria-label="Distribute Horizontally" data-i18n-title="distributeH" data-i18n-aria-label="distributeH">
                                     <iconify-icon icon="lucide:move-horizontal" width="20" height="20"></iconify-icon>
                                 </button>
-                                <button id="distribute-v-btn" class="tool-button" title="Distribute Vertically" aria-label="Distribute Vertically">
+                                <button id="distribute-v-btn" class="tool-button" title="Distribute Vertically" aria-label="Distribute Vertically" data-i18n-title="distributeV" data-i18n-aria-label="distributeV">
                                     <iconify-icon icon="lucide:move-vertical" width="20" height="20"></iconify-icon>
                                 </button>
                             </div>
@@ -616,37 +616,37 @@
                 </div>
                 <!-- Productivity & Team Group -->
                 <div class="tool-group">
-                    <button id="productivity-tools-btn" title="Productivity Tools (W, Shift+T, U, Shift+R, Shift+B, Y, Shift+K)" aria-label="Productivity Tools (W, Shift+T, U, Shift+R, Shift+B, Y, Shift+K)" class="tool-button">
+                    <button id="productivity-tools-btn" title="Productivity Tools (W, Shift+T, U, Shift+R, Shift+B, Y, Shift+K)" aria-label="Productivity Tools (W, Shift+T, U, Shift+R, Shift+B, Y, Shift+K)" data-i18n-title="productivityToolsGroup" data-i18n-aria-label="productivityToolsGroup" class="tool-button">
                         <iconify-icon icon="lucide:blocks" width="20" height="20"></iconify-icon>
                         <div class="group-indicator"></div>
                     </button>
                     <div class="tool-group-flyout">
-                        <button id="add-portal-btn" title="Add Portal (W)" aria-label="Add Portal (W)" class="tool-button">
+                        <button id="add-portal-btn" title="Add Portal (W)" aria-label="Add Portal (W)" data-i18n-title="portalTool" data-i18n-aria-label="portalTool" class="tool-button">
                             <iconify-icon icon="lucide:external-link" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="add-table-btn" title="Add Table (Shift+T)" aria-label="Add Table (Shift+T)" class="tool-button">
+                        <button id="add-table-btn" title="Add Table (Shift+T)" aria-label="Add Table (Shift+T)" data-i18n-title="tableCardTool" data-i18n-aria-label="tableCardTool" class="tool-button">
                             <iconify-icon icon="lucide:table-2" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="add-pdf-btn" title="Add PDF (U)" aria-label="Add PDF (U)" class="tool-button">
+                        <button id="add-pdf-btn" title="Add PDF (U)" aria-label="Add PDF (U)" data-i18n-title="uploadPdfTool" data-i18n-aria-label="uploadPdfTool" class="tool-button">
                             <iconify-icon icon="lucide:file-text" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="add-audio-btn" title="Add Voice Note (Shift+R)" aria-label="Add Voice Note (Shift+R)" class="tool-button">
+                        <button id="add-audio-btn" title="Add Voice Note (Shift+R)" aria-label="Add Voice Note (Shift+R)" data-i18n-title="voiceNoteTool" data-i18n-aria-label="voiceNoteTool" class="tool-button">
                             <iconify-icon icon="lucide:mic" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="bookmarks-toggle-btn" title="Camera Bookmarks (Shift+B)" aria-label="Camera Bookmarks (Shift+B)" class="tool-button">
+                        <button id="bookmarks-toggle-btn" title="Camera Bookmarks (Shift+B)" aria-label="Camera Bookmarks (Shift+B)" data-i18n-title="cameraBookmarksTool" data-i18n-aria-label="cameraBookmarksTool" class="tool-button">
                             <iconify-icon icon="lucide:bookmark" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="snapshots-toggle-btn" title="Snapshots (Y)" aria-label="Snapshots (Y)" class="tool-button">
+                        <button id="snapshots-toggle-btn" title="Snapshots (Y)" aria-label="Snapshots (Y)" data-i18n-title="snapshotsTool" data-i18n-aria-label="snapshotsTool" class="tool-button">
                             <iconify-icon icon="lucide:history" width="20" height="20"></iconify-icon>
                         </button>
-                        <button id="share-comments-toggle-btn" title="Anchored Comments (Shift+K)" aria-label="Anchored Comments (Shift+K)" aria-pressed="false" class="tool-button">
+                        <button id="share-comments-toggle-btn" title="Anchored Comments (Shift+K)" aria-label="Anchored Comments (Shift+K)" data-i18n-title="anchoredCommentsTool" data-i18n-aria-label="anchoredCommentsTool" aria-pressed="false" class="tool-button">
                             <iconify-icon icon="lucide:message-circle-plus" width="20" height="20"></iconify-icon>
                         </button>
                     </div>
                 </div>
                 <div class="separator"></div>
 
-                <button id="open-help-btn" title="Help &amp; Shortcuts (?)" aria-label="Help &amp; Shortcuts (?)" class="tool-button">
+                <button id="open-help-btn" title="Help &amp; Shortcuts (?)" aria-label="Help &amp; Shortcuts (?)" data-i18n-title="helpShortcuts" data-i18n-aria-label="helpShortcuts" class="tool-button">
                     <iconify-icon icon="lucide:info" width="20" height="20"></iconify-icon>
                 </button>
                 </div>
@@ -654,74 +654,74 @@
             <div id="selection-toolbar">
                 <span id="selection-count-badge" class="selection-count-badge" style="display: none;"></span>
                 <div id="image-caption-container" style="display: none;">
-                    <input id="image-caption-input" type="text" maxlength="80" placeholder="Caption" title="Caption on this image" autocomplete="off">
+                    <input id="image-caption-input" type="text" maxlength="80" placeholder="Caption" title="Caption on this image" data-i18n-placeholder="imageCaptionPlaceholder" data-i18n-title="imageCaptionTitle" autocomplete="off">
                 </div>
                 <div id="connector-tools-container" style="display: none; align-items: center; gap: 0.35rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;">
-                    <input id="connector-label-input" type="text" maxlength="60" placeholder="Label (e.g. Yes)" title="Label on this connector" autocomplete="off">
-                    <button id="connector-arrow-btn" type="button" class="selection-tool-btn" title="Arrow style: End" aria-label="Cycle connector arrow style">
+                    <input id="connector-label-input" type="text" maxlength="60" placeholder="Label (e.g. Yes)" title="Label on this connector" data-i18n-placeholder="connectorLabelPlaceholder" data-i18n-title="connectorLabelTitle" autocomplete="off">
+                    <button id="connector-arrow-btn" type="button" class="selection-tool-btn" title="Arrow style: End" aria-label="Cycle connector arrow style" data-i18n-title="arrowStyleEnd" data-i18n-aria-label="connectorArrowStyleAria">
                         <iconify-icon icon="lucide:move-right" width="18" height="18"></iconify-icon>
                     </button>
                 </div>
                 <div id="item-color-tool-container"
                     style="display: none; align-items: center; gap: 0.5rem; border-right: 1px solid var(--border-color); padding-right: 0.5rem; margin-right: 0.5rem;">
                     <div class="color-picker-wrapper" style="display: flex; align-items: center; gap: 0.2rem;">
-                        <input type="color" id="item-color-picker" class="color-picker-input" title="Item / Accent Color"
+                        <input type="color" id="item-color-picker" class="color-picker-input" title="Item / Accent Color" data-i18n-title="itemAccentColor"
                             style="width: 28px; height: 28px;">
-                        <button id="item-color-eyedropper" class="selection-tool-btn" title="Pick Item Color from Canvas" aria-label="Pick Item Color from Canvas"
+                        <button id="item-color-eyedropper" class="selection-tool-btn" title="Pick Item Color from Canvas" aria-label="Pick Item Color from Canvas" data-i18n-title="pickItemColorCanvas" data-i18n-aria-label="pickItemColorCanvas"
                             style="width: 24px; height: 24px; padding: 0; display: flex; align-items: center; justify-content: center;">
                             <iconify-icon icon="lucide:pipette" width="14" height="14"></iconify-icon>
                         </button>
                     </div>
                     <div class="color-picker-wrapper" id="note-bg-color-wrapper" style="display: none; align-items: center; gap: 0.2rem;">
-                        <input type="color" id="note-bg-color-input" class="color-picker-input" title="Background Color"
+                        <input type="color" id="note-bg-color-input" class="color-picker-input" title="Background Color" data-i18n-title="bgColor"
                             style="width: 28px; height: 28px;">
-                        <button id="note-bg-eyedropper" class="selection-tool-btn" title="Pick Background Color from Canvas" aria-label="Pick Background Color from Canvas"
+                        <button id="note-bg-eyedropper" class="selection-tool-btn" title="Pick Background Color from Canvas" aria-label="Pick Background Color from Canvas" data-i18n-title="pickBgColorCanvas" data-i18n-aria-label="pickBgColorCanvas"
                             style="width: 24px; height: 24px; padding: 0; display: flex; align-items: center; justify-content: center;">
                             <iconify-icon icon="lucide:pipette" width="14" height="14"></iconify-icon>
                         </button>
                     </div>
                 </div>
                 <div id="video-tools-container" class="video-tools-container" style="display: none;">
-                    <button id="video-prev-frame-btn" type="button" class="selection-tool-btn" title="Previous Frame (←)" aria-label="Previous Frame">
+                    <button id="video-prev-frame-btn" type="button" class="selection-tool-btn" title="Previous Frame (←)" aria-label="Previous Frame" data-i18n-title="videoPrevFrameTitle" data-i18n-aria-label="videoPrevFrameAria">
                         <iconify-icon icon="lucide:step-back" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
-                    <button id="video-play-pause-btn" type="button" class="selection-tool-btn" title="Play / Pause (Space)" aria-label="Play / Pause">
+                    <button id="video-play-pause-btn" type="button" class="selection-tool-btn" title="Play / Pause (Space)" aria-label="Play / Pause" data-i18n-title="videoPlayPauseTitle" data-i18n-aria-label="videoPlayPauseAria">
                         <iconify-icon icon="lucide:play" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
-                    <button id="video-next-frame-btn" type="button" class="selection-tool-btn" title="Next Frame (→)" aria-label="Next Frame">
+                    <button id="video-next-frame-btn" type="button" class="selection-tool-btn" title="Next Frame (→)" aria-label="Next Frame" data-i18n-title="videoNextFrameTitle" data-i18n-aria-label="videoNextFrameAria">
                         <iconify-icon icon="lucide:step-forward" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
                     <div class="video-scrubber-wrap">
-                        <input type="range" id="video-seek-slider" class="video-seek-slider" min="0" max="100" step="any" value="0" aria-label="Video timeline" aria-valuetext="0:00">
+                        <input type="range" id="video-seek-slider" class="video-seek-slider" min="0" max="100" step="any" value="0" aria-label="Video timeline" data-i18n-aria-label="videoTimelineAria" aria-valuetext="0:00">
                         <span id="video-time-display" class="video-time-display" aria-live="off">0:00 / 0:00</span>
                     </div>
-                    <button id="video-mute-btn" type="button" class="selection-tool-btn" title="Mute / Unmute" aria-label="Mute / Unmute">
+                    <button id="video-mute-btn" type="button" class="selection-tool-btn" title="Mute / Unmute" aria-label="Mute / Unmute" data-i18n-title="videoMuteUnmute" data-i18n-aria-label="videoMuteUnmute">
                         <iconify-icon icon="lucide:volume-x" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
-                    <button id="video-extract-frame-btn" type="button" class="selection-tool-btn" title="Extract Frame" aria-label="Extract Frame">
+                    <button id="video-extract-frame-btn" type="button" class="selection-tool-btn" title="Extract Frame" aria-label="Extract Frame" data-i18n-title="videoExtractFrame" data-i18n-aria-label="videoExtractFrame">
                         <iconify-icon icon="lucide:camera" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
                 </div>
                 <div id="measure-tools-container"
                     style="display: none; align-items: center; gap: 0.35rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;">
-                    <select id="measure-unit-select" class="selection-tool-select" title="Measurement Unit">
-                        <option value="px">Pixels (px)</option>
-                        <option value="cm">Centimeters (cm)</option>
-                        <option value="in">Inches (in)</option>
+                    <select id="measure-unit-select" class="selection-tool-select" title="Measurement Unit" data-i18n-title="measurementUnit">
+                        <option value="px" data-i18n="unitPixels">Pixels (px)</option>
+                        <option value="cm" data-i18n="unitCentimeters">Centimeters (cm)</option>
+                        <option value="in" data-i18n="unitInches">Inches (in)</option>
                     </select>
                 </div>
                 <div id="icon-tools-container"
                     style="display: none; align-items: center; gap: 0.35rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;">
-                    <button id="comment-icon-btn" class="selection-tool-btn" title="Choose Icon" aria-label="Choose Icon">
+                    <button id="comment-icon-btn" class="selection-tool-btn" title="Choose Icon" aria-label="Choose Icon" data-i18n-title="chooseIcon" data-i18n-aria-label="chooseIcon">
                         <iconify-icon icon="lucide:star" width="18" height="18"></iconify-icon>
                     </button>
                 </div>
                 <div id="link-tools-container"
                     style="display: none; align-items: center; gap: 0.35rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;">
-                    <button id="edit-link-btn" class="selection-tool-btn" title="Edit Link" aria-label="Edit Link">
+                    <button id="edit-link-btn" class="selection-tool-btn" title="Edit Link" aria-label="Edit Link" data-i18n-title="editLink" data-i18n-aria-label="editLink">
                         <iconify-icon icon="lucide:pencil" width="18" height="18"></iconify-icon>
                     </button>
-                    <button id="open-link-btn" class="selection-tool-btn" title="Open Link" aria-label="Open Link">
+                    <button id="open-link-btn" class="selection-tool-btn" title="Open Link" aria-label="Open Link" data-i18n-title="openLink" data-i18n-aria-label="openLink">
                         <iconify-icon icon="lucide:external-link" width="18" height="18"></iconify-icon>
                     </button>
                 </div>
@@ -731,12 +731,12 @@
                     <button type="button" class="selection-tool-btn stroke-width-btn" data-stroke-width="7" title="Medium stroke" aria-label="Medium stroke" data-i18n-title="mediumStroke" data-i18n-aria-label="mediumStroke" aria-pressed="false">M</button>
                     <button type="button" class="selection-tool-btn stroke-width-btn" data-stroke-width="12" title="Thick stroke" aria-label="Thick stroke" data-i18n-title="thickStroke" data-i18n-aria-label="thickStroke" aria-pressed="false">L</button>
                 </div>
-                <button type="button" id="open-gantt-link-btn" class="selection-tool-btn selection-tool-btn--label" data-action="open-gantt-link" title="Open in Moodgantt" aria-label="Open in Moodgantt" style="display: none;">
+                <button type="button" id="open-gantt-link-btn" class="selection-tool-btn selection-tool-btn--label" data-action="open-gantt-link" title="Open in Moodgantt" aria-label="Open in Moodgantt" data-i18n-title="openInMoodgantt" data-i18n-aria-label="openInMoodgantt" style="display: none;">
                     <iconify-icon icon="lucide:gantt-chart" width="16" height="16" aria-hidden="true"></iconify-icon>
                     <span data-i18n="openInMoodgantt">Open in Moodgantt</span>
                 </button>
                 <div id="text-tools-container"><select id="font-family-select" class="selection-tool-select"
-                        title="Font Family" aria-label="Font Family">
+                        title="Font Family" aria-label="Font Family" data-i18n-title="fontFamily" data-i18n-aria-label="fontFamily">
                         <option value="Inter">Inter</option>
                         <option value="Roboto">Roboto</option>
                         <option value="Lato">Lato</option>
@@ -747,73 +747,73 @@
                         <option value="Playfair Display">Playfair</option>
                         <option value="Source Code Pro">Code</option>
                     </select><button id="text-align-left-btn" class="selection-tool-btn"
-                        title="Align Left" aria-label="Align Left"><iconify-icon icon="lucide:align-left" width="18"
+                        title="Align Left" aria-label="Align Left" data-i18n-title="alignLeft" data-i18n-aria-label="alignLeft"><iconify-icon icon="lucide:align-left" width="18"
                             height="18"></iconify-icon></button><button id="text-align-center-btn"
-                        class="selection-tool-btn" title="Align Center" aria-label="Align Center"><iconify-icon icon="lucide:align-center"
+                        class="selection-tool-btn" title="Align Center" aria-label="Align Center" data-i18n-title="alignCenter" data-i18n-aria-label="alignCenter"><iconify-icon icon="lucide:align-center"
                             width="18" height="18"></iconify-icon></button><button id="text-align-right-btn"
-                        class="selection-tool-btn" title="Align Right" aria-label="Align Right"><iconify-icon icon="lucide:align-right"
+                        class="selection-tool-btn" title="Align Right" aria-label="Align Right" data-i18n-title="alignRight" data-i18n-aria-label="alignRight"><iconify-icon icon="lucide:align-right"
                             width="18" height="18"></iconify-icon></button><button id="text-style-bold-btn"
-                        class="selection-tool-btn" title="Bold" aria-label="Bold"><iconify-icon icon="lucide:bold" width="18"
+                        class="selection-tool-btn" title="Bold" aria-label="Bold" data-i18n-title="bold" data-i18n-aria-label="bold"><iconify-icon icon="lucide:bold" width="18"
                             height="18"></iconify-icon></button><button id="text-style-italic-btn"
-                        class="selection-tool-btn" title="Italic" aria-label="Italic"><iconify-icon icon="lucide:italic" width="18"
+                        class="selection-tool-btn" title="Italic" aria-label="Italic" data-i18n-title="italic" data-i18n-aria-label="italic"><iconify-icon icon="lucide:italic" width="18"
                             height="18"></iconify-icon></button></div>
-                <div id="textlist-tools-container" role="group" aria-label="List actions" style="display: none;">
-                    <button type="button" id="list-add-item-btn" class="selection-tool-btn" title="Add item" aria-label="Add item">
+                <div id="textlist-tools-container" role="group" aria-label="List actions" data-i18n-aria-label="listActionsAria" style="display: none;">
+                    <button type="button" id="list-add-item-btn" class="selection-tool-btn" title="Add item" aria-label="Add item" data-i18n-title="addItem" data-i18n-aria-label="addItem">
                         <iconify-icon icon="lucide:plus" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
-                    <button type="button" id="list-toggle-all-btn" class="selection-tool-btn" title="Check / Uncheck all" aria-label="Check or uncheck all items">
+                    <button type="button" id="list-toggle-all-btn" class="selection-tool-btn" title="Check / Uncheck all" aria-label="Check or uncheck all items" data-i18n-title="checkUncheckAll" data-i18n-aria-label="checkUncheckAll">
                         <iconify-icon icon="lucide:check-check" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
-                    <button type="button" id="list-clear-done-btn" class="selection-tool-btn" title="Clear completed" aria-label="Clear completed items">
+                    <button type="button" id="list-clear-done-btn" class="selection-tool-btn" title="Clear completed" aria-label="Clear completed items" data-i18n-title="clearCompleted" data-i18n-aria-label="clearCompleted">
                         <iconify-icon icon="lucide:list-x" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
-                    <button type="button" id="list-sort-pending-btn" class="selection-tool-btn" title="Move completed to bottom" aria-label="Move completed items to bottom">
+                    <button type="button" id="list-sort-pending-btn" class="selection-tool-btn" title="Move completed to bottom" aria-label="Move completed items to bottom" data-i18n-title="moveCompletedBottom" data-i18n-aria-label="moveCompletedBottom">
                         <iconify-icon icon="lucide:arrow-up-down" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
-                    <button type="button" id="list-edit-bulk-btn" class="selection-tool-btn" title="Edit list as text" aria-label="Edit list as text">
+                    <button type="button" id="list-edit-bulk-btn" class="selection-tool-btn" title="Edit list as text" aria-label="Edit list as text" data-i18n-title="editListAsText" data-i18n-aria-label="editListAsText">
                         <iconify-icon icon="lucide:file-pen-line" width="18" height="18" aria-hidden="true"></iconify-icon>
                     </button>
                 </div>
                 <div id="grid-tools-container"><label for="grid-rows-input" class="selection-tool-btn"
-                        title="Rows"><iconify-icon icon="lucide:rows-3" width="18"
+                        title="Rows" data-i18n-title="rowsLabel"><iconify-icon icon="lucide:rows-3" width="18"
                             height="18"></iconify-icon></label><input type="number" id="grid-rows-input"
-                        class="grid-input" min="1" aria-label="Rows"><label for="grid-cols-input" class="selection-tool-btn"
-                        title="Columns"><iconify-icon icon="lucide:columns-3" width="18"
+                        class="grid-input" min="1" aria-label="Rows" data-i18n-aria-label="rowsLabel"><label for="grid-cols-input" class="selection-tool-btn"
+                        title="Columns" data-i18n-title="columnsLabel"><iconify-icon icon="lucide:columns-3" width="18"
                             height="18"></iconify-icon></label><input type="number" id="grid-cols-input"
-                        class="grid-input" min="1" aria-label="Columns"><button type="button" id="grid-add-image-btn" class="selection-tool-btn" title="Add image to grid cell" aria-label="Add image to grid cell"><iconify-icon icon="lucide:image-plus" width="18" height="18" aria-hidden="true"></iconify-icon></button><button type="button" id="grid-library-image-btn" class="selection-tool-btn" title="Add image from Asset Library" aria-label="Add image from Asset Library"><iconify-icon icon="lucide:library" width="18" height="18" aria-hidden="true"></iconify-icon></button></div><button id="toggle-box-style-btn" class="selection-tool-btn"
-                    title="Toggle Box Style" aria-label="Toggle Box Style"><iconify-icon icon="lucide:square" width="18"
-                        height="18"></iconify-icon></button><div id="box-shape-container" style="display: none; align-items: center; gap: 0.2rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;"><button type="button" class="selection-tool-btn" data-box-shape="rect" title="Rectangle" aria-label="Rectangle shape"><iconify-icon icon="lucide:square" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="pill" title="Pill (Start / End)" aria-label="Pill shape"><iconify-icon icon="lucide:rectangle-horizontal" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="diamond" title="Diamond (Decision)" aria-label="Diamond shape"><iconify-icon icon="lucide:diamond" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="rounded" title="Rounded Rectangle" aria-label="Rounded rectangle shape"><iconify-icon icon="lucide:square" width="16" height="16" style="border-radius:4px"></iconify-icon></button></div><button id="group-btn" class="selection-tool-btn"
-                    title="Group (Ctrl+G)" aria-label="Group (Ctrl+G)"><iconify-icon icon="lucide:layers" width="18"
+                        class="grid-input" min="1" aria-label="Columns" data-i18n-aria-label="columnsLabel"><button type="button" id="grid-add-image-btn" class="selection-tool-btn" title="Add image to grid cell" aria-label="Add image to grid cell" data-i18n-title="addImageToGridCell" data-i18n-aria-label="addImageToGridCell"><iconify-icon icon="lucide:image-plus" width="18" height="18" aria-hidden="true"></iconify-icon></button><button type="button" id="grid-library-image-btn" class="selection-tool-btn" title="Add image from Asset Library" aria-label="Add image from Asset Library" data-i18n-title="addImageFromAssetLibrary" data-i18n-aria-label="addImageFromAssetLibrary"><iconify-icon icon="lucide:library" width="18" height="18" aria-hidden="true"></iconify-icon></button></div><button id="toggle-box-style-btn" class="selection-tool-btn"
+                    title="Toggle Box Style" aria-label="Toggle Box Style" data-i18n-title="toggleBoxStyle" data-i18n-aria-label="toggleBoxStyle"><iconify-icon icon="lucide:square" width="18"
+                        height="18"></iconify-icon></button><div id="box-shape-container" style="display: none; align-items: center; gap: 0.2rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;"><button type="button" class="selection-tool-btn" data-box-shape="rect" title="Rectangle" aria-label="Rectangle shape" data-i18n-title="shapeRect" data-i18n-aria-label="shapeRect"><iconify-icon icon="lucide:square" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="pill" title="Pill (Start / End)" aria-label="Pill shape" data-i18n-title="shapePill" data-i18n-aria-label="shapePill"><iconify-icon icon="lucide:rectangle-horizontal" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="diamond" title="Diamond (Decision)" aria-label="Diamond shape" data-i18n-title="shapeDiamond" data-i18n-aria-label="shapeDiamond"><iconify-icon icon="lucide:diamond" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="rounded" title="Rounded Rectangle" aria-label="Rounded rectangle shape" data-i18n-title="shapeRounded" data-i18n-aria-label="shapeRounded"><iconify-icon icon="lucide:square" width="16" height="16" style="border-radius:4px"></iconify-icon></button></div><button id="group-btn" class="selection-tool-btn"
+                    title="Group (Ctrl+G)" aria-label="Group (Ctrl+G)" data-i18n-title="groupItems" data-i18n-aria-label="groupItems"><iconify-icon icon="lucide:layers" width="18"
                         height="18"></iconify-icon></button><button id="group-ordered-btn" class="selection-tool-btn"
-                    title="Group Ordered (Ctrl+Shift+O)" aria-label="Group Ordered (Ctrl+Shift+O)"><iconify-icon icon="lucide:list-ordered" width="18"
+                    title="Group Ordered (Ctrl+Shift+O)" aria-label="Group Ordered (Ctrl+Shift+O)" data-i18n-title="groupOrdered" data-i18n-aria-label="groupOrdered"><iconify-icon icon="lucide:list-ordered" width="18"
                         height="18"></iconify-icon></button><button id="connect-btn" class="selection-tool-btn"
-                    title="Connect (Mobile helper)" aria-label="Connect (Mobile helper)"><iconify-icon icon="lucide:share-2" width="18"
+                    title="Connect (Mobile helper)" aria-label="Connect (Mobile helper)" data-i18n-title="connectMobileHelper" data-i18n-aria-label="connectMobileHelper"><iconify-icon icon="lucide:share-2" width="18"
                         height="18"></iconify-icon></button><button id="ungroup-btn" class="selection-tool-btn"
-                    title="Ungroup (Ctrl+Shift+G)" aria-label="Ungroup (Ctrl+Shift+G)"><iconify-icon icon="lucide:copy-minus" width="18"
+                    title="Ungroup (Ctrl+Shift+G)" aria-label="Ungroup (Ctrl+Shift+G)" data-i18n-title="ungroupItems" data-i18n-aria-label="ungroupItems"><iconify-icon icon="lucide:copy-minus" width="18"
                         height="18"></iconify-icon></button><button id="bring-front-btn" class="selection-tool-btn"
-                    title="Bring to Front (Home)" aria-label="Bring to Front (Home)"><iconify-icon icon="lucide:move-up" width="18"
+                    title="Bring to Front (Home)" aria-label="Bring to Front (Home)" data-i18n-title="bringToFront" data-i18n-aria-label="bringToFront"><iconify-icon icon="lucide:move-up" width="18"
                         height="18"></iconify-icon></button><button id="send-back-btn" class="selection-tool-btn"
-                    title="Send to Back (End)" aria-label="Send to Back (End)"><iconify-icon icon="lucide:move-down" width="18"
+                    title="Send to Back (End)" aria-label="Send to Back (End)" data-i18n-title="sendToBack" data-i18n-aria-label="sendToBack"><iconify-icon icon="lucide:move-down" width="18"
                         height="18"></iconify-icon></button><button id="scale-btn" class="selection-tool-btn"
-                    title="Scale (S)" aria-label="Scale (S)"><iconify-icon icon="lucide:maximize-2" width="18"
+                    title="Scale (S)" aria-label="Scale (S)" data-i18n-title="scaleItem" data-i18n-aria-label="scaleItem"><iconify-icon icon="lucide:maximize-2" width="18"
                         height="18"></iconify-icon></button><button id="rotate-btn" class="selection-tool-btn"
-                    title="Rotate (R)" aria-label="Rotate (R)"><iconify-icon icon="lucide:rotate-cw" width="18"
-                        height="18"></iconify-icon></button><button id="crop-image-btn" class="selection-tool-btn" data-action="crop" title="Crop Image (X)" aria-label="Crop Image (X)" style="display: none;"><iconify-icon icon="lucide:crop" width="18" height="18"></iconify-icon></button><button id="export-frame-png-btn" class="selection-tool-btn" data-action="export-frame" title="Export Frame PNG" aria-label="Export Frame PNG" style="display: none;"><iconify-icon icon="lucide:image-down" width="18" height="18"></iconify-icon></button><button id="export-frame-svg-btn" class="selection-tool-btn" data-action="export-frame-svg" title="Export Frame SVG" aria-label="Export Frame SVG" style="display: none;"><iconify-icon icon="lucide:file-code-2" width="18" height="18"></iconify-icon></button><button id="reset-transform-btn" class="selection-tool-btn"
-                    title="Reset State (Shift+X)" aria-label="Reset State (Shift+X)"><iconify-icon icon="lucide:refresh-cw" width="18"
+                    title="Rotate (R)" aria-label="Rotate (R)" data-i18n-title="rotateItem" data-i18n-aria-label="rotateItem"><iconify-icon icon="lucide:rotate-cw" width="18"
+                        height="18"></iconify-icon></button><button id="crop-image-btn" class="selection-tool-btn" data-action="crop" title="Crop Image (X)" aria-label="Crop Image (X)" data-i18n-title="cropImage" data-i18n-aria-label="cropImage" style="display: none;"><iconify-icon icon="lucide:crop" width="18" height="18"></iconify-icon></button><button id="export-frame-png-btn" class="selection-tool-btn" data-action="export-frame" title="Export Frame PNG" aria-label="Export Frame PNG" data-i18n-title="exportFramePng" data-i18n-aria-label="exportFramePng" style="display: none;"><iconify-icon icon="lucide:image-down" width="18" height="18"></iconify-icon></button><button id="export-frame-svg-btn" class="selection-tool-btn" data-action="export-frame-svg" title="Export Frame SVG" aria-label="Export Frame SVG" data-i18n-title="exportFrameSvg" data-i18n-aria-label="exportFrameSvg" style="display: none;"><iconify-icon icon="lucide:file-code-2" width="18" height="18"></iconify-icon></button><button id="reset-transform-btn" class="selection-tool-btn"
+                    title="Reset State (Shift+X)" aria-label="Reset State (Shift+X)" data-i18n-title="resetState" data-i18n-aria-label="resetState"><iconify-icon icon="lucide:refresh-cw" width="18"
                         height="18"></iconify-icon></button><button id="flip-horizontal-btn" class="selection-tool-btn"
-                    title="Flip Horizontal (H)" aria-label="Flip Horizontal (H)"><iconify-icon icon="lucide:flip-horizontal-2" width="18"
+                    title="Flip Horizontal (H)" aria-label="Flip Horizontal (H)" data-i18n-title="flipHorizontal" data-i18n-aria-label="flipHorizontal"><iconify-icon icon="lucide:flip-horizontal-2" width="18"
                         height="18"></iconify-icon></button><button id="flip-vertical-btn" class="selection-tool-btn"
-                    title="Flip Vertical (V)" aria-label="Flip Vertical (V)"><iconify-icon icon="lucide:flip-vertical-2" width="18"
+                    title="Flip Vertical (V)" aria-label="Flip Vertical (V)" data-i18n-title="flipVertical" data-i18n-aria-label="flipVertical"><iconify-icon icon="lucide:flip-vertical-2" width="18"
                         height="18"></iconify-icon></button><button id="pin-btn" class="selection-tool-btn"
-                    title="Pin (P)" aria-label="Pin (P)"><iconify-icon icon="lucide:pin" width="18"
+                    title="Pin (P)" aria-label="Pin (P)" data-i18n-title="pinItem" data-i18n-aria-label="pinItem"><iconify-icon icon="lucide:pin" width="18"
                         height="18"></iconify-icon></button><button id="duplicate-selection-btn" class="selection-tool-btn"
-                    title="Duplicate (Ctrl+D)" aria-label="Duplicate (Ctrl+D)"><iconify-icon icon="lucide:copy" width="18"
+                    title="Duplicate (Ctrl+D)" aria-label="Duplicate (Ctrl+D)" data-i18n-title="duplicateItem" data-i18n-aria-label="duplicateItem"><iconify-icon icon="lucide:copy" width="18"
                         height="18"></iconify-icon></button><button id="sel-ai-regenerate-btn" class="selection-tool-btn"
                     title="Regenerate with AI" aria-label="Regenerate with AI" data-i18n-title="aiRegenerate" data-i18n-aria-label="aiRegenerate" style="display:none;"><iconify-icon icon="lucide:sparkles" width="18"
                         height="18"></iconify-icon></button><button id="export-selection-png-btn" class="selection-tool-btn"
-                    title="Export selection as PNG" aria-label="Export selection as PNG"><iconify-icon icon="lucide:download" width="18"
+                    title="Export selection as PNG" aria-label="Export selection as PNG" data-i18n-title="exportSelectionPng" data-i18n-aria-label="exportSelectionPng"><iconify-icon icon="lucide:download" width="18"
                         height="18"></iconify-icon></button><button id="delete-selection-btn" class="selection-tool-btn"
-                    title="Delete (Del)" aria-label="Delete (Del)"><iconify-icon icon="lucide:trash-2" width="18" height="18"
+                    title="Delete (Del)" aria-label="Delete (Del)" data-i18n-title="deleteItem" data-i18n-aria-label="deleteItem"><iconify-icon icon="lucide:trash-2" width="18" height="18"
                         class="text-red-500"></iconify-icon></button>
             </div>
         </div>
@@ -826,9 +826,9 @@
                     <iconify-icon icon="lucide:film" width="16" height="16"></iconify-icon>
                     <span id="stats-frames-count">0 Frames</span>
                 </div>
-                <button id="storyflow-play-btn" type="button" class="storyflow-icon-btn" title="Play frames for their durations" aria-label="Play frames for their durations"><iconify-icon icon="lucide:play" width="16" height="16"></iconify-icon></button>
-                <button id="storyflow-fullscreen-btn" type="button" class="storyflow-icon-btn" title="Play the story fullscreen" aria-label="Play the story fullscreen"><iconify-icon icon="lucide:maximize-2" width="16" height="16"></iconify-icon></button>
-                <button id="storyflow-script-btn" type="button" class="storyflow-icon-btn" title="Show the script beside the frames" aria-label="Show the script beside the frames"><iconify-icon icon="lucide:scroll-text" width="16" height="16"></iconify-icon></button>
+                <button id="storyflow-play-btn" type="button" class="storyflow-icon-btn" title="Play frames for their durations" aria-label="Play frames for their durations" data-i18n-title="storyPlayDurations" data-i18n-aria-label="storyPlayDurations"><iconify-icon icon="lucide:play" width="16" height="16"></iconify-icon></button>
+                <button id="storyflow-fullscreen-btn" type="button" class="storyflow-icon-btn" title="Play the story fullscreen" aria-label="Play the story fullscreen" data-i18n-title="storyPlayFullscreen" data-i18n-aria-label="storyPlayFullscreen"><iconify-icon icon="lucide:maximize-2" width="16" height="16"></iconify-icon></button>
+                <button id="storyflow-script-btn" type="button" class="storyflow-icon-btn" title="Show the script beside the frames" aria-label="Show the script beside the frames" data-i18n-title="storyShowScript" data-i18n-aria-label="storyShowScript"><iconify-icon icon="lucide:scroll-text" width="16" height="16"></iconify-icon></button>
                 <button id="storyflow-send-gantt-btn" type="button" class="storyflow-icon-btn" data-action="send-gantt" title="Send to Moodgantt" aria-label="Send to Moodgantt" data-i18n-title="sendToMoodgantt" data-i18n-aria-label="sendToMoodgantt">
                     <iconify-icon icon="lucide:gantt-chart" width="16" height="16" aria-hidden="true"></iconify-icon>
                 </button>
@@ -845,16 +845,16 @@
                     <span id="stats-completion">0% Ready</span>
                 </div>
                 <div class="storyflow-filters-group">
-                    <select id="storyflow-filter-artist" class="storyflow-filter-select" data-filter="artist" aria-label="Filter by artist">
+                    <select id="storyflow-filter-artist" class="storyflow-filter-select" data-filter="artist" aria-label="Filter by artist" data-i18n-aria-label="storyFilterArtistAria">
                         <option value="all">All Artists</option>
                     </select>
-                    <div class="storyflow-status-filter-pills" role="group" aria-label="Filter by status">
+                    <div class="storyflow-status-filter-pills" role="group" aria-label="Filter by status" data-i18n-aria-label="storyFilterStatusAria">
                         <button type="button" id="storyflow-filter-status-all" class="storyflow-filter-pill active" data-filter-status="all" aria-pressed="true">All</button>
                         <button type="button" id="storyflow-filter-status-approved" class="storyflow-filter-pill" data-filter-status="approved" aria-pressed="false">Approved</button>
                         <button type="button" id="storyflow-filter-status-wip" class="storyflow-filter-pill" data-filter-status="wip" aria-pressed="false">WIP</button>
                         <button type="button" id="storyflow-filter-status-none" class="storyflow-filter-pill" data-filter-status="none" aria-pressed="false">Not Started</button>
                     </div>
-                    <input type="search" id="storyflow-filter-search" class="storyflow-filter-search" data-filter="text" placeholder="Filter shots..." aria-label="Filter storyboard frames">
+                    <input type="search" id="storyflow-filter-search" class="storyflow-filter-search" data-filter="text" placeholder="Filter shots..." aria-label="Filter storyboard frames" data-i18n-placeholder="storyFilterSearchPlaceholder" data-i18n-aria-label="storyFilterSearchAria">
                 </div>
                 <div class="stats-item" style="margin-left: auto;">
                     <iconify-icon icon="lucide:check" width="16" height="16" style="color: #D4A359"></iconify-icon>
@@ -875,7 +875,7 @@
             </div>
         </div>
         <div id="storyflow-fullscreen" hidden>
-            <button id="storyflow-fullscreen-close" type="button" title="Exit fullscreen (Escape)" aria-label="Exit fullscreen (Escape)"><iconify-icon icon="lucide:x" width="18" height="18"></iconify-icon><span>Exit</span></button>
+            <button id="storyflow-fullscreen-close" type="button" title="Exit fullscreen (Escape)" aria-label="Exit fullscreen (Escape)" data-i18n-title="exitFullscreenTitle" data-i18n-aria-label="exitFullscreenTitle"><iconify-icon icon="lucide:x" width="18" height="18"></iconify-icon><span>Exit</span></button>
             <div class="storyflow-fullscreen-still">
                 <img id="storyflow-fullscreen-image" alt="Storyflow fullscreen frame" hidden>
                 <canvas id="storyflow-fullscreen-sketch" class="story-sketch-overlay" aria-hidden="true"></canvas>
@@ -885,43 +885,43 @@
                 <h2 id="storyflow-fullscreen-title"></h2>
                 <p id="storyflow-fullscreen-text"></p>
             </div>
-            <div class="storyflow-animatic-transport" role="toolbar" aria-label="Animatic playback controls">
-                <button id="storyflow-animatic-prev" type="button" class="animatic-transport-btn" data-animatic-action="prev" title="Step Back (ArrowLeft)" aria-label="Step Back">
+            <div class="storyflow-animatic-transport" role="toolbar" aria-label="Animatic playback controls" data-i18n-aria-label="animaticControlsAria">
+                <button id="storyflow-animatic-prev" type="button" class="animatic-transport-btn" data-animatic-action="prev" title="Step Back (ArrowLeft)" aria-label="Step Back" data-i18n-title="animaticStepBackTitle" data-i18n-aria-label="animaticStepBackAria">
                     <iconify-icon icon="lucide:skip-back" width="16" height="16"></iconify-icon>
                 </button>
-                <button id="storyflow-animatic-play" type="button" class="animatic-transport-btn" data-animatic-action="play" title="Play / Pause (Space)" aria-label="Play / Pause">
+                <button id="storyflow-animatic-play" type="button" class="animatic-transport-btn" data-animatic-action="play" title="Play / Pause (Space)" aria-label="Play / Pause" data-i18n-title="animaticPlayPauseTitle" data-i18n-aria-label="animaticPlayPauseAria">
                     <iconify-icon icon="lucide:pause" width="16" height="16"></iconify-icon>
                 </button>
-                <button id="storyflow-animatic-next" type="button" class="animatic-transport-btn" data-animatic-action="next" title="Step Forward (ArrowRight)" aria-label="Step Forward">
+                <button id="storyflow-animatic-next" type="button" class="animatic-transport-btn" data-animatic-action="next" title="Step Forward (ArrowRight)" aria-label="Step Forward" data-i18n-title="animaticStepForwardTitle" data-i18n-aria-label="animaticStepForwardAria">
                     <iconify-icon icon="lucide:skip-forward" width="16" height="16"></iconify-icon>
                 </button>
-                <button id="storyflow-animatic-loop" type="button" class="animatic-transport-btn animatic-loop-btn" data-animatic-action="loop" title="Toggle Loop" aria-label="Toggle Loop" aria-pressed="false">
+                <button id="storyflow-animatic-loop" type="button" class="animatic-transport-btn animatic-loop-btn" data-animatic-action="loop" title="Toggle Loop" aria-label="Toggle Loop" data-i18n-title="animaticToggleLoop" data-i18n-aria-label="animaticToggleLoop" aria-pressed="false">
                     <iconify-icon icon="lucide:repeat" width="16" height="16"></iconify-icon>
                 </button>
-                <input id="storyflow-animatic-scrub" type="range" class="animatic-scrub-slider" min="0" max="0" step="1" value="0" aria-label="Scrub animatic frame">
+                <input id="storyflow-animatic-scrub" type="range" class="animatic-scrub-slider" min="0" max="0" step="1" value="0" aria-label="Scrub animatic frame" data-i18n-aria-label="animaticScrubAria">
                 <span id="storyflow-animatic-timecode" class="animatic-timecode" data-role="timecode" data-animatic-timecode="1">00:00 / 00:00</span>
             </div>
         </div>
 
         <div id="storyflow-minimap" style="display: none;">
-            <button id="storyflow-scroll-start-btn" class="minimap-control-btn" title="Go to Beginning" aria-label="Go to Beginning">
+            <button id="storyflow-scroll-start-btn" class="minimap-control-btn" title="Go to Beginning" aria-label="Go to Beginning" data-i18n-title="storyGoToStart" data-i18n-aria-label="storyGoToStart">
                 <iconify-icon icon="lucide:skip-back" width="24" height="24"></iconify-icon>
             </button>
-            <button id="storyflow-toggle-tint-btn" class="minimap-control-btn active" title="Toggle Status Tint" aria-label="Toggle Status Tint">
+            <button id="storyflow-toggle-tint-btn" class="minimap-control-btn active" title="Toggle Status Tint" aria-label="Toggle Status Tint" data-i18n-title="storyToggleTint" data-i18n-aria-label="storyToggleTint">
                 <iconify-icon icon="lucide:gallery-horizontal" width="24" height="24"></iconify-icon>
             </button>
             <div id="storyflow-minimap-track-container">
                 <div id="storyflow-minimap-track"></div>
                 <div id="storyflow-minimap-viewport"></div>
             </div>
-            <button id="storyflow-add-frame-btn" class="minimap-control-btn" title="Add Frame" aria-label="Add Frame">
+            <button id="storyflow-add-frame-btn" class="minimap-control-btn" title="Add Frame" aria-label="Add Frame" data-i18n-title="storyAddFrame" data-i18n-aria-label="storyAddFrame">
                 <iconify-icon icon="lucide:plus" width="24" height="24"></iconify-icon>
             </button>
             <div id="storyflow-add-many">
-                <button type="button" class="storyflow-add-many-preset" data-count="5" title="Add 5 frames" aria-label="Add 5 frames">5</button>
-                <button type="button" class="storyflow-add-many-preset" data-count="10" title="Add 10 frames" aria-label="Add 10 frames">10</button>
-                <input id="storyflow-add-count" type="number" min="1" max="200" value="5" aria-label="Number of frames to add">
-                <button id="storyflow-add-count-btn" type="button" title="Add this many frames" aria-label="Add this many frames">
+                <button type="button" class="storyflow-add-many-preset" data-count="5" title="Add 5 frames" aria-label="Add 5 frames" data-i18n-title="storyAdd5Frames" data-i18n-aria-label="storyAdd5Frames">5</button>
+                <button type="button" class="storyflow-add-many-preset" data-count="10" title="Add 10 frames" aria-label="Add 10 frames" data-i18n-title="storyAdd10Frames" data-i18n-aria-label="storyAdd10Frames">10</button>
+                <input id="storyflow-add-count" type="number" min="1" max="200" value="5" aria-label="Number of frames to add" data-i18n-aria-label="storyAddCountAria">
+                <button id="storyflow-add-count-btn" type="button" title="Add this many frames" aria-label="Add this many frames" data-i18n-title="storyAddCountTitle" data-i18n-aria-label="storyAddCountTitle">
                     <iconify-icon icon="lucide:list-plus" width="18" height="18"></iconify-icon>
                 </button>
             </div>
@@ -929,7 +929,7 @@
 
         <!-- Storyflow image lightbox -->
         <div id="storyflow-lightbox">
-            <button id="storyflow-lightbox-close" title="Close (Esc)" aria-label="Close (Esc)">
+            <button id="storyflow-lightbox-close" title="Close (Esc)" aria-label="Close (Esc)" data-i18n-title="closeEsc" data-i18n-aria-label="closeEsc">
                 <iconify-icon icon="lucide:x" width="20" height="20"></iconify-icon>
             </button>
             <div class="storyflow-lightbox-media">
@@ -951,7 +951,7 @@
                     height="14" style="color:#D4A359"></iconify-icon><span id="gantt-done-pct">0% Done</span></div>
             <div class="gantt-stat-item" id="gantt-stat-blocked"><iconify-icon icon="lucide:ban" width="14" height="14"
                     style="color:#E8A0A0"></iconify-icon><span id="gantt-blocked-pct">0% Blocked</span></div>
-            <button type="button" id="gantt-critical-path-btn" class="gantt-stat-btn gantt-critical-btn" data-action="critical-path" data-gantt-action="critical-path" aria-pressed="false" title="Highlight Critical Path">
+            <button type="button" id="gantt-critical-path-btn" class="gantt-stat-btn gantt-critical-btn" data-action="critical-path" data-gantt-action="critical-path" aria-pressed="false" title="Highlight Critical Path" data-i18n-title="ganttHighlightCriticalPath">
                 <iconify-icon icon="lucide:route" width="14" height="14" aria-hidden="true"></iconify-icon>
                 <span>Critical Path</span>
             </button>
@@ -964,10 +964,10 @@
                 <div id="gantt-sidebar-header">
                     <span>Task</span>
                     <div style="display:flex; align-items:center; gap:4px;">
-                        <button id="gantt-toggle-collapse-btn" title="Expand / Collapse all groups" aria-label="Expand / Collapse all groups">
+                        <button id="gantt-toggle-collapse-btn" title="Expand / Collapse all groups" aria-label="Expand / Collapse all groups" data-i18n-title="ganttToggleCollapseAll" data-i18n-aria-label="ganttToggleCollapseAll">
                             <iconify-icon icon="lucide:chevrons-up-down" width="16" height="16"></iconify-icon>
                         </button>
-                        <button id="gantt-add-group-btn" title="Add Group" aria-label="Add Group">
+                        <button id="gantt-add-group-btn" title="Add Group" aria-label="Add Group" data-i18n-title="ganttAddGroup" data-i18n-aria-label="ganttAddGroup">
                             <iconify-icon icon="lucide:plus" width="16" height="16"></iconify-icon>
                         </button>
                     </div>
@@ -994,31 +994,31 @@
                 style="display:flex; align-items:center; gap:0.5rem; margin-left:0.5rem;">
                 <iconify-icon icon="lucide:zoom-out" width="14" height="14"
                     style="color:var(--text-color-light)"></iconify-icon>
-                <button id="gantt-zoom-out-btn" class="gantt-nav-btn" style="padding:0.25rem;" aria-label="Zoom out"><iconify-icon
+                <button id="gantt-zoom-out-btn" class="gantt-nav-btn" style="padding:0.25rem;" aria-label="Zoom out" data-i18n-aria-label="ganttZoomOut"><iconify-icon
                         icon="lucide:minus" width="12" height="12"></iconify-icon></button>
-                <input type="range" id="gantt-zoom-slider" min="50" max="200" value="100" style="width:80px;" aria-label="Zoom scale">
-                <button id="gantt-zoom-in-btn" class="gantt-nav-btn" style="padding:0.25rem;" aria-label="Zoom in"><iconify-icon
+                <input type="range" id="gantt-zoom-slider" min="50" max="200" value="100" style="width:80px;" aria-label="Zoom scale" data-i18n-aria-label="ganttZoomScale">
+                <button id="gantt-zoom-in-btn" class="gantt-nav-btn" style="padding:0.25rem;" aria-label="Zoom in" data-i18n-aria-label="ganttZoomIn"><iconify-icon
                         icon="lucide:plus" width="12" height="12"></iconify-icon></button>
                 <iconify-icon icon="lucide:zoom-in" width="14" height="14"
                     style="color:var(--text-color-light)"></iconify-icon>
             </div>
-            <button id="gantt-today-btn" class="gantt-nav-btn" title="Jump to Today" aria-label="Jump to Today">
+            <button id="gantt-today-btn" class="gantt-nav-btn" title="Jump to Today" aria-label="Jump to Today" data-i18n-title="ganttJumpToday" data-i18n-aria-label="ganttJumpToday">
                 <iconify-icon icon="lucide:calendar-check" width="16" height="16"></iconify-icon> Today
             </button>
-            <button id="gantt-prev-btn" class="gantt-nav-btn" title="Previous Period" aria-label="Previous Period">
+            <button id="gantt-prev-btn" class="gantt-nav-btn" title="Previous Period" aria-label="Previous Period" data-i18n-title="ganttPrevPeriod" data-i18n-aria-label="ganttPrevPeriod">
                 <iconify-icon icon="lucide:chevron-left" width="16" height="16"></iconify-icon>
             </button>
-            <button id="gantt-next-btn" class="gantt-nav-btn" title="Next Period" aria-label="Next Period">
+            <button id="gantt-next-btn" class="gantt-nav-btn" title="Next Period" aria-label="Next Period" data-i18n-title="ganttNextPeriod" data-i18n-aria-label="ganttNextPeriod">
                 <iconify-icon icon="lucide:chevron-right" width="16" height="16"></iconify-icon>
             </button>
             <div class="gantt-export-group">
-                <button type="button" id="gantt-export-pdf-btn" class="gantt-nav-btn" data-gantt-export="pdf" data-gantt-action="export-pdf" title="Export Gantt as PDF" aria-label="Export Gantt as PDF">
+                <button type="button" id="gantt-export-pdf-btn" class="gantt-nav-btn" data-gantt-export="pdf" data-gantt-action="export-pdf" title="Export Gantt as PDF" aria-label="Export Gantt as PDF" data-i18n-title="ganttExportPdf" data-i18n-aria-label="ganttExportPdf">
                     <iconify-icon icon="lucide:file-text" width="14" height="14" aria-hidden="true"></iconify-icon> PDF
                 </button>
-                <button type="button" id="gantt-export-csv-btn" class="gantt-nav-btn" data-gantt-export="csv" data-gantt-action="export-csv" title="Export Gantt as CSV" aria-label="Export Gantt as CSV">
+                <button type="button" id="gantt-export-csv-btn" class="gantt-nav-btn" data-gantt-export="csv" data-gantt-action="export-csv" title="Export Gantt as CSV" aria-label="Export Gantt as CSV" data-i18n-title="ganttExportCsv" data-i18n-aria-label="ganttExportCsv">
                     <iconify-icon icon="lucide:file-spreadsheet" width="14" height="14" aria-hidden="true"></iconify-icon> CSV
                 </button>
-                <button type="button" id="gantt-export-ical-btn" class="gantt-nav-btn" data-gantt-export="ics" data-gantt-action="export-ical" title="Export Gantt as iCal (.ics)" aria-label="Export Gantt as iCal (.ics)">
+                <button type="button" id="gantt-export-ical-btn" class="gantt-nav-btn" data-gantt-export="ics" data-gantt-action="export-ical" title="Export Gantt as iCal (.ics)" aria-label="Export Gantt as iCal (.ics)" data-i18n-title="ganttExportIcal" data-i18n-aria-label="ganttExportIcal">
                     <iconify-icon icon="lucide:calendar-days" width="14" height="14" aria-hidden="true"></iconify-icon> iCal
                 </button>
             </div>
@@ -1028,8 +1028,8 @@
     <!-- Gantt task detail panel -->
     <div id="gantt-detail-panel">
         <div id="gantt-detail-header">
-            <input id="gantt-detail-name" type="text" placeholder="Task name..." aria-label="Task name">
-            <button id="gantt-detail-close" aria-label="Close task details"><iconify-icon icon="lucide:x" width="18"
+            <input id="gantt-detail-name" type="text" placeholder="Task name..." aria-label="Task name" data-i18n-placeholder="ganttTaskNamePlaceholder" data-i18n-aria-label="ganttTaskNameAria">
+            <button id="gantt-detail-close" aria-label="Close task details" data-i18n-aria-label="ganttCloseDetailAria"><iconify-icon icon="lucide:x" width="18"
                     height="18"></iconify-icon></button>
         </div>
         <div id="gantt-detail-body">
@@ -1071,7 +1071,7 @@
                     <select id="gantt-detail-assignee" style="flex-grow: 1;">
                         <option value="">Unassigned</option>
                     </select>
-                    <button id="gantt-manage-workers-btn" title="Manage Workers" aria-label="Manage Workers"
+                    <button id="gantt-manage-workers-btn" title="Manage Workers" aria-label="Manage Workers" data-i18n-title="manageWorkersTitle" data-i18n-aria-label="manageWorkersTitle"
                         style="background: var(--bg-ui-hover); border: 1px solid var(--border-color); color: var(--text-color); border-radius: 0; padding: 0.25rem 0.5rem; cursor: pointer; display: flex; align-items: center; justify-content: center;">
                         <iconify-icon icon="lucide:users" width="14" height="14"></iconify-icon>
                     </button>
@@ -1079,7 +1079,7 @@
             </div>
             <div class="gantt-field">
                 <label for="gantt-detail-notes">Notes</label>
-                <textarea id="gantt-detail-notes" placeholder="Notes..."></textarea>
+                <textarea id="gantt-detail-notes" placeholder="Notes..." data-i18n-placeholder="ganttNotesPlaceholder"></textarea>
             </div>
             <div class="gantt-field">
                 <label for="gantt-attach-img-btn">Attachment</label>
@@ -1101,7 +1101,7 @@
             </div>
         </div>
         <div id="gantt-detail-footer" style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;">
-            <button id="gantt-detail-duplicate" class="gantt-detail-dup-btn" title="Duplicate Task" aria-label="Duplicate Task">
+            <button id="gantt-detail-duplicate" class="gantt-detail-dup-btn" title="Duplicate Task" aria-label="Duplicate Task" data-i18n-title="ganttDuplicateTask" data-i18n-aria-label="ganttDuplicateTask">
                 <iconify-icon icon="lucide:copy-plus" width="14" height="14"></iconify-icon> Duplicate Task
             </button>
             <button id="gantt-detail-delete" class="gantt-detail-delete-btn">
@@ -1157,11 +1157,11 @@
         </button>
         <div class="cloud-menu-divider"></div>
 
-        <button id="cloud-menu-save" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+S" aria-label="Save to Drive (Ctrl+Alt+S)" role="menuitem">
+        <button id="cloud-menu-save" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+S" aria-label="Save to Drive (Ctrl+Alt+S)" data-i18n-aria-label="cloudSaveShortcutAria" role="menuitem">
             <iconify-icon icon="lucide:cloud-upload" width="16" height="16"></iconify-icon>
             <span data-i18n="saveToDrive">Save to Drive</span>
         </button>
-        <button id="cloud-menu-open" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+O" aria-label="Open from Drive (Ctrl+Alt+O)" role="menuitem">
+        <button id="cloud-menu-open" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+O" aria-label="Open from Drive (Ctrl+Alt+O)" data-i18n-aria-label="cloudOpenShortcutAria" role="menuitem">
             <iconify-icon icon="lucide:cloud-download" width="16" height="16"></iconify-icon>
             <span data-i18n="openFromDrive">Open from Drive</span>
         </button>
@@ -1244,9 +1244,9 @@
     <div id="context-menu" role="menu">
         <div class="menu-control-row"><label class="menu-label" data-i18n="colors">Colors</label>
             <div class="flex items-center gap-2"><input type="color" id="bg-color-picker" class="color-picker-input"
-                    value="#121110" title="Background Color" aria-label="Background Color"><input type="color" id="accent-color-picker"
-                    class="color-picker-input" value="#D4A359" title="Accent Color" aria-label="Accent Color"><input type="color"
-                    id="grid-color-picker" class="color-picker-input" value="#F4F1EA" title="Grid Color" aria-label="Grid Color"></div>
+                    value="#121110" title="Background Color" aria-label="Background Color" data-i18n-title="bgColor" data-i18n-aria-label="bgColor"><input type="color" id="accent-color-picker"
+                    class="color-picker-input" value="#D4A359" title="Accent Color" aria-label="Accent Color" data-i18n-title="accentColor" data-i18n-aria-label="accentColor"><input type="color"
+                    id="grid-color-picker" class="color-picker-input" value="#F4F1EA" title="Grid Color" aria-label="Grid Color" data-i18n-title="gridColor" data-i18n-aria-label="gridColor"></div>
         </div>
         <div class="menu-control-row"><label for="drop-shadow-toggle" class="menu-label" data-i18n="dropShadow">Drop Shadow</label><label
                 class="switch"><input type="checkbox" id="drop-shadow-toggle" checked><span
@@ -1311,9 +1311,9 @@
         <button type="button" class="menu-item" role="menuitem" id="close-context-tab-btn"><span class="menu-label text-red-500" data-i18n="closeTab">Close Tab</span></button>
     </div>
 
-    <div id="project-group-context-menu" class="context-menu project-group-menu" role="menu" aria-label="Project options" style="display: none;"></div>
+    <div id="project-group-context-menu" class="context-menu project-group-menu" role="menu" aria-label="Project options" data-i18n-aria-label="projectOptionsAria" style="display: none;"></div>
 
-    <div id="tab-group-add-menu" class="context-menu tab-group-add-menu" role="menu" aria-label="Add board to project" style="display: none;">
+    <div id="tab-group-add-menu" class="context-menu tab-group-add-menu" role="menu" aria-label="Add board to project" data-i18n-aria-label="addBoardToProject" style="display: none;">
         <button type="button" class="menu-item" role="menuitem" data-add-board-type="moodinfinite" data-board-type="moodinfinite">
             <span class="menu-label">Moodinfinite</span>
             <iconify-icon icon="lucide:image" width="16" height="16" aria-hidden="true"></iconify-icon>
@@ -1438,28 +1438,29 @@
                 <input type="text" id="note-title-input" placeholder="Title (optional)" data-i18n-placeholder="noteTitlePlaceholder" spellcheck="true"
                     autocomplete="off">
                 <div id="note-editor-toolbar">
-                    <button type="button" class="note-fmt-btn" data-fmt="bold" title="Bold (**text**)" aria-label="Bold (**text**)"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="bold" title="Bold (**text**)" aria-label="Bold (**text**)" data-i18n-title="fmtBold" data-i18n-aria-label="fmtBold"><iconify-icon
                             icon="lucide:bold" width="16" height="16"></iconify-icon></button>
-                    <button type="button" class="note-fmt-btn" data-fmt="italic" title="Italic (*text*)" aria-label="Italic (*text*)"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="italic" title="Italic (*text*)" aria-label="Italic (*text*)" data-i18n-title="fmtItalic" data-i18n-aria-label="fmtItalic"><iconify-icon
                             icon="lucide:italic" width="16" height="16"></iconify-icon></button>
-                    <button type="button" class="note-fmt-btn" data-fmt="h1" title="Heading 1" aria-label="Heading 1"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="h1" title="Heading 1" aria-label="Heading 1" data-i18n-title="fmtHeading1" data-i18n-aria-label="fmtHeading1"><iconify-icon
                             icon="lucide:heading-1" width="16" height="16"></iconify-icon></button>
-                    <button type="button" class="note-fmt-btn" data-fmt="h2" title="Heading 2" aria-label="Heading 2"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="h2" title="Heading 2" aria-label="Heading 2" data-i18n-title="fmtHeading2" data-i18n-aria-label="fmtHeading2"><iconify-icon
                             icon="lucide:heading-2" width="16" height="16"></iconify-icon></button>
-                    <button type="button" class="note-fmt-btn" data-fmt="bullet" title="Bullet List" aria-label="Bullet List"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="bullet" title="Bullet List" aria-label="Bullet List" data-i18n-title="fmtBulletList" data-i18n-aria-label="fmtBulletList"><iconify-icon
                             icon="lucide:list" width="16" height="16"></iconify-icon></button>
-                    <button type="button" class="note-fmt-btn" data-fmt="code" title="Inline Code" aria-label="Inline Code"><iconify-icon
+                    <button type="button" class="note-fmt-btn" data-fmt="code" title="Inline Code" aria-label="Inline Code" data-i18n-title="fmtInlineCode" data-i18n-aria-label="fmtInlineCode"><iconify-icon
                             icon="lucide:code" width="16" height="16"></iconify-icon></button>
                 </div>
             </div>
             <textarea id="note-body-input"
                 placeholder="Write your note here... (Markdown supported)&#10;&#10;**bold**, *italic*, # Heading 1, ## Heading 2, - bullet"
+                data-i18n-placeholder="noteBodyPlaceholder"
                 spellcheck="true"></textarea>
             <div id="note-editor-footer">
                 <div
                     style="display:flex; align-items:center; gap:0.5rem; color: var(--text-color-light); font-size: 0.8rem;">
                     <iconify-icon icon="lucide:info" width="14" height="14"></iconify-icon>
-                    <span id="note-md-hint">Markdown: **bold** · *italic* · # H1 · ## H2 · - list</span>
+                    <span id="note-md-hint" data-i18n="noteMdHint">Markdown: **bold** · *italic* · # H1 · ## H2 · - list</span>
                 </div>
                 <div class="modal-buttons" style="margin:0; padding:0; background:none; border:none;">
                     <button type="button" id="cancel-note-btn" class="modal-button cancel" data-i18n="cancel">Cancel</button>
@@ -1544,10 +1545,10 @@
                         style="color:var(--switch-bg-checked);text-decoration:none">linktr.ee/davidbrum</a></p>
                 <div style="display:flex;gap:1.5rem;justify-content:center;margin-top:2rem;">
                     <a href="https://linktr.ee/davidbrum" target="_blank" rel="noopener noreferrer" class="footer-btn"
-                        title="H. David Brum Links" aria-label="H. David Brum Links"><iconify-icon icon="lucide:external-link" width="16"
+                        title="H. David Brum Links" aria-label="H. David Brum Links" data-i18n-title="authorLinksTitle" data-i18n-aria-label="authorLinksTitle"><iconify-icon icon="lucide:external-link" width="16"
                             height="16"></iconify-icon></a>
                     <a href="https://github.com/davidbrum25/moodinfinite" target="_blank" rel="noopener noreferrer" class="footer-btn"
-                        title="View on GitHub" aria-label="View on GitHub"><iconify-icon icon="lucide:github" width="16"
+                        title="View on GitHub" aria-label="View on GitHub" data-i18n-title="viewOnGithub" data-i18n-aria-label="viewOnGithub"><iconify-icon icon="lucide:github" width="16"
                             height="16"></iconify-icon></a>
                 </div>
                 <div class="help-prefs-section" role="group" aria-labelledby="help-prefs-heading">
@@ -1783,7 +1784,7 @@
 
     <div id="moodprompts-backdrop" class="moodprompts-backdrop" hidden aria-hidden="true"></div>
     <aside id="moodprompts-panel" class="moodprompts-panel" aria-label="Moodprompts" aria-labelledby="moodprompts-panel-title" hidden tabindex="-1">
-        <div id="moodprompts-resize-handle" class="mp-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize Moodprompts panel" aria-valuemin="340" aria-valuemax="640" aria-valuenow="400" tabindex="0"></div>
+        <div id="moodprompts-resize-handle" class="mp-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize Moodprompts panel" data-i18n-aria-label="resizePanel" aria-valuemin="340" aria-valuemax="640" aria-valuenow="400" tabindex="0"></div>
         <header class="mp-header">
             <div class="mp-header-title-row">
                 <h2 id="moodprompts-panel-title" data-i18n="moodpromptsTitle">Moodprompts</h2>
@@ -1796,7 +1797,7 @@
                 <button type="button" id="mp-redo-btn" class="mp-icon-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" data-i18n-title="redo" data-i18n-aria-label="redo" disabled aria-disabled="true">
                     <iconify-icon icon="lucide:redo-2" width="16" height="16" aria-hidden="true"></iconify-icon>
                 </button>
-                <button type="button" id="mp-vars-btn" class="mp-icon-btn" title="Variables" aria-label="Variables">
+                <button type="button" id="mp-vars-btn" class="mp-icon-btn" title="Variables" aria-label="Variables" data-i18n-title="variables" data-i18n-aria-label="variables">
                     <iconify-icon icon="lucide:braces" width="16" height="16" aria-hidden="true"></iconify-icon>
                 </button>
                 <button type="button" id="mp-drive-sync-btn" class="mp-icon-btn mp-drive-sync-btn" data-sync-state="signed-out" title="Sign in to sync Moodprompts with Google Drive" aria-label="Sign in to sync Moodprompts with Google Drive" data-i18n-title="mpSyncSignedOut" data-i18n-aria-label="mpSyncSignedOut">
@@ -1835,20 +1836,20 @@
                 </button>
             </div>
         </header>
-        <search class="mp-filters" aria-label="Filter prompts">
-            <div id="mp-scope-row" class="mp-scope-row" role="group" aria-label="Prompt scope" hidden>
+        <search class="mp-filters" aria-label="Filter prompts" data-i18n-aria-label="mpFilterPromptsAria">
+            <div id="mp-scope-row" class="mp-scope-row" role="group" aria-label="Prompt scope" data-i18n-aria-label="mpPromptScopeAria" hidden>
                 <button type="button" id="mp-scope-all-btn" class="mp-scope-btn active" data-scope="all" aria-pressed="true" data-i18n="projectScopeAll">All Prompts</button>
                 <button type="button" id="mp-scope-project-btn" class="mp-scope-btn" data-scope="project" aria-pressed="false">Project</button>
             </div>
             <div class="mp-search-row">
-                <input type="search" id="mp-search-input" class="mp-search-input" enterkeyhint="search" autocomplete="off" placeholder="Search prompts, tags, providers..." aria-label="Search prompts, tags, providers" data-i18n-placeholder="searchPromptsPlaceholder">
-                <button type="button" id="mp-search-clear-btn" class="mp-search-clear" hidden aria-label="Clear search">×</button>
+                <input type="search" id="mp-search-input" class="mp-search-input" enterkeyhint="search" autocomplete="off" placeholder="Search prompts, tags, providers..." aria-label="Search prompts, tags, providers" data-i18n-placeholder="searchPromptsPlaceholder" data-i18n-aria-label="searchPromptsAria">
+                <button type="button" id="mp-search-clear-btn" class="mp-search-clear" hidden aria-label="Clear search" data-i18n-aria-label="clearSearch">×</button>
             </div>
             <div class="mp-selects-row">
-                <select id="mp-filter-platform" class="mp-filter-select" aria-label="Filter by provider">
+                <select id="mp-filter-platform" class="mp-filter-select" aria-label="Filter by provider" data-i18n-aria-label="filterProviderAria">
                     <option value="all">All Providers</option>
                 </select>
-                <select id="mp-filter-tag" class="mp-filter-select" aria-label="Filter by tag">
+                <select id="mp-filter-tag" class="mp-filter-select" aria-label="Filter by tag" data-i18n-aria-label="filterTagAria">
                     <option value="all">All Tags</option>
                 </select>
             </div>
@@ -1857,7 +1858,7 @@
                     <iconify-icon icon="lucide:plus" width="15" height="15" aria-hidden="true"></iconify-icon>
                     <span>New Prompt</span>
                 </button>
-                <button type="button" id="mp-collapse-all-btn" class="mp-secondary-btn" title="Collapse all" aria-label="Collapse all">
+                <button type="button" id="mp-collapse-all-btn" class="mp-secondary-btn" title="Collapse all" aria-label="Collapse all" data-i18n-title="collapseAll" data-i18n-aria-label="collapseAll">
                     <iconify-icon icon="lucide:chevrons-up" width="15" height="15" aria-hidden="true"></iconify-icon>
                     <span>Collapse All</span>
                 </button>
@@ -1867,7 +1868,7 @@
                 </label>
             </div>
         </search>
-        <div id="mp-list" class="mp-list" role="region" aria-label="Prompts"></div>
+        <div id="mp-list" class="mp-list" role="region" aria-label="Prompts" data-i18n-aria-label="mpPromptsListAria"></div>
         <div id="mp-empty-state" class="mp-empty-state" hidden></div>
     </aside>
 
@@ -1894,7 +1895,7 @@
         <form id="new-project-group-form" class="project-dialog-inner" method="dialog">
             <div class="project-dialog-header">
                 <h2 id="new-project-group-title" data-i18n="newProjectGroup">New Project Group</h2>
-                <button type="button" id="new-project-close-btn" class="share-dialog-close" aria-label="Close">&times;</button>
+                <button type="button" id="new-project-close-btn" class="share-dialog-close" aria-label="Close" data-i18n-aria-label="close">&times;</button>
             </div>
             <div class="project-field">
                 <label for="new-project-name-input" data-i18n="projectName">Project Name</label>
@@ -1902,7 +1903,7 @@
             </div>
             <div class="project-field">
                 <label data-i18n="projectColor">Project Color</label>
-                <div id="new-project-color-row" class="group-color-swatch-row" role="radiogroup" aria-label="Project Color"></div>
+                <div id="new-project-color-row" class="group-color-swatch-row" role="radiogroup" aria-label="Project Color" data-i18n-aria-label="projectColor"></div>
             </div>
             <label class="gen-share-check">
                 <input type="checkbox" id="new-project-wrap-cb" checked>
@@ -1923,7 +1924,7 @@
         <form id="project-settings-form" class="project-dialog-inner" method="dialog">
             <div class="project-dialog-header">
                 <h2 id="project-settings-title" data-i18n="projectSettings">Project Info &amp; Variables</h2>
-                <button type="button" id="project-settings-close-btn" class="share-dialog-close" aria-label="Close">&times;</button>
+                <button type="button" id="project-settings-close-btn" class="share-dialog-close" aria-label="Close" data-i18n-aria-label="close">&times;</button>
             </div>
             <div class="project-field">
                 <label for="project-settings-name" data-i18n="projectName">Project Name</label>
@@ -1968,9 +1969,9 @@
                 data-i18n-placeholder="commandPalettePlaceholder"
                 autocomplete="off" spellcheck="false" autofocus>
             <kbd class="cmd-kbd">Esc</kbd>
-            <button type="button" id="cmd-palette-close-btn" class="cmd-palette-close-btn" aria-label="Close">&times;</button>
+            <button type="button" id="cmd-palette-close-btn" class="cmd-palette-close-btn" aria-label="Close" data-i18n-aria-label="close">&times;</button>
         </div>
-        <div class="cmd-palette-filters" role="tablist" aria-label="Search scope">
+        <div class="cmd-palette-filters" role="tablist" aria-label="Search scope" data-i18n-aria-label="searchScopeAria">
             <button type="button" class="cmd-scope-tab" role="tab" aria-selected="true" data-scope="all" data-i18n="scopeAll">All</button>
             <button type="button" class="cmd-scope-tab" role="tab" aria-selected="false" data-scope="canvas" data-i18n="scopeCanvas">Canvas</button>
             <button type="button" class="cmd-scope-tab" role="tab" aria-selected="false" data-scope="prompts" data-i18n="scopePrompts">Prompts</button>
@@ -1979,7 +1980,7 @@
             <button type="button" class="cmd-scope-tab" role="tab" aria-selected="false" data-scope="boards" data-i18n="scopeBoards">Projects &amp; Tabs</button>
             <button type="button" class="cmd-scope-tab" role="tab" aria-selected="false" data-scope="commands" data-i18n="scopeCommands">Commands</button>
         </div>
-        <ul id="cmd-palette-results" role="listbox" aria-label="Search results"></ul>
+        <ul id="cmd-palette-results" role="listbox" aria-label="Search results" data-i18n-aria-label="searchResultsAria"></ul>
         <div id="cmd-palette-status" class="gen-meta-visually-hidden" role="status" aria-live="polite"></div>
         <footer class="cmd-palette-footer">
             <span><kbd>↑↓</kbd> Navigate</span>
@@ -2175,10 +2176,10 @@
                 <h2 id="pdf-viewer-title">PDF Document</h2>
                 <div style="display: flex; align-items: center; gap: 0.45rem;">
                     <a id="pdf-viewer-download" class="modal-button" href="#" download="document.pdf" data-i18n="download">Download</a>
-                    <button type="button" id="pdf-viewer-close-btn" class="share-dialog-close" aria-label="Close">&times;</button>
+                    <button type="button" id="pdf-viewer-close-btn" class="share-dialog-close" aria-label="Close" data-i18n-aria-label="close">&times;</button>
                 </div>
             </div>
-            <iframe id="pdf-viewer-frame" class="pdf-viewer-frame" title="PDF preview"></iframe>
+            <iframe id="pdf-viewer-frame" class="pdf-viewer-frame" title="PDF preview" data-i18n-title="pdfPreviewTitle"></iframe>
         </div>
     </dialog>
 
@@ -2192,7 +2193,7 @@
                         <span id="voice-rec-state-label" data-i18n="voiceStandby">Ready</span>
                     </span>
                 </div>
-                <button type="button" id="voice-rec-close-x" class="share-dialog-close" aria-label="Close">&times;</button>
+                <button type="button" id="voice-rec-close-x" class="share-dialog-close" aria-label="Close" data-i18n-aria-label="close">&times;</button>
             </div>
             <div id="voice-visualizer-stage" class="voice-visualizer-stage">
                 <canvas id="voice-visualizer-canvas" class="voice-visualizer-canvas" width="440" height="210" aria-hidden="true"></canvas>
@@ -2223,22 +2224,22 @@
         </div>
     </dialog>
 
-    <div id="presentation-overlay" class="presentation-overlay" role="dialog" aria-modal="true" aria-label="Presentation Mode" hidden>
+    <div id="presentation-overlay" class="presentation-overlay" role="dialog" aria-modal="true" aria-label="Presentation Mode" data-i18n-aria-label="presentationModeAria" hidden>
         <canvas id="presentation-canvas" class="presentation-canvas"></canvas>
         <canvas id="presentation-laser-canvas" class="presentation-laser-canvas" aria-hidden="true"></canvas>
         <div class="presentation-hud">
-            <button id="presentation-prev-btn" type="button" class="presentation-hud-btn" title="Previous Frame (Left Arrow)" aria-label="Previous Frame">
+            <button id="presentation-prev-btn" type="button" class="presentation-hud-btn" title="Previous Frame (Left Arrow)" aria-label="Previous Frame" data-i18n-title="presentationPrevTitle" data-i18n-aria-label="presentationPrevAria">
                 <iconify-icon icon="lucide:chevron-left" width="16" height="16"></iconify-icon>
             </button>
             <span id="presentation-slide-title">Frame 1</span>
             <span id="presentation-slide-counter">1 / 1</span>
-            <button id="presentation-next-btn" type="button" class="presentation-hud-btn" title="Next Frame (Right Arrow)" aria-label="Next Frame">
+            <button id="presentation-next-btn" type="button" class="presentation-hud-btn" title="Next Frame (Right Arrow)" aria-label="Next Frame" data-i18n-title="presentationNextTitle" data-i18n-aria-label="presentationNextAria">
                 <iconify-icon icon="lucide:chevron-right" width="16" height="16"></iconify-icon>
             </button>
             <button id="presentation-laser-btn" type="button" class="presentation-hud-btn" title="Laser Pointer (Z)" aria-label="Laser Pointer (Z)" data-i18n-title="laserPointer" data-i18n-aria-label="laserPointer" aria-pressed="false">
                 <iconify-icon icon="lucide:flame" width="16" height="16"></iconify-icon>
             </button>
-            <button id="presentation-exit-btn" type="button" class="presentation-hud-btn" title="Exit Presentation (Esc)" aria-label="Exit Presentation">
+            <button id="presentation-exit-btn" type="button" class="presentation-hud-btn" title="Exit Presentation (Esc)" aria-label="Exit Presentation" data-i18n-title="presentationExitTitle" data-i18n-aria-label="presentationExitAria">
                 <iconify-icon icon="lucide:x" width="16" height="16"></iconify-icon>
             </button>
         </div>

@@ -540,6 +540,22 @@ function setupLangRefreshListeners() {
         if (layersPanel && !layersPanel.hidden) {
             LayersFramesManager.renderLayers();
         }
+        updateLeftBarState();
+        updateSelectionToolbar();
+        const activeProj = Array.isArray(state.projects)
+            ? state.projects.find((p) => p && p.id === state.activeProjectId)
+            : null;
+        const savePngBtn = document.getElementById('save-png-btn');
+        if (savePngBtn) {
+            const exportLabel = activeProj?.type === 'storyflow' ? t('exportPdf') : t('exportPng');
+            savePngBtn.title = exportLabel;
+            savePngBtn.setAttribute('aria-label', exportLabel);
+        }
+        if (activeProj?.type === 'storyflow') {
+            renderStoryflowView(activeProj);
+        } else if (activeProj?.type === 'moodgantt') {
+            renderGanttView(activeProj);
+        }
         syncCanvasChrome();
         syncMetricsOptOutUI();
     });

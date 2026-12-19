@@ -661,13 +661,13 @@ function _renderTableEditorGrid() {
         nameInp.className = 'table-editor-col-name';
         nameInp.value = col.name || '';
         nameInp.maxLength = 40;
-        nameInp.setAttribute('aria-label', `Column ${cIdx + 1} name`);
+        nameInp.setAttribute('aria-label', t('tableColNameAria', { index: cIdx + 1 }));
         nameInp.addEventListener('input', () => { col.name = nameInp.value; });
         colCtrl.appendChild(nameInp);
 
         const typeSel = document.createElement('select');
         typeSel.className = 'table-editor-col-type';
-        typeSel.setAttribute('aria-label', `Column ${cIdx + 1} type`);
+        typeSel.setAttribute('aria-label', t('tableColTypeAria', { index: cIdx + 1 }));
         [
             { value: 'text', label: 'Text' },
             { value: 'status', label: 'Status' },
@@ -690,7 +690,7 @@ function _renderTableEditorGrid() {
             rmCol.type = 'button';
             rmCol.className = 'table-editor-mini-del';
             rmCol.textContent = '×';
-            rmCol.title = 'Remove column';
+            rmCol.title = t('tableRemoveCol');
             rmCol.addEventListener('click', () => {
                 _draftTableCols.splice(cIdx, 1);
                 _renderTableEditorGrid();
@@ -752,7 +752,7 @@ function _renderTableEditorGrid() {
         rmRow.type = 'button';
         rmRow.className = 'table-editor-mini-del';
         rmRow.textContent = '×';
-        rmRow.title = 'Remove row';
+        rmRow.title = t('tableRemoveRow');
         rmRow.addEventListener('click', () => {
             _draftTableRows.splice(rIdx, 1);
             _renderTableEditorGrid();
@@ -1480,8 +1480,9 @@ export function renderShareCommentPins() {
         pin.style.left = `${Number(c.x) || 0}px`;
         pin.style.top = `${Number(c.y) || 0}px`;
         pin.textContent = String(idx + 1);
-        pin.title = `${c.authorName || 'Guest'}: ${c.body || ''}`;
-        pin.setAttribute('aria-label', `Comment ${idx + 1} by ${c.authorName || 'Guest'}`);
+        const authorLabel = c.authorName || t('guestAuthor');
+        pin.title = `${authorLabel}: ${c.body || ''}`;
+        pin.setAttribute('aria-label', t('commentPinAria', { index: idx + 1, author: authorLabel }));
         pin.addEventListener('pointerdown', (ev) => ev.stopPropagation());
         pin.addEventListener('click', (ev) => {
             ev.stopPropagation();

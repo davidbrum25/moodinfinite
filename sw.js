@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.9.2-ui-i18n-laser';
+const CACHE_VERSION = 'v1.9.3-i18n-tooltips';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
