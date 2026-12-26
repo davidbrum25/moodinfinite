@@ -480,6 +480,145 @@
             if (typeof window.showToast === 'function') window.showToast(_mt('mtToastSentToCanvas', 'Palette sent to the canvas.'));
         }
 
+        sanitizeExternalPalette(raw) {
+            if (!raw || typeof raw !== 'object') return null;
+            const rawColors = Array.isArray(raw.colors) ? raw.colors : [];
+            const normHex = (val) => {
+                if (typeof val !== 'string') return null;
+                let h = val.trim().replace(/^#/, '');
+                if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+                return /^[0-9a-f]{6}$/i.test(h) ? ('#' + h.toUpperCase()) : null;
+            };
+            const colors = rawColors.map(normHex).filter(Boolean).slice(0, 12);
+            if (colors.length < 2) return null;
+            const mode = (typeof raw.mode === 'string' && VALID_MODES.has(raw.mode)) ? raw.mode : 'shades';
+            const baseColor = normHex(raw.baseColor) || colors[0];
+            const rawLocks = Array.isArray(raw.lockedColors) ? raw.lockedColors : [];
+            const lockedColors = colors.map((_, i) => normHex(rawLocks[i]));
+            return { mode, baseColor, colors, lockedColors };
+        }
+
+        decodePaletteParam(encoded) {
+            if (typeof encoded !== 'string' || !encoded.trim() || encoded.length > 4096) return null;
+            try {
+                const clean = encoded.trim().replace(/-/g, '+').replace(/_/g, '/');
+                if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) return null;
+                const padded = clean + '='.repeat((4 - (clean.length % 4)) % 4);
+                const binary = atob(padded);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                const parsed = JSON.parse(new TextDecoder().decode(bytes));
+                if (!parsed || typeof parsed !== 'object') return null;
+                return this.sanitizeExternalPalette({
+                    mode: parsed.m ?? parsed.mode,
+                    baseColor: parsed.b ?? parsed.baseColor,
+                    colors: parsed.c ?? parsed.colors,
+                    lockedColors: parsed.l ?? parsed.lockedColors,
+                });
+            } catch (_) {
+                return null;
+            }
+        }
+
+        importExternalPalette(raw, opts = {}) {
+            if (this.isReadOnly()) return null;
+            const clean = this.sanitizeExternalPalette(raw);
+            if (!clean) return null;
+            const as = opts.as === 'swatches' ? 'swatches' : 'node';
+            let cx = Number.isFinite(opts.x) ? opts.x : null;
+            let cy = Number.isFinite(opts.y) ? opts.y : null;
+            if (cx === null || cy === null) {
+                const cv = window.canvas || document.getElementById('moodboard-canvas');
+                if (cv && typeof window.screenToWorld === 'function') {
+                    const viewSize = typeof window.getCanvasViewSize === 'function'
+                        ? window.getCanvasViewSize(cv)
+                        : { width: cv.width || 1280, height: cv.height || 800 };
+                    const world = window.screenToWorld({ x: viewSize.width / 2, y: viewSize.height / 2 });
+                    if (cx === null) cx = world.x;
+                    if (cy === null) cy = world.y;
+                } else {
+                    if (cx === null) cx = 0;
+                    if (cy === null) cy = 0;
+                }
+            }
+
+            if (as === 'swatches') {
+                const size = 80;
+                const gap = 16;
+                const total = clean.colors.length * size + Math.max(0, clean.colors.length - 1) * gap;
+                const startX = cx - total / 2;
+                const y = Math.round(cy - size / 2);
+                const stamp = Date.now();
+                const created = [];
+                clean.colors.forEach((color, i) => {
+                    const swatchBox = {
+                        id: `${stamp}-palette-swatch-${i}`,
+                        type: 'box',
+                        color,
+                        x: Math.round(startX + i * (size + gap)),
+                        y,
+                        width: size,
+                        height: size,
+                        rotation: 0,
+                        isPinned: false,
+                        opacity: 1,
+                        scaleX: 1,
+                        scaleY: 1,
+                        style: 'fill',
+                        fromPalette: true,
+                    };
+                    if (typeof window.addItemToLayeredItems === 'function') {
+                        window.addItemToLayeredItems(swatchBox);
+                    } else if (Array.isArray(window.items)) {
+                        window.items.push(swatchBox);
+                    }
+                    created.push(swatchBox);
+                });
+                window.selectedItems = created;
+                if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
+                if (typeof window.syncActiveMoodboard === 'function') window.syncActiveMoodboard();
+                if (typeof window.syncCanvasChrome === 'function') window.syncCanvasChrome();
+                if (typeof window.requestUpdate === 'function') window.requestUpdate();
+                if (typeof window.showToast === 'function') {
+                    window.showToast(_mt('mtToastImportedFromMoodtone', 'Palette imported from Moodtone.'));
+                }
+                return created;
+            }
+
+            const node = this.createAtCenter({
+                mode: clean.mode,
+                baseColor: clean.baseColor,
+                colors: clean.colors,
+                lockedColors: clean.lockedColors,
+                x: Math.round(cx - DEFAULT_WIDTH / 2),
+                y: Math.round(cy - DEFAULT_HEIGHT / 2),
+            });
+            if (node && typeof window.showToast === 'function') {
+                window.showToast(_mt('mtToastImportedFromMoodtone', 'Palette imported from Moodtone.'));
+            }
+            return node;
+        }
+
+        openInStudio(node) {
+            if (!node) return;
+            const d = this._resolveDisplayData(node);
+            const compact = {
+                m: d.mode,
+                b: d.baseColor,
+                c: d.colors,
+                l: d.lockedColors.some(Boolean) ? d.lockedColors : undefined,
+            };
+            const bytes = new TextEncoder().encode(JSON.stringify(compact));
+            let binary = '';
+            for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+            const encoded = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+            const host = String(window.location?.hostname || '').toLowerCase();
+            const baseUrl = (host === 'brusan.ar' || host.endsWith('.brusan-web.pages.dev'))
+                ? `${window.location.origin}/moodtone/`
+                : 'https://moodtone.pages.dev/';
+            window.open(`${baseUrl}#palette=${encodeURIComponent(encoded)}`, '_blank', 'noopener');
+        }
+
         downloadPng(node) {
             if (!node) return;
             const d = this._resolveDisplayData(node);
@@ -807,6 +946,7 @@
                 { action: 'copy-hex', icon: 'lucide:copy', title: _mt('mtCopyHexTitle', 'Copy comma-separated HEX list'), editOnly: false, fn: (live, btn) => this.copyHex(live, btn) },
                 { action: 'tokens-menu', className: 'moodtone-export-btn', icon: 'lucide:file-code-2', title: _mt('mtExportTokens', 'Export Design Tokens'), editOnly: false, fn: (live) => this.toggleTokensMenu(live, tokensMenuEl) },
                 { action: 'download-png', icon: 'lucide:download', title: _mt('mtSavePngTitle', 'Export palette strip as PNG image'), editOnly: false, fn: (live) => this.downloadPng(live) },
+                { action: 'open-studio', icon: 'lucide:external-link', title: _mt('mtOpenStudioTitle', 'Open in Moodtone Studio'), editOnly: false, fn: (live) => this.openInStudio(live) },
             ];
 
             actions.forEach(def => {

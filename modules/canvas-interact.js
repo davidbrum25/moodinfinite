@@ -4467,8 +4467,14 @@ export function handlePaste(e) {
             state.internalClipboardTimestamp = Date.now();
 
             if (state.clipboard.length > 0) {
-                pasteItems();
+                const centerInViewport = Boolean(data.placeAtViewportCenter || data.source === 'moodtone-app');
+                pasteItems({ centerInViewport });
             }
+            return;
+        }
+        if (data && data.type === 'moodtone-palette' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.importExternalPalette === 'function') {
+            if (e.preventDefault) e.preventDefault();
+            window.MoodtoneNodeManager.importExternalPalette(data);
             return;
         }
     }
@@ -4551,7 +4557,24 @@ export function handleDrop(e) {
     if (!e.dataTransfer || !e.dataTransfer.files) return;
     const t = e.dataTransfer.files[0];
     if (t && (t.name.endsWith('.json') || t.name.endsWith('.zip') || t.name.endsWith('.mood') || t.name.endsWith('.moodbundle'))) {
-        loadFileFromObject(t);
+        const activeProj = state.projects.find((p) => p.id === state.activeProjectId);
+        const dropWorldPos = screenToWorld(getEventLocation(e));
+        if (t.name.endsWith('.json') && activeProj && activeProj.type === 'moodinfinite' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager.importExternalPalette === 'function') {
+            t.text().then((rawTxt) => {
+                try {
+                    const parsed = JSON.parse(rawTxt);
+                    if (parsed && (parsed.type === 'moodtone-palette' || /\.moodtone\.json$/i.test(t.name))) {
+                        window.MoodtoneNodeManager.importExternalPalette(parsed, { x: dropWorldPos.x, y: dropWorldPos.y });
+                        return;
+                    }
+                } catch (_) {
+                    // fall through to standard loader
+                }
+                loadFileFromObject(t);
+            }).catch(() => loadFileFromObject(t));
+        } else {
+            loadFileFromObject(t);
+        }
     } else {
         const files = Array.from(e.dataTransfer.files);
         const imageFiles = files.filter((f) => f.type.startsWith('image/'));
@@ -4818,13 +4841,14 @@ export function cutItems() {
     showToast(`${e} item${e > 1 ? 's' : ''} cut to clipboard.`);
 }
 
-export function pasteItems() {
+export function pasteItems(opts = {}) {
     if (!Array.isArray(state.clipboard) || state.clipboard.length === 0) {
         showToast('Clipboard is empty.', 'error');
         return;
     }
+    const centerInViewport = Boolean(opts && opts.centerInViewport);
     const pasted = [];
-    const offset = 20 / (state.cameraZoom || 1);
+    const offset = centerInViewport ? 0 : (20 / (state.cameraZoom || 1));
 
     const idMap = new Map();
     const reserveIds = (list) => {
@@ -4942,6 +4966,35 @@ export function pasteItems() {
         pasted.push(item);
     });
     if (pasted.length === 0) return;
+    if (centerInViewport) {
+        const canvas = _canvasEl();
+        const viewSize = canvas ? getCanvasViewSize(canvas) : null;
+        const target = screenToWorld({
+            x: (viewSize?.width || 1280) / 2,
+            y: (viewSize?.height || 800) / 2,
+        });
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        pasted.forEach((it) => {
+            if (!it || typeof it.x !== 'number' || typeof it.y !== 'number') return;
+            const w = Number.isFinite(it.width) ? it.width : 0;
+            const h = Number.isFinite(it.height) ? it.height : 0;
+            minX = Math.min(minX, it.x);
+            minY = Math.min(minY, it.y);
+            maxX = Math.max(maxX, it.x + w);
+            maxY = Math.max(maxY, it.y + h);
+        });
+        if (Number.isFinite(minX) && Number.isFinite(minY)) {
+            const dx = Math.round(target.x - (minX + maxX) / 2);
+            const dy = Math.round(target.y - (minY + maxY) / 2);
+            pasted.forEach((it) => {
+                if (typeof it.x === 'number') it.x += dx;
+                if (typeof it.y === 'number') it.y += dy;
+            });
+        }
+    }
     state.selectedItems = pasted;
     updateSelectionToolbar();
     updateLeftBarState();

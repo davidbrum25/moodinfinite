@@ -545,6 +545,8 @@ const DICTIONARIES = Object.freeze({
         mtToastBaseSet: 'Base color set.',
         mtToastColorCopied: 'Copied {color}',
         mtToastColorCopyFailed: 'Could not copy {color} to clipboard.',
+        mtOpenStudioTitle: 'Open in Moodtone Studio',
+        mtToastImportedFromMoodtone: 'Palette imported from Moodtone.',
 
         // ComfyUI Integration
         comfySettingsTitle: 'ComfyUI Settings',
@@ -1622,6 +1624,8 @@ const DICTIONARIES = Object.freeze({
         mtToastBaseSet: 'Color base actualizado.',
         mtToastColorCopied: 'Copiado {color}',
         mtToastColorCopyFailed: 'No se pudo copiar {color} al portapapeles.',
+        mtOpenStudioTitle: 'Abrir en Moodtone Studio',
+        mtToastImportedFromMoodtone: 'Paleta importada desde Moodtone.',
 
         // ComfyUI Integration
         comfySettingsTitle: 'Configuración de ComfyUI',
