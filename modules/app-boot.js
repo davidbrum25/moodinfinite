@@ -641,10 +641,14 @@ async function bootLocalWorkspace() {
     let searchUrl = null;
     let requestedNewBoard = null;
     let requestedPanel = null;
+    let requestedMoodtone = null;
+    let requestedMoodtoneAs = null;
     try {
         searchUrl = new URL(window.location.href);
         requestedNewBoard = searchUrl.searchParams.get('new');
         requestedPanel = searchUrl.searchParams.get('panel');
+        requestedMoodtone = searchUrl.searchParams.get('importMoodtone');
+        requestedMoodtoneAs = searchUrl.searchParams.get('as');
     } catch (_) {}
 
     const wantsMoodpromptsPanel = requestedPanel === 'moodprompts' || requestedNewBoard === 'moodprompt';
@@ -660,11 +664,37 @@ async function bootLocalWorkspace() {
             searchUrl.searchParams.delete('panel');
             changed = true;
         }
+        if (searchUrl.searchParams.has('importMoodtone')) {
+            searchUrl.searchParams.delete('importMoodtone');
+            changed = true;
+        }
+        if (searchUrl.searchParams.has('as')) {
+            searchUrl.searchParams.delete('as');
+            changed = true;
+        }
         if (changed) {
             try {
                 window.history.replaceState(null, '', searchUrl.pathname + (searchUrl.search || '') + searchUrl.hash);
             } catch (_) {}
         }
+    };
+
+    const applyIncomingMoodtone = () => {
+        if (!requestedMoodtone) return;
+        const mgr = typeof window !== 'undefined' ? window.MoodtoneNodeManager : null;
+        if (!mgr || typeof mgr.decodePaletteParam !== 'function' || typeof mgr.importExternalPalette !== 'function') return;
+        const decoded = mgr.decodePaletteParam(requestedMoodtone);
+        if (!decoded) return;
+        const activeProj = state.projects.find((p) => p && p.id === state.activeProjectId);
+        if (!activeProj || activeProj.type !== 'moodinfinite') {
+            const firstCanvas = state.projects.find((p) => p && p.type === 'moodinfinite');
+            if (firstCanvas) {
+                switchTab(firstCanvas.id, { force: true });
+            } else {
+                createNewProject('moodinfinite');
+            }
+        }
+        mgr.importExternalPalette(decoded, { as: requestedMoodtoneAs === 'swatches' ? 'swatches' : 'node' });
     };
 
     let ws = null;
@@ -698,6 +728,7 @@ async function bootLocalWorkspace() {
         if (wantsMoodpromptsPanel) {
             openMoodprompts({ focus: true });
         }
+        applyIncomingMoodtone();
         clearShortcutParams();
         ensureGameLoopStarted();
         markBootReady();
@@ -780,6 +811,7 @@ async function bootLocalWorkspace() {
             openMoodprompts({ focus: false });
         }
 
+        applyIncomingMoodtone();
         clearShortcutParams();
         ensureGameLoopStarted();
         markBootReady();
@@ -791,9 +823,41 @@ async function bootLocalWorkspace() {
     if (wantsMoodpromptsPanel) {
         openMoodprompts({ focus: true });
     }
+    applyIncomingMoodtone();
     clearShortcutParams();
     ensureGameLoopStarted();
     markBootReady();
+}
+
+function setupMoodtoneBridgeChannel() {
+    if (typeof BroadcastChannel === 'undefined' || typeof window === 'undefined') return;
+    if (window.__moodtoneBridgeChannel) return;
+    try {
+        const channel = new BroadcastChannel('brusan-moodtone-bridge');
+        channel.addEventListener('message', (ev) => {
+            const msg = ev?.data;
+            if (!msg || msg.type !== 'moodtone:send' || !msg.payload) return;
+            const mgr = window.MoodtoneNodeManager;
+            if (!mgr || typeof mgr.importExternalPalette !== 'function') return;
+            if (typeof mgr.isReadOnly === 'function' && mgr.isReadOnly()) return;
+            const activeProj = state.projects.find((p) => p && p.id === state.activeProjectId);
+            if (!activeProj || activeProj.type !== 'moodinfinite') {
+                const firstCanvas = state.projects.find((p) => p && p.type === 'moodinfinite');
+                if (firstCanvas) {
+                    switchTab(firstCanvas.id, { force: true });
+                } else {
+                    createNewProject('moodinfinite');
+                }
+            }
+            const imported = mgr.importExternalPalette(msg.payload, { as: msg.as === 'swatches' ? 'swatches' : 'node' });
+            if (imported) {
+                channel.postMessage({ type: 'moodtone:ack', id: msg.id });
+            }
+        });
+        window.__moodtoneBridgeChannel = channel;
+    } catch (_) {
+        // ignore BroadcastChannel restrictions
+    }
 }
 
 async function bootAfterDeferredScripts() {
@@ -814,6 +878,7 @@ async function bootAfterDeferredScripts() {
     }
 
     await bootLocalWorkspace();
+    setupMoodtoneBridgeChannel();
 }
 
 // Synchronous initialization executes immediately (zero top-level await) before deferred/module siblings run
