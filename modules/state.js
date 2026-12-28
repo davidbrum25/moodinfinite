@@ -1,4 +1,4 @@
-// Layer 1 (Rank R10) — Central Mutable State, DOM Refs, Hook Registry & Pure State Queries (0 Imports)
+// Layer 1 (Rank R10): Central Mutable State, DOM Refs, Hook Registry & Pure State Queries (0 Imports)
 
 export const MAX_ZOOM = 5;
 export const MIN_ZOOM = 0.1;
@@ -21,6 +21,7 @@ export const COLORABLE_ITEM_TYPES = [
     'arrow',
     'stroke',
     'counter',
+    'frame',
     'portal',
     'table',
     'pdf',
@@ -418,6 +419,8 @@ export const dom = {
     videoExtractFrameBtn: null,
     imageCaptionContainer: null,
     imageCaptionInput: null,
+    frameTitleContainer: null,
+    frameTitleInput: null,
     addTextBtn: null,
     addCommentBtn: null,
     addArrowBtn: null,
@@ -462,6 +465,8 @@ export const dom = {
     flipVerticalBtn: null,
     pinBtn: null,
     duplicateSelectionBtn: null,
+    copySelectionClipboardBtn: null,
+    contextCopySelectionBtn: null,
     exportSelectionPngBtn: null,
     contextExportSelectionBtn: null,
     deleteSelectionBtn: null,
@@ -631,6 +636,8 @@ export function initDomRefs() {
     dom.videoExtractFrameBtn = byId('video-extract-frame-btn');
     dom.imageCaptionContainer = byId('image-caption-container');
     dom.imageCaptionInput = byId('image-caption-input');
+    dom.frameTitleContainer = byId('frame-title-container');
+    dom.frameTitleInput = byId('frame-title-input');
     dom.addTextBtn = byId('add-text-btn');
     dom.addCommentBtn = byId('add-comment-btn');
     dom.addArrowBtn = byId('add-arrow-btn');
@@ -675,6 +682,8 @@ export function initDomRefs() {
     dom.flipVerticalBtn = byId('flip-vertical-btn');
     dom.pinBtn = byId('pin-btn');
     dom.duplicateSelectionBtn = byId('duplicate-selection-btn');
+    dom.copySelectionClipboardBtn = byId('copy-selection-clipboard-btn');
+    dom.contextCopySelectionBtn = byId('context-copy-selection-btn');
     dom.exportSelectionPngBtn = byId('export-selection-png-btn');
     dom.contextExportSelectionBtn = byId('context-export-selection-btn');
     dom.deleteSelectionBtn = byId('delete-selection-btn');

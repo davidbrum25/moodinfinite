@@ -1,4 +1,4 @@
-// Layer 2 (Rank R22) — .mood ZIP Bundle Export/Import, Lossless GIF/SVG Preservation & Share Cloning
+// Layer 2 (Rank R22): .mood ZIP Bundle Export/Import, Lossless GIF/SVG Preservation & Share Cloning
 // Imports only ./state.js (R10), ./ui-modals.js (R11), ./storage.js (R12), ./history.js (R13), ./projects.js (R20).
 
 import { t } from './i18n.js';
@@ -1551,7 +1551,7 @@ export async function importProjectBundle(zip, fileName = 'Project.moodbundle', 
         throw new Error('Bundle contains no valid boards');
     }
 
-    // All validation passed — commit atomically
+    // All validation passed: commit atomically
     for (const [k, v] of Object.entries(extractedImages)) {
         state.globalImageCache[k] = v;
         markMediaCacheDirty('image');

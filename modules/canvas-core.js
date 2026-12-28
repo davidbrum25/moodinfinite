@@ -1,4 +1,4 @@
-// Layer 3 (Rank R30) — Canvas Core Engine, Camera, Geometry, Spatial Hit-Testing, Routing & Alignment
+// Layer 3 (Rank R30): Canvas Core Engine, Camera, Geometry, Spatial Hit-Testing, Routing & Alignment
 // Strictly imports only <= R20 (color-utils, state, ui-modals, storage, history, projects).
 
 import {
@@ -965,12 +965,27 @@ export function syncSnapIndicator(active, optsOrShift = false) {
         : { shiftKey: Boolean(optsOrShift) };
     const ctrlKey = Boolean(opts.ctrlKey);
     const shiftKey = Boolean(opts.shiftKey);
+    const altKey = Boolean(opts.altKey);
     const isScaling = Boolean(opts.isScaling);
+    const effectiveSnap = altKey ? !state.snapToGrid : state.snapToGrid;
     let text;
-    if (ctrlKey && shiftKey && !isScaling) text = 'Smart snap + Axis lock';
-    else if (ctrlKey) text = 'Smart snap (Ctrl)';
-    else if (shiftKey && !isScaling) text = 'Axis lock (Shift)';
-    else text = state.snapToGrid ? 'Snap on' : 'Snap off';
+    if (ctrlKey && shiftKey && !isScaling) {
+        text = altKey
+            ? `Smart snap + Axis lock (${effectiveSnap ? 'Snap on' : 'Snap off'})`
+            : 'Smart snap + Axis lock';
+    } else if (ctrlKey) {
+        text = altKey
+            ? `Smart snap (${effectiveSnap ? 'Snap on' : 'Snap off'})`
+            : 'Smart snap (Ctrl)';
+    } else if (shiftKey && !isScaling) {
+        text = altKey
+            ? (effectiveSnap ? 'Axis lock + Snap on (Alt)' : 'Axis lock + Snap off (Alt)')
+            : 'Axis lock (Shift)';
+    } else if (altKey) {
+        text = effectiveSnap ? 'Snap on (Alt)' : 'Snap off (Alt)';
+    } else {
+        text = state.snapToGrid ? 'Snap on' : 'Snap off';
+    }
     if (el.hidden) el.hidden = false;
     if (el.textContent !== text) el.textContent = text;
 }

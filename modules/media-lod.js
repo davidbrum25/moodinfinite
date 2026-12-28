@@ -1,4 +1,4 @@
-// Layer 1 (Rank R12) — ImageBitmap Mipmap Pyramid & VRAM-Bounded LRU Cache
+// Layer 1 (Rank R12): ImageBitmap Mipmap Pyramid & VRAM-Bounded LRU Cache
 // Strictly imports only ./state.js (R10). Never imports storage.js or upward canvas modules.
 
 import { callHook, hasHook } from './state.js';

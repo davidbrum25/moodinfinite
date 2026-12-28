@@ -1,4 +1,4 @@
-// Layer 4 (Rank R41) — Application Entry Point (Zero Top-Level Await)
+// Layer 4 (Rank R41): Application Entry Point (Zero Top-Level Await)
 // Runs synchronous DOM/bridge/hook/i18n/listener wiring immediately, then completes async workspace boot cleanly.
 
 import { initI18n, t } from './i18n.js';

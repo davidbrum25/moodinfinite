@@ -1,5 +1,5 @@
 /**
- * Moodinfinite — Google Drive Cloud Sync
+ * Moodinfinite: Google Drive Cloud Sync
  * =======================================
  * Uses Google Identity Services (token-based flow) + Drive REST API v3.
  * Requires a GCP Client ID embedded below (public / non-secret for browser flows).
@@ -1968,9 +1968,9 @@ const CloudSync = (() => {
         'signed-out': 'Sign in to sync Moodprompts with Google Drive',
         'synced': 'Moodprompts synced with Google Drive',
         'syncing': 'Syncing Moodprompts with Google Drive…',
-        'pending': 'Unsaved Moodprompts changes — syncing to Drive…',
-        'offline': 'Offline — Moodprompts changes saved locally and queued for Drive',
-        'error': 'Moodprompts Drive sync error — click to retry',
+        'pending': 'Unsaved Moodprompts changes, syncing to Drive…',
+        'offline': 'Offline. Moodprompts changes saved locally and queued for Drive',
+        'error': 'Moodprompts Drive sync error, click to retry',
     };
 
     const MP_SYNC_I18N_KEYS = {
@@ -2544,7 +2544,7 @@ const CloudSync = (() => {
                 textEl.textContent = _ct('syncSignInPrompt', null, 'Sign in to sync with Google Drive.');
             } else if (state === 'paused') {
                 textEl.textContent = _suspendReason === 'offline'
-                    ? _ct('syncOfflineStatus', null, 'Offline — auto-sync paused')
+                    ? _ct('syncOfflineStatus', null, 'Offline, auto-sync paused')
                     : _ct('syncTabHiddenStatus', null, 'Auto-sync paused (tab hidden)');
             } else {
                 textEl.textContent = _ct('cloudSyncedStatus', null, 'Cloud Synced');
@@ -2974,7 +2974,7 @@ const CloudSync = (() => {
         window.MoodMetrics?.refreshAdminMenu?.(_accessToken);
     }
 
-    // Loads the storage meter — cached in memory for 5 min to avoid redundant API calls
+    // Loads the storage meter (cached in memory for 5 min to avoid redundant API calls)
     async function _loadStorageMeter(forceRefresh = false) {
         const storageMeter = document.getElementById('cloud-menu-storage');
         if (!storageMeter || !_isTokenValid()) return;

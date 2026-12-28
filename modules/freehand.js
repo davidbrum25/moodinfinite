@@ -1,4 +1,4 @@
-// Layer 1 (Rank R10) — Velocity-Sensitive Calligraphic Freehand Engine & Path Cache (0 Imports)
+// Layer 1 (Rank R10): Velocity-Sensitive Calligraphic Freehand Engine & Path Cache (0 Imports)
 
 export const DEFAULT_STROKE_WIDTH = 6;
 

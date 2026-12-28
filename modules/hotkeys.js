@@ -1,4 +1,4 @@
-// Layer 0 (Rank R0) — Centralized Hotkey Registry & Blender-Style Command Metadata
+// Layer 0 (Rank R0): Centralized Hotkey Registry & Blender-Style Command Metadata
 // Zero imports so every module (search-palette, canvas-interact, layers-frames, board-productivity) can share one source of truth.
 
 export function isMacPlatform() {
@@ -80,6 +80,7 @@ export const MOODINFINITE_SHORTCUTS = Object.freeze({
     selectAll: 'Ctrl+A',
     invertSelection: 'Ctrl+I',
     copyItems: 'Ctrl+C',
+    copySelectionClipboard: 'Ctrl+Shift+C',
     cutItems: 'Ctrl+X',
     duplicate: 'Ctrl+D',
     undo: 'Ctrl+Z',
@@ -92,7 +93,7 @@ export const MOODINFINITE_SHORTCUTS = Object.freeze({
     exportPng: 'Shift+S',
     exportSvg: 'Shift+E',
     copyClipboard: 'Shift+C',
-    bookmarkJump: '1–9',
+    bookmarkJump: '1-9',
 });
 
 /**
@@ -461,8 +462,8 @@ export const PALETTE_TOOL_COMMANDS = Object.freeze([
         action: 'action:toggle-bookmarks',
         title: 'Camera Bookmarks Panel',
         titleEs: 'Marcadores de Cámara',
-        subtitle: 'Save & jump (1–9) to key zones of the board',
-        subtitleEs: 'Guardar y saltar (1–9) a vistas clave del tablero',
+        subtitle: 'Save & jump (1-9) to key zones of the board',
+        subtitleEs: 'Guardar y saltar (1-9) a vistas clave del tablero',
         keywords: 'camera bookmarks views jump marcadores camara vistas',
         shortcut: 'Shift+B',
         icon: 'lucide:bookmark',
@@ -624,6 +625,19 @@ export const PALETTE_TOOL_COMMANDS = Object.freeze([
         icon: 'lucide:copy',
         readOnlySafe: true,
         boardType: 'any',
+    },
+    {
+        id: 'action:copy-selection-clipboard',
+        action: 'action:copy-selection-clipboard',
+        title: 'Copy Selection to Clipboard',
+        titleEs: 'Copiar Selección al Portapapeles',
+        subtitle: 'Copy selected element(s) as PNG to system clipboard',
+        subtitleEs: 'Copiar elementos seleccionados como PNG al portapapeles',
+        keywords: 'copy selection clipboard image png element copiar seleccion portapapeles',
+        shortcut: 'Ctrl+Shift+C',
+        icon: 'lucide:clipboard-copy',
+        readOnlySafe: true,
+        boardType: 'moodinfinite',
     },
     {
         id: 'action:auto-arrange',

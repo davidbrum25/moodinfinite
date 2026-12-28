@@ -1,4 +1,4 @@
-// Layer 3 (Rank R31) — Moodflow (Storyflow) Board Engine, Animatic, Fullscreen, Sketch, Exports & Undo/Redo
+// Layer 3 (Rank R31): Moodflow (Storyflow) Board Engine, Animatic, Fullscreen, Sketch, Exports & Undo/Redo
 // Imports strictly <= R20 (color-utils, i18n, state, ui-modals, storage, history, projects). Zero canvas-* imports.
 
 import { MOODFLOW_EXPORT_THEME, moodflowHexToRgb } from './color-utils.js';

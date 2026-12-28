@@ -1,4 +1,4 @@
-// Layer 2 (Rank R21) — Global Moodprompts Sidepanel, 2026 AI Providers, Editable Combobox,
+// Layer 2 (Rank R21): Global Moodprompts Sidepanel, 2026 AI Providers, Editable Combobox,
 // 4-Path Legacy Migration, Multi-Version Diff History, Bridges & Legacy Share Viewer.
 // Imports ONLY R0 (color-utils, i18n) and R1 (state, ui-modals, storage, history). Zero upward imports.
 
@@ -3759,7 +3759,7 @@ export function importLegacyMoodpromptData(data, opts = {}) {
         } else {
             const existingVal = store.variables[key] == null ? '' : String(store.variables[key]);
             if (existingVal === val) {
-                // Identical value — no conflict
+                // Identical value: no conflict
                 continue;
             }
             if (existingVal === '' && val !== '') {

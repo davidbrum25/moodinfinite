@@ -1,4 +1,4 @@
-// Layer 4 (Rank R40) — Global Window Compatibility Bridge (190+ Symbols + Namespaces + Spy Cells)
+// Layer 4 (Rank R40): Global Window Compatibility Bridge (190+ Symbols + Namespaces + Spy Cells)
 // Imports Layer 0..3 modules cleanly (strictly acyclic DAG) and bridges live state, RO refs, spyable cells, and helpers onto window.
 
 import {
@@ -254,6 +254,7 @@ import {
     toggleCommandPalette,
 } from './search-palette.js';
 import {
+    copySelectionToClipboard,
     copyToClipboard,
     exportBoardAsSvg,
     exportSelectionAsPng,
@@ -297,6 +298,7 @@ import {
     resetImageCrop,
     setActiveGizmo,
     setCurrentTool,
+    shouldSuppressMiddleClickPaste,
     showLinkInputModal,
     startMovingGenNode,
     stepVideoFrame,
@@ -683,7 +685,8 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         openCommandPalette,
         toggleCommandPalette,
 
-        // canvas-export.js (5)
+        // canvas-export.js (6)
+        copySelectionToClipboard,
         copyToClipboard,
         exportBoardAsSvg,
         exportSelectionAsPng,
@@ -725,6 +728,7 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         resetImageCrop,
         setActiveGizmo,
         setCurrentTool,
+        shouldSuppressMiddleClickPaste,
         showLinkInputModal,
         startMovingGenNode,
         stepVideoFrame,

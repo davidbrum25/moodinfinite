@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#121110">
     <meta name="color-scheme" content="dark">
-    <title>Privacy Policy / Política de Privacidad — Moodinfinite</title>
+    <title>Privacy Policy / Política de Privacidad · Moodinfinite</title>
     <link rel="icon" type="image/png" href="_branding/_png/moodinfinite__Iso_small.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -454,7 +454,7 @@
                 <li><strong>Optional Persistent Sign-In (<code>HttpOnly</code> Cookie):</strong> When persistent Google Drive sessions are enabled on the deployment, your opaque session identifier is stored in an <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie (<code>mood_oauth_session</code>, scoped to <code>/api/auth</code>, <code>Secure</code> over HTTPS) inaccessible to client JavaScript, while your OAuth refresh token is encrypted using AES-256-GCM (with a dedicated encryption key) in Cloudflare D1 (<code>oauth_sessions</code>) solely so you stay signed in across browser restarts. Clicking <em>Sign Out</em> clears the cookie, deletes the session record, and revokes the Google refresh token once no other active device session shares it.</li>
             </ul>
 
-            <h2>3. Google API Services User Data Policy — Limited Use Disclosure</h2>
+            <h2>3. Google API Services User Data Policy: Limited Use Disclosure</h2>
             <div class="highlight-callout">
                 <p><strong>Moodinfinite's use and transfer to any other app of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements.</strong></p>
                 <p style="margin-top: 0.5rem; font-size: 0.88rem;">Read the full policy at: <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">https://developers.google.com/terms/api-services-user-data-policy</a></p>
@@ -476,7 +476,7 @@
             <h3>Shared Links &amp; Client Approvals (Optional)</h3>
             <ul>
                 <li><strong>Board Storage Remains in Google Drive:</strong> When you create a shared link, your <code>.mood</code> board or <code>.moodbundle</code> multi-board project package remains in your own Google Drive with view-only link permission applied strictly while the share is active. When you revoke a link, Moodinfinite deletes the share's active status in D1 and attempts to remove the public link permission in Google Drive automatically; if that Drive permission call fails (for example due to network interruption or an expired token), Moodinfinite warns you explicitly with a retry button so you can verify or remove public sharing directly in Google Drive.</li>
-                <li><strong>Server-Side <code>genMeta</code> Stripping:</strong> Before serving or caching any shared <code>.mood</code> or <code>.moodbundle</code> archive through <code>/api/share/:id/file</code>, our Pages Function strips AI generation metadata (<code>genMeta</code> — prompts, negative prompts, models, seeds, LoRAs, tool notes) server-side prior to writing to Cloudflare Edge Cache (10-minute TTL), ensuring stripped metadata never travels over the network to guests.</li>
+                <li><strong>Server-Side <code>genMeta</code> Stripping:</strong> Before serving or caching any shared <code>.mood</code> or <code>.moodbundle</code> archive through <code>/api/share/:id/file</code>, our Pages Function strips AI generation metadata (<code>genMeta</code>: prompts, negative prompts, models, seeds, LoRAs, tool notes) server-side prior to writing to Cloudflare Edge Cache (10-minute TTL), ensuring stripped metadata never travels over the network to guests.</li>
                 <li><strong>Metadata in Cloudflare D1:</strong> Only share configuration metadata (random short link slug, Drive file ID, board type, access mode, optional salted PBKDF2 PIN hash, and aggregate round state in <code>shares</code>) plus client approval reviews (reviewer name, optional contact, decision, optional comment, and round number in <code>share_reviews</code>) are stored in Cloudflare D1.</li>
                 <li><strong>Private Review Comments:</strong> Full review comments are visible only to the authenticated board owner. Guests opening a shared link do not receive access to other guests' comments or to stripped generation metadata (<code>genMeta</code>).</li>
             </ul>
@@ -575,7 +575,7 @@
                 <li><strong>Sesión persistente opcional (Cookie <code>HttpOnly</code>):</strong> Cuando el despliegue tiene habilitada la sesión persistente de Google Drive, el identificador opaco de sesión se guarda en una cookie <code>HttpOnly</code> y <code>SameSite=Lax</code> (<code>mood_oauth_session</code>, restringida a <code>/api/auth</code> y con atributo <code>Secure</code> en HTTPS) inaccesible desde JavaScript del cliente, mientras tu refresh token OAuth se cifra con AES-256-GCM (mediante una clave de cifrado dedicada) en Cloudflare D1 (<code>oauth_sessions</code>) únicamente para mantener tu sesión iniciada al reiniciar el navegador. Al hacer clic en <em>Sign Out</em> se limpia la cookie, se elimina el registro de sesión y se revoca el token en Google cuando ninguna otra sesión activa en otro dispositivo lo comparte.</li>
             </ul>
 
-            <h2>3. Política de datos del usuario de los servicios API de Google — Cláusula de Uso Limitado</h2>
+            <h2>3. Política de datos del usuario de los servicios API de Google: Cláusula de Uso Limitado</h2>
             <div class="highlight-callout">
                 <p><strong>Moodinfinite's use and transfer to any other app of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements.</strong></p>
                 <p style="margin-top: 0.5rem; font-size: 0.9rem; color: var(--text-body);"><em>Traducción: El uso y transferencia por parte de Moodinfinite a cualquier otra aplicación de la información recibida a través de las APIs de Google se apegará a la Política de Datos de Usuario de los Servicios de las APIs de Google, incluidos los requisitos de Uso Limitado.</em></p>

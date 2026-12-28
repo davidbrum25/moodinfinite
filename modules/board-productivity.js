@@ -1,5 +1,5 @@
-// Layer 3 (Rank R34) — Nolënor-Inspired Productivity & Collaboration Workflows
-// Portals (W), Camera Bookmarks (Shift+B, 1–9), Named Local Snapshots (Y),
+// Layer 3 (Rank R34): Nolënor-Inspired Productivity & Collaboration Workflows
+// Portals (W), Camera Bookmarks (Shift+B, 1-9), Named Local Snapshots (Y),
 // Typed Tables (Shift+T), Offline PDF Cards (U), Local Voice Notes (Shift+R),
 // and Anchored (x, y) Share Comments (Shift+K).
 
@@ -257,7 +257,7 @@ export function openPortalItem(item) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// 2. Camera Bookmarks (Shift+B, 1–9 jump)
+// 2. Camera Bookmarks (Shift+B, 1-9 jump)
 // ═════════════════════════════════════════════════════════════════════════════
 
 function _getBoardBookmarks(proj = getActiveProject()) {
@@ -414,7 +414,7 @@ export function deleteCameraBookmark(id) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// 3. Named Local Snapshots (Y) — Undoable Restore
+// 3. Named Local Snapshots (Y): Undoable Restore
 // ═════════════════════════════════════════════════════════════════════════════
 
 function _getBoardSnapshots(proj = getActiveProject()) {
@@ -1384,7 +1384,7 @@ function _syncVoiceRecorderUi(recording, statusText = '') {
     if (stage) stage.classList.toggle('is-recording', recording);
     if (hintEl) {
         hintEl.textContent = recording
-            ? (t('voiceHintRecording') || 'Speak into your microphone — click stop when finished')
+            ? (t('voiceHintRecording') || 'Speak into your microphone, click stop when finished')
             : (t('voiceHintIdle') || 'Press record to capture a local voice note');
     }
     if (timerEl && !recording) timerEl.textContent = '00:00';

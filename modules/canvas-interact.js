@@ -1,4 +1,4 @@
-// Layer 3 (Rank R33) — Canvas Pointer/Keyboard/Touch Interaction, Editing, Clipboard & Overlays
+// Layer 3 (Rank R33): Canvas Pointer/Keyboard/Touch Interaction, Editing, Clipboard & Overlays
 // Strictly imports only <= R32 (color-utils, state, ui-modals, storage, history, projects, bundle, canvas-core, canvas-export).
 
 import { t } from './i18n.js';
@@ -158,6 +158,7 @@ import {
 } from './canvas-widgets.js';
 import { isVideoPlayButtonHit } from './canvas-render.js';
 import {
+    copySelectionToClipboard,
     copyToClipboard,
     saveAsPng,
     setupCanvasExportListeners,
@@ -173,6 +174,19 @@ let _hoveredLinkItem = null;
 let _panVel = null;
 let _lastMoveSnap = null;
 let _cropDragState = null;
+let _isMiddleMouseDown = false;
+let _lastMiddleMouseAt = -Infinity;
+let _lastKeyboardPasteAt = -Infinity;
+const MIDDLE_PASTE_GUARD_MS = 400;
+
+export function shouldSuppressMiddleClickPaste(now = _nowMs()) {
+    const activeOrRecentMiddle = _isMiddleMouseDown || (now - _lastMiddleMouseAt) < MIDDLE_PASTE_GUARD_MS;
+    if (!activeOrRecentMiddle) return false;
+    if (_lastKeyboardPasteAt > _lastMiddleMouseAt && (now - _lastKeyboardPasteAt) < 600) {
+        return false;
+    }
+    return true;
+}
 
 function _collectIdsIntoSet(item, outIds) {
     if (!item || typeof item !== 'object') return;
@@ -1990,6 +2004,9 @@ export function handleKeyDown(e) {
     if (e.key === 'Control' || e.key === 'Meta') {
         updateCursor(e);
     }
+    if (e.key === 'Alt' && state.isMovingItems) {
+        e.preventDefault();
+    }
 
     const key = e.key.toLowerCase();
     const mod = e.ctrlKey || e.metaKey;
@@ -2112,6 +2129,10 @@ export function handleKeyDown(e) {
     }
 
     if (!activeProject || activeProject.type !== 'moodinfinite') return;
+    if (shouldSuppressMiddleClickPaste()) {
+        if (e && e.preventDefault) e.preventDefault();
+        return;
+    }
 
     if (state.selectedItems.length === 1 && state.selectedItems[0] && state.selectedItems[0].type === 'moodtone' && !mod && !e.altKey && typeof window !== 'undefined' && window.MoodtoneNodeManager) {
         const mtNode = state.selectedItems[0];
@@ -2161,7 +2182,7 @@ export function handleKeyDown(e) {
     }
 
     if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey) {
-        if (state.selectedItems.length === 1 && (state.selectedItems[0].type === 'box' || state.selectedItems[0].type === 'circle') && !state.selectedItems[0].isPinned) {
+        if (state.selectedItems.length === 1 && (state.selectedItems[0].type === 'box' || state.selectedItems[0].type === 'circle' || state.selectedItems[0].type === 'frame') && !state.selectedItems[0].isPinned) {
             e.preventDefault();
             editText(state.selectedItems[0]);
             return;
@@ -2172,6 +2193,7 @@ export function handleKeyDown(e) {
     if (!mod && e.altKey && !e.shiftKey && key === 'g') { e.preventDefault(); setCurrentTool('grid'); return; }
     if (mod && !e.altKey) {
         if (e.shiftKey && key === 'a') { e.preventDefault(); autoAlignSelection(); return; }
+        if (e.shiftKey && key === 'c') { if (state.selectedItems.length > 0) { e.preventDefault(); copySelectionToClipboard(); } return; }
         if (e.shiftKey && key === 'g') { e.preventDefault(); ungroupSelectedItems(); return; }
         if (e.shiftKey && key === 'o') { e.preventDefault(); groupOrderedItems(); return; }
         if (!e.shiftKey && key === 'a') { e.preventDefault(); state.selectedItems = [...state.items]; updateSelectionToolbar(); updateLeftBarState(); return; }
@@ -2284,6 +2306,9 @@ export function handleKeyUp(e) {
     if (e.key === 'Control' || e.key === 'Meta') {
         updateCursor(e);
     }
+    if (e.key === 'Alt' && state.isMovingItems) {
+        e.preventDefault();
+    }
     if (e.key === 'Shift' && isTabSwitcherOpen) {
         executeTabSwitch();
     }
@@ -2332,7 +2357,7 @@ export function onDoubleClick(e) {
         callHook('jumpToGanttTask', o.ganttLink);
         return;
     }
-    if (o && (o.type === 'text' || o.type === 'comment' || o.type === 'box' || o.type === 'circle') && !o.isPinned) {
+    if (o && (o.type === 'text' || o.type === 'comment' || o.type === 'box' || o.type === 'circle' || o.type === 'frame') && !o.isPinned) {
         editText(o);
         return;
     }
@@ -3897,8 +3922,10 @@ export function onMouseMove(e) {
         const deltaY = worldPos.y - state.moveStart.y;
         const ctrlSnap = Boolean(e.ctrlKey || e.metaKey);
         const shiftLock = Boolean(e.shiftKey);
+        const altToggleSnap = Boolean(e.altKey);
+        const effectiveSnapToGrid = altToggleSnap ? !state.snapToGrid : state.snapToGrid;
         state.axisLockActive = shiftLock;
-        syncSnapIndicator(true, { ctrlKey: ctrlSnap, shiftKey: shiftLock });
+        syncSnapIndicator(true, { ctrlKey: ctrlSnap, shiftKey: shiftLock, altKey: altToggleSnap });
 
         let currentDeltaX = deltaX;
         let currentDeltaY = deltaY;
@@ -3948,7 +3975,7 @@ export function onMouseMove(e) {
                 const res = computeMoveSnap(candBox, targets, state.cameraZoom || 1, {
                     axisLock,
                     gridSize: state.gridSize,
-                    useGridFallback: state.snapToGrid,
+                    useGridFallback: effectiveSnapToGrid,
                     prevSnap: _lastMoveSnap,
                 });
                 currentDeltaX += res.dx;
@@ -3957,7 +3984,7 @@ export function onMouseMove(e) {
                 if (Array.isArray(res.guides)) guides.push(...res.guides);
             } else {
                 _lastMoveSnap = null;
-                if (state.snapToGrid) {
+                if (effectiveSnapToGrid) {
                     const anchor = movableItems[0];
                     if (axisLock !== 'y') {
                         const snappedX = Math.round((anchor.originalX + currentDeltaX) / state.gridSize) * state.gridSize;
@@ -4299,6 +4326,9 @@ export function onContextMenu(e) {
     const canConnect = state.selectedItems.length === 1 && !['connector', 'stroke', 'measure'].includes(state.selectedItems[0].type);
     if (dom.contextConnectBtn) dom.contextConnectBtn.style.display = canConnect ? 'flex' : 'none';
 
+    if (dom.contextCopySelectionBtn) {
+        dom.contextCopySelectionBtn.style.display = state.selectedItems.length > 0 ? 'flex' : 'none';
+    }
     if (dom.contextExportSelectionBtn) {
         dom.contextExportSelectionBtn.style.display = state.selectedItems.length > 0 ? 'flex' : 'none';
     }
@@ -4333,6 +4363,10 @@ export function handlePaste(e) {
     if (isTextEntryTarget(focus)) return;
 
     if (!activeProject || activeProject.type !== 'moodinfinite') return;
+    if (shouldSuppressMiddleClickPaste()) {
+        if (e && e.preventDefault) e.preventDefault();
+        return;
+    }
 
     const text = e.clipboardData
         ? (e.clipboardData.getData('text/plain') || e.clipboardData.getData('text') || '')
@@ -5623,12 +5657,22 @@ export function updateSelectionToolbar() {
         const isVideo = state.selectedItems.length === 1 && state.selectedItems[0].type === 'video';
         const isAllVideos = state.selectedItems.length > 0 && state.selectedItems.every((item) => item && item.type === 'video');
         const isImage = state.selectedItems.length === 1 && state.selectedItems[0].type === 'image';
+        const isFrame = state.selectedItems.length === 1 && state.selectedItems[0].type === 'frame';
         if (isAllVideos && state.activeGizmo === 'rotate') state.activeGizmo = null;
         if (dom.videoToolsContainer) dom.videoToolsContainer.style.display = isVideo ? 'flex' : 'none';
         if (dom.imageCaptionContainer) {
             dom.imageCaptionContainer.style.display = isImage ? 'flex' : 'none';
             if (isImage && dom.imageCaptionInput && typeof document !== 'undefined' && document.activeElement !== dom.imageCaptionInput) {
                 dom.imageCaptionInput.value = state.selectedItems[0].caption || '';
+            }
+        }
+        if (dom.frameTitleContainer) {
+            dom.frameTitleContainer.style.display = isFrame ? 'flex' : 'none';
+            if (isFrame && dom.frameTitleInput) {
+                if (typeof document !== 'undefined' && document.activeElement !== dom.frameTitleInput) {
+                    dom.frameTitleInput.value = state.selectedItems[0].title || '';
+                }
+                dom.frameTitleInput.disabled = Boolean(state.selectedItems[0].isPinned);
             }
         }
         if (isVideo && state.selectedItems[0].video) {
@@ -5689,6 +5733,7 @@ export function updateSelectionToolbar() {
             countBadge.textContent = String(state.selectedItems.length);
         }
         if (dom.duplicateSelectionBtn) dom.duplicateSelectionBtn.style.display = state.selectedItems.length > 0 ? 'flex' : 'none';
+        if (dom.copySelectionClipboardBtn) dom.copySelectionClipboardBtn.style.display = state.selectedItems.length > 0 ? 'flex' : 'none';
         if (dom.exportSelectionPngBtn) dom.exportSelectionPngBtn.style.display = (state.selectedItems.length > 0 && !isVideo) ? 'flex' : 'none';
 
         const selRegenBtn = typeof document !== 'undefined' ? document.getElementById('sel-ai-regenerate-btn') : null;
@@ -5726,6 +5771,7 @@ export function updateSelectionToolbar() {
             if (dom.groupBtn) dom.groupBtn.style.display = 'none';
             if (dom.groupOrderedBtn) dom.groupOrderedBtn.style.display = 'none';
             if (dom.ungroupBtn) dom.ungroupBtn.style.display = 'none';
+            if (dom.copySelectionClipboardBtn) dom.copySelectionClipboardBtn.style.display = isMoodtone ? 'flex' : 'none';
             if (dom.exportSelectionPngBtn) dom.exportSelectionPngBtn.style.display = isMoodtone ? 'flex' : 'none';
             if (selRegenBtn) selRegenBtn.style.display = 'none';
             if (dom.pinBtn) dom.pinBtn.style.display = isConnector ? 'none' : 'flex';
@@ -5748,6 +5794,7 @@ export function updateSelectionToolbar() {
         const countBadge = typeof document !== 'undefined' ? document.getElementById('selection-count-badge') : null;
         if (countBadge) countBadge.style.display = 'none';
         if (dom.duplicateSelectionBtn) dom.duplicateSelectionBtn.style.display = 'none';
+        if (dom.copySelectionClipboardBtn) dom.copySelectionClipboardBtn.style.display = 'none';
         if (dom.exportSelectionPngBtn) dom.exportSelectionPngBtn.style.display = 'none';
         if (dom.itemColorToolContainer) dom.itemColorToolContainer.style.display = 'none';
         if (dom.textToolsContainer) dom.textToolsContainer.style.display = 'none';
@@ -5762,6 +5809,7 @@ export function updateSelectionToolbar() {
         if (dom.videoToolsContainer) dom.videoToolsContainer.style.display = 'none';
         if (dom.linkToolsContainer) dom.linkToolsContainer.style.display = 'none';
         if (dom.imageCaptionContainer) dom.imageCaptionContainer.style.display = 'none';
+        if (dom.frameTitleContainer) dom.frameTitleContainer.style.display = 'none';
         _syncGanttLinkToolbarButton();
         _syncProSelectionToolbarButtons();
         state.activeGizmo = null;
@@ -6183,6 +6231,44 @@ export function editText(e) {
         if (dom.noteTitleInput) dom.noteTitleInput.focus();
         return;
     }
+    if (e.type === 'frame') {
+        state.currentlyEditingText = e;
+        const pos = worldToScreen({ x: e.x, y: e.y });
+        const zoom = state.cameraZoom || 1;
+        const color = (typeof e.color === 'string' && e.color) ? e.color : (state.accentColor || '#D4A359');
+        const textColor = getDarkMineralInk(color);
+        const editorW = Math.max(140, Math.min(Math.abs((e.width || 300) * zoom), 360));
+        if (dom.textEditor) {
+            Object.assign(dom.textEditor.style, {
+                display: 'block',
+                left: `${pos.x}px`,
+                top: `${pos.y}px`,
+                width: `${editorW}px`,
+                height: '24px',
+                transform: `rotate(${e.rotation || 0}rad)`,
+                transformOrigin: 'top left',
+                color: textColor,
+                backgroundColor: color,
+                borderRadius: '0px',
+                padding: '3px 8px',
+                fontSize: '12px',
+                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                textAlign: 'left',
+                fontWeight: '700',
+                fontStyle: 'normal',
+                lineHeight: '1.4',
+            });
+            dom.textEditor.placeholder = 'Frame title...';
+            dom.textEditor.value = e.title == null ? '' : String(e.title);
+            dom.textEditor.focus();
+            dom.textEditor.select();
+        }
+        state.selectedItems = [];
+        updateSelectionToolbar();
+        updateLeftBarState();
+        requestUpdate();
+        return;
+    }
     if (e.type === 'box' || e.type === 'circle') {
         state.currentlyEditingText = e;
         state.hoveredFlowNode = null;
@@ -6328,7 +6414,13 @@ export function finishEditingText() {
             }
             const e = state.currentlyEditingText;
             const rawVal = dom.textEditor ? dom.textEditor.value : '';
-            if (e.type === 'box' || e.type === 'circle') {
+            if (e.type === 'frame') {
+                const nextTitle = rawVal.replace(/\r?\n/g, ' ').trim();
+                e.title = nextTitle || 'Frame';
+                e._isDirty = true;
+                delete e._cachedBox;
+                callHook('syncLayersPanelIfOpen');
+            } else if (e.type === 'box' || e.type === 'circle') {
                 e.text = rawVal.trim();
             } else {
                 e.text = rawVal.trim() || (e.type === 'comment' ? 'Note...' : 'Type...');
@@ -6356,7 +6448,7 @@ export function finishEditingText() {
                 state.currentlyEditingText.items = listItems;
                 state.currentlyEditingText.title = title;
                 updateTextListDimensions(state.currentlyEditingText);
-            } else if (e.type !== 'box' && e.type !== 'circle') {
+            } else if (e.type !== 'box' && e.type !== 'circle' && e.type !== 'frame') {
                 const ctx = _ctx2d();
                 const zoom = state.cameraZoom || 1;
                 const t = e.fontStyle || 'normal', o = e.fontWeight || 'bold', a = e.fontFamily || 'Nunito';
@@ -7119,6 +7211,51 @@ export function setupCanvasInteractListeners() {
         });
     }
 
+    if (dom.frameTitleInput) {
+        let frameTitleEditOpen = false;
+        dom.frameTitleInput.addEventListener('focus', () => {
+            frameTitleEditOpen = false;
+        });
+        dom.frameTitleInput.addEventListener('input', () => {
+            if (state.selectedItems.length !== 1 || state.selectedItems[0].type !== 'frame') return;
+            const frame = state.selectedItems[0];
+            if (frame.isPinned) return;
+            if (!frameTitleEditOpen) {
+                saveStateForUndo();
+                frameTitleEditOpen = true;
+            }
+            frame.title = dom.frameTitleInput.value;
+            frame._isDirty = true;
+            delete frame._cachedBox;
+            markBoardDirty(state.activeProjectId);
+            callHook('syncLayersPanelIfOpen');
+            scheduleAutoSave();
+            requestUpdate();
+        });
+        dom.frameTitleInput.addEventListener('change', () => {
+            if (state.selectedItems.length !== 1 || state.selectedItems[0].type !== 'frame') return;
+            const frame = state.selectedItems[0];
+            if (frame.isPinned) return;
+            frame.title = dom.frameTitleInput.value.trim() || 'Frame';
+            dom.frameTitleInput.value = frame.title;
+            frame._isDirty = true;
+            delete frame._cachedBox;
+            saveStateForUndo();
+            callHook('syncLayersPanelIfOpen');
+            requestUpdate();
+            frameTitleEditOpen = false;
+        });
+        dom.frameTitleInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+                e.preventDefault();
+                dom.frameTitleInput.blur();
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                dom.frameTitleInput.blur();
+            }
+        });
+    }
+
     const addMoodtoneBtn = document.getElementById('add-moodtone-btn');
     if (addMoodtoneBtn) {
         addMoodtoneBtn.addEventListener('click', () => {
@@ -7187,10 +7324,12 @@ export function setupCanvasInteractListeners() {
         });
         canvas.addEventListener('pointerup', (e) => {
             if (e.button !== 1) return;
+            e.preventDefault();
             endCanvasPan();
             setPointerHeldFromEvent(e);
         });
         const handleGlobalPointerCancel = (e) => {
+            _isMiddleMouseDown = false;
             endCanvasPan();
             state.pointerHeld = false;
             if (state.isLaserDrawing) {
@@ -7224,22 +7363,69 @@ export function setupCanvasInteractListeners() {
 
     if (typeof window !== 'undefined') {
         window.addEventListener('resize', resizeCanvas);
+        window.addEventListener('pointerdown', (e) => {
+            if (e.button === 1) {
+                _isMiddleMouseDown = true;
+                _lastMiddleMouseAt = _nowMs();
+                if (!isTextEntryTarget(e.target)) e.preventDefault();
+            }
+        }, true);
+        window.addEventListener('pointerup', (e) => {
+            if (e.button === 1) {
+                _isMiddleMouseDown = false;
+                _lastMiddleMouseAt = _nowMs();
+                if (!isTextEntryTarget(e.target)) e.preventDefault();
+            }
+        }, true);
+        window.addEventListener('keydown', (e) => {
+            const k = (e.key || '').toLowerCase();
+            if (((e.ctrlKey || e.metaKey) && !e.altKey && k === 'v') ||
+                (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Insert')) {
+                _lastKeyboardPasteAt = _nowMs();
+                if (!_isMiddleMouseDown) _lastMiddleMouseAt = -Infinity;
+            }
+        }, true);
+        window.addEventListener('paste', (e) => {
+            const focus = typeof document !== 'undefined' ? document.activeElement : null;
+            if (isTextEntryTarget(focus) || isTextEntryTarget(e.target)) return;
+            if (shouldSuppressMiddleClickPaste()) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            }
+        }, true);
         window.addEventListener('paste', handlePaste);
-        window.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }, true);
+        window.addEventListener('mousedown', (e) => {
+            if (e.button === 1) {
+                _isMiddleMouseDown = true;
+                _lastMiddleMouseAt = _nowMs();
+                if (!isTextEntryTarget(e.target)) e.preventDefault();
+            }
+        }, true);
         window.addEventListener('mouseup', (e) => {
             if (e.button === 1 || (e.button === 0 && state.isDragging && !state.isMovingItems && !state.isDrawing && !state.isSelectingBox && !state.isTransforming && !state.isTransformingArrow)) {
-                if (e.button === 1) e.preventDefault();
+                if (e.button === 1) {
+                    _isMiddleMouseDown = false;
+                    _lastMiddleMouseAt = _nowMs();
+                    if (!isTextEntryTarget(e.target)) e.preventDefault();
+                }
                 endCanvasPan();
             } else if (e.button === 0 && e.target !== canvas && (state.isDraggingConnector || state.isSelectingBox || state.isMovingItems || state.isTransforming || state.isTransformingArrow || state.isDrawing || state.isRearrangingList)) {
                 onMouseUp(e);
             }
             setPointerHeldFromEvent(e);
         }, true);
-        window.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); }, true);
+        window.addEventListener('auxclick', (e) => {
+            if (e.button === 1) {
+                _isMiddleMouseDown = false;
+                _lastMiddleMouseAt = _nowMs();
+                if (!isTextEntryTarget(e.target)) e.preventDefault();
+            }
+        }, true);
         window.addEventListener('mousemove', (e) => {
             if (state.isDragging && ((e.buttons & 4) || (state.isSpacePressed && (e.buttons & 1)))) applyCanvasPan(e);
         }, true);
         window.addEventListener('blur', () => {
+            _isMiddleMouseDown = false;
             state.pointerHeld = false;
             state.isSpacePressed = false;
             _setSpacePanningClass(false);
@@ -7657,8 +7843,8 @@ export function setupCanvasInteractListeners() {
         dom.textEditor.addEventListener('blur', finishEditingText);
         dom.textEditor.addEventListener('input', autoResizeTextEditor);
         dom.textEditor.addEventListener('keydown', (e) => {
-            const commitBoxOrCircle = (e.key === 'Enter' && !e.shiftKey && state.currentlyEditingText && (state.currentlyEditingText.type === 'box' || state.currentlyEditingText.type === 'circle'));
-            if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) || (commitBoxOrCircle && !e.isComposing && e.keyCode !== 229)) {
+            const commitInline = (e.key === 'Enter' && !e.shiftKey && state.currentlyEditingText && (state.currentlyEditingText.type === 'box' || state.currentlyEditingText.type === 'circle' || state.currentlyEditingText.type === 'frame'));
+            if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) || (commitInline && !e.isComposing && e.keyCode !== 229)) {
                 e.preventDefault();
                 finishEditingText();
             }

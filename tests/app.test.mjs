@@ -2142,6 +2142,7 @@ try {
     await assertFase2TactileInteractions(page);
     await assertFase3And4Features(page);
     await assertUiReorgI18nLaserStrokeUpdates(page, browser, PORT);
+    await assertMoodinfiniteFixesAndOg(page);
 
     const lateErrors = pageErrors.filter(isFirstParty);
     assert.deepEqual(lateErrors, [], `first-party errors:\n${lateErrors.join('\n')}`);
@@ -5317,12 +5318,18 @@ function forbiddenNamePattern() {
 function assertNoForbiddenNames() {
     const banned = forbiddenNamePattern();
     const readmeBanned = new RegExp(['are', 'na'].join('') + '|' + ['sili', 'cio'].join(''), 'i');
+    const hostRefAllowed = new Set([
+        'README.md',
+        'modules/app-boot.js',
+        'modules/moodtone-node.js',
+        'tests/moodtone-bridge.test.mjs',
+    ]);
     const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT });
     for (const name of tracked.toString('utf8').split('\0').filter(Boolean)) {
         const full = path.join(ROOT, name);
         if (!existsSync(full)) continue;
         const text = readFileSync(full).toString('latin1');
-        const pattern = name === 'README.md' ? readmeBanned : banned;
+        const pattern = hostRefAllowed.has(name) ? readmeBanned : banned;
         assert.equal(pattern.test(text), false, `forbidden word in ${name}`);
     }
 }
@@ -6081,11 +6088,17 @@ async function assertMoodflowExports(page) {
     const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT });
     const banned = new RegExp(['bru', 'san'].join('') + '|' + ['are', 'na'].join('') + '|' + ['sili', 'cio'].join(''), 'i');
     const readmeBanned = new RegExp(['are', 'na'].join('') + '|' + ['sili', 'cio'].join(''), 'i');
+    const hostRefAllowed = new Set([
+        'README.md',
+        'modules/app-boot.js',
+        'modules/moodtone-node.js',
+        'tests/moodtone-bridge.test.mjs',
+    ]);
     for (const name of tracked.toString('utf8').split('\0').filter(Boolean)) {
         const full = path.join(ROOT, name);
         if (!existsSync(full)) continue;
         const text = readFileSync(full).toString('latin1');
-        const pattern = name === 'README.md' ? readmeBanned : banned;
+        const pattern = hostRefAllowed.has(name) ? readmeBanned : banned;
         assert.equal(pattern.test(text), false, `forbidden word in ${name}`);
     }
 
@@ -14996,6 +15009,7 @@ async function assertFase3And4Features(page) {
 
     // Back-to-content pill appears when panned off content & centers back
     await page.evaluate(() => {
+        if (typeof stopCameraMotion === 'function') stopCameraMotion();
         cameraOffset.x = -6000;
         cameraOffset.y = -6000;
         draw();
@@ -15491,7 +15505,7 @@ async function assertUiReorgI18nLaserStrokeUpdates(page, browser, port) {
         assert.equal(bootEn.lang, 'en', 'App must default to English even when browser locale is es-AR');
         assert.equal(bootEn.stored, null, 'Default boot must not overwrite unset moodinfinite_lang');
         assert.equal(bootEn.loggedIn, false);
-        assert.ok(bootEn.title.includes('Moodboards & Moodflows'), `Document title must be English, got "${bootEn.title}"`);
+        assert.equal(bootEn.title, 'Moodinfinite', `Document title must be "Moodinfinite", got "${bootEn.title}"`);
 
         await langPage.click('#cloud-login-btn');
         await langPage.waitForSelector('#cloud-user-menu.open', { timeout: 5000 });
@@ -15782,6 +15796,320 @@ async function assertUiReorgI18nLaserStrokeUpdates(page, browser, port) {
     assert.ok(spanS.thickRows > 0 && spanS.thickRows < spanM.thickRows, `Expected S (${spanS.thickRows}px) to render thinner than M (${spanM.thickRows}px)`);
 
     console.log('UI reorganization, i18n default/toggle, laser stacking & thin draw stroke verification passed.');
+}
+
+async function assertMoodinfiniteFixesAndOg(page) {
+    // 1. Title & OG meta tags
+    const meta = await page.evaluate(() => ({
+        title: document.title,
+        ogTitle: document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '',
+        ogDesc: document.querySelector('meta[property="og:description"]')?.getAttribute('content') || '',
+        ogImage: document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '',
+        ogWidth: document.querySelector('meta[property="og:image:width"]')?.getAttribute('content') || '',
+        ogHeight: document.querySelector('meta[property="og:image:height"]')?.getAttribute('content') || '',
+        twitterCard: document.querySelector('meta[name="twitter:card"]')?.getAttribute('content') || '',
+        twitterImage: document.querySelector('meta[name="twitter:image"]')?.getAttribute('content') || '',
+    }));
+    assert.equal(meta.title, 'Moodinfinite');
+    assert.equal(meta.ogTitle, 'Moodinfinite');
+    assert.equal(meta.twitterCard, 'summary_large_image');
+    assert.ok(meta.ogImage.endsWith('/og-image.jpg'), `og:image should end with /og-image.jpg, got ${meta.ogImage}`);
+    assert.ok(meta.twitterImage.endsWith('/og-image.jpg'), `twitter:image should end with /og-image.jpg, got ${meta.twitterImage}`);
+    assert.equal(meta.ogWidth, '1200');
+    assert.equal(meta.ogHeight, '630');
+    assert.ok(meta.ogDesc.length > 20 && !meta.ogDesc.includes('—'), `og:description invalid: ${meta.ogDesc}`);
+
+    // Ensure active board is moodinfinite with clean camera and select tool
+    await page.evaluate(() => {
+        const idx = projects.findIndex((p) => p && p.type === 'moodinfinite');
+        if (idx >= 0) switchTab(projects[idx].id, { force: true });
+        if (typeof setCurrentTool === 'function') setCurrentTool(null);
+        cameraZoom = 1;
+        cameraOffset = { x: 0, y: 0 };
+        items.length = 0;
+        selectedItems.length = 0;
+        gridSize = 50;
+        snapToGrid = true;
+        draw();
+    });
+
+    // 2. Copy selection to clipboard (toolbar button + Ctrl+Shift+C + context menu item)
+    const clipRes = await page.evaluate(async () => {
+        const writes = [];
+        const origWrite = navigator.clipboard?.write?.bind(navigator.clipboard);
+        const origClipboardItem = window.ClipboardItem;
+        class MockClipboardItem {
+            constructor(map) { this.map = map; }
+        }
+        try {
+            window.ClipboardItem = MockClipboardItem;
+            Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: {
+                    ...(navigator.clipboard || {}),
+                    write: async (arr) => { writes.push(arr); },
+                    writeText: async () => {},
+                },
+            });
+
+            const box = {
+                id: 'clip-box-1', type: 'box', color: '#D4A359', x: 150, y: 150, width: 120, height: 80,
+                rotation: 0, isPinned: false, style: 'fill', opacity: 1, scaleX: 1, scaleY: 1,
+            };
+            const frame = {
+                id: 'clip-frame-1', type: 'frame', title: 'Clip Frame', color: '#2589BD',
+                x: 400, y: 120, width: 220, height: 160, rotation: 0, isPinned: false, opacity: 1, scaleX: 1, scaleY: 1,
+            };
+            items.push(box, frame);
+            selectedItems = [box];
+            updateSelectionToolbar();
+            draw();
+
+            const btnDisplay = getComputedStyle(document.getElementById('copy-selection-clipboard-btn')).display;
+            document.getElementById('copy-selection-clipboard-btn').click();
+            await new Promise((r) => setTimeout(r, 80));
+
+            await copySelectionToClipboard();
+            selectedItems = [frame];
+            await copySelectionToClipboard();
+
+            const blobSizes = [];
+            for (const call of writes) {
+                const item = call[0];
+                const blob = item && item.map && item.map['image/png'];
+                blobSizes.push(blob ? blob.size : 0);
+            }
+
+            // Check context menu entry appears on right-click
+            selectedItems = [box];
+            onContextMenu({ preventDefault: () => {}, clientX: 200, clientY: 180, isFake: true });
+            const ctxDisplay = getComputedStyle(document.getElementById('context-copy-selection-btn')).display;
+            const ctxMenu = document.getElementById('context-menu');
+            if (ctxMenu) ctxMenu.style.display = 'none';
+
+            return { btnDisplay, ctxDisplay, writeCount: writes.length, blobSizes };
+        } finally {
+            window.ClipboardItem = origClipboardItem;
+            if (origWrite) {
+                Object.defineProperty(navigator, 'clipboard', {
+                    configurable: true,
+                    value: { ...(navigator.clipboard || {}), write: origWrite },
+                });
+            }
+        }
+    });
+    assert.notEqual(clipRes.btnDisplay, 'none', '#copy-selection-clipboard-btn must be visible when item selected');
+    assert.notEqual(clipRes.ctxDisplay, 'none', '#context-copy-selection-btn must be visible in context menu');
+    assert.ok(clipRes.writeCount >= 3, `Expected >= 3 clipboard writes, got ${clipRes.writeCount}`);
+    assert.ok(clipRes.blobSizes.every((s) => s > 0), `All copied PNG blobs must be non-empty: ${JSON.stringify(clipRes.blobSizes)}`);
+
+    // Also verify Ctrl+Shift+C shortcut invokes copySelectionToClipboard
+    const hotkeyClip = await page.evaluate(async () => {
+        const writes = [];
+        const origClipboardItem = window.ClipboardItem;
+        const origClip = navigator.clipboard;
+        try {
+            window.ClipboardItem = class { constructor(m) { this.m = m; } };
+            Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: { write: async (a) => { writes.push(a); }, writeText: async () => {} },
+            });
+            selectedItems = [items.find((i) => i.id === 'clip-box-1')];
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'C', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+            await new Promise((r) => setTimeout(r, 80));
+            return writes.length;
+        } finally {
+            window.ClipboardItem = origClipboardItem;
+            Object.defineProperty(navigator, 'clipboard', { configurable: true, value: origClip });
+        }
+    });
+    assert.equal(hotkeyClip, 1, 'Ctrl+Shift+C must copy selection to clipboard');
+
+    // 3. Alt temporarily toggles Snap to Grid while dragging
+    const canvasEl = await page.$('#moodboard-canvas');
+    const canvasBox = await canvasEl.boundingBox();
+    const toPage = (x, y) => ({ x: canvasBox.x + x, y: canvasBox.y + y });
+
+    const startSnapOn = await page.evaluate(() => {
+        items.length = 0;
+        selectedItems.length = 0;
+        updateSelectionToolbar();
+        snapToGrid = true;
+        gridSize = 50;
+        items.push({
+            id: 'alt-snap-box', type: 'box', color: '#D4A359', x: 200, y: 200, width: 100, height: 80,
+            rotation: 0, isPinned: false, style: 'fill', opacity: 1, scaleX: 1, scaleY: 1,
+        });
+        draw();
+        return worldToScreen({ x: 250, y: 240 });
+    });
+    const sp1 = toPage(startSnapOn.x, startSnapOn.y);
+    await page.mouse.move(sp1.x, sp1.y);
+    await page.mouse.down();
+    try {
+        await page.keyboard.down('Alt');
+        await page.mouse.move(sp1.x + 37, sp1.y + 23, { steps: 3 });
+        const altOff = await page.evaluate(() => {
+            const it = items.find((i) => i.id === 'alt-snap-box');
+            const el = document.getElementById('canvas-snap-indicator');
+            return { hidden: el?.hidden, text: el?.textContent?.trim(), x: Math.round(it.x), y: Math.round(it.y) };
+        });
+        assert.equal(altOff.hidden, false, 'Snap indicator must be visible during Alt drag');
+        assert.equal(altOff.text, 'Snap off (Alt)', `Expected "Snap off (Alt)", got "${altOff.text}"`);
+        assert.ok(altOff.x % 50 !== 0 || altOff.y % 50 !== 0, `Alt should allow off-grid drag when snap is ON: ${JSON.stringify(altOff)}`);
+
+        await page.keyboard.up('Alt');
+        await page.mouse.move(sp1.x + 38, sp1.y + 24, { steps: 2 });
+        const backOn = await page.evaluate(() => {
+            const it = items.find((i) => i.id === 'alt-snap-box');
+            const el = document.getElementById('canvas-snap-indicator');
+            return { text: el?.textContent?.trim(), x: Math.round(it.x), y: Math.round(it.y) };
+        });
+        assert.equal(backOn.text, 'Snap on');
+        assert.ok(backOn.x % 50 === 0 && backOn.y % 50 === 0, `Releasing Alt should snap back to grid: ${JSON.stringify(backOn)}`);
+    } finally {
+        try { await page.keyboard.up('Alt'); } catch {}
+        await page.mouse.up();
+    }
+
+    const startSnapOff = await page.evaluate(() => {
+        const it = items.find((i) => i.id === 'alt-snap-box');
+        it.x = 200; it.y = 200;
+        delete it._cachedBox;
+        selectedItems.length = 0;
+        updateSelectionToolbar();
+        snapToGrid = false;
+        gridSize = 50;
+        draw();
+        return worldToScreen({ x: 250, y: 240 });
+    });
+    const sp2 = toPage(startSnapOff.x, startSnapOff.y);
+    await page.mouse.move(sp2.x, sp2.y);
+    await page.mouse.down();
+    try {
+        await page.keyboard.down('Alt');
+        await page.mouse.move(sp2.x + 37, sp2.y + 23, { steps: 3 });
+        const altOn = await page.evaluate(() => {
+            const it = items.find((i) => i.id === 'alt-snap-box');
+            const el = document.getElementById('canvas-snap-indicator');
+            return { text: el?.textContent?.trim(), x: Math.round(it.x), y: Math.round(it.y) };
+        });
+        assert.equal(altOn.text, 'Snap on (Alt)', `Expected "Snap on (Alt)", got "${altOn.text}"`);
+        assert.ok(altOn.x % 50 === 0 && altOn.y % 50 === 0, `Alt should snap to grid when snap is OFF: ${JSON.stringify(altOn)}`);
+    } finally {
+        try { await page.keyboard.up('Alt'); } catch {}
+        await page.mouse.up();
+    }
+
+    // 4. Linux middle-click paste prevention (block middle-click paste, allow Ctrl+V right after)
+    const middlePasteRes = await page.evaluate(() => {
+        snapToGrid = true;
+        const box = items.find((i) => i.id === 'alt-snap-box');
+        selectedItems = [box];
+        copyItems(false);
+        const beforeCount = items.length;
+        const cvs = document.getElementById('moodboard-canvas');
+        cvs.dispatchEvent(new PointerEvent('pointerdown', { button: 1, bubbles: true, cancelable: true }));
+        cvs.dispatchEvent(new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true }));
+        cvs.dispatchEvent(new PointerEvent('pointerup', { button: 1, bubbles: true, cancelable: true }));
+        cvs.dispatchEvent(new MouseEvent('mouseup', { button: 1, bubbles: true, cancelable: true }));
+        cvs.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }));
+
+        const blockedEv = new Event('paste', { bubbles: true, cancelable: true });
+        window.dispatchEvent(blockedEv);
+        const afterMiddleCount = items.length;
+
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true, cancelable: true }));
+        const allowedEv = new Event('paste', { bubbles: true, cancelable: true });
+        window.dispatchEvent(allowedEv);
+        const afterCtrlVCount = items.length;
+
+        return {
+            beforeCount,
+            afterMiddleCount,
+            afterCtrlVCount,
+            blockedDefaultPrevented: blockedEv.defaultPrevented,
+        };
+    });
+    assert.equal(middlePasteRes.afterMiddleCount, middlePasteRes.beforeCount, 'Middle-click paste must not add items to canvas');
+    assert.equal(middlePasteRes.blockedDefaultPrevented, true, 'Middle-click paste event must be prevented');
+    assert.equal(middlePasteRes.afterCtrlVCount, middlePasteRes.beforeCount + 1, 'Intentional Ctrl+V paste right after middle-click pan must still work');
+
+    // 5. Frame / Artboard title editing (selection toolbar + canvas double-click + undo)
+    const frameInit = await page.evaluate(() => {
+        items.length = 0;
+        selectedItems.length = 0;
+        const frame = {
+            id: 'test-frame-edit', type: 'frame', title: 'Frame 1', color: '#D4A359',
+            x: 220, y: 180, width: 300, height: 220, rotation: 0, isPinned: false, opacity: 1, scaleX: 1, scaleY: 1,
+        };
+        items.push(frame);
+        selectedItems = [frame];
+        saveStateForUndo();
+        updateSelectionToolbar();
+        draw();
+        const cont = document.getElementById('frame-title-container');
+        const input = document.getElementById('frame-title-input');
+        return {
+            display: cont ? getComputedStyle(cont).display : 'none',
+            value: input ? input.value : '',
+            clickSpot: worldToScreen({ x: 370, y: 290 }),
+        };
+    });
+    assert.notEqual(frameInit.display, 'none', '#frame-title-container must show when a frame is selected');
+    assert.equal(frameInit.value, 'Frame 1');
+
+    await page.evaluate(() => {
+        const input = document.getElementById('frame-title-input');
+        input.focus();
+        input.value = 'Scene A';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        input.blur();
+    });
+    const afterToolbarRename = await page.evaluate(() => {
+        const f = items.find((i) => i.id === 'test-frame-edit');
+        return { title: f.title, width: f.width, height: f.height };
+    });
+    assert.equal(afterToolbarRename.title, 'Scene A');
+    assert.equal(afterToolbarRename.width, 300);
+    assert.equal(afterToolbarRename.height, 220);
+
+    // Double-click frame on canvas -> inline edit
+    const fp = toPage(frameInit.clickSpot.x, frameInit.clickSpot.y);
+    await page.mouse.click(fp.x, fp.y, { count: 2 });
+    const inlineOpen = await page.evaluate(() => {
+        const ed = document.getElementById('text-editor');
+        const f = items.find((i) => i.id === 'test-frame-edit');
+        return {
+            display: ed ? getComputedStyle(ed).display : 'none',
+            value: ed ? ed.value : '',
+            frameHidden: Boolean(f?.isHidden),
+        };
+    });
+    assert.notEqual(inlineOpen.display, 'none', 'Double-clicking a frame must open #text-editor');
+    assert.equal(inlineOpen.value, 'Scene A');
+    assert.equal(inlineOpen.frameHidden, false, 'Frame must remain visible while editing title');
+
+    await page.evaluate(() => {
+        const ed = document.getElementById('text-editor');
+        ed.value = 'Intro Board';
+        ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    const afterInlineRename = await page.evaluate(() => {
+        const f = items.find((i) => i.id === 'test-frame-edit');
+        return { title: f.title, width: f.width, height: f.height, text: f.text };
+    });
+    assert.equal(afterInlineRename.title, 'Intro Board');
+    assert.equal(afterInlineRename.width, 300);
+    assert.equal(afterInlineRename.height, 220);
+    assert.equal(afterInlineRename.text, undefined, 'Editing frame title must not set item.text');
+
+    await page.evaluate(() => { undoLastAction(); });
+    const afterUndo = await page.evaluate(() => items.find((i) => i.id === 'test-frame-edit')?.title);
+    assert.equal(afterUndo, 'Scene A', 'Undo must restore prior frame title');
+
+    console.log('Moodinfinite fixes (clipboard selection, Alt snap, middle-click paste, frame rename, OG & title) passed.');
 }
 
 

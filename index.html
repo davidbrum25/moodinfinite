@@ -8,23 +8,29 @@
     <meta name="color-scheme" content="dark">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="google-site-verification" content="s00Wdue9_udUtKz7V7Sk82ZrcfGPIv9HWoYE0fO5mE8" />
-    <title>Moodinfinite — Moodboards &amp; Moodflows in the Browser</title>
-    <meta name="description" content="Free web tool to create and organize moodboards, moodflows, and storyboards directly in your browser.">
+    <title>Moodinfinite</title>
+    <meta name="description" content="Throw references, storyboards, color palettes, AI prompts, and timelines onto one infinite canvas. Free, local-first, no sign-up.">
     <link rel="canonical" href="https://moodinfinite.pages.dev/">
 
     <!-- Open Graph -->
     <meta property="og:type" content="website">
-    <meta property="og:title" content="Moodinfinite — Moodboards &amp; Moodflows in the Browser">
-    <meta property="og:description" content="Free web tool to create and organize moodboards, moodflows, and storyboards directly in your browser.">
+    <meta property="og:site_name" content="Moodinfinite">
+    <meta property="og:title" content="Moodinfinite">
+    <meta property="og:description" content="Throw references, storyboards, color palettes, AI prompts, and timelines onto one infinite canvas. Free, local-first, no sign-up.">
     <meta property="og:url" content="https://moodinfinite.pages.dev/">
-    <meta property="og:image" content="https://moodinfinite.pages.dev/fav_icon_alternative.png">
+    <meta property="og:image" content="https://moodinfinite.pages.dev/og-image.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Moodinfinite workspace with an infinite moodboard canvas and storyboard frames">
     <meta property="og:locale" content="en_US">
 
     <!-- Twitter Card -->
-    <meta name="twitter:card" content="summary">
-    <meta name="twitter:title" content="Moodinfinite — Moodboards &amp; Moodflows in the Browser">
-    <meta name="twitter:description" content="Free web tool to create and organize moodboards, moodflows, and storyboards directly in your browser.">
-    <meta name="twitter:image" content="https://moodinfinite.pages.dev/fav_icon_alternative.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Moodinfinite">
+    <meta name="twitter:description" content="Throw references, storyboards, color palettes, AI prompts, and timelines onto one infinite canvas. Free, local-first, no sign-up.">
+    <meta name="twitter:image" content="https://moodinfinite.pages.dev/og-image.jpg">
+    <meta name="twitter:image:alt" content="Moodinfinite workspace with an infinite moodboard canvas and storyboard frames">
 
     <link rel="icon"
         href="fav_icon_alternative.png"
@@ -151,7 +157,7 @@
             <button id="copy-to-clipboard-btn" title="Copy to Clipboard (Shift+C)" aria-label="Copy to Clipboard (Shift+C)" data-i18n-title="copyClipboard" data-i18n-aria-label="copyClipboard" class="tab-add-btn">
                 <iconify-icon icon="lucide:copy" width="20" height="20"></iconify-icon>
             </button>
-            <button id="command-palette-btn" type="button" class="tab-add-btn cmd-palette-trigger-btn" title="Global Search — F3 / Ctrl+K" aria-label="Global Search — F3 / Ctrl+K">
+            <button id="command-palette-btn" type="button" class="tab-add-btn cmd-palette-trigger-btn" title="Global Search (F3 / Ctrl+K)" aria-label="Global Search (F3 / Ctrl+K)">
                 <iconify-icon icon="lucide:search" width="16" height="16" aria-hidden="true"></iconify-icon>
                 <kbd id="command-palette-kbd" class="cmd-shortcut-badge" aria-hidden="true">F3 / Ctrl+K</kbd>
             </button>
@@ -656,6 +662,9 @@
                 <div id="image-caption-container" style="display: none;">
                     <input id="image-caption-input" type="text" maxlength="80" placeholder="Caption" title="Caption on this image" data-i18n-placeholder="imageCaptionPlaceholder" data-i18n-title="imageCaptionTitle" autocomplete="off">
                 </div>
+                <div id="frame-title-container" style="display: none;">
+                    <input id="frame-title-input" type="text" maxlength="80" placeholder="Frame title" title="Frame title" aria-label="Frame title" data-i18n-placeholder="frameTitlePlaceholder" data-i18n-title="frameTitleTitle" data-i18n-aria-label="frameTitleTitle" autocomplete="off">
+                </div>
                 <div id="connector-tools-container" style="display: none; align-items: center; gap: 0.35rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;">
                     <input id="connector-label-input" type="text" maxlength="60" placeholder="Label (e.g. Yes)" title="Label on this connector" data-i18n-placeholder="connectorLabelPlaceholder" data-i18n-title="connectorLabelTitle" autocomplete="off">
                     <button id="connector-arrow-btn" type="button" class="selection-tool-btn" title="Arrow style: End" aria-label="Cycle connector arrow style" data-i18n-title="arrowStyleEnd" data-i18n-aria-label="connectorArrowStyleAria">
@@ -810,7 +819,9 @@
                     title="Duplicate (Ctrl+D)" aria-label="Duplicate (Ctrl+D)" data-i18n-title="duplicateItem" data-i18n-aria-label="duplicateItem"><iconify-icon icon="lucide:copy" width="18"
                         height="18"></iconify-icon></button><button id="sel-ai-regenerate-btn" class="selection-tool-btn"
                     title="Regenerate with AI" aria-label="Regenerate with AI" data-i18n-title="aiRegenerate" data-i18n-aria-label="aiRegenerate" style="display:none;"><iconify-icon icon="lucide:sparkles" width="18"
-                        height="18"></iconify-icon></button><button id="export-selection-png-btn" class="selection-tool-btn"
+                        height="18"></iconify-icon></button><button type="button" id="copy-selection-clipboard-btn" class="selection-tool-btn"
+                    title="Copy selection to clipboard (Ctrl+Shift+C)" aria-label="Copy selection to clipboard (Ctrl+Shift+C)"
+                    data-i18n-title="copySelectionClipboard" data-i18n-aria-label="copySelectionClipboard"><iconify-icon icon="lucide:clipboard-copy" width="18" height="18" aria-hidden="true"></iconify-icon></button><button id="export-selection-png-btn" class="selection-tool-btn"
                     title="Export selection as PNG" aria-label="Export selection as PNG" data-i18n-title="exportSelectionPng" data-i18n-aria-label="exportSelectionPng"><iconify-icon icon="lucide:download" width="18"
                         height="18"></iconify-icon></button><button id="delete-selection-btn" class="selection-tool-btn"
                     title="Delete (Del)" aria-label="Delete (Del)" data-i18n-title="deleteItem" data-i18n-aria-label="deleteItem"><iconify-icon icon="lucide:trash-2" width="18" height="18"
@@ -1286,6 +1297,7 @@
                 Source</span><iconify-icon icon="lucide:download" width="18" height="18"></iconify-icon></button>
         <button type="button" class="menu-item" role="menuitem" id="context-connect-btn" style="display:none"><span class="menu-label" data-i18n="connectTo">Connect
                 to...</span><iconify-icon icon="lucide:share-2" width="18" height="18"></iconify-icon></button>
+        <button type="button" class="menu-item" role="menuitem" id="context-copy-selection-btn" style="display:none"><span class="menu-label" data-i18n="copySelectionClipboardMenu">Copy selection to clipboard</span><iconify-icon icon="lucide:clipboard-copy" width="18" height="18" aria-hidden="true"></iconify-icon></button>
         <button type="button" class="menu-item" role="menuitem" id="context-export-selection-btn" style="display:none"><span class="menu-label" data-i18n="exportSelectionPng">Export selection as PNG</span><iconify-icon icon="lucide:download" width="18" height="18"></iconify-icon></button>
         <button type="button" class="menu-item" role="menuitem" id="context-ai-edit-btn" style="display:none"><span class="menu-label" data-i18n="aiEdit">Edit with AI...</span><iconify-icon icon="lucide:sparkles" width="18" height="18"></iconify-icon></button>
         <button type="button" class="menu-item" role="menuitem" id="context-ai-remove-bg-btn" style="display:none"><span class="menu-label" data-i18n="aiRemoveBg">Remove background (AI)</span><iconify-icon icon="lucide:scissors" width="18" height="18"></iconify-icon></button>
@@ -1517,7 +1529,7 @@
                 <ul>
                     <li><strong>Layering &amp; Outliner (O):</strong> Toggle Layers panel with <strong>O</strong>, use <strong>Home/End</strong> for front/back and <strong>Page Up/Down</strong> to step one layer.</li>
                     <li><strong>Grouping (Ctrl+G / Ctrl+Shift+G / Ctrl+Shift+O):</strong> Combine items, ungroup, or order images horizontally.</li>
-                    <li><strong>Transform &amp; Crop:</strong> Press <strong>S</strong> for Scale, <strong>R</strong> for Rotate, <strong>X</strong> to Crop an image (clip mask + zoom), or <strong>Shift+X</strong> to Reset transform. Hold <strong>Ctrl</strong> to Smart Snap, <strong>Shift</strong> to Lock Axis.</li>
+                    <li><strong>Transform &amp; Crop:</strong> Press <strong>S</strong> for Scale, <strong>R</strong> for Rotate, <strong>X</strong> to Crop an image (clip mask + zoom), or <strong>Shift+X</strong> to Reset transform. Hold <strong>Ctrl</strong> to Smart Snap, <strong>Shift</strong> to Lock Axis, <strong>Alt</strong> to toggle Snap to Grid while dragging.</li>
                     <li><strong>Flipping &amp; Pin:</strong> <strong>H</strong> flip horizontal, <strong>V</strong> flip vertical, <strong>P</strong> lock/pin item.</li>
                     <li><strong>Auto Align (Ctrl+Shift+A) &amp; Delete (Del / Backspace):</strong> Auto grid arrange or delete selected (<strong>Ctrl + Click</strong> deletes connectors/reroutes).</li>
                 </ul>
@@ -1525,10 +1537,10 @@
                 <h3>General &amp; Navigation Hotkeys</h3>
                 <ul>
                     <li><strong>Global Search &amp; Commands:</strong> <strong>F3</strong> or <strong>Ctrl+K</strong> (shows all hotkeys Blender-style).</li>
-                    <li><strong>Zoom &amp; Camera:</strong> <strong>+</strong> / <strong>-</strong> Zoom, <strong>0</strong> Reset 100%, <strong>Home</strong> Center view, <strong>.</strong> Fit view, <strong>Shift+O</strong> Toggle Minimap, <strong>Shift+B</strong> &amp; <strong>1–9</strong> Camera Bookmarks.</li>
+                    <li><strong>Zoom &amp; Camera:</strong> <strong>+</strong> / <strong>-</strong> Zoom, <strong>0</strong> Reset 100%, <strong>Home</strong> Center view, <strong>.</strong> Fit view, <strong>Shift+O</strong> Toggle Minimap, <strong>Shift+B</strong> &amp; <strong>1-9</strong> Camera Bookmarks.</li>
                     <li><strong>Snapshots &amp; Review:</strong> <strong>Y</strong> Named Board Snapshots, <strong>Shift+K</strong> Anchored Comment Pin, <strong>Shift+L</strong> Moodprompts sidepanel.</li>
                     <li><strong>Grid &amp; Snap:</strong> <strong>G</strong> Toggle Grid, <strong>;</strong> Toggle Snap to Grid.</li>
-                    <li><strong>Files &amp; Export:</strong> <strong>Shift+N</strong> New Board, <strong>Ctrl+O / Ctrl+S</strong> Local Open/Save, <strong>Ctrl+Alt+O / Ctrl+Alt+S</strong> Drive Open/Save, <strong>Shift+S</strong> PNG, <strong>Shift+E</strong> SVG, <strong>Shift+C</strong> Copy PNG.</li>
+                    <li><strong>Files &amp; Export:</strong> <strong>Shift+N</strong> New Board, <strong>Ctrl+O / Ctrl+S</strong> Local Open/Save, <strong>Ctrl+Alt+O / Ctrl+Alt+S</strong> Drive Open/Save, <strong>Shift+S</strong> PNG, <strong>Shift+E</strong> SVG, <strong>Shift+C</strong> Copy board PNG, <strong>Ctrl+Shift+C</strong> Copy selection PNG.</li>
                     <li><strong>Edit Operations:</strong> <strong>Ctrl+C/X/V/D</strong> Copy/Cut/Paste/Duplicate, <strong>Ctrl+Z / Ctrl+Shift+Z</strong> Undo/Redo, <strong>Ctrl+A / Ctrl+I</strong> Select All / Invert, <strong>?</strong> Help, <strong>Esc</strong> Cancel.</li>
                 </ul>
                 <h3>Global Moodprompts Sidepanel</h3>

@@ -1,4 +1,4 @@
-// Layer 3 (Rank R32) — Canvas PNG Export, Selection Export, Clipboard & Print
+// Layer 3 (Rank R32): Canvas PNG Export, Selection Export, Clipboard & Print
 // Strictly imports only <= R31 (state, ui-modals, canvas-core, canvas-render).
 
 import {
@@ -15,6 +15,7 @@ import {
     boardPlainText,
     copyBoardPlainText,
 } from './ui-modals.js';
+import { t } from './i18n.js';
 import {
     getItemBoundingBox,
     getCollectiveBoundingBox,
@@ -224,6 +225,160 @@ export async function copyToClipboard() {
     } catch (err) {
         console.error('Failed to copy image to clipboard:', err);
         showToast('Failed to copy to clipboard.', 'error');
+    }
+}
+
+export async function copySelectionToClipboard() {
+    const visibleSel = (state.selectedItems || []).filter((i) => i && !isItemHidden(i));
+    if (visibleSel.length === 0) {
+        showToast(t('toastNoSelectionToCopy') || 'No items selected to copy.', 'error');
+        return;
+    }
+
+    const canvas = document.createElement('canvas');
+    let ctx = null;
+
+    if (visibleSel.length === 1 && visibleSel[0].type === 'frame') {
+        const frame = visibleSel[0];
+        const fx = Number(frame.x) || 0;
+        const fy = Number(frame.y) || 0;
+        const fw = Math.max(10, Math.abs(Number(frame.width) || 400));
+        const fh = Math.max(10, Math.abs(Number(frame.height) || 300));
+        const x1 = Math.min(fx, fx + (Number(frame.width) || 0));
+        const y1 = Math.min(fy, fy + (Number(frame.height) || 0));
+        const x2 = Math.max(fx, fx + (Number(frame.width) || 0));
+        const y2 = Math.max(fy, fy + (Number(frame.height) || 0));
+
+        const enclosed = (state.items || []).filter((it) => {
+            if (!it || it.id === frame.id || it.type === 'frame' || it.type === 'connector' || isItemHidden(it)) return false;
+            const box = getItemBoundingBox(it);
+            const cx = box.x + box.width / 2;
+            const cy = box.y + box.height / 2;
+            return cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2;
+        });
+        const idSet = new Set([frame.id, ...enclosed.map((it) => it.id)]);
+        const connectors = (state.items || []).filter((c) => (
+            c && c.type === 'connector' && !isItemHidden(c) && (idSet.has(c.sourceId) || idSet.has(c.targetId))
+        ));
+
+        const metrics = _computeExportCanvasMetrics(fw, fh);
+        canvas.width = metrics.width;
+        canvas.height = metrics.height;
+        ctx = canvas.getContext('2d');
+        if (!ctx) {
+            showToast(t('toastSelectionCopyFailed') || 'Failed to copy selection to clipboard.', 'error');
+            return;
+        }
+        const prevExportFlag = state.isExportingPng;
+        state.isExportingPng = true;
+        try {
+            ctx.fillStyle = state.canvasBackgroundColor || '#121110';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.scale(metrics.exportScale, metrics.exportScale);
+            ctx.translate(-fx, -fy);
+            drawItemToExportCtx(frame, ctx);
+            enclosed.forEach((it) => { if (it.type !== 'link' && it.type !== 'comment') drawItemToExportCtx(it, ctx); });
+            connectors.forEach((c) => drawItemToExportCtx(c, ctx));
+            enclosed.forEach((it) => { if (it.type === 'link') drawItemToExportCtx(it, ctx); });
+            enclosed.forEach((it) => { if (it.type === 'comment') drawItemToExportCtx(it, ctx); });
+        } finally {
+            state.isExportingPng = prevExportFlag;
+        }
+    } else if (visibleSel.length === 1 && visibleSel[0].type === 'image') {
+        const single = visibleSel[0];
+        const img = single.img;
+        if (!(img && img.complete && img.naturalWidth > 0)) {
+            showToast(t('toastSelectionCopyFailed') || 'Failed to copy selection to clipboard.', 'error');
+            return;
+        }
+        const hasTransforms = Boolean(
+            single.crop ||
+            Math.abs(Number(single.rotation) || 0) >= 1e-4 ||
+            (single.scaleX || 1) !== 1 ||
+            (single.scaleY || 1) !== 1 ||
+            (single.caption && String(single.caption).trim()) ||
+            (single.opacity ?? 1) !== 1
+        );
+        if (!hasTransforms) {
+            const metrics = _computeExportCanvasMetrics(img.naturalWidth, img.naturalHeight);
+            canvas.width = metrics.width;
+            canvas.height = metrics.height;
+            ctx = canvas.getContext('2d');
+            if (!ctx) {
+                showToast(t('toastSelectionCopyFailed') || 'Failed to copy selection to clipboard.', 'error');
+                return;
+            }
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        } else {
+            const bbox = getItemBoundingBox(single);
+            const metrics = _computeExportCanvasMetrics(bbox.width, bbox.height);
+            canvas.width = metrics.width;
+            canvas.height = metrics.height;
+            ctx = canvas.getContext('2d');
+            if (!ctx) {
+                showToast(t('toastSelectionCopyFailed') || 'Failed to copy selection to clipboard.', 'error');
+                return;
+            }
+            const prevExportFlag = state.isExportingPng;
+            const prevDropShadow = state.showDropShadow;
+            state.isExportingPng = true;
+            state.showDropShadow = false;
+            try {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                ctx.scale(metrics.exportScale, metrics.exportScale);
+                ctx.translate(-bbox.x, -bbox.y);
+                drawItemToExportCtx(single, ctx);
+            } finally {
+                state.isExportingPng = prevExportFlag;
+                state.showDropShadow = prevDropShadow;
+            }
+        }
+    } else {
+        const bbox = getCollectiveBoundingBox(visibleSel);
+        const padding = 24;
+        const metrics = _computeExportCanvasMetrics(bbox.width + padding * 2, bbox.height + padding * 2);
+        canvas.width = metrics.width;
+        canvas.height = metrics.height;
+        ctx = canvas.getContext('2d');
+        if (!ctx) {
+            showToast(t('toastSelectionCopyFailed') || 'Failed to copy selection to clipboard.', 'error');
+            return;
+        }
+        const prevExportFlag = state.isExportingPng;
+        state.isExportingPng = true;
+        try {
+            ctx.fillStyle = state.canvasBackgroundColor || '#121110';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.scale(metrics.exportScale, metrics.exportScale);
+            ctx.translate(-bbox.x + padding, -bbox.y + padding);
+
+            const selectedSet = new Set(visibleSel);
+            const toDraw = (state.items || []).filter((e) => e && !isItemHidden(e) && selectedSet.has(e));
+            visibleSel.forEach((e) => { if (!toDraw.includes(e)) toDraw.push(e); });
+
+            toDraw.forEach((item) => { if (item.type === 'frame') drawItemToExportCtx(item, ctx); });
+            toDraw.forEach((item) => { if (item.type !== 'frame' && item.type !== 'comment' && item.type !== 'link' && item.type !== 'connector') drawItemToExportCtx(item, ctx); });
+            toDraw.forEach((item) => { if (item.type === 'connector') drawItemToExportCtx(item, ctx); });
+            toDraw.forEach((item) => { if (item.type === 'link') drawItemToExportCtx(item, ctx); });
+            toDraw.forEach((item) => { if (item.type === 'comment') drawItemToExportCtx(item, ctx); });
+        } finally {
+            state.isExportingPng = prevExportFlag;
+        }
+    }
+
+    try {
+        if (typeof ClipboardItem === 'undefined' || !navigator?.clipboard?.write) {
+            throw new Error('Clipboard image API unavailable');
+        }
+        const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+        if (!blob) throw new Error('Failed to encode PNG blob');
+        const clipItem = new ClipboardItem({ 'image/png': blob });
+        await navigator.clipboard.write([clipItem]);
+        showToast(t('toastSelectionCopiedClipboard') || 'Selection copied to clipboard.');
+    } catch (err) {
+        console.error('Failed to copy selection to clipboard:', err);
+        showToast(t('toastSelectionCopyFailed') || 'Failed to copy selection to clipboard.', 'error');
     }
 }
 
@@ -774,6 +929,13 @@ export function setupCanvasExportListeners() {
     const copyBtn = document.getElementById('copy-to-clipboard-btn');
     if (copyBtn) copyBtn.addEventListener('click', copyToClipboard);
 
+    if (dom.copySelectionClipboardBtn) dom.copySelectionClipboardBtn.addEventListener('click', copySelectionToClipboard);
+    if (dom.contextCopySelectionBtn) {
+        dom.contextCopySelectionBtn.addEventListener('click', () => {
+            copySelectionToClipboard();
+            if (dom.contextMenu) dom.contextMenu.style.display = 'none';
+        });
+    }
     if (dom.exportSelectionPngBtn) dom.exportSelectionPngBtn.addEventListener('click', exportSelectionAsPng);
     if (dom.contextExportSelectionBtn) {
         dom.contextExportSelectionBtn.addEventListener('click', () => {

@@ -18,12 +18,12 @@ Todo el código del viewer solo lectura, gestión de links, PIN opcional y ronda
 
 ## 2. Crear la base de datos D1 y aplicar la migración
 
-### Opción A — Desde Cloudflare Dashboard (sin CLI)
+### Opción A: Desde Cloudflare Dashboard (sin CLI)
 1. Entrá a **Cloudflare Dashboard → Storage & Databases → D1 SQL Database → Create**.
 2. Nombrala `moodinfinite-shares` y creala.
 3. Entrá a la pestaña **Console** de esa base y ejecutá todo el contenido del archivo [`migrations/0001_share_links.sql`](migrations/0001_share_links.sql).
 
-### Opción B — Con Wrangler CLI
+### Opción B: Con Wrangler CLI
 ```bash
 npx wrangler d1 create moodinfinite-shares
 npx wrangler d1 execute moodinfinite-shares --remote --file=migrations/0001_share_links.sql

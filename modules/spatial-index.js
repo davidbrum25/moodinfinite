@@ -1,4 +1,4 @@
-// Layer 1 (Rank R10) — Incremental Spatial Hash Grid & O(1) Item Lookup (0 Imports)
+// Layer 1 (Rank R10): Incremental Spatial Hash Grid & O(1) Item Lookup (0 Imports)
 
 const DEFAULT_CELL_SIZE = 512;
 const MAX_CELL_SPAN = 128; // Items spanning more cells live in _oversized to avoid cell flooding

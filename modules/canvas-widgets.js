@@ -1,4 +1,4 @@
-// Layer 2 (Rank R25) — Canvas Productivity Card Renderers & Local Hit-Testing
+// Layer 2 (Rank R25): Canvas Productivity Card Renderers & Local Hit-Testing
 // Renders Portal, Table, PDF, and Voice Note cards on 2D Canvas and Export Contexts.
 // Imports ONLY state.js, color-utils.js, and storage.js (strictly <= R25).
 

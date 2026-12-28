@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Moodinfinite — Infinite Canvas, Toolbars, GenMeta, ComfyUI & Moodtone Nodes
+   Moodinfinite: Infinite Canvas, Toolbars, GenMeta, ComfyUI & Moodtone Nodes
    ========================================================================== */
 
         /* --- MOODINFINITE CANVAS & UI --- */
@@ -285,6 +285,26 @@
         }
 
         #image-caption-input:focus {
+            border-color: var(--switch-bg-checked);
+        }
+
+        #frame-title-container {
+            align-items: center;
+            margin-right: 0.35rem;
+        }
+
+        #frame-title-input {
+            width: 10rem;
+            padding: 0.3rem 0.5rem;
+            border-radius: 0;
+            border: 1px solid var(--border-color);
+            background: rgba(0, 0, 0, 0.25);
+            color: var(--text-color);
+            font: 500 0.8rem/1 var(--font-body);
+            outline: none;
+        }
+
+        #frame-title-input:focus {
             border-color: var(--switch-bg-checked);
         }
 

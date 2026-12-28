@@ -1,4 +1,4 @@
-// Layer 1 (Rank R10) — Pure Geometry Smart Snap & Gap Alignment Engine (0 Imports)
+// Layer 1 (Rank R10): Pure Geometry Smart Snap & Gap Alignment Engine (0 Imports)
 
 export const SNAP_THRESHOLD_SCREEN_PX = 8;
 export const SNAP_RELEASE_SCREEN_PX = 11;

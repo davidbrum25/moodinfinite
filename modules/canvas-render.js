@@ -1,4 +1,4 @@
-// Layer 3 (Rank R31) — 2D Canvas Renderers, Viewport Culling, Selection Overlay & Category C drawBoxItem Spy
+// Layer 3 (Rank R31): 2D Canvas Renderers, Viewport Culling, Selection Overlay & Category C drawBoxItem Spy
 // Strictly imports only <= R30 (color-utils, state, storage, canvas-core).
 
 import {

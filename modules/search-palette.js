@@ -1,4 +1,4 @@
-// Layer 3 (Rank R35) — Global Search & Command Palette (F3 / Ctrl+K / Cmd+K)
+// Layer 3 (Rank R35): Global Search & Command Palette (F3 / Ctrl+K / Cmd+K)
 // Imports strictly <= R21 (i18n, state, ui-modals, projects, moodprompts). Zero sibling canvas-*/flow/gantt imports.
 
 import { getLanguage, t } from './i18n.js';
@@ -106,7 +106,7 @@ function _syncShortcutBadges() {
     if (triggerBtn) {
         const rawBase = t('searchEverything') || 'Global Search';
         const cleanBase = rawBase.replace(/\s*\([^()]*\)\s*/g, ' ').trim();
-        const label = `${cleanBase} — ${badgeText}`;
+        const label = `${cleanBase} (${badgeText})`;
         triggerBtn.title = label;
         triggerBtn.setAttribute('aria-label', label);
     }
@@ -619,6 +619,9 @@ function _runPaletteToolCommand(cmd) {
             return true;
         case 'action:copy-clipboard':
             document.getElementById('copy-to-clipboard-btn')?.click();
+            return true;
+        case 'action:copy-selection-clipboard':
+            document.getElementById('copy-selection-clipboard-btn')?.click();
             return true;
         case 'action:auto-arrange':
             callHook('autoAlignSelection');

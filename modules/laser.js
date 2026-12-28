@@ -1,4 +1,4 @@
-// Layer 0 (Rank R0) — Ephemeral Laser Pointer Engine ("Scribble Sessions")
+// Layer 0 (Rank R0): Ephemeral Laser Pointer Engine ("Scribble Sessions")
 // Zero-import module usable on both #moodboard-overlay-canvas (world coords) and #presentation-laser-canvas (screen coords).
 
 export const LASER_GROUP_WINDOW_MS = 1100;

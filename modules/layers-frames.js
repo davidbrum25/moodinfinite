@@ -1,4 +1,4 @@
-// Layer 3 (Rank R33) — Canvas Layers/Outliner Panel, Frames/Artboards & Fullscreen Presentation Mode
+// Layer 3 (Rank R33): Canvas Layers/Outliner Panel, Frames/Artboards & Fullscreen Presentation Mode
 // Imports <= R32 only (state, ui-modals, canvas-core, canvas-export) to keep module DAG strictly acyclic.
 
 import {
@@ -197,6 +197,16 @@ export function renderLayersPanel() {
         const label = document.createElement('span');
         label.className = 'layer-row-label';
         label.textContent = _getItemDisplayLabel(item);
+        if (item.type === 'frame' && !ro && !item.isPinned) {
+            label.addEventListener('dblclick', (ev) => {
+                ev.stopPropagation();
+                state.selectedItems = [item];
+                _invokeHookOrWindow('updateSelectionToolbar');
+                _invokeHookOrWindow('updateLeftBarState');
+                if (!isItemHidden(item)) focusOnSelection();
+                _invokeHookOrWindow('editText', item);
+            });
+        }
 
         const actions = document.createElement('div');
         actions.className = 'layer-row-actions';

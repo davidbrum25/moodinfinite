@@ -1,4 +1,4 @@
-// Layer 2 (Rank R20) — Multi-Tab Workspace, Chrome/Firefox Project Tab-Groups (Desktop & Mobile),
+// Layer 2 (Rank R20): Multi-Tab Workspace, Chrome/Firefox Project Tab-Groups (Desktop & Mobile),
 // UUID Workspace Migration, ProjectContext Cross-Board Sharing, Drag-Reorder, Palettes & Asset Library
 // Imports only R0 (color-utils, i18n) and R1 (state, ui-modals, storage, history). Zero upward imports.
 
@@ -2083,7 +2083,7 @@ export function renderTabs() {
             menuBtn.type = 'button';
             menuBtn.className = 'tab-group-menu-btn';
             menuBtn.setAttribute('aria-haspopup', 'menu');
-            menuBtn.setAttribute('aria-label', `${t('projectSettings')} — ${group.name}`);
+            menuBtn.setAttribute('aria-label', `${t('projectSettings')}: ${group.name}`);
             menuBtn.title = group.name;
             menuBtn.innerHTML = '<iconify-icon icon="lucide:more-vertical" width="14" height="14" aria-hidden="true"></iconify-icon>';
             menuBtn.addEventListener('click', (ev) => {
@@ -2127,8 +2127,8 @@ export function renderTabs() {
             addBoardBtn.type = 'button';
             addBoardBtn.className = 'tab-group-add-btn';
             addBoardBtn.textContent = '+';
-            addBoardBtn.title = `${t('addBoardToProject')} — ${group.name}`;
-            addBoardBtn.setAttribute('aria-label', `${t('addBoardToProject')} — ${group.name}`);
+            addBoardBtn.title = `${t('addBoardToProject')}: ${group.name}`;
+            addBoardBtn.setAttribute('aria-label', `${t('addBoardToProject')}: ${group.name}`);
             addBoardBtn.addEventListener('click', (ev) => {
                 ev.stopPropagation();
                 openTabGroupAddMenu(group.id, addBoardBtn);
@@ -2402,7 +2402,7 @@ export function renderMobileTabsPopup() {
         const addBoardBtn = document.createElement('button');
         addBoardBtn.type = 'button';
         addBoardBtn.className = 'mobile-tab-group-icon-btn';
-        addBoardBtn.setAttribute('aria-label', `${t('addBoardToProject')} — ${group.name}`);
+        addBoardBtn.setAttribute('aria-label', `${t('addBoardToProject')}: ${group.name}`);
         addBoardBtn.innerHTML = '<iconify-icon icon="lucide:plus" width="16" height="16"></iconify-icon>';
         addBoardBtn.onclick = (e) => {
             e.stopPropagation();
@@ -2412,7 +2412,7 @@ export function renderMobileTabsPopup() {
         const groupMenuBtn = document.createElement('button');
         groupMenuBtn.type = 'button';
         groupMenuBtn.className = 'mobile-tab-group-icon-btn';
-        groupMenuBtn.setAttribute('aria-label', `${t('projectSettings')} — ${group.name}`);
+        groupMenuBtn.setAttribute('aria-label', `${t('projectSettings')}: ${group.name}`);
         groupMenuBtn.innerHTML = '<iconify-icon icon="lucide:more-vertical" width="16" height="16"></iconify-icon>';
         groupMenuBtn.onclick = (e) => {
             e.stopPropagation();

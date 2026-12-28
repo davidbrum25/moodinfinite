@@ -1,4 +1,4 @@
-// Layer 1 (Rank R13) — RAM-Only Universal Undo/Redo HistoryManager (All 4 Board Types + Global Scope)
+// Layer 1 (Rank R13): RAM-Only Universal Undo/Redo HistoryManager (All 4 Board Types + Global Scope)
 // Imports only ./state.js (R10) and ./storage.js (R12). Never persisted to IndexedDB.
 
 import {

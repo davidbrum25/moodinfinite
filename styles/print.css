@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Moodinfinite — Print Stylesheet (loaded with media="print")
+   Moodinfinite: Print Stylesheet (loaded with media="print")
    ========================================================================== */
 
         /* --- PRINT STYLES --- */
@@ -66,7 +66,7 @@
                 display: block !important;
             }
 
-            /* STORYFLOW PRINT LAYOUT — only when printing a storyflow tab */
+            /* STORYFLOW PRINT LAYOUT: only when printing a storyflow tab */
             body[data-print-tab="storyflow"] #storyflow-container {
                 display: block !important;
                 padding: 0 !important;
@@ -170,7 +170,7 @@
                 background: #fafafa !important;
             }
 
-            /* GLOBAL MOODPROMPTS PRINT LAYOUT — explicit sidepanel print */
+            /* GLOBAL MOODPROMPTS PRINT LAYOUT: explicit sidepanel print */
             body[data-print-tab="moodprompts"] #content-area,
             body[data-print-tab="moodprompts"] #gantt-container {
                 display: none !important;
@@ -468,7 +468,7 @@
                 color: #121110 !important;
             }
 
-            /* MOODGANTT PRINT LAYOUT — only when printing a moodgantt tab */
+            /* MOODGANTT PRINT LAYOUT: only when printing a moodgantt tab */
             body[data-print-tab="moodgantt"] #gantt-container {
                 display: block !important;
                 position: static !important;

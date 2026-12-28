@@ -1,4 +1,4 @@
-// Layer 1 (Rank R11) — Native <dialog> Manager, Escape Coordinator, Modals, Toasts & Clipboard
+// Layer 1 (Rank R11): Native <dialog> Manager, Escape Coordinator, Modals, Toasts & Clipboard
 // Imports only ./state.js (R10) and ./i18n.js (R0)
 
 import { state, dom, callHook, _isSafeInlineImageDataUrl, resolveVariables } from './state.js';

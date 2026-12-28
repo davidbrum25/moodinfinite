@@ -65,7 +65,7 @@ These six are the finish line for this pass. Each one is in the running app.
 
 ## Next
 
-The next list is clear. What shipped from Later — starter templates, drawing on a frame, the script column, colors from an image, send to canvas, Moodlist subtasks, and prompt versions — is listed above. Shared boards stay below.
+The next list is clear. What shipped from Later (starter templates, drawing on a frame, the script column, colors from an image, send to canvas, Moodlist subtasks, and prompt versions) is listed above. Shared boards stay below.
 
 ## Later
 

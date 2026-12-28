@@ -174,7 +174,7 @@ Each Moodprompt file consists of **Prompt Cards**, which feature:
 ### Persistence & Storage
 
 * **LocalForage Auto-Saving:** Your entire workspace (projects, tabs, images, history) is silently saved in the browser's database and restored automatically on reload.
-* **Compressed `.mood` Exports:** Save projects as `.mood` files — ZIP archives containing the raw state and images compressed as `.webp` binaries for minimal file sizes.
+* **Compressed `.mood` Exports:** Save projects as `.mood` files (ZIP archives containing the raw state and images compressed as `.webp` binaries for minimal file sizes).
 
 ### Shareable Board Links & Client Approvals
 
@@ -194,14 +194,14 @@ Each Moodprompt file consists of **Prompt Cards**, which feature:
 
 ### Privacy-First Analytics (Optional)
 
-* **Cookie-Free Telemetry (`lib/metrics-api.js`, `modules/metrics.js`, [`analytics.html`](analytics.html)):** Disabled by default in forks (`METRICS_ENABLED`). Stores only aggregated daily event rollups and rotating-hash daily unique visitor counts in D1—never raw IP addresses or user-agent strings—alongside optional Cloudflare Web Analytics script injection and an admin-restricted internal dashboard.
+* **Cookie-Free Telemetry (`lib/metrics-api.js`, `modules/metrics.js`, [`analytics.html`](analytics.html)):** Disabled by default in forks (`METRICS_ENABLED`). Stores only aggregated daily event rollups and rotating-hash daily unique visitor counts in D1 (never raw IP addresses or user-agent strings), alongside optional Cloudflare Web Analytics script injection and an admin-restricted internal dashboard.
 
 ---
 
 ## Architecture & Tech Stack
 
-* **Frontend (Zero-Bundler):** Vanilla JavaScript and native ES modules with no build step required — core canvas/board engine (`script.js`), modular features (`modules/`), Google Drive client (`cloud.js`), extracted core state/storage/DOM utilities (`core/`), dark mineral UI (`style.css`), Service Worker (`sw.js`), `LocalForage`, `JSZip`, and `jsPDF`.
-* **Dual-Runtime Backend:** Web-standard Fetch API handlers in `lib/` (`share-api.js`, `auth-api.js`, `metrics-api.js`) execute identically on **Cloudflare Pages Functions + D1** (`functions/api/`, `migrations/0001`–`0004`) in production and on **Node.js + SQLite (`node:sqlite`)** via [`server.js`](server.js) + [`lib/local-d1.js`](lib/local-d1.js) in local development.
+* **Frontend (Zero-Bundler):** Vanilla JavaScript and native ES modules with no build step required: core canvas/board engine (`script.js`), modular features (`modules/`), Google Drive client (`cloud.js`), extracted core state/storage/DOM utilities (`core/`), dark mineral UI (`style.css`), Service Worker (`sw.js`), `LocalForage`, `JSZip`, and `jsPDF`.
+* **Dual-Runtime Backend:** Web-standard Fetch API handlers in `lib/` (`share-api.js`, `auth-api.js`, `metrics-api.js`) execute identically on **Cloudflare Pages Functions + D1** (`functions/api/`, `migrations/0001`-`0004`) in production and on **Node.js + SQLite (`node:sqlite`)** via [`server.js`](server.js) + [`lib/local-d1.js`](lib/local-d1.js) in local development.
 * **Local AI Integration:** Direct local ComfyUI HTTP/WebSocket bridge (`modules/comfy-client.js`, `modules/comfy-gen-node.js`, `workflows/`).
 
 ### Project Structure
@@ -219,7 +219,7 @@ moodinfinite/
 ├── modules/                # ES modules (ComfyUI nodes, Moodtone, share, auth/metrics, PWA)
 ├── lib/                    # Shared Web-standard API handlers & local SQLite D1 adapter
 ├── functions/api/          # Cloudflare Pages Functions catch-all routes (/api/auth, /metrics, /share)
-├── migrations/             # Cloudflare D1 SQL schema migrations (0001–0004)
+├── migrations/             # Cloudflare D1 SQL schema migrations (0001-0004)
 ├── workflows/              # Built-in ComfyUI API & Moodinfinite node workflow definitions
 ├── tests/                  # End-to-end Puppeteer, API, auth, share, metrics & hot-path tests
 ├── SHARE_SETUP.md          # Production setup guide for Cloudflare Pages + D1 + OAuth
@@ -257,7 +257,7 @@ moodinfinite/
 
 ### Cloudflare Pages + D1 Deployment
 
-See [`SHARE_SETUP.md`](SHARE_SETUP.md) and [`wrangler.example.jsonc`](wrangler.example.jsonc) for instructions on configuring the `DB` D1 binding, applying migrations (`0001`–`0004`), setting secrets (`GOOGLE_DRIVE_API_KEY`, `SHARE_TOKEN_SECRET`, `GOOGLE_CLIENT_SECRET`), and enabling optional analytics environment variables (`METRICS_ENABLED`, `METRICS_ADMIN_SUBS`, `CF_WEB_ANALYTICS_TOKEN`).
+See [`SHARE_SETUP.md`](SHARE_SETUP.md) and [`wrangler.example.jsonc`](wrangler.example.jsonc) for instructions on configuring the `DB` D1 binding, applying migrations (`0001`-`0004`), setting secrets (`GOOGLE_DRIVE_API_KEY`, `SHARE_TOKEN_SECRET`, `GOOGLE_CLIENT_SECRET`), and enabling optional analytics environment variables (`METRICS_ENABLED`, `METRICS_ADMIN_SUBS`, `CF_WEB_ANALYTICS_TOKEN`).
 
 ### Testing
 
@@ -269,18 +269,18 @@ npm test
 
 Additional targeted test suites:
 
-* `node tests/share.test.mjs` — Share links, PIN protection, copy mode, client approvals, edge cache & D1 cleanup
-* `node tests/auth.test.mjs` — Persistent OAuth code exchange, token encryption & session refresh
-* `node tests/cloud.test.mjs` — Google Drive CloudSync optimization & smart suspension
-* `node tests/metrics.test.mjs` — Privacy-first analytics ingestion, rollups & admin authentication
-* `node tests/pwa.test.mjs` — Web app manifest, service worker & PWA shortcuts
-* `node --test tests/comfy.test.mjs` — ComfyUI workflow & node port logic
+* `node tests/share.test.mjs`: Share links, PIN protection, copy mode, client approvals, edge cache & D1 cleanup
+* `node tests/auth.test.mjs`: Persistent OAuth code exchange, token encryption & session refresh
+* `node tests/cloud.test.mjs`: Google Drive CloudSync optimization & smart suspension
+* `node tests/metrics.test.mjs`: Privacy-first analytics ingestion, rollups & admin authentication
+* `node tests/pwa.test.mjs`: Web app manifest, service worker & PWA shortcuts
+* `node --test tests/comfy.test.mjs`: ComfyUI workflow & node port logic
 
 ---
 
 ## Ownership, Credits & License
 
-**Created and maintained by H. David Brum** ([BRUSAN](https://brusan.ar/) — visual development)
+**Created and maintained by H. David Brum** ([BRUSAN](https://brusan.ar/), visual development)
 
 * **Website / Live App:** [brusan.ar/moodinfinite](https://brusan.ar/moodinfinite) ([Showcase](https://brusan.ar/apps/moodinfinite))
 * **Email:** [davidbrum@gmail.com](mailto:davidbrum@gmail.com)
@@ -291,7 +291,7 @@ Additional targeted test suites:
 
 ### License
 
-Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICENSE) for details.
+Licensed under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE) for details.
 
 ---
 
@@ -318,7 +318,7 @@ Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICEN
 
 ---
 
-### ✨ v1.3.0 — ComfyUI Canvas Generation Nodes (On-Canvas AI Generation & Editing)
+### ✨ v1.3.0: ComfyUI Canvas Generation Nodes (On-Canvas AI Generation & Editing)
 
 * **🖼️ Interactive Image Generator Nodes (`G`):** Generate and edit images directly on the canvas with interactive generation cards instead of modal popups.
 * **🔌 Dynamic Multi-Port Routing:**
@@ -346,7 +346,7 @@ Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICEN
 
 ---
 
-### ✨ v1.2.0 — Faster boards and a tighter toolset
+### ✨ v1.2.0: Faster boards and a tighter toolset
 
 * **⚡ Faster canvas drawing:** A steady board skips repeated layout work, so large canvases stay responsive.
 * **💾 Safer autosave:** Saves no longer store live link icons or video frames, so a reload keeps the project.
@@ -364,7 +364,7 @@ Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICEN
 
 ---
 
-### ✨ v1.1.0 — Moodlist & Rapid Organization
+### ✨ v1.1.0: Moodlist & Rapid Organization
 
 * **📋 Moodlist Tab Type:** A brand new project type inspired by Google Keep. Organize your thoughts into checklists with images and color coding.
 * **📍 Smart Pinning:** Pin cards to the top of your Moodlist for easy prioritization.
@@ -376,7 +376,7 @@ Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICEN
 
 ---
 
-### ✨ v1.0.0 — Google Drive Cloud Sync & Persistence
+### ✨ v1.0.0: Google Drive Cloud Sync & Persistence
 
 * **☁️ Google Drive Integration:** Sign in with your Google account to save and load projects directly from your personal Drive. All files are stored in a dedicated `Moodinfinite` folder.
 * **🔄 Seamless Cross-Device Sync:** Keep your projects in sync across all your devices. The app now handles conflict resolution and ensures your data is always safe.
@@ -387,7 +387,7 @@ Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICEN
 
 ---
 
-### ✨ v0.9.9 — UI Polish & Moodflow Minimap
+### ✨ v0.9.9: UI Polish & Moodflow Minimap
 
 * **🎨 Unified Topbar UI:** The topbar menu has been redesigned into a clean floating panel for quick access to boards and actions.
 * **🖱️ Moodflow Minimap:** Added a dedicated horizontal scroll minimap timeline for Moodflow tabs. It includes live visual previews of your frames, a draggable camera viewport, and a skip-to-start button for rapid navigation.
@@ -398,7 +398,7 @@ Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICEN
 
 ---
 
-### ✨ v0.9.8 — StoryFlow & Sequential Storytelling
+### ✨ v0.9.8: StoryFlow & Sequential Storytelling
 
 * **🎬 StoryFlow Tabs:** A brand new project type for sequential planning.
 * **🎞️ Horizontal Storyboarding:** Layout your ideas in a linear flow with dedicated fields for timing, camera, and dialogue.
@@ -407,7 +407,7 @@ Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICEN
 
 ---
 
-### ✨ v0.9.7 — Camera Navigation & Bug Fixes
+### ✨ v0.9.7: Camera Navigation & Bug Fixes
 
 * **📍 Center View (Home):** A new toolbar button and hotkey to instantly reset the camera to the canvas origin at 1:1 zoom.
 * **🔍 Focus on Selection (.):** Press `.` to automatically zoom and pan the camera to perfectly frame all selected items. If nothing is selected, the entire board is framed.
@@ -415,7 +415,7 @@ Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICEN
 
 ---
 
-### ✨ v0.9.6 — Storage Overhaul & Scaling Fixes
+### ✨ v0.9.6: Storage Overhaul & Scaling Fixes
 
 This update brings a massive overhaul to the storage architecture, focusing on reliability, performance, and seamless offline data persistence.
 
@@ -426,7 +426,7 @@ This update brings a massive overhaul to the storage architecture, focusing on r
 
 ---
 
-### ✨ v0.9.5 — Next-Gen Post-it Notes & Premium UI
+### ✨ v0.9.5: Next-Gen Post-it Notes & Premium UI
 
 * **📝 Next-Gen Post-it Note:**
   * **Full Markdown Engine:** The Text element now supports headings (`#`, `##`, `###`), bullets (`-`, `*`), **bold**, *italic*, and monospaced `` `inline code` ``.
@@ -438,7 +438,7 @@ This update brings a massive overhaul to the storage architecture, focusing on r
 
 ---
 
-### ✨ v0.9.4 — Mobile UX & Bug Fixes
+### ✨ v0.9.4: Mobile UX & Bug Fixes
 
 * **📱 Reliable Connectors:** Rebuilt tap-to-connect using native `pointerdown` events, eliminating duplicate triggers on mobile/tablet.
 * **🎨 Live Color Previews:** Hovering over Color Palette options now instantly previews the style.
@@ -447,7 +447,7 @@ This update brings a massive overhaul to the storage architecture, focusing on r
 
 ---
 
-### ✨ v0.9.3 — Node Connectors & Checklists
+### ✨ v0.9.3: Node Connectors & Checklists
 
 * **🔌 Node Connectors:** Drag from any element's edge port to another to draw dynamic bezier curve connectors.
 * **↩️ Reroute Nodes:** Double-click a connector to split it and add a reroute node.
@@ -456,7 +456,7 @@ This update brings a massive overhaul to the storage architecture, focusing on r
 
 ---
 
-### ✨ v0.9.2 — Link Element & Icon Modernization
+### ✨ v0.9.2: Link Element & Icon Modernization
 
 * **🔗 New "Link" Element:** Interactive hyperlinks with automatic favicon fetching.
 * **🎭 Icon Modernization:** Replaced individual icon assets with the unified **Iconify** system.
@@ -465,13 +465,13 @@ This update brings a massive overhaul to the storage architecture, focusing on r
 
 ---
 
-### ✨ v0.9.1 — Linux Middle-Click Fix
+### ✨ v0.9.1: Linux Middle-Click Fix
 
 * **🐧 Linux Middle-Click Fix:** Prevented the middle mouse button from triggering paste on Linux.
 
 ---
 
-### ✨ v0.9.0 — Performance & Group Ordered
+### ✨ v0.9.0: Performance & Group Ordered
 
 * **🚀 Performance Optimization:** Global image cache to reduce memory usage and prevent crashes with many images.
 * **🛡️ Stability Improvements:** Fixed undo/redo history crashes with large images.
@@ -479,17 +479,17 @@ This update brings a massive overhaul to the storage architecture, focusing on r
 
 ---
 
-### ✨ v0.8.9 — Tab System Polish & Scaling
+### ✨ v0.8.9: Tab System Polish & Scaling
 
 * **Visual Tab Connection:** Eliminated the visual gap between the tab bar and the canvas.
 * **Mobile Tab Deletion:** Added a delete button in the mobile tabs popup.
-* **Intuitive Scaling:** Inverted scaling behavior — aspect ratio locked by default, `Shift` for free-form.
+* **Intuitive Scaling:** Inverted scaling behavior: aspect ratio locked by default, `Shift` for free-form.
 * **Enhanced Reset Button:** Fully resets position, rotation, and flip state of selected elements.
 * **Codebase Refactoring:** Separated into modular `index.html`, `style.css`, and `script.js` files.
 
 ---
 
-### ✨ v0.8.7 — Measure Tool & Help
+### ✨ v0.8.7: Measure Tool & Help
 
 * **📏 New "Measure" Tool:** Measure distances in pixels, cm, or inches.
 * **👆 Enhanced Touch Controls:** Improved pinch-to-zoom and two-finger pan.
@@ -499,7 +499,7 @@ This update brings a massive overhaul to the storage architecture, focusing on r
 
 ---
 
-### ✨ v0.8.6 — Theming & New Tools
+### ✨ v0.8.6: Theming & New Tools
 
 * **🎨 Enhanced Theming:** Per-project color palettes.
 * **✒️ Google Fonts Integration:** Multiple new fonts added.
@@ -508,7 +508,7 @@ This update brings a massive overhaul to the storage architecture, focusing on r
 
 ---
 
-### ✨ v0.8.0 — Multi-Project Workspace
+### ✨ v0.8.0: Multi-Project Workspace
 
 * **🚀 All-New Tab System:** Work on multiple boards simultaneously.
 * **✍️ Moodprompt Tabs:** Structured AI prompt management for Midjourney, Sora, and more.

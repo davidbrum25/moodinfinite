@@ -14,3 +14,9 @@
 
 /vendor/*
   Cache-Control: public, max-age=86400
+
+/og-image.jpg
+  Content-Type: image/jpeg
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin

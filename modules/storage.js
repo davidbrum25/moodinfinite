@@ -1,4 +1,4 @@
-// Layer 1 (Rank R12) — Granular IndexedDB (moodinfinite_v2), Zero-Loss v1 Migration, Serialization & Media Cache
+// Layer 1 (Rank R12): Granular IndexedDB (moodinfinite_v2), Zero-Loss v1 Migration, Serialization & Media Cache
 // Imports only ./state.js (R10) and ./ui-modals.js (R11). NEVER imports history.js or upward modules.
 
 import {
@@ -1136,7 +1136,7 @@ function dataUrlToMediaRecord(id, value, kindHint = null, updatedAt = Date.now()
                 updatedAt,
             };
         } catch (_) {
-            // Synthetic non-base64 test fixture (e.g., VISITOR_KEEP_ME) — fall back safely to rawDataUrl
+            // Synthetic non-base64 test fixture (e.g., VISITOR_KEEP_ME): fall back safely to rawDataUrl
         }
     }
 

@@ -1,4 +1,4 @@
-// Layer 3 (Rank R31) — Moodgantt Timeline Engine, Dependencies, Detail Drawer, Workers Modal (<dialog>) & Undo/Redo
+// Layer 3 (Rank R31): Moodgantt Timeline Engine, Dependencies, Detail Drawer, Workers Modal (<dialog>) & Undo/Redo
 // Imports strictly <= R20 (color-utils, i18n, state, ui-modals, storage, history, projects). Zero canvas-* imports.
 
 import { getContrastColor } from './color-utils.js';
@@ -2422,7 +2422,7 @@ export function exportGanttAsPdf(project) {
             doc.addImage(tile.toDataURL('image/png'), 'PNG', margin, margin, sw * ratio, sh * ratio);
             doc.setFontSize(8);
             doc.setTextColor(130, 130, 130);
-            doc.text(`${project.name || 'Moodgantt'} — Page ${pageIdx + 1} of ${totalPages}`, margin, pageH - 4);
+            doc.text(`${project.name || 'Moodgantt'} · Page ${pageIdx + 1} of ${totalPages}`, margin, pageH - 4);
             pageIdx += 1;
         }
     }

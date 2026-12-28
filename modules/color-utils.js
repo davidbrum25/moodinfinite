@@ -1,4 +1,4 @@
-// Layer 0 (Rank R0) — Pure Color Utilities (Zero DOM/State Imports)
+// Layer 0 (Rank R0): Pure Color Utilities (Zero DOM/State Imports)
 // Preserves all M2 non-string color safety guards verbatim.
 
 export function getTagColor(tag) {
@@ -469,7 +469,7 @@ export function generatePalette(baseHex, mode, lockedColors) {
         }
     }
 
-    // Apply locked colors — locked slots keep their existing value
+    // Apply locked colors: locked slots keep their existing value
     if (Array.isArray(lockedColors) && lockedColors.length) {
         lockedColors.forEach((lockedHex, i) => {
             if (typeof lockedHex === 'string' && lockedHex && i < colors.length) colors[i] = lockedHex;

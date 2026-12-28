@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Moodinfinite — Native <dialog> Modals, CloudSync UI, ComfyUI & Share Modals
+   Moodinfinite: Native <dialog> Modals, CloudSync UI, ComfyUI & Share Modals
    ========================================================================== */
 
         .asset-library-item {
@@ -426,7 +426,7 @@
             background: none;
         }
 
-        /* Confirm / Done button — use accent blue, not red */
+        /* Confirm / Done button: use accent blue, not red */
         #confirm-note-btn.modal-button.confirm,
         #confirm-input-btn.modal-button.confirm,
         #gen-share-confirm.modal-button.confirm {
@@ -444,7 +444,7 @@
 
         /* ─── CLOUD SYNC UI ───────────────────────────────────────────────── */
 
-        /* Login button — relative wrapper so the status dot can be positioned */
+        /* Login button: relative wrapper so the status dot can be positioned */
         .cloud-login-btn {
             position: relative;
             padding: 0.4rem;

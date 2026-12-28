@@ -1,4 +1,4 @@
-// Layer 3 (Rank R31) — Generation Metadata Side Panel, Search Filter & Share Export Dialog (<dialog>)
+// Layer 3 (Rank R31): Generation Metadata Side Panel, Search Filter & Share Export Dialog (<dialog>)
 // Imports strictly <= R22 (state, ui-modals, storage, history, bundle). Uses callHook for canvas updates.
 
 import { t } from './i18n.js';
