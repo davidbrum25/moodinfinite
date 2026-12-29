@@ -7,6 +7,7 @@
  * post-build integrity assertions.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -332,6 +333,56 @@ function verifyDistIntegrity(rootDir, distDir) {
     }
 }
 
+function computeAssetBuildHash(distDir) {
+    const hash = crypto.createHash('sha256');
+    const relPaths = [];
+    for (const file of ['index.html', 'picker.html', 'cloud.js']) {
+        if (fs.existsSync(path.join(distDir, file))) relPaths.push(file);
+    }
+    for (const cssFile of collectFilesByExt(path.join(distDir, 'styles'), '.css')) {
+        relPaths.push('styles/' + path.relative(path.join(distDir, 'styles'), cssFile).replace(/\\/g, '/'));
+    }
+    for (const modFile of collectFilesByExt(path.join(distDir, 'modules'), '.js')) {
+        relPaths.push('modules/' + path.relative(path.join(distDir, 'modules'), modFile).replace(/\\/g, '/'));
+    }
+    relPaths.sort();
+    for (const rel of relPaths) {
+        hash.update(rel);
+        hash.update('\0');
+        hash.update(fs.readFileSync(path.join(distDir, rel)));
+        hash.update('\0');
+    }
+    return hash.digest('hex').slice(0, 8);
+}
+
+function stampDistAssetVersions(distDir, buildHash) {
+    const linkRe = /(<link\b[^>]*\bhref=["'])(\.\/)?(styles\/[a-zA-Z0-9_-]+\.css)(?:\?[^"']*)?(["'])/g;
+    const scriptRe = /(<script\b[^>]*\bsrc=["'])(\.\/)?(modules\/[a-zA-Z0-9_-]+\.js|cloud\.js)(?:\?[^"']*)?(["'])/g;
+    for (const htmlFile of ['index.html', 'picker.html']) {
+        const htmlPath = path.join(distDir, htmlFile);
+        if (!fs.existsSync(htmlPath)) continue;
+        const orig = fs.readFileSync(htmlPath, 'utf8');
+        const updated = orig
+            .replace(linkRe, `$1$2$3?v=${buildHash}$4`)
+            .replace(scriptRe, `$1$2$3?v=${buildHash}$4`);
+        if (updated !== orig) {
+            fs.writeFileSync(htmlPath, updated, 'utf8');
+        }
+    }
+
+    const fromRe = /(\bfrom\s*)(['"])(\.\/[a-zA-Z0-9_-]+\.js)(?:\?[^'"]*)?\2/g;
+    const dynImportRe = /(\bimport\s*\(\s*)(['"])(\.\/[a-zA-Z0-9_-]+\.js)(?:\?[^'"]*)?\2/g;
+    for (const modFile of collectFilesByExt(path.join(distDir, 'modules'), '.js')) {
+        const orig = fs.readFileSync(modFile, 'utf8');
+        const updated = orig
+            .replace(fromRe, `$1$2$3?v=${buildHash}$2`)
+            .replace(dynImportRe, `$1$2$3?v=${buildHash}$2`);
+        if (updated !== orig) {
+            fs.writeFileSync(modFile, updated, 'utf8');
+        }
+    }
+}
+
 export function buildDist(rootDir = REPO_ROOT) {
     const distDir = path.join(rootDir, 'dist');
     fs.rmSync(distDir, { recursive: true, force: true });
@@ -386,11 +437,16 @@ export function buildDist(rootDir = REPO_ROOT) {
     const lucideBundle = buildLucideIconsBundle(rootDir);
     fs.writeFileSync(path.join(vendorDir, 'lucide-icons.js'), lucideBundle.code, 'utf8');
 
-    // 4. Post-build integrity checks
+    // 4. Stamp deterministic build hash on HTML asset links and ES module imports
+    const buildHash = computeAssetBuildHash(distDir);
+    stampDistAssetVersions(distDir, buildHash);
+
+    // 5. Post-build integrity checks
     verifyDistIntegrity(rootDir, distDir);
 
     return {
         distDir,
+        buildHash,
         lucideIconCount: lucideBundle.iconCount,
         lucideAliasCount: lucideBundle.aliasCount,
         missingLucideIcons: lucideBundle.missing,
@@ -401,7 +457,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     try {
         const result = buildDist(REPO_ROOT);
         console.log(
-            `[build] Built dist/ cleanly (${result.lucideIconCount} Lucide icons + ${result.lucideAliasCount} aliases bundled).`
+            `[build] Built dist/ cleanly (hash=${result.buildHash}, ${result.lucideIconCount} Lucide icons + ${result.lucideAliasCount} aliases bundled).`
         );
         if (result.missingLucideIcons.length > 0) {
             console.warn(`[build] Note: unmapped Lucide icon names skipped: ${result.missingLucideIcons.join(', ')}`);

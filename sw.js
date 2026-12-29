@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.10.2-storyflow-asset-library';
+const CACHE_VERSION = 'v1.10.3-cache-bust';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
@@ -99,7 +99,14 @@ self.addEventListener('install', (event) => {
     event.waitUntil((async () => {
         const cache = await caches.open(APP_CACHE);
         const urls = PRECACHE_PATHS.map(scopeUrl);
-        await cache.addAll(urls);
+        await Promise.all(urls.map(async (url) => {
+            const req = new Request(url, { cache: 'reload' });
+            const res = await fetch(req);
+            if (!res || !res.ok) {
+                throw new Error(`Failed to precache ${url}: ${res ? res.status : 'no response'}`);
+            }
+            await cache.put(url, res);
+        }));
         await self.skipWaiting();
     })());
 });
@@ -129,7 +136,10 @@ async function handleNavigation(request, url) {
     const isAppRoot = cleanUrl === scopeRoot || cleanUrl === scopeUrl('./index.html');
 
     try {
-        const response = await fetch(request);
+        const fetchReq = request.cache === 'only-if-cached'
+            ? request
+            : new Request(request, { cache: 'no-cache' });
+        const response = await fetch(fetchReq);
         if (response && response.ok && response.type === 'basic') {
             const cacheKey = isAppRoot && url.search ? cleanUrl : request;
             cache.put(cacheKey, response.clone()).catch(() => {});
@@ -174,7 +184,10 @@ async function handleCacheFirst(request) {
 async function handleNetworkFirst(request) {
     const cache = await caches.open(APP_CACHE);
     try {
-        const response = await fetch(request);
+        const fetchReq = request.cache === 'only-if-cached'
+            ? request
+            : new Request(request, { cache: 'no-cache' });
+        const response = await fetch(fetchReq);
         if (response && response.ok && response.type === 'basic') {
             cache.put(request, response.clone()).catch(() => {});
         }

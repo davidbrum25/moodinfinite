@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { buildDist } from '../scripts/build.mjs';
 import {
     normalizeSearchText,
     classifyOrientation,
@@ -207,4 +210,22 @@ test('buildAssetLibraryIndex merges metadata across boards, prompts, gantt, and 
         byName.map((e) => e.primaryLabel),
         ['Grilla Texturas', 'Hero Luz Cálida', 'Objeto Agrupado']
     );
+});
+
+test('buildDist stamps identical 8-char hex buildHash across HTML and ES module imports', () => {
+    const res = buildDist();
+    assert.match(res.buildHash, /^[0-9a-f]{8}$/);
+
+    const indexHtml = fs.readFileSync(path.join(res.distDir, 'index.html'), 'utf8');
+    assert.ok(indexHtml.includes(`styles/modals.css?v=${res.buildHash}`));
+    assert.ok(indexHtml.includes(`modules/app-boot.js?v=${res.buildHash}`));
+    assert.ok(indexHtml.includes(`cloud.js?v=${res.buildHash}`));
+
+    const pickerHtml = fs.readFileSync(path.join(res.distDir, 'picker.html'), 'utf8');
+    assert.ok(pickerHtml.includes(`./styles/picker.css?v=${res.buildHash}`));
+    assert.ok(pickerHtml.includes(`./modules/moodflow-picker.js?v=${res.buildHash}`));
+
+    const projectsJs = fs.readFileSync(path.join(res.distDir, 'modules', 'projects.js'), 'utf8');
+    assert.ok(projectsJs.includes(`./asset-library-index.js?v=${res.buildHash}`));
+    assert.ok(projectsJs.includes(`./i18n.js?v=${res.buildHash}`));
 });

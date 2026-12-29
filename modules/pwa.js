@@ -34,7 +34,7 @@ function registerServiceWorker() {
 
     const doRegister = () => {
         navigator.serviceWorker
-            .register('./sw.js', { scope: './' })
+            .register('./sw.js', { scope: './', updateViaCache: 'none' })
             .then((reg) => {
                 swRegistration = reg;
                 if (reg.waiting && navigator.serviceWorker.controller) {

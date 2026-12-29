@@ -105,7 +105,9 @@ try {
         'sw.js must carry byte-for-byte identical CSP header as /'
     );
     const swText = await swRes.text();
-    assert.ok(swText.includes("CACHE_VERSION = 'v1.9.4-fixes'"), 'sw.js CACHE_VERSION must be v1.9.4-fixes');
+    const versionMatch = swText.match(/CACHE_VERSION = '(v\d+\.\d+\.\d+[^']*)'/);
+    assert.ok(versionMatch, 'sw.js CACHE_VERSION must be a valid versioned tag');
+    const expectedShellCache = `moodinfinite-shell-${versionMatch[1]}`;
     assert.ok(swText.includes("event.data.type === 'SKIP_WAITING'"), 'sw.js must handle SKIP_WAITING messages');
     assert.equal(swText.includes('cdnjs.cloudflare.com'), false, 'sw.js must not reference cdnjs');
     assert.equal(swText.includes('code.iconify.design'), false, 'sw.js must not reference code.iconify.design');
@@ -238,7 +240,7 @@ try {
             const runtimeUrls = runtime ? (await runtime.keys()).map((r) => r.url) : [];
             return { keys, shellName, runtimeName, shellUrls, runtimeUrls };
         });
-        assert.equal(cacheCheck.shellName, 'moodinfinite-shell-v1.9.4-fixes', 'moodinfinite-shell-v1.9.4-fixes cache must exist');
+        assert.equal(cacheCheck.shellName, expectedShellCache, `${expectedShellCache} cache must exist`);
         for (const required of [
             '/index.html',
             '/styles/base.css',
