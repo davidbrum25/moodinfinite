@@ -56,6 +56,16 @@ import {
     serializeBoardForHistory,
     updateUndoRedoButtonState,
 } from './history.js';
+import {
+    buildAssetLibraryIndex,
+    filterAssetLibraryItems,
+    classifyOrientation,
+    formatAspectLabel,
+} from './asset-library-index.js';
+import {
+    peekAssetThumbnail,
+    requestAssetThumbnail,
+} from './media-lod.js';
 
 export let isTabSwitcherOpen = false;
 export let tabSwitcherSelectedIndex = -1;
@@ -2949,127 +2959,618 @@ export function buildNewBoardMenu() {
 
 // ── PROJECT-SCOPED ASSET LIBRARY ──
 
+const ASSET_LIBRARY_BATCH_SIZE = 48;
+const ASSET_LIBRARY_ABOVE_FOLD_COUNT = 18;
+
+const _assetLibSourceLabels = {
+    moodinfinite: 'Board',
+    storyflow: 'Flow',
+    moodprompts: 'Prompt',
+    moodgantt: 'Gantt',
+    session: 'Session',
+};
+
+const _assetLibUi = {
+    wired: false,
+    density: 'md',
+    fit: 'contain',
+    sort: 'newest',
+    query: '',
+    source: 'all',
+    orientation: 'all',
+    scope: 'all',
+    activeCallback: null,
+    entries: [],
+    sourceCounts: {},
+    scopeCounts: {},
+    filtered: [],
+    renderedCount: 0,
+    thumbObserver: null,
+    sentinelObserver: null,
+    abortController: null,
+    searchTimer: null,
+    renderSeq: 0,
+    probing: false,
+};
+
+function _disconnectAssetLibObservers() {
+    if (_assetLibUi.thumbObserver) {
+        try { _assetLibUi.thumbObserver.disconnect(); } catch (_) {}
+        _assetLibUi.thumbObserver = null;
+    }
+    if (_assetLibUi.sentinelObserver) {
+        try { _assetLibUi.sentinelObserver.disconnect(); } catch (_) {}
+        _assetLibUi.sentinelObserver = null;
+    }
+}
+
+function _abortAssetLibWork() {
+    if (_assetLibUi.searchTimer) {
+        clearTimeout(_assetLibUi.searchTimer);
+        _assetLibUi.searchTimer = null;
+    }
+    if (_assetLibUi.abortController) {
+        try { _assetLibUi.abortController.abort(); } catch (_) {}
+        _assetLibUi.abortController = null;
+    }
+    _assetLibUi.probing = false;
+    _disconnectAssetLibObservers();
+}
+
+function _hasActiveAssetLibFilters() {
+    return Boolean(
+        _assetLibUi.scope !== 'all'
+        || _assetLibUi.source !== 'all'
+        || _assetLibUi.orientation !== 'all'
+        || String(_assetLibUi.query || '').trim() !== ''
+    );
+}
+
+function _applyDimsToAssetEntry(entry, dims) {
+    if (!entry || !dims) return false;
+    const w = Number(dims.width) || 0;
+    const h = Number(dims.height) || 0;
+    if (!(w > 0) || !(h > 0)) return false;
+    const prevOrient = entry.orientation;
+    const prevAspect = entry.aspectLabel;
+    entry.width = w;
+    entry.height = h;
+    entry.orientation = classifyOrientation(w, h);
+    entry.aspectLabel = formatAspectLabel(w, h);
+    return prevOrient !== entry.orientation || prevAspect !== entry.aspectLabel;
+}
+
+function _syncAssetLibToolbarUI() {
+    if (dom.assetLibrarySearch) {
+        if (dom.assetLibrarySearch.value !== _assetLibUi.query) {
+            dom.assetLibrarySearch.value = _assetLibUi.query;
+        }
+    }
+    if (dom.assetLibrarySearchClear) {
+        dom.assetLibrarySearchClear.hidden = !String(_assetLibUi.query || '').length;
+    }
+    if (dom.assetLibrarySort && dom.assetLibrarySort.value !== _assetLibUi.sort) {
+        dom.assetLibrarySort.value = _assetLibUi.sort;
+    }
+    if (dom.assetLibraryFilter && dom.assetLibraryFilter.value !== _assetLibUi.scope) {
+        const hasOpt = Array.from(dom.assetLibraryFilter.options || []).some((o) => o.value === _assetLibUi.scope);
+        dom.assetLibraryFilter.value = hasOpt ? _assetLibUi.scope : 'all';
+    }
+    if (dom.assetLibrarySourceFilters) {
+        dom.assetLibrarySourceFilters.querySelectorAll('[data-asset-source]').forEach((btn) => {
+            const key = btn.getAttribute('data-asset-source') || 'all';
+            const count = Number(_assetLibUi.sourceCounts[key] || 0);
+            btn.setAttribute('aria-pressed', key === _assetLibUi.source ? 'true' : 'false');
+            const countEl = btn.querySelector('.asset-library-pill-count');
+            const labelBase = btn.textContent.replace(/\s*\(\d+\)\s*$/, '').trim();
+            if (!countEl) {
+                btn.textContent = labelBase;
+                const span = document.createElement('span');
+                span.className = 'asset-library-pill-count';
+                span.textContent = `(${count})`;
+                btn.appendChild(span);
+            } else {
+                countEl.textContent = `(${count})`;
+            }
+            if (key === 'ai') {
+                btn.hidden = count === 0 && _assetLibUi.source !== 'ai';
+            } else if (key !== 'all') {
+                btn.disabled = count === 0 && _assetLibUi.source !== key;
+            }
+        });
+    }
+    if (dom.assetLibraryOrientFilters) {
+        dom.assetLibraryOrientFilters.querySelectorAll('[data-asset-orient]').forEach((btn) => {
+            const key = btn.getAttribute('data-asset-orient') || 'all';
+            btn.setAttribute('aria-pressed', key === _assetLibUi.orientation ? 'true' : 'false');
+        });
+    }
+    if (dom.assetLibraryFitBtn) {
+        const isCover = _assetLibUi.fit === 'cover';
+        dom.assetLibraryFitBtn.dataset.fit = _assetLibUi.fit;
+        dom.assetLibraryFitBtn.setAttribute('aria-pressed', isCover ? 'true' : 'false');
+        dom.assetLibraryFitBtn.textContent = isCover ? t('assetLibraryFitCover') : t('assetLibraryFitContain');
+    }
+    if (dom.assetLibraryOverlay) {
+        dom.assetLibraryOverlay.querySelectorAll('[data-asset-density]').forEach((btn) => {
+            const key = btn.getAttribute('data-asset-density') || 'md';
+            btn.setAttribute('aria-pressed', key === _assetLibUi.density ? 'true' : 'false');
+        });
+    }
+    if (dom.assetLibraryGrid) {
+        dom.assetLibraryGrid.dataset.density = _assetLibUi.density;
+        dom.assetLibraryGrid.dataset.fit = _assetLibUi.fit;
+    }
+    const filtersActive = _hasActiveAssetLibFilters();
+    if (dom.assetLibraryResetBtn) {
+        dom.assetLibraryResetBtn.hidden = !filtersActive;
+    }
+}
+
+function _updateAssetLibCountLabel() {
+    if (!dom.assetLibraryCount) return;
+    const total = _assetLibUi.entries.length;
+    const shown = _assetLibUi.filtered.length;
+    if (_assetLibUi.probing) {
+        dom.assetLibraryCount.textContent = `${shown} / ${total} · ${t('assetLibraryProbingOrientations')}`;
+    } else if (total === 0) {
+        dom.assetLibraryCount.textContent = '0';
+    } else {
+        dom.assetLibraryCount.textContent = t('assetLibraryCountShown', { shown, total });
+    }
+}
+
+function _createAssetTile(entry, index, callback, seq, signal) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'asset-library-item asset-tile';
+    if (index >= ASSET_LIBRARY_ABOVE_FOLD_COUNT) {
+        item.classList.add('asset-library-item--deferred');
+    }
+    const labelText = entry.primaryLabel || entry.boardNames?.[0] || t('selectAssetImageAria');
+    item.setAttribute('aria-label', labelText);
+    if (entry.primaryLabel || entry.secondaryLabel) {
+        item.title = [entry.primaryLabel, entry.secondaryLabel].filter(Boolean).join(' · ');
+    }
+
+    const thumbWrap = document.createElement('div');
+    thumbWrap.className = 'asset-library-thumb';
+
+    const badges = document.createElement('div');
+    badges.className = 'asset-library-badges';
+    const leftBadges = document.createElement('div');
+    leftBadges.className = 'asset-library-badge-left';
+
+    const srcBadge = document.createElement('span');
+    srcBadge.className = 'asset-library-badge';
+    srcBadge.textContent = _assetLibSourceLabels[entry.primarySource] || 'Asset';
+    leftBadges.appendChild(srcBadge);
+
+    if (entry.hasGenMeta) {
+        const aiBadge = document.createElement('span');
+        aiBadge.className = 'asset-library-badge asset-library-badge--ai';
+        aiBadge.textContent = t('assetLibrarySourceAi') || 'AI';
+        leftBadges.appendChild(aiBadge);
+    }
+
+    const ratioBadge = document.createElement('span');
+    ratioBadge.className = 'asset-library-badge asset-library-ratio-badge';
+    ratioBadge.textContent = entry.aspectLabel || '';
+    ratioBadge.hidden = !entry.aspectLabel;
+
+    badges.append(leftBadges, ratioBadge);
+
+    const img = document.createElement('img');
+    img.alt = '';
+    img.decoding = 'async';
+
+    const markLoaded = () => {
+        if (seq !== _assetLibUi.renderSeq) return;
+        item.classList.add('is-loaded');
+    };
+    const applyResolvedThumb = (url) => {
+        if (seq !== _assetLibUi.renderSeq || (signal && signal.aborted)) return;
+        img.onload = markLoaded;
+        img.onerror = () => {
+            if (img.src !== entry.src) {
+                img.src = entry.src;
+            } else {
+                markLoaded();
+            }
+        };
+        img.src = url;
+        if (img.complete && img.naturalWidth > 0) {
+            markLoaded();
+        }
+    };
+
+    const cachedThumb = peekAssetThumbnail(entry.cacheKey, entry.src);
+    if (cachedThumb && cachedThumb.thumbUrl) {
+        if (_applyDimsToAssetEntry(entry, cachedThumb) && entry.aspectLabel) {
+            ratioBadge.textContent = entry.aspectLabel;
+            ratioBadge.hidden = false;
+        }
+        applyResolvedThumb(cachedThumb.thumbUrl);
+    } else {
+        item._hydrateAsset = () => {
+            if (item._hydrationStarted || seq !== _assetLibUi.renderSeq || (signal && signal.aborted)) return;
+            item._hydrationStarted = true;
+            requestAssetThumbnail(entry.cacheKey, entry.src, { maxEdge: 320, signal })
+                .then((res) => {
+                    if (seq !== _assetLibUi.renderSeq || (signal && signal.aborted)) return;
+                    if (res && res.thumbUrl) {
+                        if (_applyDimsToAssetEntry(entry, res) && entry.aspectLabel) {
+                            ratioBadge.textContent = entry.aspectLabel;
+                            ratioBadge.hidden = false;
+                        }
+                        applyResolvedThumb(res.thumbUrl);
+                    } else {
+                        applyResolvedThumb(entry.src);
+                    }
+                })
+                .catch(() => {
+                    applyResolvedThumb(entry.src);
+                });
+        };
+    }
+
+    thumbWrap.append(badges, img);
+
+    const meta = document.createElement('div');
+    meta.className = 'asset-library-meta';
+
+    const titleEl = document.createElement('span');
+    titleEl.className = 'asset-library-meta-title';
+    titleEl.textContent = entry.primaryLabel || entry.boardNames?.[0] || entry.cacheKey || 'Asset';
+    meta.appendChild(titleEl);
+
+    if (entry.secondaryLabel || entry.tags?.length) {
+        const subEl = document.createElement('span');
+        subEl.className = 'asset-library-meta-sub';
+        subEl.textContent = entry.secondaryLabel || entry.tags.slice(0, 3).join(', ');
+        meta.appendChild(subEl);
+    }
+
+    item.append(thumbWrap, meta);
+
+    item.addEventListener('click', () => {
+        if (typeof callback === 'function') callback(entry.src, entry);
+        if (dom.assetLibraryOverlay) closeModal(dom.assetLibraryOverlay, 'select');
+    });
+
+    return item;
+}
+
+function _appendAssetBatch(seq, signal) {
+    if (!dom.assetLibraryGrid || seq !== _assetLibUi.renderSeq) return;
+    const oldSentinel = dom.assetLibraryGrid.querySelector('.asset-library-sentinel');
+    if (oldSentinel) oldSentinel.remove();
+
+    const start = _assetLibUi.renderedCount;
+    const total = _assetLibUi.filtered.length;
+    if (start >= total) return;
+
+    const end = Math.min(total, start + ASSET_LIBRARY_BATCH_SIZE);
+    const fragment = document.createDocumentFragment();
+    const toObserve = [];
+
+    for (let i = start; i < end; i++) {
+        const tile = _createAssetTile(_assetLibUi.filtered[i], i, _assetLibUi.activeCallback, seq, signal);
+        fragment.appendChild(tile);
+        if (tile._hydrateAsset) toObserve.push(tile);
+    }
+    _assetLibUi.renderedCount = end;
+
+    if (end < total) {
+        const sentinel = document.createElement('div');
+        sentinel.className = 'asset-library-sentinel';
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'asset-library-pill';
+        moreBtn.textContent = t('assetLibraryLoadMore', { count: total - end });
+        moreBtn.addEventListener('click', () => _appendAssetBatch(seq, signal));
+        sentinel.appendChild(moreBtn);
+        fragment.appendChild(sentinel);
+        dom.assetLibraryGrid.appendChild(fragment);
+
+        if (_assetLibUi.sentinelObserver) {
+            _assetLibUi.sentinelObserver.observe(sentinel);
+        }
+    } else {
+        dom.assetLibraryGrid.appendChild(fragment);
+    }
+
+    if (_assetLibUi.thumbObserver) {
+        for (let i = 0; i < toObserve.length; i++) {
+            _assetLibUi.thumbObserver.observe(toObserve[i]);
+        }
+    } else {
+        for (let i = 0; i < toObserve.length; i++) {
+            toObserve[i]._hydrateAsset();
+        }
+    }
+}
+
+function _probeMissingOrientationsIfNeeded(seq, signal) {
+    if (_assetLibUi.orientation === 'all' || !dom.assetLibraryOverlay?.open) {
+        _assetLibUi.probing = false;
+        _updateAssetLibCountLabel();
+        return;
+    }
+
+    const candidates = filterAssetLibraryItems(_assetLibUi.entries, {
+        scope: _assetLibUi.scope,
+        query: _assetLibUi.query,
+        source: _assetLibUi.source,
+        orientation: 'all',
+        sort: _assetLibUi.sort,
+    }).filter((entry) => entry.orientation === 'unknown');
+
+    if (candidates.length === 0) {
+        _assetLibUi.probing = false;
+        _updateAssetLibCountLabel();
+        return;
+    }
+
+    _assetLibUi.probing = true;
+    _updateAssetLibCountLabel();
+
+    let foundNew = false;
+    let cursor = 0;
+    const concurrency = 3;
+
+    const runWorker = async () => {
+        while (cursor < candidates.length && seq === _assetLibUi.renderSeq && !signal.aborted) {
+            const entry = candidates[cursor++];
+            try {
+                const res = await requestAssetThumbnail(entry.cacheKey, entry.src, { maxEdge: 320, signal });
+                if (seq !== _assetLibUi.renderSeq || signal.aborted) return;
+                if (res && _applyDimsToAssetEntry(entry, res) && entry.orientation === _assetLibUi.orientation) {
+                    foundNew = true;
+                }
+            } catch (_) {}
+        }
+    };
+
+    Promise.all(Array.from({ length: Math.min(concurrency, candidates.length) }, runWorker))
+        .then(() => {
+            if (seq !== _assetLibUi.renderSeq || signal.aborted) return;
+            _assetLibUi.probing = false;
+            if (foundNew) {
+                _renderFilteredAssets({ skipProbe: true });
+            } else {
+                _updateAssetLibCountLabel();
+            }
+        });
+}
+
+function _renderFilteredAssets({ skipProbe = false } = {}) {
+    if (!dom.assetLibraryGrid) return;
+
+    _disconnectAssetLibObservers();
+    if (_assetLibUi.abortController) {
+        try { _assetLibUi.abortController.abort(); } catch (_) {}
+    }
+    const abortController = (typeof AbortController !== 'undefined') ? new AbortController() : { signal: null, abort() {} };
+    _assetLibUi.abortController = abortController;
+    const seq = ++_assetLibUi.renderSeq;
+
+    _assetLibUi.filtered = filterAssetLibraryItems(_assetLibUi.entries, {
+        scope: _assetLibUi.scope,
+        query: _assetLibUi.query,
+        source: _assetLibUi.source,
+        orientation: _assetLibUi.orientation,
+        sort: _assetLibUi.sort,
+    });
+    _assetLibUi.renderedCount = 0;
+
+    _syncAssetLibToolbarUI();
+    _updateAssetLibCountLabel();
+
+    dom.assetLibraryGrid.innerHTML = '';
+
+    if (_assetLibUi.filtered.length === 0) {
+        dom.assetLibraryGrid.hidden = true;
+        dom.assetLibraryGrid.style.display = 'none';
+        if (dom.assetLibraryEmpty) {
+            dom.assetLibraryEmpty.hidden = false;
+            dom.assetLibraryEmpty.style.display = 'flex';
+        }
+        const canReset = _hasActiveAssetLibFilters() && _assetLibUi.entries.length > 0;
+        if (dom.assetLibraryEmptyText) {
+            dom.assetLibraryEmptyText.textContent = canReset ? t('assetLibraryNoMatches') : t('assetLibraryEmpty');
+        }
+        if (dom.assetLibraryEmptyReset) {
+            dom.assetLibraryEmptyReset.hidden = !canReset;
+        }
+        if (!skipProbe && _assetLibUi.orientation !== 'all') {
+            _probeMissingOrientationsIfNeeded(seq, abortController.signal);
+        }
+        return;
+    }
+
+    if (dom.assetLibraryEmpty) {
+        dom.assetLibraryEmpty.hidden = true;
+        dom.assetLibraryEmpty.style.display = 'none';
+    }
+    dom.assetLibraryGrid.hidden = false;
+    dom.assetLibraryGrid.style.display = 'grid';
+
+    if (typeof IntersectionObserver !== 'undefined') {
+        _assetLibUi.thumbObserver = new IntersectionObserver((entries, observer) => {
+            for (let i = 0; i < entries.length; i++) {
+                const ioEntry = entries[i];
+                if (!ioEntry.isIntersecting) continue;
+                const tile = ioEntry.target;
+                observer.unobserve(tile);
+                if (typeof tile._hydrateAsset === 'function') tile._hydrateAsset();
+            }
+        }, {
+            root: dom.assetLibraryGrid,
+            rootMargin: '280px 0px',
+            threshold: 0.01,
+        });
+
+        _assetLibUi.sentinelObserver = new IntersectionObserver((entries) => {
+            for (let i = 0; i < entries.length; i++) {
+                if (entries[i].isIntersecting) {
+                    _appendAssetBatch(seq, abortController.signal);
+                    break;
+                }
+            }
+        }, {
+            root: dom.assetLibraryGrid,
+            rootMargin: '320px 0px',
+            threshold: 0.01,
+        });
+    }
+
+    _appendAssetBatch(seq, abortController.signal);
+
+    if (!skipProbe && _assetLibUi.orientation !== 'all') {
+        _probeMissingOrientationsIfNeeded(seq, abortController.signal);
+    }
+}
+
+function _resetAssetLibFilters() {
+    _assetLibUi.scope = 'all';
+    _assetLibUi.query = '';
+    _assetLibUi.source = 'all';
+    _assetLibUi.orientation = 'all';
+    if (dom.assetLibrarySearch) dom.assetLibrarySearch.value = '';
+    if (dom.assetLibraryFilter) dom.assetLibraryFilter.value = 'all';
+    _renderFilteredAssets();
+}
+
+function _ensureAssetLibControlsWired() {
+    if (_assetLibUi.wired) return;
+    _assetLibUi.wired = true;
+
+    if (dom.assetLibraryFilter) {
+        dom.assetLibraryFilter.addEventListener('change', (e) => {
+            _assetLibUi.scope = e.target.value || 'all';
+            _renderFilteredAssets();
+        });
+    }
+    if (dom.assetLibrarySearch) {
+        dom.assetLibrarySearch.addEventListener('input', (e) => {
+            _assetLibUi.query = e.target.value || '';
+            if (dom.assetLibrarySearchClear) {
+                dom.assetLibrarySearchClear.hidden = !_assetLibUi.query.length;
+            }
+            if (_assetLibUi.searchTimer) clearTimeout(_assetLibUi.searchTimer);
+            _assetLibUi.searchTimer = setTimeout(() => {
+                _assetLibUi.searchTimer = null;
+                _renderFilteredAssets();
+            }, 80);
+        });
+    }
+    if (dom.assetLibrarySearchClear) {
+        dom.assetLibrarySearchClear.addEventListener('click', () => {
+            _assetLibUi.query = '';
+            if (dom.assetLibrarySearch) {
+                dom.assetLibrarySearch.value = '';
+                dom.assetLibrarySearch.focus();
+            }
+            _renderFilteredAssets();
+        });
+    }
+    if (dom.assetLibrarySort) {
+        dom.assetLibrarySort.addEventListener('change', (e) => {
+            _assetLibUi.sort = e.target.value || 'newest';
+            _renderFilteredAssets();
+        });
+    }
+    if (dom.assetLibrarySourceFilters) {
+        dom.assetLibrarySourceFilters.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-asset-source]');
+            if (!btn || btn.disabled) return;
+            _assetLibUi.source = btn.getAttribute('data-asset-source') || 'all';
+            _renderFilteredAssets();
+        });
+    }
+    if (dom.assetLibraryOrientFilters) {
+        dom.assetLibraryOrientFilters.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-asset-orient]');
+            if (!btn) return;
+            _assetLibUi.orientation = btn.getAttribute('data-asset-orient') || 'all';
+            _renderFilteredAssets();
+        });
+    }
+    if (dom.assetLibraryFitBtn) {
+        dom.assetLibraryFitBtn.addEventListener('click', () => {
+            _assetLibUi.fit = _assetLibUi.fit === 'cover' ? 'contain' : 'cover';
+            _syncAssetLibToolbarUI();
+        });
+    }
+    if (dom.assetLibraryOverlay) {
+        dom.assetLibraryOverlay.addEventListener('click', (e) => {
+            const densityBtn = e.target.closest('[data-asset-density]');
+            if (!densityBtn) return;
+            _assetLibUi.density = densityBtn.getAttribute('data-asset-density') || 'md';
+            _syncAssetLibToolbarUI();
+        });
+        dom.assetLibraryOverlay.addEventListener('close', () => {
+            _abortAssetLibWork();
+        });
+    }
+    if (dom.assetLibraryResetBtn) {
+        dom.assetLibraryResetBtn.addEventListener('click', _resetAssetLibFilters);
+    }
+    if (dom.assetLibraryEmptyReset) {
+        dom.assetLibraryEmptyReset.addEventListener('click', _resetAssetLibFilters);
+    }
+}
+
 export function openAssetLibrary(callback, { preferCurrentProject = true } = {}) {
     if (!dom.assetLibraryOverlay || !dom.assetLibraryGrid) return;
 
-    const addSafeAssetRef = (ref, outSet) => {
-        if (typeof ref !== 'string') return;
-        const resolved = Object.prototype.hasOwnProperty.call(state.globalImageCache, ref)
-            ? state.globalImageCache[ref]
-            : ref;
-        if (_isSafeImageRenderSrc(resolved)) {
-            outSet.add(resolved.trim());
-        }
-    };
+    _ensureAssetLibControlsWired();
+    _abortAssetLibWork();
 
-    const allImages = new Set();
-    Object.values(state.globalImageCache).forEach((val) => {
-        if (_isSafeImageRenderSrc(val)) allImages.add(val.trim());
-    });
-    const imagesByFilter = { all: new Set() };
-    const boardImageSets = new Map();
-
-    const collectCanvasImages = (arr, outSet) => {
-        if (!Array.isArray(arr)) return;
-        arr.forEach((item) => {
-            if (!item) return;
-            if (item.type === 'image' && item.imageId) {
-                addSafeAssetRef(item.imageId, outSet);
-            } else if (item.type === 'grid' && item.cells && typeof item.cells === 'object') {
-                Object.values(item.cells).forEach((cell) => {
-                    if (cell && cell.imageId) addSafeAssetRef(cell.imageId, outSet);
-                });
-            } else if (item.type === 'group' && Array.isArray(item.items)) {
-                collectCanvasImages(item.items, outSet);
-            }
-        });
-    };
-
-    state.projects.forEach((p) => {
-        const projectImages = new Set();
-        if (p.type === 'moodinfinite') {
-            const sourceItems = String(p.id) === String(state.activeProjectId) ? state.items : (p.data && p.data.items);
-            collectCanvasImages(sourceItems, projectImages);
-        } else if (p.type === 'storyflow' && p.data && p.data.frames) {
-            p.data.frames.forEach((frame) => {
-                if (frame && frame.image) addSafeAssetRef(frame.image, projectImages);
-                if (frame && frame.imageId) addSafeAssetRef(frame.imageId, projectImages);
-            });
-        } else if (p.type === 'moodgantt' && p.data && Array.isArray(p.data.groups)) {
-            p.data.groups.forEach((group) => {
-                if (!group || !Array.isArray(group.tasks)) return;
-                group.tasks.forEach((task) => {
-                    if (task && task.attachment) addSafeAssetRef(task.attachment, projectImages);
-                });
-            });
-        }
-
-        if (projectImages.size > 0) {
-            boardImageSets.set(String(p.id), projectImages);
-            imagesByFilter[String(p.id)] = projectImages;
-            imagesByFilter[`board:${p.id}`] = projectImages;
-            projectImages.forEach((img) => allImages.add(img));
-        }
+    const { entries, sourceCounts, scopeCounts } = buildAssetLibraryIndex({
+        globalImageCache: state.globalImageCache,
+        projects: state.projects,
+        activeProjectId: state.activeProjectId,
+        activeItems: state.items,
+        projectGroups: state.projectGroups,
+        moodpromptsStore: state.moodpromptsStore,
+        isSafeSrc: _isSafeImageRenderSrc,
+        getDimensions: (cacheKey, src) => peekAssetThumbnail(cacheKey, src),
     });
 
-    const moodpromptsImages = new Set();
-    const promptsList = (state.moodpromptsStore && Array.isArray(state.moodpromptsStore.prompts))
-        ? state.moodpromptsStore.prompts
-        : [];
-    promptsList.forEach((prompt) => {
-        if (!prompt) return;
-        if (prompt.image1Id) addSafeAssetRef(prompt.image1Id, moodpromptsImages);
-        if (prompt.image2Id) addSafeAssetRef(prompt.image2Id, moodpromptsImages);
-        if (prompt.image1) addSafeAssetRef(prompt.image1, moodpromptsImages);
-        if (prompt.image2) addSafeAssetRef(prompt.image2, moodpromptsImages);
-    });
-    if (moodpromptsImages.size > 0) {
-        moodpromptsImages.forEach((img) => allImages.add(img));
-        imagesByFilter.moodprompts = moodpromptsImages;
-    }
-
-    imagesByFilter.all = allImages;
+    _assetLibUi.activeCallback = callback;
+    _assetLibUi.entries = entries;
+    _assetLibUi.sourceCounts = sourceCounts;
+    _assetLibUi.scopeCounts = scopeCounts;
+    _assetLibUi.query = '';
+    _assetLibUi.source = 'all';
+    _assetLibUi.orientation = 'all';
 
     const groups = Array.isArray(state.projectGroups) ? state.projectGroups : [];
     const activeGroup = getProjectGroupForBoard(state.activeProjectId);
 
-    groups.forEach((group) => {
-        const gSet = new Set();
-        getBoardsInGroup(group.id).forEach((b) => {
-            const bImgs = boardImageSets.get(String(b.id));
-            if (bImgs) bImgs.forEach((img) => gSet.add(img));
-        });
-        promptsList.forEach((pr) => {
-            if (!pr) return;
-            if (pr.projectGroupId === group.id) {
-                if (pr.image1Id) addSafeAssetRef(pr.image1Id, gSet);
-                if (pr.image2Id) addSafeAssetRef(pr.image2Id, gSet);
-                if (pr.image1) addSafeAssetRef(pr.image1, gSet);
-                if (pr.image2) addSafeAssetRef(pr.image2, gSet);
-            }
-        });
-        imagesByFilter[`project:${group.id}`] = gSet;
-    });
-
     let initialFilter = 'all';
     if (preferCurrentProject && activeGroup) {
         const curKey = `project:${activeGroup.id}`;
-        if (imagesByFilter[curKey] && imagesByFilter[curKey].size > 0) {
+        if ((scopeCounts[curKey] || 0) > 0) {
             initialFilter = curKey;
         }
     }
+    _assetLibUi.scope = initialFilter;
 
     if (dom.assetLibraryFilter) {
         dom.assetLibraryFilter.innerHTML = '';
         const allOpt = document.createElement('option');
         allOpt.value = 'all';
-        allOpt.textContent = t('allAssets');
+        allOpt.textContent = `${t('allAssets')} (${scopeCounts.all || 0})`;
         dom.assetLibraryFilter.appendChild(allOpt);
 
         if (activeGroup) {
+            const curKey = `project:${activeGroup.id}`;
             const curOpt = document.createElement('option');
-            curOpt.value = `project:${activeGroup.id}`;
-            curOpt.textContent = t('currentProjectAssets', { name: activeGroup.name });
+            curOpt.value = curKey;
+            curOpt.textContent = `${t('currentProjectAssets', { name: activeGroup.name })} (${scopeCounts[curKey] || 0})`;
             dom.assetLibraryFilter.appendChild(curOpt);
         }
 
@@ -3078,9 +3579,10 @@ export function openAssetLibrary(callback, { preferCurrentProject = true } = {})
             projOg.label = t('projectsOptgroup');
             groups.forEach((grp) => {
                 if (activeGroup && grp.id === activeGroup.id) return;
+                const pKey = `project:${grp.id}`;
                 const opt = document.createElement('option');
-                opt.value = `project:${grp.id}`;
-                opt.textContent = grp.name;
+                opt.value = pKey;
+                opt.textContent = `${grp.name} (${scopeCounts[pKey] || 0})`;
                 projOg.appendChild(opt);
             });
             if (projOg.children.length > 0) {
@@ -3091,11 +3593,11 @@ export function openAssetLibrary(callback, { preferCurrentProject = true } = {})
         const boardOg = document.createElement('optgroup');
         boardOg.label = t('boardsOptgroup');
         state.projects.forEach((p) => {
-            const set = imagesByFilter[String(p.id)];
-            if (set && set.size > 0) {
+            const count = scopeCounts[String(p.id)] || 0;
+            if (count > 0) {
                 const opt = document.createElement('option');
                 opt.value = String(p.id);
-                opt.textContent = p.name;
+                opt.textContent = `${p.name} (${count})`;
                 boardOg.appendChild(opt);
             }
         });
@@ -3103,69 +3605,68 @@ export function openAssetLibrary(callback, { preferCurrentProject = true } = {})
             dom.assetLibraryFilter.appendChild(boardOg);
         }
 
-        if (moodpromptsImages.size > 0) {
+        if ((scopeCounts.moodprompts || 0) > 0) {
             const mpOpt = document.createElement('option');
             mpOpt.value = 'moodprompts';
-            mpOpt.textContent = t('moodpromptsTitle') || 'Moodprompts';
+            mpOpt.textContent = `${t('moodpromptsTitle') || 'Moodprompts'} (${scopeCounts.moodprompts})`;
             dom.assetLibraryFilter.appendChild(mpOpt);
         }
 
         dom.assetLibraryFilter.value = initialFilter;
-        dom.assetLibraryFilter.onchange = (e) => {
-            renderAssetGrid(imagesByFilter[e.target.value] || allImages, callback);
-        };
     }
 
-    renderAssetGrid(imagesByFilter[initialFilter] || allImages, callback);
+    _renderFilteredAssets();
     openModal(dom.assetLibraryOverlay, {
-        initialFocus: dom.closeAssetLibraryBtn || null,
+        initialFocus: dom.assetLibrarySearch || dom.closeAssetLibraryBtn || null,
     });
 }
 
 export function renderAssetGrid(imagesSet, callback) {
     if (!dom.assetLibraryGrid) return;
-    dom.assetLibraryGrid.innerHTML = '';
-    const images = Array.from(imagesSet || [])
-        .filter(_isSafeImageRenderSrc)
-        .map((src) => src.trim());
+    _assetLibUi.activeCallback = callback;
 
-    if (images.length === 0) {
-        if (dom.assetLibraryEmpty) dom.assetLibraryEmpty.style.display = 'flex';
-        dom.assetLibraryGrid.style.display = 'none';
-    } else {
-        if (dom.assetLibraryEmpty) dom.assetLibraryEmpty.style.display = 'none';
-        dom.assetLibraryGrid.style.display = 'grid';
-
-        const fragment = document.createDocumentFragment();
-        images.forEach((imgData) => {
-            const item = document.createElement('div');
-            item.className = 'asset-library-item asset-tile';
-            item.tabIndex = 0;
-            item.setAttribute('role', 'button');
-            item.setAttribute('aria-label', t('selectAssetImageAria'));
-
-            const img = document.createElement('img');
-            img.src = imgData;
-            img.alt = 'Asset library thumbnail';
-            img.loading = 'lazy';
-
-            item.appendChild(img);
-            const pickAsset = () => {
-                if (typeof callback === 'function') callback(imgData);
-                if (dom.assetLibraryOverlay) closeModal(dom.assetLibraryOverlay, 'select');
+    const rawList = Array.from(imagesSet || []);
+    const entries = rawList
+        .map((item, idx) => {
+            if (item && typeof item === 'object' && typeof item.src === 'string') return item;
+            if (typeof item !== 'string' || !_isSafeImageRenderSrc(item)) return null;
+            const trimmed = item.trim();
+            const dims = peekAssetThumbnail('', trimmed);
+            const width = dims?.width || 0;
+            const height = dims?.height || 0;
+            return {
+                id: `direct_${idx}`,
+                cacheKey: '',
+                src: trimmed,
+                sources: ['session'],
+                primarySource: 'session',
+                boardIds: [],
+                boardNames: [],
+                projectGroupIds: [],
+                projectGroupNames: [],
+                primaryLabel: '',
+                secondaryLabel: '',
+                tags: [],
+                hasGenMeta: false,
+                width,
+                height,
+                orientation: classifyOrientation(width, height),
+                aspectLabel: formatAspectLabel(width, height),
+                timestamp: 0,
+                orderIndex: idx,
+                searchText: '',
             };
-            item.onclick = pickAsset;
-            item.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    pickAsset();
-                }
-            });
-            fragment.appendChild(item);
-        });
+        })
+        .filter(Boolean);
 
-        dom.assetLibraryGrid.appendChild(fragment);
-    }
+    _assetLibUi.entries = entries;
+    _assetLibUi.sourceCounts = { all: entries.length };
+    _assetLibUi.scopeCounts = { all: entries.length };
+    _assetLibUi.scope = 'all';
+    _assetLibUi.query = '';
+    _assetLibUi.source = 'all';
+    _assetLibUi.orientation = 'all';
+    _renderFilteredAssets({ skipProbe: true });
 }
 
 // ── SHARED WORKERS ──

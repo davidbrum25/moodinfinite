@@ -1602,27 +1602,65 @@
         </div>
     </dialog>
     <dialog id="asset-library-overlay" class="modal-overlay" closedby="any" aria-labelledby="asset-library-title">
-        <div id="asset-library-modal" class="app-modal"
-            style="width: min(800px, 90vw); height: 80dvh; display: flex; flex-direction: column; text-align: left;">
-            <div
-                style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-shrink: 0; gap: 1rem;">
-                <h2 id="asset-library-title" style="margin: 0; white-space: nowrap;" data-i18n="assetLibraryTitle">Asset Library</h2>
-                <select id="asset-library-filter" class="form-input"
-                    style="flex-grow: 1; max-width: 300px; background: #121110; border: 1px solid var(--border-color); color: var(--text-color); border-radius: 0; padding: 0.5rem;">
-                    <option value="all" data-i18n="allAssets">All Assets</option>
-                </select>
-                <button type="button" id="close-asset-library-btn" class="modal-button cancel" aria-label="Close Asset Library" data-i18n-aria-label="close"
-                    style="padding: 0.5rem; width: auto; height: auto; flex-shrink: 0;">&times;</button>
+        <div id="asset-library-modal" class="app-modal asset-library-modal">
+            <div class="asset-library-header">
+                <div class="asset-library-title-group">
+                    <h2 id="asset-library-title" data-i18n="assetLibraryTitle">Asset Library</h2>
+                    <span id="asset-library-count" class="asset-library-count" aria-live="polite"></span>
+                </div>
+                <button type="button" id="close-asset-library-btn" class="modal-button cancel asset-library-close-btn" aria-label="Close Asset Library" data-i18n-aria-label="close">&times;</button>
             </div>
-            <div id="asset-library-grid"
-                style="display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 1rem; overflow-y: auto; padding-right: 0.5rem; flex-grow: 1; min-height: 0;">
-                <!-- Images injected here -->
+            <div class="asset-library-toolbar">
+                <div class="asset-library-toolbar-row">
+                    <div class="asset-library-search-wrap">
+                        <iconify-icon icon="lucide:search" width="15" height="15" aria-hidden="true"></iconify-icon>
+                        <input type="search" id="asset-library-search" class="form-input asset-library-search-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="assetLibrarySearchPlaceholder" placeholder="Search captions, prompts, scenes, boards...">
+                        <button type="button" id="asset-library-search-clear" class="asset-library-search-clear" hidden aria-label="Clear search" data-i18n-aria-label="genMetaClearAria">&times;</button>
+                    </div>
+                    <select id="asset-library-filter" class="form-input asset-library-scope-select" aria-label="Filter by project or board">
+                        <option value="all" data-i18n="allAssets">All Assets</option>
+                    </select>
+                    <select id="asset-library-sort" class="form-input asset-library-sort-select" aria-label="Sort assets">
+                        <option value="newest" data-i18n="assetLibrarySortNewest">Newest</option>
+                        <option value="oldest" data-i18n="assetLibrarySortOldest">Oldest</option>
+                        <option value="name" data-i18n="assetLibrarySortName">Name</option>
+                    </select>
+                </div>
+                <div class="asset-library-toolbar-row asset-library-toolbar-row--filters">
+                    <div id="asset-library-source-filters" class="asset-library-pill-group" role="group" aria-label="Filter by source">
+                        <button type="button" class="asset-library-pill" data-asset-source="all" aria-pressed="true" data-i18n="assetLibrarySourceAll">All</button>
+                        <button type="button" class="asset-library-pill" data-asset-source="moodinfinite" aria-pressed="false" data-i18n="assetLibrarySourceMoodboards">Moodboards</button>
+                        <button type="button" class="asset-library-pill" data-asset-source="storyflow" aria-pressed="false" data-i18n="assetLibrarySourceStoryflow">Moodflow</button>
+                        <button type="button" class="asset-library-pill" data-asset-source="moodprompts" aria-pressed="false" data-i18n="assetLibrarySourcePrompts">Prompts</button>
+                        <button type="button" class="asset-library-pill" data-asset-source="moodgantt" aria-pressed="false" data-i18n="assetLibrarySourceGantt">Gantt</button>
+                        <button type="button" class="asset-library-pill" data-asset-source="ai" aria-pressed="false" data-i18n="assetLibrarySourceAi">AI</button>
+                    </div>
+                    <div id="asset-library-orient-filters" class="asset-library-pill-group" role="group" aria-label="Filter by orientation">
+                        <button type="button" class="asset-library-pill" data-asset-orient="all" aria-pressed="true" data-i18n="assetLibraryOrientAll">Any ratio</button>
+                        <button type="button" class="asset-library-pill" data-asset-orient="landscape" aria-pressed="false" data-i18n="assetLibraryOrientLandscape">Landscape</button>
+                        <button type="button" class="asset-library-pill" data-asset-orient="portrait" aria-pressed="false" data-i18n="assetLibraryOrientPortrait">Portrait</button>
+                        <button type="button" class="asset-library-pill" data-asset-orient="square" aria-pressed="false" data-i18n="assetLibraryOrientSquare">Square</button>
+                    </div>
+                    <div class="asset-library-view-controls">
+                        <button type="button" id="asset-library-fit-btn" class="asset-library-pill asset-library-fit-btn" data-fit="contain" aria-pressed="false" data-i18n="assetLibraryFitContain">Fit</button>
+                        <div class="asset-library-density-group" role="group" aria-label="Thumbnail size">
+                            <button type="button" class="asset-library-pill asset-library-density-btn" data-asset-density="sm" aria-pressed="false">S</button>
+                            <button type="button" class="asset-library-pill asset-library-density-btn" data-asset-density="md" aria-pressed="true">M</button>
+                            <button type="button" class="asset-library-pill asset-library-density-btn" data-asset-density="lg" aria-pressed="false">L</button>
+                        </div>
+                        <button type="button" id="asset-library-reset-btn" class="asset-library-pill asset-library-reset-btn" hidden data-i18n="assetLibraryResetFilters">Reset</button>
+                    </div>
+                </div>
             </div>
-            <div id="asset-library-empty"
-                style="display: none; flex-direction: column; align-items: center; justify-content: center; padding: 3rem; color: var(--text-color-light);">
-                <iconify-icon icon="lucide:image-off" width="48" height="48"
-                    style="margin-bottom: 1rem; opacity: 0.5;"></iconify-icon>
-                <p data-i18n="assetLibraryEmpty">No images found in your current session.</p>
+            <div class="asset-library-body">
+                <div id="asset-library-grid" class="asset-library-grid" data-density="md" data-fit="contain">
+                    <!-- Images injected here -->
+                </div>
+                <div id="asset-library-empty" class="asset-library-empty" hidden>
+                    <iconify-icon icon="lucide:image-off" width="44" height="44" aria-hidden="true"></iconify-icon>
+                    <p id="asset-library-empty-text" data-i18n="assetLibraryEmpty">No images found in your current session.</p>
+                    <button type="button" id="asset-library-empty-reset" class="asset-library-pill asset-library-empty-reset" hidden data-i18n="assetLibraryResetFilters">Reset</button>
+                </div>
             </div>
         </div>
     </dialog>

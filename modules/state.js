@@ -392,8 +392,18 @@ export const dom = {
     assetLibraryOverlay: null,
     assetLibraryGrid: null,
     assetLibraryEmpty: null,
+    assetLibraryEmptyText: null,
+    assetLibraryEmptyReset: null,
     closeAssetLibraryBtn: null,
     assetLibraryFilter: null,
+    assetLibraryCount: null,
+    assetLibrarySearch: null,
+    assetLibrarySearchClear: null,
+    assetLibrarySort: null,
+    assetLibrarySourceFilters: null,
+    assetLibraryOrientFilters: null,
+    assetLibraryFitBtn: null,
+    assetLibraryResetBtn: null,
     closeBoardModalOverlay: null,
     cancelCloseBtn: null,
     confirmCloseBtn: null,
@@ -601,8 +611,18 @@ export function initDomRefs() {
     dom.assetLibraryOverlay = byId('asset-library-overlay');
     dom.assetLibraryGrid = byId('asset-library-grid');
     dom.assetLibraryEmpty = byId('asset-library-empty');
+    dom.assetLibraryEmptyText = byId('asset-library-empty-text');
+    dom.assetLibraryEmptyReset = byId('asset-library-empty-reset');
     dom.closeAssetLibraryBtn = byId('close-asset-library-btn');
     dom.assetLibraryFilter = byId('asset-library-filter');
+    dom.assetLibraryCount = byId('asset-library-count');
+    dom.assetLibrarySearch = byId('asset-library-search');
+    dom.assetLibrarySearchClear = byId('asset-library-search-clear');
+    dom.assetLibrarySort = byId('asset-library-sort');
+    dom.assetLibrarySourceFilters = byId('asset-library-source-filters');
+    dom.assetLibraryOrientFilters = byId('asset-library-orient-filters');
+    dom.assetLibraryFitBtn = byId('asset-library-fit-btn');
+    dom.assetLibraryResetBtn = byId('asset-library-reset-btn');
     dom.closeBoardModalOverlay = byId('close-board-modal-overlay');
     dom.cancelCloseBtn = byId('cancel-close-btn');
     dom.confirmCloseBtn = byId('confirm-close-btn');

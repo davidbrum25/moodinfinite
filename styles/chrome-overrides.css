@@ -638,7 +638,11 @@ button.menu-item:hover {
     .cloud-modal-overlay,
     .cloud-status-dot,
     .cloud-sync-indicator.syncing #cloud-sync-icon,
-    .cloud-sync-indicator.remote-change #cloud-sync-icon {
+    .cloud-sync-indicator.remote-change #cloud-sync-icon,
+    .asset-library-item,
+    .asset-library-item img,
+    .asset-library-thumb::before,
+    .asset-library-pill {
         animation: none !important;
         transform: none;
         transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease;
@@ -660,7 +664,8 @@ button.menu-item:hover {
 
     .lang-switch-btn[aria-pressed="true"],
     .mp-provider-option[aria-selected="true"],
-    .mp-media-pill[aria-pressed="true"] {
+    .mp-media-pill[aria-pressed="true"],
+    .asset-library-pill[aria-pressed="true"] {
         background: Highlight;
         color: HighlightText;
     }

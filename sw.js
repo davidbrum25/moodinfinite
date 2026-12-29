@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.10.1-storyflow-drive-fix';
+const CACHE_VERSION = 'v1.10.2-storyflow-asset-library';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
@@ -38,6 +38,7 @@ const PRECACHE_PATHS = [
     './modules/laser.js',
     './modules/i18n.js',
     './modules/state.js',
+    './modules/asset-library-index.js',
     './modules/spatial-index.js',
     './modules/media-lod.js',
     './modules/snap-engine.js',
