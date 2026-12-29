@@ -16,6 +16,7 @@ export const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 const WHITELISTED_ROOT_FILES = [
     'index.html',
+    'picker.html',
     'analytics.html',
     'privacy.html',
     'terms.html',
@@ -68,6 +69,8 @@ const DYNAMIC_FALLBACK_ICONS = [
     'trash-2',
     'external-link',
     'languages',
+    'plug',
+    'send',
 ];
 
 const FORBIDDEN_DIST_PATHS = [

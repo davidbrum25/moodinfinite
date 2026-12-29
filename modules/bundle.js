@@ -329,6 +329,35 @@ export function saveProject(options) {
             if (Object.keys(localCache).length > 0) {
                 eJSON.globalImageCache = localCache;
             }
+        } else if (activeBoard.type === 'storyflow' && Array.isArray(eJSON.frames)) {
+            const localCache = {};
+            let inlineIdx = 0;
+            for (const frame of eJSON.frames) {
+                if (!frame || typeof frame.image !== 'string' || !frame.image.trim()) continue;
+                const ref = frame.image.trim();
+                let cacheId = null;
+                let dataUrl = null;
+                if (state.globalImageCache[ref] && typeof state.globalImageCache[ref] === 'string') {
+                    cacheId = ref;
+                    dataUrl = state.globalImageCache[ref];
+                } else if (_isSafeInlineImageDataUrl(ref)) {
+                    const existingKey = Object.keys(state.globalImageCache).find((k) => state.globalImageCache[k] === ref);
+                    cacheId = existingKey || `sf_img_${Date.now()}_${inlineIdx++}`;
+                    dataUrl = ref;
+                    frame.image = cacheId;
+                }
+                if (cacheId && dataUrl && !localCache[cacheId]) {
+                    const parsed = _parseDataImageUri(dataUrl);
+                    if (parsed) {
+                        const relPath = `images/${cacheId}.${parsed.ext}`;
+                        imgFolder.file(`${cacheId}.${parsed.ext}`, parsed.base64, { base64: true });
+                        localCache[cacheId] = relPath;
+                    }
+                }
+            }
+            if (Object.keys(localCache).length > 0) {
+                eJSON.globalImageCache = localCache;
+            }
         }
         rootDir.file('data.json', JSON.stringify(eJSON, null, 2));
         zip.generateAsync({ type: 'blob' }).then((content) => {

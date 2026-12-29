@@ -299,6 +299,52 @@ function buildTools() {
         return createStoryflowFrame(input);
       },
     },
+    {
+      name: 'export_moodflow_board',
+      description: 'Reads the active or selected Moodflow (storyflow) board metadata and ordered frame list (titles, scenes, durations, camera, audio, image presence).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projectId: { type: 'string', description: 'Optional Moodflow board ID. Defaults to the active Moodflow tab.' },
+        },
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => {
+        const projects = Array.isArray(state.projects) ? state.projects : [];
+        let board = null;
+        if (input.projectId != null && String(input.projectId).trim()) {
+          board = projects.find((p) => p && p.type === 'storyflow' && String(p.id) === String(input.projectId).trim()) || null;
+        } else {
+          const active = projects.find((p) => p && String(p.id) === String(state.activeProjectId));
+          board = active?.type === 'storyflow' ? active : (projects.find((p) => p && p.type === 'storyflow') || null);
+        }
+        if (!board) return { ok: false, error: 'No Moodflow board found.' };
+        const frames = Array.isArray(board.data?.frames) ? board.data.frames : [];
+        return {
+          ok: true,
+          protocol: 'moodflow-connect/v1',
+          board: {
+            id: String(board.id),
+            name: String(board.name || ''),
+            groupId: board.groupId ? String(board.groupId) : '',
+            frameCount: frames.length,
+          },
+          frames: frames.map((fr, idx) => ({
+            index: idx,
+            id: String(fr?.id || ''),
+            title: String(fr?.title || ''),
+            scene: String(fr?.scene || fr?.meta?.scene || ''),
+            description: String(fr?.description || ''),
+            duration: String(fr?.meta?.duration || ''),
+            camera: String(fr?.meta?.camera || ''),
+            audio: String(fr?.meta?.audio || ''),
+            status: fr?.meta?.status || null,
+            hasImage: Boolean(fr?.image),
+            sketchCount: Array.isArray(fr?.sketch) ? fr.sketch.length : 0,
+          })),
+        };
+      },
+    },
   ];
 }
 
