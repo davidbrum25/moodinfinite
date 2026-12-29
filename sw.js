@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.10.0-moodflow-connect';
+const CACHE_VERSION = 'v1.10.1-storyflow-drive-fix';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 

@@ -498,8 +498,15 @@ export function _sanitizeImportedBoardData(data, allowedImageCache = null, allow
     }
     if (Array.isArray(data.frames)) {
         for (const frame of data.frames) {
-            if (frame && frame.image != null && !_isSafeImportedImageRef(frame.image, allowedImageCache)) {
+            if (!frame || typeof frame !== 'object') continue;
+            if (frame.image == null && frame.imageId != null && _isSafeImportedImageRef(frame.imageId, allowedImageCache)) {
+                frame.image = frame.imageId;
+            }
+            if (frame.image != null && !_isSafeImportedImageRef(frame.image, allowedImageCache)) {
                 frame.image = null;
+            }
+            if (frame.imageId != null && !_isSafeImportedImageRef(frame.imageId, allowedImageCache)) {
+                delete frame.imageId;
             }
         }
     }
@@ -1495,8 +1502,9 @@ export async function getAllMediaMap(kind = 'image') {
     for (const [k, rec] of entries) {
         if (!rec || !String(k).startsWith('media:')) continue;
         const id = rec.id || String(k).slice('media:'.length);
-        if (kind && rec.kind !== kind) continue;
-        if (rec.kind === 'video') {
+        const recKind = rec.kind || (String(rec.mime || '').startsWith('video/') ? 'video' : 'image');
+        if (kind && recKind !== kind) continue;
+        if (recKind === 'video') {
             out[id] = rec.blob || rec.rawDataUrl || '';
         } else if (rec.rawDataUrl) {
             out[id] = rec.rawDataUrl;
@@ -2434,10 +2442,15 @@ export function applySettingsToUI() {
 
 export function ensureImageInCache(dataUrl) {
     if (!dataUrl || typeof dataUrl !== 'string') return null;
-    const existingId = Object.keys(state.globalImageCache).find((k) => state.globalImageCache[k] === dataUrl);
+    const trimmed = dataUrl.trim();
+    if (!trimmed) return null;
+    if (Object.prototype.hasOwnProperty.call(state.globalImageCache, trimmed) && state.globalImageCache[trimmed]) {
+        return trimmed;
+    }
+    const existingId = Object.keys(state.globalImageCache).find((k) => state.globalImageCache[k] === trimmed);
     if (existingId) return existingId;
     const id = 'img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
-    state.globalImageCache[id] = dataUrl;
+    state.globalImageCache[id] = trimmed;
     markMediaCacheDirty('image');
     return id;
 }

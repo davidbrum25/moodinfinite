@@ -40,7 +40,9 @@ function setStatus(text) {
 }
 
 function getBoardFrameSrc(frame) {
-    const raw = frame && typeof frame.image === 'string' ? frame.image.trim() : '';
+    const raw = (frame && typeof frame.image === 'string' && frame.image.trim())
+        || (frame && typeof frame.imageId === 'string' && frame.imageId.trim())
+        || '';
     if (!raw) return '';
     if (Object.prototype.hasOwnProperty.call(imageMap, raw) && imageMap[raw]) {
         return imageMap[raw];
@@ -145,12 +147,14 @@ function renderBoards() {
         h2.textContent = board.name || 'Moodflow Storyboard';
         head.appendChild(h2);
 
+        const hasTempBlob = frames.some((f) => typeof f?.image === 'string' && f.image.trim().startsWith('blob:'));
         const meta = document.createElement('p');
         meta.className = 'mf-picker-meta';
         meta.textContent = [
             `${frames.length} frame(s)`,
             `${withImg.length} with image`,
             durLabel || '',
+            hasTempBlob ? 'some frames use old temporary links — re-attach in Moodinfinite' : '',
         ].filter(Boolean).join(' · ');
 
         const btn = document.createElement('button');
@@ -235,13 +239,14 @@ async function importFromArchive(file) {
                 const data = JSON.parse(await zip.file(bKey).async('string'));
                 loadedBoards.push({
                     id: String(entry.id || Math.random()),
-                    name: String(entry.name || manifest.group?.name || file.name),
+                    name: String(entry.name || manifest.projectGroup?.name || manifest.group?.name || file.name),
                     groupId: 'archive',
                     type: 'storyflow',
                     data,
                 });
-                if (manifest.group?.name) {
-                    groupNameById.set('archive', String(manifest.group.name));
+                const bundleGroupName = manifest.projectGroup?.name || manifest.group?.name || '';
+                if (bundleGroupName) {
+                    groupNameById.set('archive', String(bundleGroupName));
                 }
             }
         } else {

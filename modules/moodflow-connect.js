@@ -410,12 +410,20 @@ export async function flattenFrameToBlob(imageSrc, strokes = [], { includeSketch
 }
 
 function resolveRawFrameImage(frame, imageMap = {}) {
-    const raw = frame && typeof frame.image === 'string' ? frame.image.trim() : '';
+    const raw = (frame && typeof frame.image === 'string' && frame.image.trim())
+        || (frame && typeof frame.imageId === 'string' && frame.imageId.trim())
+        || '';
     if (!raw) return null;
-    if (imageMap && Object.prototype.hasOwnProperty.call(imageMap, raw) && imageMap[raw]) {
-        return imageMap[raw];
+    if (imageMap && typeof imageMap === 'object') {
+        if (Object.prototype.hasOwnProperty.call(imageMap, raw) && imageMap[raw]) {
+            return imageMap[raw];
+        }
+        const matchedKey = Object.keys(imageMap).find((k) => imageMap[k] === raw);
+        if (matchedKey && imageMap[matchedKey]) {
+            return imageMap[matchedKey];
+        }
     }
-    if (raw.startsWith('data:image/')) {
+    if (raw.startsWith('data:image/') || raw.startsWith('blob:')) {
         return raw;
     }
     return null;

@@ -1588,6 +1588,114 @@ const CloudSync = (() => {
             const folderName = t.name.replace(/[^a-z0-9]/gi, '_').toLowerCase() || 'moodboard';
             const rootDir = zip.folder(folderName);
 
+            const _packImageEntryForDrive = (imgFolder, id, rawVal, localCache, sourceCacheKey = null) => new Promise((res) => {
+                const lookupId = sourceCacheKey || id;
+                const b64 = rawVal;
+                const cachedBlob = (typeof window !== 'undefined' && window.MoodStorage && typeof window.MoodStorage.getMediaBlob === 'function')
+                    ? (window.MoodStorage.getMediaBlob(lookupId) || window.MoodStorage.getMediaBlob(id))
+                    : null;
+                const srcStr = typeof b64 === 'string' ? b64.trim() : '';
+                const isDataImg = srcStr.startsWith('data:image');
+                const isBlobImg = srcStr.startsWith('blob:');
+                if (!isDataImg && !isBlobImg && !cachedBlob) {
+                    if (b64 !== undefined) localCache[id] = b64;
+                    return res();
+                }
+
+                if (isDataImg) {
+                    const parsed = _parseDataImageUri(srcStr);
+                    if (parsed && (parsed.ext === 'gif' || parsed.ext === 'svg')) {
+                        imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
+                        localCache[id] = `images/${id}.${parsed.ext}`;
+                        return res();
+                    }
+                } else if (cachedBlob && (cachedBlob.type === 'image/gif' || cachedBlob.type === 'image/svg+xml')) {
+                    const ext = cachedBlob.type === 'image/gif' ? 'gif' : 'svg';
+                    imgFolder.file(`${id}.${ext}`, cachedBlob);
+                    localCache[id] = `images/${id}.${ext}`;
+                    return res();
+                }
+
+                if (!maxDim && (_webpBlobCache[lookupId] || _webpBlobCache[id])) {
+                    imgFolder.file(`${id}.webp`, _webpBlobCache[lookupId] || _webpBlobCache[id]);
+                    localCache[id] = `images/${id}.webp`;
+                    return res();
+                }
+
+                let objectUrlForBlob = '';
+                const loadSrc = (isDataImg || isBlobImg)
+                    ? srcStr
+                    : ((typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && cachedBlob)
+                        ? (objectUrlForBlob = URL.createObjectURL(cachedBlob))
+                        : '');
+                const cleanup = () => {
+                    if (objectUrlForBlob && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                        try { URL.revokeObjectURL(objectUrlForBlob); } catch (_) {}
+                    }
+                };
+                const fallbackToDataUrl = () => {
+                    if (isDataImg) {
+                        localCache[id] = b64;
+                        return res();
+                    }
+                    const tryBlobFetch = isBlobImg && typeof fetch === 'function'
+                        ? fetch(srcStr).then((r) => r.blob()).then((blob) => {
+                            if (!blob || !blob.size) return '';
+                            const ext = blob.type === 'image/jpeg' ? 'jpg'
+                                : blob.type === 'image/png' ? 'png'
+                                    : blob.type === 'image/gif' ? 'gif'
+                                        : blob.type === 'image/svg+xml' ? 'svg' : 'webp';
+                            imgFolder.file(`${id}.${ext}`, blob);
+                            return `images/${id}.${ext}`;
+                        }).catch(() => '')
+                        : Promise.resolve('');
+                    tryBlobFetch.then((packedRel) => {
+                        if (packedRel) {
+                            localCache[id] = packedRel;
+                            return res();
+                        }
+                        const resolver = typeof window !== 'undefined' && window.MoodStorage && typeof window.MoodStorage.resolveImageDataUrl === 'function'
+                            ? window.MoodStorage.resolveImageDataUrl(lookupId)
+                            : Promise.resolve('');
+                        Promise.resolve(resolver).then((url) => {
+                            if (url) localCache[id] = url;
+                            else if (b64 !== undefined && !isBlobImg) localCache[id] = b64;
+                            res();
+                        }).catch(() => res());
+                    });
+                };
+                if (!loadSrc) return fallbackToDataUrl();
+
+                const img = new Image();
+                img.onload = () => {
+                    const rawW = img.width || 1;
+                    const rawH = img.height || 1;
+                    const scale = (maxDim > 0 && Math.max(rawW, rawH) > maxDim)
+                        ? (maxDim / Math.max(rawW, rawH))
+                        : 1;
+                    const c = document.createElement('canvas');
+                    c.width = Math.max(1, Math.round(rawW * scale));
+                    c.height = Math.max(1, Math.round(rawH * scale));
+                    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+                    c.toBlob((blob) => {
+                        cleanup();
+                        if (blob) {
+                            if (!maxDim) _webpBlobCache[lookupId] = blob;
+                            imgFolder.file(`${id}.webp`, blob);
+                            localCache[id] = `images/${id}.webp`;
+                            res();
+                        } else {
+                            fallbackToDataUrl();
+                        }
+                    }, 'image/webp', webpQuality);
+                };
+                img.onerror = () => {
+                    cleanup();
+                    fallbackToDataUrl();
+                };
+                img.src = loadSrc;
+            });
+
             if (t.type === 'moodinfinite') {
                 const items = t.data.items;
                 const imgFolder = rootDir.folder('images');
@@ -1633,93 +1741,9 @@ const CloudSync = (() => {
                 const localCache = {};
                 const localVideoCache = {};
                 const localFileCache = {};
-                const promises = Array.from(usedIds).map(id => new Promise(res => {
-                    const b64 = cache[id];
-                    const cachedBlob = (typeof window !== 'undefined' && window.MoodStorage && typeof window.MoodStorage.getMediaBlob === 'function')
-                        ? window.MoodStorage.getMediaBlob(id)
-                        : null;
-                    const srcStr = typeof b64 === 'string' ? b64.trim() : '';
-                    const isDataImg = srcStr.startsWith('data:image');
-                    const isBlobImg = srcStr.startsWith('blob:');
-                    if (!isDataImg && !isBlobImg && !cachedBlob) { localCache[id] = b64; return res(); }
-
-                    if (isDataImg) {
-                        const parsed = _parseDataImageUri(srcStr);
-                        if (parsed && (parsed.ext === 'gif' || parsed.ext === 'svg')) {
-                            imgFolder.file(`${id}.${parsed.ext}`, parsed.base64, { base64: true });
-                            localCache[id] = `images/${id}.${parsed.ext}`;
-                            return res();
-                        }
-                    } else if (cachedBlob && (cachedBlob.type === 'image/gif' || cachedBlob.type === 'image/svg+xml')) {
-                        const ext = cachedBlob.type === 'image/gif' ? 'gif' : 'svg';
-                        imgFolder.file(`${id}.${ext}`, cachedBlob);
-                        localCache[id] = `images/${id}.${ext}`;
-                        return res();
-                    }
-
-                    // Check WebP Blob cache first when full resolution
-                    if (!maxDim && _webpBlobCache[id]) {
-                        imgFolder.file(`${id}.webp`, _webpBlobCache[id]);
-                        localCache[id] = `images/${id}.webp`;
-                        return res();
-                    }
-
-                    let objectUrlForBlob = '';
-                    const loadSrc = (isDataImg || isBlobImg)
-                        ? srcStr
-                        : ((typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && cachedBlob)
-                            ? (objectUrlForBlob = URL.createObjectURL(cachedBlob))
-                            : '');
-                    const cleanup = () => {
-                        if (objectUrlForBlob && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-                            try { URL.revokeObjectURL(objectUrlForBlob); } catch (_) {}
-                        }
-                    };
-                    const fallbackToDataUrl = () => {
-                        if (isDataImg) {
-                            localCache[id] = b64;
-                            return res();
-                        }
-                        const resolver = typeof window !== 'undefined' && window.MoodStorage && typeof window.MoodStorage.resolveImageDataUrl === 'function'
-                            ? window.MoodStorage.resolveImageDataUrl(id)
-                            : Promise.resolve('');
-                        Promise.resolve(resolver).then((url) => {
-                            if (url) localCache[id] = url;
-                            else if (b64 !== undefined && !isBlobImg) localCache[id] = b64;
-                            res();
-                        }).catch(() => res());
-                    };
-                    if (!loadSrc) return fallbackToDataUrl();
-
-                    const img = new Image();
-                    img.onload = () => {
-                        const rawW = img.width || 1;
-                        const rawH = img.height || 1;
-                        const scale = (maxDim > 0 && Math.max(rawW, rawH) > maxDim)
-                            ? (maxDim / Math.max(rawW, rawH))
-                            : 1;
-                        const c = document.createElement('canvas');
-                        c.width = Math.max(1, Math.round(rawW * scale));
-                        c.height = Math.max(1, Math.round(rawH * scale));
-                        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-                        c.toBlob(blob => {
-                            cleanup();
-                            if (blob) {
-                                if (!maxDim) _webpBlobCache[id] = blob; // Cache full-res compressed blob
-                                imgFolder.file(`${id}.webp`, blob);
-                                localCache[id] = `images/${id}.webp`;
-                                res();
-                            } else {
-                                fallbackToDataUrl();
-                            }
-                        }, 'image/webp', webpQuality);
-                    };
-                    img.onerror = () => {
-                        cleanup();
-                        fallbackToDataUrl();
-                    };
-                    img.src = loadSrc;
-                }));
+                const promises = Array.from(usedIds).map((id) =>
+                    _packImageEntryForDrive(imgFolder, id, cache[id], localCache, id)
+                );
 
                 const videoFolder = rootDir.folder('videos');
                 const videoPromises = Array.from(usedVideoIds).map(id => new Promise(res => {
@@ -1768,41 +1792,83 @@ const CloudSync = (() => {
             } else if (t.type === 'storyflow' || t.type === 'moodgantt') {
                 const cleanData = JSON.parse(JSON.stringify(t.data || {}));
                 _stripCloudSyncKeys(cleanData);
-                if (t.type === 'moodgantt' && Array.isArray(cleanData.groups)) {
-                    const cache = window.globalImageCache || {};
-                    const imgFolder = rootDir.folder('images');
-                    const localCache = {};
-                    let inlineIdx = 0;
+                const cache = window.globalImageCache || {};
+                const imgFolder = rootDir.folder('images');
+                const localCache = {};
+                const packPromises = [];
+                const queuedIds = new Set();
+                const assignedBySrc = new Map();
+                let inlineIdx = 0;
+
+                const resolveDriveMediaRef = (rawRef, fallbackPrefix) => {
+                    const trimmed = typeof rawRef === 'string' ? rawRef.trim() : '';
+                    if (!trimmed) return null;
+                    if (Object.prototype.hasOwnProperty.call(cache, trimmed) && cache[trimmed]) {
+                        return { cacheId: trimmed, srcVal: cache[trimmed], sourceCacheKey: trimmed };
+                    }
+                    const reverseKey = Object.keys(cache).find((k) => cache[k] === trimmed);
+                    if (reverseKey) {
+                        return { cacheId: reverseKey, srcVal: cache[reverseKey], sourceCacheKey: reverseKey };
+                    }
+                    const existingBlob = (typeof window !== 'undefined' && window.MoodStorage && typeof window.MoodStorage.getMediaBlob === 'function')
+                        ? window.MoodStorage.getMediaBlob(trimmed)
+                        : null;
+                    if (existingBlob) {
+                        return { cacheId: trimmed, srcVal: '', sourceCacheKey: trimmed };
+                    }
+                    if (/^data:image\//i.test(trimmed) || /^blob:/i.test(trimmed)) {
+                        if (assignedBySrc.has(trimmed)) {
+                            return assignedBySrc.get(trimmed);
+                        }
+                        const cacheId = `${fallbackPrefix}_${Date.now()}_${inlineIdx++}`;
+                        const info = { cacheId, srcVal: trimmed, sourceCacheKey: null };
+                        assignedBySrc.set(trimmed, info);
+                        return info;
+                    }
+                    return null;
+                };
+
+                const queuePack = (info) => {
+                    if (!info || !info.cacheId || queuedIds.has(info.cacheId)) return;
+                    queuedIds.add(info.cacheId);
+                    packPromises.push(
+                        _packImageEntryForDrive(imgFolder, info.cacheId, info.srcVal, localCache, info.sourceCacheKey)
+                    );
+                };
+
+                if (t.type === 'storyflow' && Array.isArray(cleanData.frames)) {
+                    for (const frame of cleanData.frames) {
+                        if (!frame || typeof frame !== 'object') continue;
+                        const rawRef = (typeof frame.image === 'string' && frame.image.trim())
+                            || (typeof frame.imageId === 'string' && frame.imageId.trim())
+                            || '';
+                        const info = resolveDriveMediaRef(rawRef, 'sf_img');
+                        if (info) {
+                            frame.image = info.cacheId;
+                            frame.imageId = info.cacheId;
+                            queuePack(info);
+                        }
+                    }
+                } else if (t.type === 'moodgantt' && Array.isArray(cleanData.groups)) {
                     for (const g of cleanData.groups) {
                         for (const task of g?.tasks || []) {
                             if (!task || typeof task.attachment !== 'string' || !task.attachment.trim()) continue;
-                            const att = task.attachment.trim();
-                            let cacheId = null;
-                            let dataUrl = null;
-                            if (cache[att] && typeof cache[att] === 'string') {
-                                cacheId = att;
-                                dataUrl = cache[att];
-                            } else if (/^data:image\//i.test(att)) {
-                                const existingKey = Object.keys(cache).find(k => cache[k] === att);
-                                cacheId = existingKey || `gantt_att_${Date.now()}_${inlineIdx++}`;
-                                dataUrl = att;
-                                task.attachment = cacheId;
-                            }
-                            if (cacheId && dataUrl && !localCache[cacheId]) {
-                                const parsed = _parseDataImageUri(dataUrl);
-                                if (parsed) {
-                                    imgFolder.file(`${cacheId}.${parsed.ext}`, parsed.base64, { base64: true });
-                                    localCache[cacheId] = `images/${cacheId}.${parsed.ext}`;
-                                }
+                            const info = resolveDriveMediaRef(task.attachment, 'gantt_att');
+                            if (info) {
+                                task.attachment = info.cacheId;
+                                queuePack(info);
                             }
                         }
                     }
+                }
+
+                Promise.all(packPromises).then(() => {
                     if (Object.keys(localCache).length > 0) {
                         cleanData.globalImageCache = localCache;
                     }
-                }
-                rootDir.file('data.json', JSON.stringify(cleanData, null, 2));
-                zip.generateAsync({ type: 'blob' }).then(resolve).catch(reject);
+                    rootDir.file('data.json', JSON.stringify(cleanData, null, 2));
+                    zip.generateAsync({ type: 'blob' }).then(resolve).catch(reject);
+                }).catch(reject);
             } else {
                 resolve(null);
             }

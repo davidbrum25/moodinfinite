@@ -22,6 +22,7 @@ import {
 import {
     imageLazyObserver,
     handleImageFile,
+    ensureImageInCache,
     saveToBrowser,
     scheduleAutoSave,
     markBoardDirty,
@@ -219,11 +220,29 @@ let _minimapStartScrollLeft = 0;
 let _moodflowListenersBound = false;
 
 function _resolveStoryFrameImage(frame) {
-    const raw = frame && frame.image;
-    if (typeof raw !== 'string' || !raw) return null;
+    const raw = (frame && typeof frame.image === 'string' && frame.image.trim())
+        || (frame && typeof frame.imageId === 'string' && frame.imageId.trim())
+        || '';
+    if (!raw) return null;
     return Object.prototype.hasOwnProperty.call(state.globalImageCache, raw)
         ? state.globalImageCache[raw]
         : raw;
+}
+
+function _storeStoryFrameImage(raw) {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const cache = state.globalImageCache || {};
+    if (Object.prototype.hasOwnProperty.call(cache, trimmed) && cache[trimmed]) {
+        return trimmed;
+    }
+    const matchedKey = Object.keys(cache).find((k) => cache[k] === trimmed);
+    if (matchedKey) return matchedKey;
+    if (_isSafeInlineImageDataUrl(trimmed)) {
+        return ensureImageInCache(trimmed) || trimmed;
+    }
+    return trimmed;
 }
 
 function _serializeStoryflowProject(project) {
@@ -803,16 +822,16 @@ export function createStoryflowFrame(options = {}) {
             const cleanId = imageId.trim();
             if (Object.prototype.hasOwnProperty.call(cache, cleanId) && cache[cleanId]) {
                 resolvedImage = cleanId;
-            } else if (_isSafeInlineImageDataUrl(cleanId)) {
-                resolvedImage = cleanId;
+            } else if (_isSafeInlineImageDataUrl(cleanId) || cleanId.startsWith('blob:')) {
+                resolvedImage = _storeStoryFrameImage(cleanId);
             }
         }
         if (!resolvedImage && typeof imageSrc === 'string' && imageSrc.trim()) {
             const cleanSrc = imageSrc.trim();
             if (Object.prototype.hasOwnProperty.call(cache, cleanSrc) && cache[cleanSrc]) {
                 resolvedImage = cleanSrc;
-            } else if (_isSafeInlineImageDataUrl(cleanSrc)) {
-                resolvedImage = cleanSrc;
+            } else if (_isSafeInlineImageDataUrl(cleanSrc) || cleanSrc.startsWith('blob:')) {
+                resolvedImage = _storeStoryFrameImage(cleanSrc);
             }
         }
         if (!resolvedImage && typeof imageId === 'string' && /^[a-zA-Z0-9._-]+$/.test(imageId.trim())) {
@@ -950,16 +969,16 @@ export function sendPromptToMoodflowFrame({ title, text, imageId, imageSrc } = {
             const cleanId = imageId.trim();
             if (Object.prototype.hasOwnProperty.call(cache, cleanId) && cache[cleanId]) {
                 resolvedImage = cleanId;
-            } else if (_isSafeInlineImageDataUrl(cleanId)) {
-                resolvedImage = cleanId;
+            } else if (_isSafeInlineImageDataUrl(cleanId) || cleanId.startsWith('blob:')) {
+                resolvedImage = _storeStoryFrameImage(cleanId);
             }
         }
         if (!resolvedImage && typeof imageSrc === 'string' && imageSrc.trim()) {
             const cleanSrc = imageSrc.trim();
             if (Object.prototype.hasOwnProperty.call(cache, cleanSrc) && cache[cleanSrc]) {
                 resolvedImage = cleanSrc;
-            } else if (_isSafeInlineImageDataUrl(cleanSrc)) {
-                resolvedImage = cleanSrc;
+            } else if (_isSafeInlineImageDataUrl(cleanSrc) || cleanSrc.startsWith('blob:')) {
+                resolvedImage = _storeStoryFrameImage(cleanSrc);
             }
         }
         if (!resolvedImage && typeof imageId === 'string' && /^[a-zA-Z0-9._-]+$/.test(imageId.trim())) {
@@ -967,6 +986,7 @@ export function sendPromptToMoodflowFrame({ title, text, imageId, imageSrc } = {
         }
         if (resolvedImage) {
             targetFrame.image = resolvedImage;
+            delete targetFrame.imageId;
         }
     }
 
@@ -995,6 +1015,24 @@ export function renderStoryflowView(project) {
     if (!containerEl || !project || !project.data) return;
     if (!Array.isArray(project.data.frames)) project.data.frames = [];
     const ro = isShareReadOnly();
+    if (!ro) {
+        const cache = state.globalImageCache || {};
+        let healed = false;
+        for (const fr of project.data.frames) {
+            if (fr && typeof fr.image === 'string' && fr.image.trim().startsWith('blob:')) {
+                const matchedKey = Object.keys(cache).find((k) => cache[k] === fr.image.trim());
+                if (matchedKey) {
+                    fr.image = matchedKey;
+                    delete fr.imageId;
+                    healed = true;
+                }
+            }
+        }
+        if (healed) {
+            markBoardDirty(project.id);
+            scheduleAutoSave();
+        }
+    }
     const sendGanttBtn = typeof document !== 'undefined' ? document.getElementById('storyflow-send-gantt-btn') : null;
     if (sendGanttBtn) sendGanttBtn.hidden = ro;
     const scrollArea = document.getElementById('storyflow-scroll-area');
@@ -1947,7 +1985,9 @@ export function createStoryImageSlot(project, frame) {
             if (!file) return;
             handleImageFile(file, (dataUrl) => {
                 _ensureStoryflowHistoryBaseline(project);
-                frame.image = dataUrl;
+                frame.image = _storeStoryFrameImage(dataUrl);
+                delete frame.imageId;
+                markBoardDirty(project.id);
                 _recordStoryflowHistoryMutation(project);
                 renderStoryflowView(project);
                 saveToBrowser();
@@ -1989,7 +2029,9 @@ export function createStoryImageSlot(project, frame) {
         const file = e.dataTransfer.files[0];
         handleImageFile(file, (dataUrl) => {
             _ensureStoryflowHistoryBaseline(project);
-            frame.image = dataUrl;
+            frame.image = _storeStoryFrameImage(dataUrl);
+            delete frame.imageId;
+            markBoardDirty(project.id);
             _recordStoryflowHistoryMutation(project);
             renderStoryflowView(project);
             saveToBrowser();
@@ -2006,7 +2048,9 @@ export function createStoryImageSlot(project, frame) {
         if (ro) return;
         openAssetLibrary((selectedImage) => {
             _ensureStoryflowHistoryBaseline(project);
-            frame.image = selectedImage;
+            frame.image = _storeStoryFrameImage(selectedImage);
+            delete frame.imageId;
+            markBoardDirty(project.id);
             _recordStoryflowHistoryMutation(project);
             renderStoryflowView(project);
             saveToBrowser();
@@ -2024,7 +2068,9 @@ export function createStoryImageSlot(project, frame) {
         if (ro) return;
         _ensureStoryflowHistoryBaseline(project);
         frame.image = null;
+        delete frame.imageId;
         frame.sketch = [];
+        markBoardDirty(project.id);
         _recordStoryflowHistoryMutation(project);
         renderStoryflowView(project);
         saveToBrowser();
@@ -3173,8 +3219,10 @@ export function setupMoodflowListeners() {
                     const reader = new FileReader();
                     reader.onload = (readEvent) => {
                         _ensureStoryflowHistoryBaseline(target.project);
-                        target.frame.image = readEvent.target.result;
+                        target.frame.image = _storeStoryFrameImage(readEvent.target.result);
+                        delete target.frame.imageId;
                         window._hoveredStorySlot = null;
+                        markBoardDirty(target.project.id);
                         _recordStoryflowHistoryMutation(target.project);
                         renderStoryflowView(target.project);
                         saveToBrowser();
