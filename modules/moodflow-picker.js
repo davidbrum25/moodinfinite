@@ -168,7 +168,9 @@ function renderBoards() {
                     groupName: gName,
                     includeSketches: includeSketchesInput?.checked !== false,
                     onlyWithImages: onlyImagesInput?.checked !== false,
-                    sourceUrl: new URL('./', window.location.href).toString(),
+                    sourceUrl: (window.location.hostname === 'moodinfinite.pages.dev' || window.location.hostname.endsWith('.moodinfinite.pages.dev'))
+                        ? 'https://brusan.ar/moodinfinite/'
+                        : new URL('./', window.location.href).toString(),
                 });
                 if (payload.frames.length === 0) {
                     setStatus('This board has no frames with images to import.');

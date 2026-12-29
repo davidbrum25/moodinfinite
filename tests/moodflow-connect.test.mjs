@@ -131,6 +131,9 @@ test('server.js serves /picker.html with COOP unsafe-none and noindex', async ()
                     assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow');
                     const html = await r.text();
                     assert.ok(html.includes('MoodFlow Picker'));
+                    assert.ok(!html.includes('href="./"'), 'picker.html must not use relative href="./" for Open Moodinfinite');
+                    const canonicalMatches = html.match(/href="https:\/\/brusan\.ar\/moodinfinite\/"/g) || [];
+                    assert.equal(canonicalMatches.length, 2, 'both Open Moodinfinite buttons must point to https://brusan.ar/moodinfinite/');
                     ready = true;
                     break;
                 }
