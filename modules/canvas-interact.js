@@ -2091,7 +2091,7 @@ export function handleKeyDown(e) {
     }
 
     if (mod) {
-        if (e.altKey && key === 's') { e.preventDefault(); if (typeof window !== 'undefined' && window.CloudSync) window.CloudSync.saveCurrentProject(false); return; }
+        if (e.altKey && key === 's') { e.preventDefault(); if (typeof window !== 'undefined' && window.CloudSync) (window.CloudSync.saveActiveTarget ? window.CloudSync.saveActiveTarget(false) : window.CloudSync.saveCurrentProject(false)); return; }
         if (e.altKey && key === 'o') { e.preventDefault(); if (typeof window !== 'undefined' && window.CloudSync) window.CloudSync.openFromDrive(); return; }
         if (!e.altKey && !e.shiftKey && key === 's') { e.preventDefault(); saveProject(); return; }
         if (!e.altKey && !e.shiftKey && key === 'o') { e.preventDefault(); dom.projectInput?.click(); return; }

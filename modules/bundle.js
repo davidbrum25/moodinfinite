@@ -1725,6 +1725,178 @@ export async function importProjectBundle(zip, fileName = 'Project.moodbundle', 
     return { importedProjectBundle: true, group: newGroup, boards: parsedBoards };
 }
 
+export async function reloadProjectGroupFromBlob(blob, targetGroupId) {
+    const group = getProjectGroup(targetGroupId);
+    if (!group || !blob || typeof window === 'undefined' || !window.JSZip) return false;
+
+    const zip = await window.JSZip.loadAsync(blob);
+    const bundleKey = Object.keys(zip.files).find((k) => !zip.files[k].dir && (k === 'bundle.json' || k.endsWith('/bundle.json')));
+    if (!bundleKey) return false;
+
+    const rootDir = bundleKey.slice(0, bundleKey.length - 'bundle.json'.length);
+    const manifestStr = await zip.file(bundleKey).async('string');
+    const manifest = JSON.parse(manifestStr);
+    if (!manifest || manifest.format !== 'moodbundle' || !Array.isArray(manifest.boards) || manifest.boards.length === 0) {
+        return false;
+    }
+
+    const { extractedImages, extractedVideos, extractedFiles, imgRemap, vidRemap, fileRemap } = await _extractBundleZipMediaForReadonly(
+        zip,
+        rootDir,
+        manifest,
+        state.globalImageCache,
+        state.globalVideoCache
+    );
+
+    const boardIdRemap = new Map();
+    manifest.boards.forEach((entry) => {
+        if (entry && entry.id != null) {
+            boardIdRemap.set(String(entry.id), nextProjectId());
+        }
+    });
+
+    const mergedCachePreview = () => ({ ...state.globalImageCache, ...extractedImages });
+    const parsedBoards = [];
+    for (let i = 0; i < manifest.boards.length; i++) {
+        const entry = manifest.boards[i];
+        if (!entry || entry.id == null) continue;
+        const boardPath = entry.path || `boards/${entry.id}/data.json`;
+        const zipEntry = zip.file(rootDir + boardPath) || zip.file(boardPath);
+        if (!zipEntry) continue;
+        const rawStr = await zipEntry.async('string');
+        const data = JSON.parse(rawStr);
+        if (!data || typeof data !== 'object') continue;
+
+        if (data.globalImageCache && typeof data.globalImageCache === 'object') {
+            for (const [k, v] of Object.entries(data.globalImageCache)) {
+                if (typeof v === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, v)) {
+                    imgRemap[k] = imgRemap[v];
+                } else if (typeof v === 'string' && _isSafeInlineImageDataUrl(v)) {
+                    const cleanVal = v.trim();
+                    const cur = mergedCachePreview();
+                    let targetKey = k;
+                    if (!_isSafeImportedCacheKey(targetKey)
+                        || (Object.prototype.hasOwnProperty.call(cur, targetKey) && cur[targetKey] !== cleanVal)) {
+                        targetKey = _allocateUniqueCacheKey(cur, 'bundle_img');
+                    }
+                    extractedImages[targetKey] = cleanVal;
+                    imgRemap[k] = targetKey;
+                }
+            }
+            delete data.globalImageCache;
+        }
+        if (data.globalVideoCache && typeof data.globalVideoCache === 'object') {
+            for (const [k, v] of Object.entries(data.globalVideoCache)) {
+                if (typeof v === 'string' && Object.prototype.hasOwnProperty.call(vidRemap, v)) {
+                    vidRemap[k] = vidRemap[v];
+                }
+            }
+            delete data.globalVideoCache;
+        }
+        if (data.globalFileCache && typeof data.globalFileCache === 'object') {
+            for (const [k, v] of Object.entries(data.globalFileCache)) {
+                const rel = typeof v === 'string' ? v : v?.path;
+                if (rel && Object.prototype.hasOwnProperty.call(fileRemap, rel)) {
+                    fileRemap[k] = fileRemap[rel];
+                }
+            }
+            delete data.globalFileCache;
+        }
+
+        _stripSyncMetadata(data);
+        _rewriteBoardMediaRefs(data, imgRemap, vidRemap, fileRemap);
+        _rewriteStoryflowImageIds(data, imgRemap);
+        _sanitizeImportedBoardData(data, { ...state.globalImageCache, ...extractedImages }, { ...state.globalVideoCache, ...extractedVideos });
+
+        const boardType = entry.type || (Array.isArray(data.frames) ? 'storyflow' : (Array.isArray(data.groups) ? 'moodgantt' : 'moodinfinite'));
+        const newBoardId = boardIdRemap.get(String(entry.id)) || nextProjectId();
+        _remapBundleCrossBoardRefs(data, boardType, boardIdRemap);
+
+        parsedBoards.push({
+            id: newBoardId,
+            type: boardType,
+            name: entry.name || `Board ${i + 1}`,
+            pinned: Boolean(entry.pinned),
+            groupId: group.id,
+            order: i,
+            data,
+        });
+    }
+
+    if (parsedBoards.length === 0) return false;
+
+    const oldBoards = getBoardsInGroup(group.id);
+    const oldIdSet = new Set(oldBoards.map((b) => String(b.id)));
+    const activeIdxInGroup = oldBoards.findIndex((b) => String(b.id) === String(state.activeProjectId));
+    const wasActiveInGroup = activeIdxInGroup >= 0;
+    const insertAt = state.projects.findIndex((p) => p && String(p.groupId) === String(group.id));
+
+    for (const [k, v] of Object.entries(extractedImages)) {
+        state.globalImageCache[k] = v;
+        markMediaCacheDirty('image');
+    }
+    for (const [k, v] of Object.entries(extractedVideos)) {
+        state.globalVideoCache[k] = v;
+        markMediaCacheDirty('video');
+    }
+    for (const [k, v] of Object.entries(extractedFiles)) {
+        state.globalFileCache[k] = v;
+        markMediaCacheDirty('file');
+    }
+
+    oldBoards.forEach((b) => {
+        if (b && b.type === 'moodinfinite') {
+            pauseAndReleaseVideos(String(b.id) === String(state.activeProjectId) ? state.items : b.data?.items);
+        }
+        HistoryManager.deleteScope('board:' + String(b.id));
+    });
+
+    const nextProjects = state.projects.filter((p) => !p || !oldIdSet.has(String(p.id)));
+    const safeInsertAt = insertAt >= 0 ? Math.min(insertAt, nextProjects.length) : nextProjects.length;
+    nextProjects.splice(safeInsertAt, 0, ...parsedBoards);
+    state.projects = nextProjects;
+
+    if (manifest.projectGroup && typeof manifest.projectGroup === 'object') {
+        const mg = manifest.projectGroup;
+        if (typeof mg.name === 'string' && mg.name.trim()) group.name = mg.name.trim();
+        if (typeof mg.color === 'string' && mg.color.trim()) group.color = mg.color.trim();
+        if (mg.sharedNotes != null) group.sharedNotes = String(mg.sharedNotes);
+        if (Array.isArray(mg.sharedWorkers)) group.sharedWorkers = mg.sharedWorkers.slice();
+        if (mg.sharedVariables && typeof mg.sharedVariables === 'object' && !Array.isArray(mg.sharedVariables)) {
+            group.sharedVariables = { ...mg.sharedVariables };
+        }
+    }
+    state.sharedWorkers = getSharedWorkers();
+
+    parsedBoards.forEach((b) => {
+        migrateLegacyProject(b);
+        if (b.type === 'moodinfinite' && Array.isArray(b.data?.items)) {
+            restoreImages(b.data.items);
+        }
+        markBoardDirty(b.id);
+        HistoryManager.ensureScope('board:' + String(b.id), serializeBoardForHistory(b));
+    });
+    _normalizeProjectOrdering();
+
+    if (manifest.moodprompts && typeof manifest.moodprompts === 'object') {
+        _mergeBundleMoodpromptsIntoStore(manifest.moodprompts, imgRemap, group.id);
+        await saveMoodpromptsStore(false);
+        markMetaDirty('moodprompts');
+        window.MoodpromptsManager?.renderPanel?.();
+    }
+
+    markMetaDirty('project_groups');
+    markMetaDirty('workspace');
+    markMetaDirty('shared_workers');
+    renderTabs();
+
+    if (wasActiveInGroup) {
+        const targetBoard = parsedBoards[Math.min(activeIdxInGroup, parsedBoards.length - 1)] || parsedBoards[0];
+        if (targetBoard) switchTab(targetBoard.id, { force: true });
+    }
+    return true;
+}
+
 export function loadFileFromObject(t, opts = null) {
     const lowerName = String(t?.name || '').toLowerCase();
     if (lowerName.endsWith('.zip') || lowerName.endsWith('.mood') || lowerName.endsWith('.moodbundle')) {

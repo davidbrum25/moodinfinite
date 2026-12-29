@@ -140,6 +140,7 @@ import {
     loadProject,
     loadSharedProjectFromBlob,
     packImageEntryForZip,
+    reloadProjectGroupFromBlob,
     saveProject,
     unpackMoodpromptsBlob,
 } from './bundle.js';
@@ -570,6 +571,7 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
         loadFileFromObject,
         loadProject,
         loadSharedProjectFromBlob,
+        reloadProjectGroupFromBlob,
         saveProject,
         unpackMoodpromptsBlob,
 

@@ -1287,6 +1287,396 @@ async function runTests() {
             await ctx2.close();
         }
 
+        // 13. Project Bundle (.moodbundle) Drive listing, saving, indicator, autosave, rename, reload & genMeta option
+        const ctx3 = await browser.createBrowserContext();
+        try {
+            const page3 = await setupCloudPage(ctx3, pageErrors);
+            await page3.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+            await page3.waitForFunction(
+                () => Boolean(
+                    window.CloudSync
+                    && window.__moodinfiniteBootReady === true
+                    && window.createProjectGroup
+                    && window.addBoardToProjectGroup
+                    && window.switchTab
+                    && window.MoodStorage
+                    && window.reloadProjectGroupFromBlob
+                ),
+                { timeout: 15000 }
+            );
+
+            const bundleTestResult = await page3.evaluate(async () => {
+                const waitForCondition = async (fn, maxRounds = 120) => {
+                    for (let i = 0; i < maxRounds; i++) {
+                        await window.__flushMicrotasks(4);
+                        if (fn()) return true;
+                        await window.__nativeSleep(10);
+                    }
+                    return false;
+                };
+
+                // Wrap window.fetch to inspect bundle uploads, renames, and list queries without affecting earlier suites
+                const baseFetch = window.fetch.bind(window);
+                const captured = {
+                    listUrls: [],
+                    uploads: [],
+                    patches: [],
+                    renames: [],
+                    metadataUpdates: [],
+                };
+                window.fetch = async (url, opts = {}) => {
+                    const u = String(url);
+                    const method = opts.method || 'GET';
+                    if (u.startsWith('https://www.googleapis.com/drive/v3/files?q=')) {
+                        captured.listUrls.push(decodeURIComponent(u));
+                    }
+                    if (u.includes('/upload/drive/v3/files') && method === 'POST' && opts.body instanceof FormData) {
+                        const metaPart = opts.body.get('metadata');
+                        const filePart = opts.body.get('file');
+                        let meta = null;
+                        if (metaPart && typeof metaPart.text === 'function') {
+                            try { meta = JSON.parse(await metaPart.text()); } catch (_) {}
+                        }
+                        const res = await baseFetch(url, opts);
+                        const cloneJson = await res.clone().json().catch(() => ({}));
+                        if (filePart && cloneJson?.id) {
+                            if (!window.__driveMock.fileBlobs) window.__driveMock.fileBlobs = {};
+                            window.__driveMock.fileBlobs[cloneJson.id] = filePart;
+                        }
+                        captured.uploads.push({ id: cloneJson?.id || null, meta, file: filePart });
+                        return res;
+                    }
+                    if (u.includes('/upload/drive/v3/files/') && method === 'PATCH') {
+                        const fileId = u.split('/files/')[1].split('?')[0];
+                        if (opts.body instanceof Blob) {
+                            if (!window.__driveMock.fileBlobs) window.__driveMock.fileBlobs = {};
+                            window.__driveMock.fileBlobs[fileId] = opts.body;
+                        }
+                        captured.patches.push({ fileId, url: u, file: opts.body });
+                    }
+                    if (u.includes('/drive/v3/files/') && !u.includes('/upload/') && method === 'PATCH') {
+                        const fileId = decodeURIComponent(u.split('/files/')[1].split('?')[0]);
+                        let payload = null;
+                        if (typeof opts.body === 'string') {
+                            try { payload = JSON.parse(opts.body); } catch (_) {}
+                        }
+                        if (payload && typeof payload.name === 'string') {
+                            captured.renames.push({ fileId, name: payload.name });
+                        }
+                        if (payload && payload.appProperties) {
+                            captured.metadataUpdates.push({ fileId, appProperties: payload.appProperties });
+                        }
+                        return new Response(JSON.stringify({ id: fileId, ...payload }), {
+                            status: 200,
+                            headers: { 'Content-Type': 'application/json' },
+                        });
+                    }
+                    return baseFetch(url, opts);
+                };
+
+                window.__activateFakeClock();
+                window.dispatchEvent(new Event('pointerdown'));
+                await CloudSync.signIn();
+                await window.__flushMicrotasks();
+
+                // 13A. listFiles query includes .moodbundle and pageSize=1000; picker infers Project label when appProperties is null
+                const sampleBundleBlob = await (async () => {
+                    const z = new window.JSZip();
+                    z.file('bundle.json', JSON.stringify({
+                        format: 'moodbundle',
+                        schemaVersion: 1,
+                        projectGroup: { id: 'pg_remote_src', name: 'ANIMO - DADDL', color: 'amber' },
+                        boards: [
+                            { id: 'rm_b1', type: 'moodinfinite', name: 'Ref Board', path: 'boards/rm_b1/data.json', order: 0, pinned: false },
+                            { id: 'rm_b2', type: 'storyflow', name: 'Storyboard', path: 'boards/rm_b2/data.json', order: 1, pinned: false },
+                        ],
+                        media: { images: {}, videos: {}, files: {} },
+                    }));
+                    z.file('boards/rm_b1/data.json', JSON.stringify({ items: [] }));
+                    z.file('boards/rm_b2/data.json', JSON.stringify({ frames: [] }));
+                    return z.generateAsync({ type: 'blob' });
+                })();
+
+                window.__driveMock.filesList = [
+                    {
+                        id: 'bundle-drive-nullprops',
+                        name: 'ANIMO - DADDL.moodbundle',
+                        modifiedTime: '2026-12-29T15:44:51.641Z',
+                        createdTime: '2026-12-29T15:42:34.146Z',
+                        size: '10966193',
+                        appProperties: null,
+                    },
+                ];
+                window.__driveMock.fileBlobs = { 'bundle-drive-nullprops': sampleBundleBlob };
+                window.__driveMock.fileMeta = {
+                    'bundle-drive-nullprops': {
+                        id: 'bundle-drive-nullprops',
+                        name: 'ANIMO - DADDL.moodbundle',
+                        modifiedTime: '2026-12-29T15:44:51.641Z',
+                        version: '1',
+                        appProperties: null,
+                    },
+                };
+
+                captured.listUrls.length = 0;
+                const openCheckPromise = CloudSync.openFromDrive();
+                await window.__flushMicrotasks(8);
+                const firstListUrl = captured.listUrls[0] || '';
+                const pickerItemMetaText = document.querySelector('.cloud-picker-item .cloud-picker-meta')?.textContent || '';
+                const pickerItemIcon = document.querySelector('.cloud-picker-item .cloud-picker-icon')?.getAttribute('icon') || '';
+                // Select the .moodbundle item to test 13D (openFromDrive imports bundle, links _cloudBundleFileId, sets .synced)
+                document.querySelector('.cloud-picker-item')?.click();
+                const openResult = await openCheckPromise;
+                await window.__flushMicrotasks(8);
+
+                const importedGroup = openResult?.group || null;
+                const importedIndicatorSynced = document.getElementById('cloud-sync-indicator')?.classList.contains('synced') || false;
+                const importedBoardTypePatch = captured.metadataUpdates.find((m) => m.fileId === 'bundle-drive-nullprops')?.appProperties?.boardType || null;
+
+                // Clear mock Drive listing so subsequent new uploads don't falsely collide with ANIMO - DADDL.moodbundle
+                window.__driveMock.filesList = [];
+
+                // 13B. Create ungrouped tab + 2-board project group, verify menu labels, save project vs save single board
+                const ungroupedBoard = window.createNewProject('moodinfinite', { name: 'Loose Board', activate: true });
+                await window.__flushMicrotasks(4);
+
+                document.getElementById('cloud-login-btn')?.click();
+                await window.__flushMicrotasks(4);
+                const ungroupedMenuSaveText = document.getElementById('cloud-menu-save')?.textContent?.trim() || '';
+                const ungroupedBoardBtnHidden = Boolean(document.getElementById('cloud-menu-save-board')?.hidden);
+                document.getElementById('cloud-login-btn')?.click();
+
+                const grp = window.createProjectGroup({ name: 'Campaign Alpha', color: 'cobalt', wrapCurrent: false });
+                const grpBoard1 = window.getBoardsInGroup(grp.id)[0];
+                grpBoard1.name = 'Alpha Moodboard';
+                grpBoard1.data.items = [
+                    {
+                        id: 'img_meta_1',
+                        type: 'text',
+                        text: 'Hero',
+                        x: 0,
+                        y: 0,
+                        width: 120,
+                        height: 60,
+                        genMeta: { prompt: 'secret ai prompt', seed: 42 },
+                    },
+                ];
+                const grpBoard2 = window.addBoardToProjectGroup(grp.id, 'storyflow');
+                grpBoard2.name = 'Alpha Storyboard';
+
+                window.switchTab(grpBoard1.id, { force: true });
+                await window.__flushMicrotasks(6);
+
+                document.getElementById('cloud-login-btn')?.click();
+                await window.__flushMicrotasks(4);
+                const groupedMenuSaveText = document.getElementById('cloud-menu-save')?.textContent?.trim() || '';
+                const groupedBoardBtnHidden = Boolean(document.getElementById('cloud-menu-save-board')?.hidden);
+                const groupedBoardBtnText = document.getElementById('cloud-menu-save-board')?.textContent?.trim() || '';
+
+                // Click #cloud-menu-save -> saves .moodbundle
+                captured.uploads.length = 0;
+                document.getElementById('cloud-menu-save')?.click();
+                await waitForCondition(() => Boolean(grp._cloudBundleFileId && captured.uploads.length >= 1));
+                await window.__flushMicrotasks(6);
+
+                const bundleUpload = captured.uploads[0];
+                const savedGroupIdb = (await window.MoodStorage.getMeta('project_groups'))?.find((g) => g.id === grp.id) || null;
+                const syncDotExists = Boolean(document.querySelector(`.tab-group[data-group-id="${CSS.escape(grp.id)}"] .tab-group-sync-dot`));
+                const indicatorAfterTab1Save = document.getElementById('cloud-sync-indicator')?.classList.contains('synced') || false;
+
+                // Switch to second tab inside the same group -> indicator stays .synced
+                window.switchTab(grpBoard2.id, { force: true });
+                await window.__flushMicrotasks(4);
+                const indicatorOnTab2 = document.getElementById('cloud-sync-indicator')?.classList.contains('synced') || false;
+
+                // Click #cloud-menu-save-board -> saves ONLY single .mood board
+                captured.uploads.length = 0;
+                document.getElementById('cloud-login-btn')?.click();
+                await window.__flushMicrotasks(2);
+                document.getElementById('cloud-menu-save-board')?.click();
+                await waitForCondition(() => captured.uploads.length >= 1);
+                await window.__flushMicrotasks(4);
+                const singleBoardUploadName = captured.uploads[0]?.meta?.name || '';
+                const singleBoardUploadType = captured.uploads[0]?.meta?.appProperties?.boardType || '';
+
+                // Switch back to ungrouped board -> menu reverts
+                window.switchTab(ungroupedBoard.id, { force: true });
+                await window.__flushMicrotasks(4);
+                const revertedMenuSaveText = document.getElementById('cloud-menu-save')?.textContent?.trim() || '';
+                const revertedBoardBtnHidden = Boolean(document.getElementById('cloud-menu-save-board')?.hidden);
+
+                // 13C. runAutoSave: 0 uploads when clean, 1 PATCH + rename when board edited & group renamed
+                window.switchTab(grpBoard1.id, { force: true });
+                await window.__flushMicrotasks(4);
+                captured.patches.length = 0;
+                captured.renames.length = 0;
+                await CloudSync.runAutoSave();
+                const cleanAutosavePatches = captured.patches.length;
+
+                // Rename group & mark dirty via official API
+                window.renameProjectGroup(grp.id, 'Campaign Beta');
+                await window.__advanceTime(100);
+                await CloudSync.runAutoSave();
+                await window.__flushMicrotasks(6);
+                const dirtyAutosavePatches = captured.patches.filter((p) => p.fileId === grp._cloudBundleFileId).length;
+                const renamedDriveName = captured.renames.find((r) => r.fileId === grp._cloudBundleFileId)?.name || '';
+
+                // 13E. Remote-change poll calls reloadProjectGroupFromBlob in-place when clean, or sets remote-change when dirty
+                window.__driveMock.fileMeta[grp._cloudBundleFileId] = {
+                    id: grp._cloudBundleFileId,
+                    name: 'Campaign Beta.moodbundle',
+                    modifiedTime: '2026-12-29T18:00:00.000Z',
+                    version: '55',
+                };
+                const remoteBundleBlob = await (async () => {
+                    const z = new window.JSZip();
+                    z.file('bundle.json', JSON.stringify({
+                        format: 'moodbundle',
+                        schemaVersion: 1,
+                        projectGroup: { id: grp.id, name: 'Campaign Beta', color: 'emerald' },
+                        boards: [
+                            { id: 'remote_b1', type: 'moodinfinite', name: 'Remote Reloaded', path: 'boards/remote_b1/data.json', order: 0, pinned: false },
+                        ],
+                        media: { images: {}, videos: {}, files: {} },
+                    }));
+                    z.file('boards/remote_b1/data.json', JSON.stringify({ items: [{ id: 'n1', type: 'text', text: 'From Remote', x: 5, y: 5, width: 80, height: 40 }] }));
+                    return z.generateAsync({ type: 'blob' });
+                })();
+                window.__driveMock.fileBlobs[grp._cloudBundleFileId] = remoteBundleBlob;
+
+                let reloadBundleCalls = 0;
+                const origReloadBundle = window.reloadProjectGroupFromBlob;
+                window.reloadProjectGroupFromBlob = async (blob, gid) => {
+                    reloadBundleCalls++;
+                    return origReloadBundle(blob, gid);
+                };
+                window.dispatchEvent(new Event('pointerdown'));
+                await window.__advanceTime(120_000);
+                await waitForCondition(() => reloadBundleCalls >= 1 && grp._cloudBundleVersion === '55');
+                window.reloadProjectGroupFromBlob = origReloadBundle;
+                const reloadedBoardNames = window.getBoardsInGroup(grp.id).map((b) => b.name);
+
+                // Now mark dirty and simulate another remote change -> remote-change status without auto-reload
+                grp._bundleDirty = true;
+                window.__driveMock.fileMeta[grp._cloudBundleFileId].modifiedTime = '2026-12-29T19:00:00.000Z';
+                window.__driveMock.fileMeta[grp._cloudBundleFileId].version = '56';
+                window.dispatchEvent(new Event('pointerdown'));
+                await window.__advanceTime(180_000);
+                await waitForCondition(() => Boolean(grp._needsMergeOrReload));
+                const dirtyRemoteIndicator = document.getElementById('cloud-sync-indicator')?.classList.contains('remote-change') || false;
+
+                // 13F. Group context menu "Sync Project Bundle to Drive" respects #group-menu-bundle-genmeta unchecked
+                grp._needsMergeOrReload = false;
+                const freshGenBoard = window.getBoardsInGroup(grp.id)[0];
+                freshGenBoard.data.items = [
+                    {
+                        id: 'img_meta_2',
+                        type: 'text',
+                        text: 'With Meta',
+                        x: 0,
+                        y: 0,
+                        width: 120,
+                        height: 60,
+                        genMeta: { prompt: 'must be stripped', seed: 99 },
+                    },
+                ];
+                window.switchTab(freshGenBoard.id, { force: true });
+                await window.__flushMicrotasks(4);
+
+                captured.patches.length = 0;
+                const menuBtn = document.querySelector(`.tab-group[data-group-id="${CSS.escape(grp.id)}"] .tab-group-menu-btn`);
+                menuBtn?.click();
+                await window.__flushMicrotasks(4);
+                const genMetaCheckbox = document.getElementById('group-menu-bundle-genmeta');
+                if (genMetaCheckbox) genMetaCheckbox.checked = false;
+                document.querySelector('#project-group-context-menu [data-group-action="sync-drive"]')?.click();
+                await waitForCondition(() => captured.patches.length >= 1);
+                await window.__flushMicrotasks(6);
+
+                let strippedGenMeta = false;
+                const lastGenPatch = captured.patches[captured.patches.length - 1];
+                if (lastGenPatch?.file) {
+                    const patchZip = await window.JSZip.loadAsync(lastGenPatch.file);
+                    const bKey = Object.keys(patchZip.files).find((k) => k.startsWith('boards/') && k.endsWith('/data.json'));
+                    if (bKey) {
+                        const bJson = JSON.parse(await patchZip.file(bKey).async('string'));
+                        const item = (bJson.items || []).find((it) => it.id === 'img_meta_2');
+                        strippedGenMeta = Boolean(item && !item.genMeta);
+                    }
+                }
+
+                return {
+                    firstListUrl,
+                    pickerItemMetaText,
+                    pickerItemIcon,
+                    importedGroupName: importedGroup?.name || '',
+                    importedGroupCloudId: importedGroup?._cloudBundleFileId || null,
+                    importedIndicatorSynced,
+                    importedBoardTypePatch,
+                    ungroupedMenuSaveText,
+                    ungroupedBoardBtnHidden,
+                    groupedMenuSaveText,
+                    groupedBoardBtnHidden,
+                    groupedBoardBtnText,
+                    bundleUploadName: bundleUpload?.meta?.name || '',
+                    bundleUploadType: bundleUpload?.meta?.appProperties?.boardType || '',
+                    savedGroupCloudId: savedGroupIdb?._cloudBundleFileId || null,
+                    syncDotExists,
+                    indicatorAfterTab1Save,
+                    indicatorOnTab2,
+                    singleBoardUploadName,
+                    singleBoardUploadType,
+                    revertedMenuSaveText,
+                    revertedBoardBtnHidden,
+                    cleanAutosavePatches,
+                    dirtyAutosavePatches,
+                    renamedDriveName,
+                    reloadBundleCalls,
+                    reloadedBoardNames,
+                    dirtyRemoteIndicator,
+                    strippedGenMeta,
+                };
+            });
+
+            assert.ok(bundleTestResult.firstListUrl.includes("name contains '.moodbundle'"), `listFiles must query .moodbundle, got: ${bundleTestResult.firstListUrl}`);
+            assert.ok(bundleTestResult.firstListUrl.includes('pageSize=1000'), `listFiles must include pageSize=1000, got: ${bundleTestResult.firstListUrl}`);
+            assert.ok(bundleTestResult.pickerItemMetaText.includes('Project'), `Picker must label .moodbundle as Project even with null appProperties, got: ${bundleTestResult.pickerItemMetaText}`);
+            assert.equal(bundleTestResult.pickerItemIcon, 'lucide:folder-kanban');
+            assert.equal(bundleTestResult.importedGroupName, 'ANIMO - DADDL');
+            assert.equal(bundleTestResult.importedGroupCloudId, 'bundle-drive-nullprops');
+            assert.equal(bundleTestResult.importedIndicatorSynced, true);
+            assert.equal(bundleTestResult.importedBoardTypePatch, 'moodbundle');
+
+            assert.equal(bundleTestResult.ungroupedMenuSaveText, 'Save to Drive');
+            assert.equal(bundleTestResult.ungroupedBoardBtnHidden, true);
+            assert.equal(bundleTestResult.groupedMenuSaveText, 'Save Project to Drive');
+            assert.equal(bundleTestResult.groupedBoardBtnHidden, false);
+            assert.equal(bundleTestResult.groupedBoardBtnText, 'Save Current Board Only');
+
+            assert.equal(bundleTestResult.bundleUploadName, 'Campaign Alpha.moodbundle');
+            assert.equal(bundleTestResult.bundleUploadType, 'moodbundle');
+            assert.ok(bundleTestResult.savedGroupCloudId, 'project_groups IDB record must persist _cloudBundleFileId');
+            assert.equal(bundleTestResult.syncDotExists, true);
+            assert.equal(bundleTestResult.indicatorAfterTab1Save, true);
+            assert.equal(bundleTestResult.indicatorOnTab2, true, 'Switching to second tab inside synced group must keep indicator synced');
+
+            assert.equal(bundleTestResult.singleBoardUploadName, 'Alpha Storyboard.mood');
+            assert.equal(bundleTestResult.singleBoardUploadType, 'storyflow');
+            assert.equal(bundleTestResult.revertedMenuSaveText, 'Save to Drive');
+            assert.equal(bundleTestResult.revertedBoardBtnHidden, true);
+
+            assert.equal(bundleTestResult.cleanAutosavePatches, 0, 'Clean synced bundle must not trigger autosave PATCH');
+            assert.equal(bundleTestResult.dirtyAutosavePatches, 1, 'Renamed/dirty synced bundle must PATCH once in runAutoSave');
+            assert.equal(bundleTestResult.renamedDriveName, 'Campaign Beta.moodbundle');
+
+            assert.equal(bundleTestResult.reloadBundleCalls, 1, 'Remote change on clean bundle must call reloadProjectGroupFromBlob');
+            assert.deepEqual(bundleTestResult.reloadedBoardNames, ['Remote Reloaded']);
+            assert.equal(bundleTestResult.dirtyRemoteIndicator, true, 'Remote change on dirty bundle must show remote-change state');
+            assert.equal(bundleTestResult.strippedGenMeta, true, 'Unchecked #group-menu-bundle-genmeta must strip genMeta on Drive bundle sync');
+        } finally {
+            await ctx3.close();
+        }
+
         assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
         console.log('All CloudSync optimization & smart suspension tests passed.');
     } finally {

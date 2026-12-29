@@ -749,8 +749,13 @@ function _collectCommandResults() {
             icon: 'lucide:cloud-upload',
             readOnlySafe: false,
             run: () => {
-                if (typeof window !== 'undefined' && window.CloudSync?.saveCurrentProject) {
-                    return window.CloudSync.saveCurrentProject(false);
+                if (typeof window !== 'undefined' && window.CloudSync) {
+                    if (typeof window.CloudSync.saveActiveTarget === 'function') {
+                        return window.CloudSync.saveActiveTarget(false);
+                    }
+                    if (typeof window.CloudSync.saveCurrentProject === 'function') {
+                        return window.CloudSync.saveCurrentProject(false);
+                    }
                 }
                 return false;
             },

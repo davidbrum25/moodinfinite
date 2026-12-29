@@ -101,6 +101,7 @@ export function normalizeProjectGroup(raw) {
         updatedAt: (typeof src.updatedAt === 'number' && Number.isFinite(src.updatedAt)) ? src.updatedAt : now,
     };
     if (typeof src._cloudBundleFileId === 'string' && src._cloudBundleFileId) out._cloudBundleFileId = src._cloudBundleFileId;
+    if (typeof src._cloudBundleFileName === 'string' && src._cloudBundleFileName) out._cloudBundleFileName = src._cloudBundleFileName;
     if (typeof src._cloudBundleModifiedTime === 'string' && src._cloudBundleModifiedTime) out._cloudBundleModifiedTime = src._cloudBundleModifiedTime;
     if (src._cloudBundleVersion != null) out._cloudBundleVersion = src._cloudBundleVersion;
     if (typeof src._cloudBundleSaved === 'number' && Number.isFinite(src._cloudBundleSaved)) out._cloudBundleSaved = src._cloudBundleSaved;

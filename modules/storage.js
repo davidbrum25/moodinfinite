@@ -2220,6 +2220,12 @@ export function saveToBrowser(opts = {}) {
                     currentProject.data.cameraZoom = state.cameraZoom;
                 }
                 markBoardDirty(currentProject.id);
+                if (currentProject.groupId) {
+                    const grp = Array.isArray(state.projectGroups)
+                        ? state.projectGroups.find((g) => g && String(g.id) === String(currentProject.groupId))
+                        : null;
+                    if (grp) grp._bundleDirty = true;
+                }
             }
         }
     }

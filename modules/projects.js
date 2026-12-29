@@ -699,6 +699,9 @@ export function createProjectGroup({
         renderMobileTabsPopup();
     }
     scheduleAutoSave();
+    if (typeof window !== 'undefined' && window.CloudSync && typeof window.CloudSync.updateIndicator === 'function') {
+        window.CloudSync.updateIndicator();
+    }
     emit('project-groups:changed', { action: 'create', group });
     return group;
 }
@@ -713,6 +716,8 @@ export function addBoardToProjectGroup(groupId, boardType = 'moodinfinite') {
     }
     const created = createNewProject(boardType, { groupId: group.id, activate: true });
     group.updatedAt = Date.now();
+    group._bundleDirty = true;
+    markMetaDirty('project_groups');
     if (dom.mobileTabsPopup && dom.mobileTabsPopup.style.display === 'block') {
         renderMobileTabsPopup();
     }
@@ -725,6 +730,15 @@ export function assignBoardToProjectGroup(boardId, targetGroupId = null) {
     if (isShareReadOnly()) return false;
     const board = state.projects.find((p) => p && String(p.id) === String(boardId));
     if (!board) return false;
+    const prevGroupId = board.groupId;
+    if (prevGroupId && String(prevGroupId) !== String(targetGroupId ?? '')) {
+        const prevGroup = getProjectGroup(prevGroupId);
+        if (prevGroup) {
+            prevGroup.updatedAt = Date.now();
+            prevGroup._bundleDirty = true;
+            markMetaDirty('project_groups');
+        }
+    }
     if (targetGroupId != null) {
         const group = getProjectGroup(targetGroupId);
         if (!group) return false;
@@ -732,6 +746,7 @@ export function assignBoardToProjectGroup(boardId, targetGroupId = null) {
         board.groupId = group.id;
         if (group.collapsed) group.collapsed = false;
         group.updatedAt = Date.now();
+        group._bundleDirty = true;
         markMetaDirty('project_groups');
     } else {
         board.groupId = null;
@@ -746,6 +761,9 @@ export function assignBoardToProjectGroup(boardId, targetGroupId = null) {
         renderMobileTabsPopup();
     }
     scheduleAutoSave();
+    if (typeof window !== 'undefined' && window.CloudSync && typeof window.CloudSync.updateIndicator === 'function') {
+        window.CloudSync.updateIndicator();
+    }
     emit('project-groups:changed', { action: 'assign', board, groupId: targetGroupId });
     return true;
 }
@@ -757,6 +775,7 @@ export function renameProjectGroup(groupId, newName) {
     if (!group || !clean) return false;
     group.name = clean;
     group.updatedAt = Date.now();
+    group._bundleDirty = true;
     markMetaDirty('project_groups');
     renderTabs();
     callHook('onMoodpromptsBoardChanged', getActiveProject());
@@ -764,6 +783,9 @@ export function renameProjectGroup(groupId, newName) {
         renderMobileTabsPopup();
     }
     scheduleAutoSave();
+    if (typeof window !== 'undefined' && window.CloudSync && typeof window.CloudSync.updateIndicator === 'function') {
+        window.CloudSync.updateIndicator();
+    }
     emit('project-groups:changed', { action: 'rename', group });
     return true;
 }
@@ -775,6 +797,7 @@ export function setProjectGroupColor(groupId, colorKeyOrHex) {
     const hexCheck = PROJECT_GROUP_COLORS.find((c) => c.key === String(colorKeyOrHex).toLowerCase() || c.hex.toLowerCase() === String(colorKeyOrHex).toLowerCase());
     group.color = hexCheck ? hexCheck.key : String(colorKeyOrHex);
     group.updatedAt = Date.now();
+    group._bundleDirty = true;
     markMetaDirty('project_groups');
     renderTabs();
     if (dom.mobileTabsPopup && dom.mobileTabsPopup.style.display === 'block') {
@@ -819,6 +842,9 @@ export function ungroupProjectGroup(groupId) {
         renderMobileTabsPopup();
     }
     scheduleAutoSave();
+    if (typeof window !== 'undefined' && window.CloudSync && typeof window.CloudSync.updateIndicator === 'function') {
+        window.CloudSync.updateIndicator();
+    }
     emit('project-groups:changed', { action: 'ungroup', groupId });
     return true;
 }
@@ -863,6 +889,9 @@ export function deleteProjectGroup(groupId) {
         renderMobileTabsPopup();
     }
     saveToBrowser();
+    if (typeof window !== 'undefined' && window.CloudSync && typeof window.CloudSync.updateIndicator === 'function') {
+        window.CloudSync.updateIndicator();
+    }
     emit('project-groups:changed', { action: 'delete', groupId });
     return true;
 }
@@ -1169,9 +1198,10 @@ export function openProjectGroupMenu(groupId, anchorOrEvent) {
 
     const syncDriveBtn = addItemBtn(t('syncBundleDrive'), 'sync-drive', 'lucide:cloud-upload');
     syncDriveBtn.onclick = () => {
+        const includeGenMeta = document.getElementById('group-menu-bundle-genmeta')?.checked !== false;
         _closeProjectGroupMenus();
         if (typeof window !== 'undefined' && window.CloudSync && typeof window.CloudSync.saveProjectBundle === 'function') {
-            void window.CloudSync.saveProjectBundle(group.id, false);
+            void window.CloudSync.saveProjectBundle(group.id, false, { includeGenMeta });
         }
     };
     menu.appendChild(syncDriveBtn);
@@ -1595,7 +1625,7 @@ function _realSwitchTab(projectId, options) {
     });
     scrollActiveTabIntoView();
     markMetaDirty('workspace');
-    scheduleAutoSave();
+    scheduleAutoSave({ metaOnly: true });
     callHook('requestUpdate');
     callHook('syncGenMetaSearchVisibility');
     updateUndoRedoButtonState();
@@ -1659,9 +1689,18 @@ export function actuallyCloseTab() {
         state.projects.splice(index, 1);
         HistoryManager.deleteScope('board:' + projectId);
         // Clean up empty project group if last member board was closed
-        if (closingProject?.groupId && getBoardsInGroup(closingProject.groupId).length === 0) {
-            state.projectGroups = (state.projectGroups || []).filter((g) => g && g.id !== closingProject.groupId);
-            markMetaDirty('project_groups');
+        if (closingProject?.groupId) {
+            if (getBoardsInGroup(closingProject.groupId).length === 0) {
+                state.projectGroups = (state.projectGroups || []).filter((g) => g && g.id !== closingProject.groupId);
+                markMetaDirty('project_groups');
+            } else {
+                const remainingGroup = getProjectGroup(closingProject.groupId);
+                if (remainingGroup) {
+                    remainingGroup.updatedAt = Date.now();
+                    remainingGroup._bundleDirty = true;
+                    markMetaDirty('project_groups');
+                }
+            }
         }
         pruneUnusedMediaCaches({ deleteFromDb: true });
         scheduleOrphanMediaPrune();
@@ -1719,6 +1758,14 @@ export function updateTabName(projectId, newName) {
             }
         }
         markBoardDirty(project.id);
+        if (project.groupId) {
+            const grp = getProjectGroup(project.groupId);
+            if (grp) {
+                grp.updatedAt = Date.now();
+                grp._bundleDirty = true;
+                markMetaDirty('project_groups');
+            }
+        }
         scheduleAutoSave();
     }
 }
@@ -3895,11 +3942,15 @@ export function setupProjectListeners() {
                     group.sharedWorkers = _draftSettingsWorkers.slice();
                     group.sharedVariables = { ..._draftSettingsVariables };
                     group.updatedAt = Date.now();
+                    group._bundleDirty = true;
                     markMetaDirty('project_groups');
                     renderTabs();
                     refreshWorkerSelects();
                     callHook('onMoodpromptsBoardChanged', getActiveProject());
                     scheduleAutoSave();
+                    if (typeof window !== 'undefined' && window.CloudSync && typeof window.CloudSync.updateIndicator === 'function') {
+                        window.CloudSync.updateIndicator();
+                    }
                 }
                 _activeSettingsGroupId = null;
                 closeModal(settingsDialog, 'confirm');

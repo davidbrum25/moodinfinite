@@ -266,12 +266,35 @@ const CloudSync = (() => {
     }
 
     function _getActiveLinkedProject() {
-        const activeProject = window.projects?.find(p => p.id === window.activeProjectId);
+        const activeProject = window.projects?.find(p => p && String(p.id) === String(window.activeProjectId));
         return activeProject?.data?._cloudFileId ? activeProject : null;
     }
 
+    function _getActiveProjectGroup() {
+        const activeProject = window.projects?.find(p => p && String(p.id) === String(window.activeProjectId));
+        if (!activeProject?.groupId) return null;
+        return window.getProjectGroup?.(activeProject.groupId)
+            || (Array.isArray(window.projectGroups) ? window.projectGroups.find(g => g && String(g.id) === String(activeProject.groupId)) : null)
+            || null;
+    }
+
+    function _getActiveLinkedProjectGroup() {
+        const grp = _getActiveProjectGroup();
+        return grp?._cloudBundleFileId ? grp : null;
+    }
+
+    function _isProjectGroupBundleDirty(group) {
+        if (!group?._cloudBundleFileId) return false;
+        if (group._bundleDirty) return true;
+        const savedAt = Number(group._cloudBundleSaved) || 0;
+        if ((Number(group.updatedAt) || 0) > savedAt) return true;
+        const boards = window.getBoardsInGroup?.(group.id)
+            || (Array.isArray(window.projects) ? window.projects.filter(p => p && String(p.groupId) === String(group.id)) : []);
+        return boards.some(b => Boolean(b?.data?._isDirty) || (Number(b?.data?._localModified) || 0) > savedAt);
+    }
+
     function _hasSyncableContext() {
-        return Boolean(_userInfo && (_isTokenValid() || _hasSessionHint()) && (_getActiveLinkedProject() || _getLinkedMoodpromptsFileId()) && navigator.onLine !== false);
+        return Boolean(_userInfo && (_isTokenValid() || _hasSessionHint()) && (_getActiveLinkedProject() || _getActiveLinkedProjectGroup() || _getLinkedMoodpromptsFileId()) && navigator.onLine !== false);
     }
 
     function _clearSyncTimer() {
@@ -654,14 +677,30 @@ const CloudSync = (() => {
         await _ensureAuth();
         // With drive.file scope the parent folder ID is unreliable across sessions,
         // so we search all accessible files and filter folders client-side by mimeType.
+        // Drive API v3 `name contains` matches token prefixes, so '.mood' does NOT match '.moodbundle'.
         const q = encodeURIComponent(
-            `(name contains '.mood' or name contains '.zip') and trashed=false`
+            `(name contains '.mood' or name contains '.moodbundle' or name contains '.zip') and trashed=false`
         );
-        const result = await _fetchJSON(
-            `${DRIVE_API}/files?q=${q}&fields=files(id,name,mimeType,modifiedTime,size,createdTime,appProperties)&orderBy=modifiedTime desc`,
-            { headers: _driveHeaders() }
-        );
-        return (result.files || []).filter((f) => f && f.mimeType !== 'application/vnd.google-apps.folder');
+        const byId = new Map();
+        const unnamed = [];
+        let pageToken = null;
+        do {
+            const pageParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+            const result = await _fetchJSON(
+                `${DRIVE_API}/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,modifiedTime,size,createdTime,appProperties)&orderBy=modifiedTime desc${pageParam}`,
+                { headers: _driveHeaders() }
+            );
+            for (const f of (result.files || [])) {
+                if (!f || f.mimeType === 'application/vnd.google-apps.folder') continue;
+                if (f.id) {
+                    if (!byId.has(f.id)) byId.set(f.id, f);
+                } else {
+                    unnamed.push(f);
+                }
+            }
+            pageToken = result.nextPageToken || null;
+        } while (pageToken);
+        return [...byId.values(), ...unnamed];
     }
 
     // ─── DRIVE STORAGE INFO ────────────────────────────────────────────────
@@ -729,8 +768,9 @@ const CloudSync = (() => {
         const fId = await _ensureFolder();
 
         // Check if file already exists by name
+        const escapedName = String(fileName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         const q = encodeURIComponent(
-            `name='${fileName}' and '${fId}' in parents and trashed=false`
+            `name='${escapedName}' and '${fId}' in parents and trashed=false`
         );
         const existing = await _fetchJSON(
             `${DRIVE_API}/files?q=${q}&fields=files(id,name,modifiedTime,version,appProperties)`,
@@ -823,6 +863,19 @@ const CloudSync = (() => {
             });
         } catch (err) {
             console.warn(`[CloudSync] Error updating metadata for file ${fileId}:`, err);
+        }
+    }
+
+    async function _renameDriveFile(fileId, newName) {
+        if (!fileId || !newName) return;
+        try {
+            await _fetchDrive(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
+                method: 'PATCH',
+                headers: _driveHeaders(),
+                body: JSON.stringify({ name: newName }),
+            });
+        } catch (err) {
+            console.warn(`[CloudSync] Error renaming file ${fileId}:`, err);
         }
     }
 
@@ -1169,18 +1222,20 @@ const CloudSync = (() => {
 
     async function saveProjectBundle(groupId, isAutoSave = false, options = {}) {
         try {
-            setCloudStatus('syncing');
+            if (!isAutoSave) setCloudStatus('syncing');
             if (!isAutoSave) {
                 await _ensureAuth();
             } else if (!_isTokenValid()) {
-                setCloudStatus('idle');
                 return null;
             }
 
             const group = window.getProjectGroup?.(groupId)
                 || (Array.isArray(window.projectGroups) ? window.projectGroups.find((g) => g && String(g.id) === String(groupId)) : null);
             if (!group || typeof window.buildProjectBundleBlob !== 'function') {
-                setCloudStatus('idle');
+                if (!isAutoSave) {
+                    showCloudToast(_ct('cloudBundleSyncError', null, 'Could not sync the .moodbundle project with Google Drive.'), 'error');
+                    updateBottomLeftIndicator();
+                }
                 return null;
             }
 
@@ -1189,17 +1244,21 @@ const CloudSync = (() => {
             }
 
             const blob = await window.buildProjectBundleBlob(group.id, {
-                includeGenMeta: true,
-                includeMoodprompts: true,
+                includeGenMeta: options?.includeGenMeta !== false,
+                includeMoodprompts: options?.includeMoodprompts !== false,
                 optimizeForShare: Boolean(options && options.optimizeForShare),
             });
             if (!blob) {
-                setCloudStatus('idle');
+                if (!isAutoSave) {
+                    showCloudToast(_ct('cloudBundleSyncError', null, 'Could not sync the .moodbundle project with Google Drive.'), 'error');
+                    updateBottomLeftIndicator();
+                }
                 return null;
             }
 
             const fileName = `${(group.name || 'project').replace(/[^a-z0-9 _-]/gi, '_').trim() || 'project'}.moodbundle`;
             const existingFileId = group._cloudBundleFileId || null;
+            const needsConflict = Boolean(group._needsMergeOrReload);
             const existingModifiedTime = group._cloudBundleModifiedTime || null;
 
             const result = await uploadFile(
@@ -1208,18 +1267,51 @@ const CloudSync = (() => {
                 'moodbundle',
                 isAutoSave,
                 existingFileId,
-                false,
+                needsConflict,
                 existingModifiedTime
             );
 
+            if (result?.keptDrive) {
+                if (result.id) {
+                    group._cloudBundleFileId = result.id;
+                    const meta = (result.modifiedTime && result.version)
+                        ? result
+                        : await _fetchJSON(`${DRIVE_API}/files/${encodeURIComponent(result.id)}?fields=id,name,modifiedTime,version`, { headers: _driveHeaders() });
+                    await _reloadActiveProjectBundle(result.id, meta, group.id);
+                    return { fileId: result.id, name: group.name, type: 'moodbundle', group, keptDrive: true };
+                }
+                updateBottomLeftIndicator();
+                return null;
+            }
+
             if (result?.id) {
+                if (existingFileId && result.id === existingFileId && group._cloudBundleFileName && group._cloudBundleFileName !== fileName) {
+                    await _renameDriveFile(result.id, fileName);
+                }
+
+                const groupBoards = window.getBoardsInGroup?.(group.id)
+                    || (Array.isArray(window.projects) ? window.projects.filter((p) => p && String(p.groupId) === String(group.id)) : []);
+                const maxBoardMod = groupBoards.reduce((m, b) => Math.max(m, Number(b?.data?._localModified) || 0), 0);
+
                 group._cloudBundleFileId = result.id;
+                group._cloudBundleFileName = fileName;
                 group._cloudBundleModifiedTime = result.modifiedTime || group._cloudBundleModifiedTime || null;
                 group._cloudBundleVersion = result.version || group._cloudBundleVersion || null;
-                group._cloudBundleSaved = Date.now();
+                group._cloudBundleSaved = Math.max(Date.now(), Number(group.updatedAt) || 0, maxBoardMod);
                 group._bundleDirty = false;
-                if (typeof window.markMetaDirty === 'function') window.markMetaDirty('workspace');
-                if (typeof window.saveToBrowser === 'function') await window.saveToBrowser();
+                group._needsMergeOrReload = false;
+
+                for (const b of groupBoards) {
+                    if (b?.data && !b.data._cloudFileId) {
+                        b.data._isDirty = false;
+                    }
+                }
+
+                if (typeof window.markMetaDirty === 'function') {
+                    window.markMetaDirty('project_groups');
+                    window.markMetaDirty('workspace');
+                }
+                if (typeof window.saveToBrowser === 'function') await window.saveToBrowser({ metaOnly: true });
                 if (typeof window.renderTabs === 'function') window.renderTabs();
 
                 _invalidateStorageCache();
@@ -1228,20 +1320,36 @@ const CloudSync = (() => {
                 _backoffUntil = 0;
                 _lastCheckTime = Date.now();
 
-                showCloudToast(window.MoodI18n?.t?.('toastBundleSyncedDrive') || `Saved "${fileName}" to Drive ✓`, 'success');
-                setCloudStatus('synced');
+                if (!isAutoSave) {
+                    showCloudToast(
+                        _ct('toastBundleSyncedDriveNamed', { name: group.name }, `Saved "${fileName}" to Drive ✓`),
+                        'success'
+                    );
+                }
+                updateBottomLeftIndicator();
                 _scheduleNextPoll();
+                window.MoodMetrics?.track?.('drive_sync', { boardType: 'moodbundle' });
                 window.MoodShare?.notifyDriveFileSaved?.(result.id);
                 return { fileId: result.id, name: group.name, type: 'moodbundle', group };
             }
-            setCloudStatus('idle');
+            updateBottomLeftIndicator();
             return null;
         } catch (err) {
             console.error('[CloudSync] saveProjectBundle error:', err);
-            showCloudToast('Failed to save project bundle to Drive.', 'error');
-            setCloudStatus('error');
+            if (!isAutoSave) {
+                showCloudToast('Failed to save project bundle to Drive.', 'error');
+                setCloudStatus('error');
+            }
             return null;
         }
+    }
+
+    async function saveActiveTarget(isAutoSave = false, options = null) {
+        const activeGroup = _getActiveProjectGroup();
+        if (activeGroup) {
+            return saveProjectBundle(activeGroup.id, isAutoSave, options || {});
+        }
+        return saveCurrentProject(isAutoSave, options);
     }
 
     async function ensureBundleSyncedForShare(groupId, options = {}) {
@@ -1337,22 +1445,35 @@ const CloudSync = (() => {
                 }
 
                 if (newProj.importedProjectBundle && newProj.group) {
+                    const boardsList = Array.isArray(newProj.boards) ? newProj.boards : [];
+                    const maxBoardMod = boardsList.reduce((m, b) => Math.max(m, Number(b?.data?._localModified) || 0), 0);
                     newProj.group._cloudBundleFileId = fileId;
+                    newProj.group._cloudBundleFileName = meta.name || `${newProj.group.name || 'project'}.moodbundle`;
                     newProj.group._cloudBundleModifiedTime = meta.modifiedTime || null;
                     newProj.group._cloudBundleVersion = meta.version || null;
-                    newProj.group._cloudBundleSaved = Date.now();
+                    newProj.group._cloudBundleSaved = Math.max(Date.now(), Number(newProj.group.updatedAt) || 0, maxBoardMod);
                     newProj.group._bundleDirty = false;
-                    if (typeof window.saveToBrowser === 'function') await window.saveToBrowser();
+                    newProj.group._needsMergeOrReload = false;
+                    for (const b of boardsList) {
+                        if (b?.data && !b.data._cloudFileId) b.data._isDirty = false;
+                    }
+                    if (typeof window.markMetaDirty === 'function') {
+                        window.markMetaDirty('project_groups');
+                        window.markMetaDirty('workspace');
+                    }
+                    if (typeof window.saveToBrowser === 'function') await window.saveToBrowser({ metaOnly: true });
                     if (typeof window.renderTabs === 'function') window.renderTabs();
+                    if (!meta.appProperties || meta.appProperties.boardType !== 'moodbundle') {
+                        _updateMetadata(fileId, 'moodbundle');
+                    }
                     _pollStep = 0;
                     _backoffAttempts = 0;
                     _backoffUntil = 0;
                     _lastCheckTime = Date.now();
                     updateBottomLeftIndicator();
                     _scheduleNextPoll();
-                    setCloudStatus('synced');
                     showCloudToast(
-                        window.MoodI18n?.t?.('toastBundleImported', { name: newProj.group.name, count: (newProj.boards || []).length })
+                        window.MoodI18n?.t?.('toastBundleImported', { name: newProj.group.name, count: boardsList.length })
                             || `Loaded project bundle "${newProj.group.name}" from Drive.`,
                         'success'
                     );
@@ -1387,6 +1508,17 @@ const CloudSync = (() => {
         } finally {
             _openFromDriveInFlight = false;
         }
+    }
+
+    function _inferBoardType(file) {
+        const rawProp = file?.appProperties?.boardType;
+        if (rawProp && Object.prototype.hasOwnProperty.call(BOARD_TYPE_LABELS, rawProp)) {
+            return rawProp;
+        }
+        const name = String(file?.name || '').toLowerCase();
+        if (name.endsWith('.moodbundle')) return 'moodbundle';
+        if (/^moodprompts(?:_global)?\.mood$/i.test(name)) return 'moodprompts_global';
+        return 'unknown';
     }
 
     // ─── DRIVE FILE PICKER ───────────────────────────────────────────────────
@@ -1428,8 +1560,8 @@ const CloudSync = (() => {
                     case 'name-desc':     sorted.sort((a, b) => b.name.localeCompare(a.name));                         break;
                     case 'type-asc':
                         sorted.sort((a, b) => {
-                            const typeA = BOARD_TYPE_LABELS[a.appProperties?.boardType] || BOARD_TYPE_LABELS['unknown'];
-                            const typeB = BOARD_TYPE_LABELS[b.appProperties?.boardType] || BOARD_TYPE_LABELS['unknown'];
+                            const typeA = BOARD_TYPE_LABELS[_inferBoardType(a)] || BOARD_TYPE_LABELS['unknown'];
+                            const typeB = BOARD_TYPE_LABELS[_inferBoardType(b)] || BOARD_TYPE_LABELS['unknown'];
                             const cmp = typeA.localeCompare(typeB);
                             if (cmp !== 0) return cmp;
                             return a.name.localeCompare(b.name);
@@ -1437,8 +1569,8 @@ const CloudSync = (() => {
                         break;
                     case 'type-desc':
                         sorted.sort((a, b) => {
-                            const typeA = BOARD_TYPE_LABELS[a.appProperties?.boardType] || BOARD_TYPE_LABELS['unknown'];
-                            const typeB = BOARD_TYPE_LABELS[b.appProperties?.boardType] || BOARD_TYPE_LABELS['unknown'];
+                            const typeA = BOARD_TYPE_LABELS[_inferBoardType(a)] || BOARD_TYPE_LABELS['unknown'];
+                            const typeB = BOARD_TYPE_LABELS[_inferBoardType(b)] || BOARD_TYPE_LABELS['unknown'];
                             const cmp = typeB.localeCompare(typeA);
                             if (cmp !== 0) return cmp;
                             return a.name.localeCompare(b.name);
@@ -1461,7 +1593,7 @@ const CloudSync = (() => {
                     const date = new Date(f.modifiedTime).toLocaleDateString();
                     const sizeStr = _fmtBytes(parseInt(f.size || 0, 10));
 
-                    const boardType = f.appProperties?.boardType || 'unknown';
+                    const boardType = _inferBoardType(f);
                     const typeLabel = BOARD_TYPE_LABELS[boardType] || BOARD_TYPE_LABELS['unknown'];
                     const typeIcon  = BOARD_TYPE_ICONS[boardType] || BOARD_TYPE_ICONS['unknown'];
                     const typeColor = BOARD_TYPE_COLORS[boardType] || BOARD_TYPE_COLORS['unknown'];
@@ -2548,16 +2680,56 @@ const CloudSync = (() => {
         updateBottomLeftIndicator(state);
     }
 
+    function _syncSaveMenuLabels() {
+        const saveBtn = document.getElementById('cloud-menu-save');
+        const saveBoardBtn = document.getElementById('cloud-menu-save-board');
+        const activeProject = window.projects?.find(p => p && String(p.id) === String(window.activeProjectId));
+        const activeGroup = _getActiveProjectGroup();
+        if (saveBtn) {
+            const labelSpan = saveBtn.querySelector('span');
+            if (activeGroup) {
+                const label = _ct('saveProjectToDrive', null, 'Save Project to Drive');
+                if (labelSpan) labelSpan.textContent = label;
+                saveBtn.title = `${activeGroup.name}.moodbundle (Ctrl+Alt+S)`;
+                saveBtn.setAttribute(
+                    'aria-label',
+                    _ct('saveProjectToDriveAria', { name: activeGroup.name }, `Save project "${activeGroup.name}" to Drive (Ctrl+Alt+S)`)
+                );
+            } else {
+                const label = _ct('saveToDrive', null, 'Save to Drive');
+                if (labelSpan) labelSpan.textContent = label;
+                saveBtn.title = 'Ctrl+Alt+S';
+                saveBtn.setAttribute('aria-label', _ct('cloudSaveShortcutAria', null, 'Save to Drive (Ctrl+Alt+S)'));
+            }
+        }
+        if (saveBoardBtn) {
+            if (activeGroup) {
+                saveBoardBtn.hidden = false;
+                const boardSpan = saveBoardBtn.querySelector('span');
+                const boardLabel = _ct('saveBoardOnlyToDrive', null, 'Save Current Board Only');
+                if (boardSpan) boardSpan.textContent = boardLabel;
+                saveBoardBtn.title = `${activeProject?.name || 'Board'}.mood`;
+                saveBoardBtn.setAttribute('aria-label', boardLabel);
+            } else {
+                saveBoardBtn.hidden = true;
+            }
+        }
+    }
+
     // ─── BOTTOM-LEFT SYNC INDICATOR ──────────────────────────────────────────
     function updateBottomLeftIndicator(forceState = null) {
         const indicator = document.getElementById('cloud-sync-indicator');
-        if (!indicator) return;
+        if (!indicator) {
+            _syncSaveMenuLabels();
+            return;
+        }
 
         // Show indicator on all tabs!
         indicator.classList.add('visible');
 
-        // Determine active project
-        const activeProject = window.projects?.find(p => p.id === window.activeProjectId);
+        // Determine active project & parent group
+        const activeProject = window.projects?.find(p => p && String(p.id) === String(window.activeProjectId));
+        const activeGroup = _getActiveProjectGroup();
 
         // Determine state
         let state = forceState;
@@ -2566,6 +2738,16 @@ const CloudSync = (() => {
         if (!state) {
             if (!_userInfo) {
                 state = 'not-logged-in';
+            } else if (activeGroup) {
+                if (!activeGroup._cloudBundleFileId) {
+                    state = 'not-synced';
+                } else if (activeGroup._needsMergeOrReload) {
+                    state = 'remote-change';
+                } else if (_isSuspended) {
+                    state = 'paused';
+                } else {
+                    state = 'synced';
+                }
             } else if (!activeProject || !activeProject.data || !activeProject.data._cloudFileId) {
                 state = 'not-synced';
             } else if (activeProject.data._needsMergeOrReload) {
@@ -2605,7 +2787,9 @@ const CloudSync = (() => {
             } else if (state === 'error') {
                 textEl.textContent = _ct('syncErrorStatus', null, 'Sync error');
             } else if (state === 'not-synced') {
-                textEl.textContent = _ct('syncLocalBoard', null, 'Local board. Click to sync to Drive.');
+                textEl.textContent = activeGroup
+                    ? _ct('syncLocalProject', null, 'Local project. Click to sync to Drive.')
+                    : _ct('syncLocalBoard', null, 'Local board. Click to sync to Drive.');
             } else if (state === 'not-logged-in') {
                 textEl.textContent = _ct('syncSignInPrompt', null, 'Sign in to sync with Google Drive.');
             } else if (state === 'paused') {
@@ -2613,7 +2797,9 @@ const CloudSync = (() => {
                     ? _ct('syncOfflineStatus', null, 'Offline, auto-sync paused')
                     : _ct('syncTabHiddenStatus', null, 'Auto-sync paused (tab hidden)');
             } else {
-                textEl.textContent = _ct('cloudSyncedStatus', null, 'Cloud Synced');
+                textEl.textContent = activeGroup
+                    ? _ct('cloudProjectSyncedStatus', null, 'Project Synced')
+                    : _ct('cloudSyncedStatus', null, 'Cloud Synced');
             }
         }
 
@@ -2633,6 +2819,8 @@ const CloudSync = (() => {
                 statusDot.classList.add('paused');
             }
         }
+
+        _syncSaveMenuLabels();
 
         // Reconcile adaptive polling when switching tabs or updating indicator
         if (!forceState) {
@@ -2865,16 +3053,42 @@ const CloudSync = (() => {
             if (!refreshed) return;
         }
 
-        const activeProject = _getActiveLinkedProject();
+        const activeGroup = _getActiveLinkedProjectGroup();
+        const activeProject = activeGroup ? null : _getActiveLinkedProject();
         const mpFileId = _getLinkedMoodpromptsFileId();
-        if (!activeProject && !mpFileId) return;
+        if (!activeGroup && !activeProject && !mpFileId) return;
 
         _isCheckingRemote = true;
         _lastCheckTime = Date.now();
         let anyRemoteChange = false;
 
         try {
-            if (activeProject) {
+            if (activeGroup) {
+                const fileId = activeGroup._cloudBundleFileId;
+                const localModifiedTime = activeGroup._cloudBundleModifiedTime;
+                const meta = await _fetchFileMetaWithAuthRetry(
+                    `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,modifiedTime,version`
+                );
+
+                _backoffAttempts = 0;
+                _backoffUntil = 0;
+
+                if (meta.modifiedTime && meta.modifiedTime !== localModifiedTime) {
+                    console.log(`[CloudSync] Remote bundle change detected for ${fileId}. Local: ${localModifiedTime}, Remote: ${meta.modifiedTime}`);
+                    anyRemoteChange = true;
+                    _pollStep = 0;
+
+                    if (!_isProjectGroupBundleDirty(activeGroup)) {
+                        await _reloadActiveProjectBundle(fileId, meta, activeGroup.id);
+                    } else {
+                        activeGroup._needsMergeOrReload = true;
+                        setCloudStatus('remote-change');
+                    }
+                } else if (activeGroup._needsMergeOrReload) {
+                    activeGroup._needsMergeOrReload = false;
+                    updateBottomLeftIndicator();
+                }
+            } else if (activeProject) {
                 const fileId = activeProject.data._cloudFileId;
                 const localModifiedTime = activeProject.data._cloudModifiedTime;
                 const meta = await _fetchFileMetaWithAuthRetry(
@@ -3003,6 +3217,58 @@ const CloudSync = (() => {
         } catch (err) {
             console.error('[CloudSync] Reload failed:', err);
             setCloudStatus('error');
+        }
+    }
+
+    async function _reloadActiveProjectBundle(fileId, meta, targetGroupId) {
+        try {
+            setCloudStatus('syncing');
+            const blob = await downloadFile(fileId);
+            const group = window.getProjectGroup?.(targetGroupId)
+                || (Array.isArray(window.projectGroups) ? window.projectGroups.find(g => g && String(g.id) === String(targetGroupId)) : null);
+            if (!group) {
+                updateBottomLeftIndicator();
+                return false;
+            }
+
+            if (typeof window.reloadProjectGroupFromBlob !== 'function') {
+                console.warn('[CloudSync] reloadProjectGroupFromBlob is not available.');
+                updateBottomLeftIndicator();
+                return false;
+            }
+
+            const ok = await window.reloadProjectGroupFromBlob(blob, targetGroupId);
+            if (ok === false) {
+                throw new Error('reloadProjectGroupFromBlob returned false');
+            }
+
+            const groupBoards = window.getBoardsInGroup?.(group.id)
+                || (Array.isArray(window.projects) ? window.projects.filter(p => p && String(p.groupId) === String(group.id)) : []);
+            const maxBoardMod = groupBoards.reduce((m, b) => Math.max(m, Number(b?.data?._localModified) || 0), 0);
+
+            group._cloudBundleFileId = fileId;
+            if (meta?.name) group._cloudBundleFileName = meta.name;
+            if (meta?.modifiedTime) group._cloudBundleModifiedTime = meta.modifiedTime;
+            if (meta?.version) group._cloudBundleVersion = meta.version;
+            group._cloudBundleSaved = Math.max(Date.now(), Number(group.updatedAt) || 0, maxBoardMod);
+            group._bundleDirty = false;
+            group._needsMergeOrReload = false;
+            for (const b of groupBoards) {
+                if (b?.data && !b.data._cloudFileId) b.data._isDirty = false;
+            }
+
+            if (typeof window.markMetaDirty === 'function') {
+                window.markMetaDirty('project_groups');
+                window.markMetaDirty('workspace');
+            }
+            if (typeof window.saveToBrowser === 'function') await window.saveToBrowser({ metaOnly: true });
+            updateBottomLeftIndicator();
+            showCloudToast(_ct('toastBundleReloadedDrive', null, 'Project bundle synced with remote changes ✓'), 'success');
+            return true;
+        } catch (err) {
+            console.error('[CloudSync] Bundle reload failed:', err);
+            setCloudStatus('error');
+            return false;
         }
     }
 
@@ -3179,6 +3445,7 @@ const CloudSync = (() => {
             if (!menu) return;
             const isOpening = !menu.classList.contains('open');
             if (isOpening) {
+                _syncSaveMenuLabels();
                 const rect = btn.getBoundingClientRect();
                 menu.style.top = (rect.bottom + 8) + 'px';
                 menu.style.right = (window.innerWidth - rect.right) + 'px';
@@ -3207,14 +3474,24 @@ const CloudSync = (() => {
             _closeUserMenu();
         });
 
-        // Menu item: Save to Drive
+        // Menu item: Save to Drive (saves project bundle if active tab is in a project group)
         document.getElementById('cloud-menu-save')?.addEventListener('click', async () => {
             _closeUserMenu();
             if (!_userInfo) {
                 const ok = await signIn();
                 if (!ok) return;
             }
-            saveCurrentProject();
+            saveActiveTarget(false);
+        });
+
+        // Menu item: Save Current Board Only (always saves single .mood board)
+        document.getElementById('cloud-menu-save-board')?.addEventListener('click', async () => {
+            _closeUserMenu();
+            if (!_userInfo) {
+                const ok = await signIn();
+                if (!ok) return;
+            }
+            saveCurrentProject(false);
         });
 
         // Menu item: Open from Drive
@@ -3274,11 +3551,11 @@ const CloudSync = (() => {
 
         // Bottom-left sync indicator click
         document.getElementById('cloud-sync-indicator')?.addEventListener('click', () => {
-            const activeProject = window.projects?.find(p => p.id === window.activeProjectId);
+            const activeProject = window.projects?.find(p => p && String(p.id) === String(window.activeProjectId));
             if (!_userInfo) {
                 signIn();
             } else if (activeProject) {
-                saveCurrentProject();
+                saveActiveTarget(false);
             }
         });
 
@@ -3406,6 +3683,14 @@ const CloudSync = (() => {
                 } else {
                     proj.data._cloudSaved = oldCloudSaved;
                 }
+            }
+
+            for (const grp of window.projectGroups || []) {
+                if (!grp || !grp._cloudBundleFileId || grp._needsMergeOrReload) continue;
+                if (!_isProjectGroupBundleDirty(grp)) continue;
+                console.log(`[CloudSync] Autosaving project bundle "${grp.name}"...`);
+                const synced = await saveProjectBundle(grp.id, true);
+                if (synced?.fileId) savedAny = true;
             }
 
             const mpStore = window.MoodpromptsManager?.getStore?.();
@@ -3536,6 +3821,7 @@ const CloudSync = (() => {
         switchAccount,
         saveCurrentProject,
         saveProjectBundle,
+        saveActiveTarget,
         ensureBundleSyncedForShare,
         openFromDrive,
         syncMoodpromptsToDrive,

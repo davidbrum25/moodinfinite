@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.10.3-cache-bust';
+const CACHE_VERSION = 'v1.10.4-bundle-drive';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
