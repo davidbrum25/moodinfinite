@@ -69,7 +69,8 @@ import {
 let _bundleListenersBound = false;
 
 export function packImageEntryForZip(imgFolder, id, base64Str, localCache, opts = {}) {
-    const cachedBlob = getMediaBlob(id);
+    const lookupId = (opts && opts.sourceCacheKey) ? opts.sourceCacheKey : id;
+    const cachedBlob = getMediaBlob(lookupId) || getMediaBlob(id);
     const srcStr = typeof base64Str === 'string' ? base64Str.trim() : '';
     const isDataImg = srcStr.startsWith('data:image');
     const isBlobImg = srcStr.startsWith('blob:');
@@ -95,8 +96,8 @@ export function packImageEntryForZip(imgFolder, id, base64Str, localCache, opts 
         return Promise.resolve();
     }
 
-    if (!maxDim && state._webpBlobCache[id]) {
-        imgFolder.file(`${id}.webp`, state._webpBlobCache[id]);
+    if (!maxDim && (state._webpBlobCache[lookupId] || state._webpBlobCache[id])) {
+        imgFolder.file(`${id}.webp`, state._webpBlobCache[lookupId] || state._webpBlobCache[id]);
         localCache[id] = `images/${id}.webp`;
         return Promise.resolve();
     }
@@ -114,11 +115,29 @@ export function packImageEntryForZip(imgFolder, id, base64Str, localCache, opts 
                 resolve();
                 return;
             }
-            Promise.resolve(resolveImageDataUrl(id)).then((url) => {
-                if (url) localCache[id] = url;
-                else if (base64Str && !isBlobImg) localCache[id] = base64Str;
-                resolve();
-            }).catch(() => resolve());
+            const tryResolveBlob = isBlobImg && typeof fetch === 'function'
+                ? fetch(srcStr).then((r) => r.blob()).then((blob) => {
+                    if (!blob || !blob.size) return '';
+                    const ext = blob.type === 'image/jpeg' ? 'jpg'
+                        : blob.type === 'image/png' ? 'png'
+                            : blob.type === 'image/gif' ? 'gif'
+                                : blob.type === 'image/svg+xml' ? 'svg' : 'webp';
+                    imgFolder.file(`${id}.${ext}`, blob);
+                    return `images/${id}.${ext}`;
+                }).catch(() => '')
+                : Promise.resolve('');
+            tryResolveBlob.then((packedRel) => {
+                if (packedRel) {
+                    localCache[id] = packedRel;
+                    resolve();
+                    return;
+                }
+                Promise.resolve(resolveImageDataUrl(lookupId)).then((url) => {
+                    if (url) localCache[id] = url;
+                    else if (base64Str && !isBlobImg) localCache[id] = base64Str;
+                    resolve();
+                }).catch(() => resolve());
+            });
         };
         if (!loadSrc || typeof Image === 'undefined' || typeof document === 'undefined') {
             fallbackToDataUrl();
@@ -298,80 +317,93 @@ export function saveProject(options) {
     } else if (activeBoard.type === 'storyflow' || activeBoard.type === 'moodgantt') {
         eJSON = JSON.parse(JSON.stringify(activeBoard.data || {}, (k, v) => (k === 'historyStack' || k === 'historyIndex') ? undefined : v));
         _stripSyncMetadata(eJSON);
+        const localCache = {};
+        const packPromises = [];
+        const queuedIds = new Set();
+        const assignedBySrc = new Map();
+        let inlineIdx = 0;
+
+        const resolveExportRef = (rawRef, fallbackPrefix) => {
+            const trimmed = typeof rawRef === 'string' ? rawRef.trim() : '';
+            if (!trimmed) return null;
+            if (Object.prototype.hasOwnProperty.call(state.globalImageCache, trimmed) && state.globalImageCache[trimmed]) {
+                return { cacheId: trimmed, srcVal: state.globalImageCache[trimmed], sourceCacheKey: trimmed };
+            }
+            const reverseKey = Object.keys(state.globalImageCache).find((k) => state.globalImageCache[k] === trimmed);
+            if (reverseKey) {
+                return { cacheId: reverseKey, srcVal: state.globalImageCache[reverseKey], sourceCacheKey: reverseKey };
+            }
+            if (getMediaBlob(trimmed)) {
+                return { cacheId: trimmed, srcVal: '', sourceCacheKey: trimmed };
+            }
+            if (_isSafeInlineImageDataUrl(trimmed) || trimmed.startsWith('blob:')) {
+                if (assignedBySrc.has(trimmed)) return assignedBySrc.get(trimmed);
+                const cacheId = `${fallbackPrefix}_${Date.now()}_${inlineIdx++}`;
+                const info = { cacheId, srcVal: trimmed, sourceCacheKey: null };
+                assignedBySrc.set(trimmed, info);
+                return info;
+            }
+            return null;
+        };
+
+        const queueExportPack = (info) => {
+            if (!info || !info.cacheId || queuedIds.has(info.cacheId)) return;
+            queuedIds.add(info.cacheId);
+            packPromises.push(
+                packImageEntryForZip(imgFolder, info.cacheId, info.srcVal, localCache, {
+                    ...packOpts,
+                    sourceCacheKey: info.sourceCacheKey,
+                })
+            );
+        };
+
         if (activeBoard.type === 'moodgantt' && Array.isArray(eJSON.groups)) {
-            const localCache = {};
-            let inlineIdx = 0;
             for (const g of eJSON.groups) {
                 for (const task of g?.tasks || []) {
                     if (!task || typeof task.attachment !== 'string' || !task.attachment.trim()) continue;
-                    const att = task.attachment.trim();
-                    let cacheId = null;
-                    let dataUrl = null;
-                    if (state.globalImageCache[att] && typeof state.globalImageCache[att] === 'string') {
-                        cacheId = att;
-                        dataUrl = state.globalImageCache[att];
-                    } else if (_isSafeInlineImageDataUrl(att)) {
-                        const existingKey = Object.keys(state.globalImageCache).find((k) => state.globalImageCache[k] === att);
-                        cacheId = existingKey || `gantt_att_${Date.now()}_${inlineIdx++}`;
-                        dataUrl = att;
-                        task.attachment = cacheId;
-                    }
-                    if (cacheId && dataUrl && !localCache[cacheId]) {
-                        const parsed = _parseDataImageUri(dataUrl);
-                        if (parsed) {
-                            const relPath = `images/${cacheId}.${parsed.ext}`;
-                            imgFolder.file(`${cacheId}.${parsed.ext}`, parsed.base64, { base64: true });
-                            localCache[cacheId] = relPath;
-                        }
+                    const info = resolveExportRef(task.attachment, 'gantt_att');
+                    if (info) {
+                        task.attachment = info.cacheId;
+                        queueExportPack(info);
                     }
                 }
-            }
-            if (Object.keys(localCache).length > 0) {
-                eJSON.globalImageCache = localCache;
             }
         } else if (activeBoard.type === 'storyflow' && Array.isArray(eJSON.frames)) {
-            const localCache = {};
-            let inlineIdx = 0;
             for (const frame of eJSON.frames) {
-                if (!frame || typeof frame.image !== 'string' || !frame.image.trim()) continue;
-                const ref = frame.image.trim();
-                let cacheId = null;
-                let dataUrl = null;
-                if (state.globalImageCache[ref] && typeof state.globalImageCache[ref] === 'string') {
-                    cacheId = ref;
-                    dataUrl = state.globalImageCache[ref];
-                } else if (_isSafeInlineImageDataUrl(ref)) {
-                    const existingKey = Object.keys(state.globalImageCache).find((k) => state.globalImageCache[k] === ref);
-                    cacheId = existingKey || `sf_img_${Date.now()}_${inlineIdx++}`;
-                    dataUrl = ref;
-                    frame.image = cacheId;
-                }
-                if (cacheId && dataUrl && !localCache[cacheId]) {
-                    const parsed = _parseDataImageUri(dataUrl);
-                    if (parsed) {
-                        const relPath = `images/${cacheId}.${parsed.ext}`;
-                        imgFolder.file(`${cacheId}.${parsed.ext}`, parsed.base64, { base64: true });
-                        localCache[cacheId] = relPath;
-                    }
+                if (!frame || typeof frame !== 'object') continue;
+                const rawRef = (typeof frame.image === 'string' && frame.image.trim())
+                    || (typeof frame.imageId === 'string' && frame.imageId.trim())
+                    || '';
+                const info = resolveExportRef(rawRef, 'sf_img');
+                if (info) {
+                    frame.image = info.cacheId;
+                    frame.imageId = info.cacheId;
+                    queueExportPack(info);
                 }
             }
+        }
+
+        Promise.all(packPromises).then(() => {
             if (Object.keys(localCache).length > 0) {
                 eJSON.globalImageCache = localCache;
             }
-        }
-        rootDir.file('data.json', JSON.stringify(eJSON, null, 2));
-        zip.generateAsync({ type: 'blob' }).then((content) => {
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(content);
-            link.download = fileName;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(link.href);
-            window.MoodMetrics?.track?.('export_mood', { boardType: activeBoard?.type });
-            showToast('Project exported successfully.');
+            rootDir.file('data.json', JSON.stringify(eJSON, null, 2));
+            zip.generateAsync({ type: 'blob' }).then((content) => {
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(content);
+                link.download = fileName;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(link.href);
+                window.MoodMetrics?.track?.('export_mood', { boardType: activeBoard?.type });
+                showToast('Project exported successfully.');
+            }).catch((err) => {
+                console.error('saveProject export failed:', err);
+                showToast('Failed to export project.', 'error');
+            });
         }).catch((err) => {
-            console.error('saveProject export failed:', err);
+            console.error('saveProject packaging failed:', err);
             showToast('Failed to export project.', 'error');
         });
     }
@@ -474,8 +506,13 @@ export function _rewriteBoardMediaRefs(data, imgRemap, vidRemap, fileRemap = nul
     const rewriteFrames = (frames) => {
         if (!hasImgRemap || !Array.isArray(frames)) return;
         frames.forEach((f) => {
-            if (f && typeof f.image === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, f.image)) {
+            if (!f || typeof f !== 'object') return;
+            if (typeof f.image === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, f.image)) {
                 f.image = imgRemap[f.image];
+                if (f.imageId != null) f.imageId = f.image;
+            }
+            if (typeof f.imageId === 'string' && Object.prototype.hasOwnProperty.call(imgRemap, f.imageId)) {
+                f.imageId = imgRemap[f.imageId];
             }
         });
     };
@@ -1176,23 +1213,43 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
 
     const registerImageRef = (preferredKey, rawRef) => {
         let dataUrl = null;
+        let sourceCacheKey = null;
         let keyHint = (typeof preferredKey === 'string' && _isSafeImportedCacheKey(preferredKey)) ? preferredKey : '';
         if (typeof rawRef === 'string' && rawRef.trim()) {
             const trimmed = rawRef.trim();
-            if (state.globalImageCache[trimmed] && _isSafeImageRenderSrc(state.globalImageCache[trimmed])) {
+            if (Object.prototype.hasOwnProperty.call(state.globalImageCache, trimmed) && _isSafeImageRenderSrc(state.globalImageCache[trimmed])) {
                 dataUrl = state.globalImageCache[trimmed].trim();
+                sourceCacheKey = trimmed;
                 if (!keyHint && _isSafeImportedCacheKey(trimmed)) keyHint = trimmed;
-            } else if (_isSafeInlineImageDataUrl(trimmed)) {
-                dataUrl = trimmed;
+            } else {
+                const reverseKey = Object.keys(state.globalImageCache).find((k) => state.globalImageCache[k] === trimmed);
+                if (reverseKey && _isSafeImageRenderSrc(state.globalImageCache[reverseKey])) {
+                    dataUrl = state.globalImageCache[reverseKey].trim();
+                    sourceCacheKey = reverseKey;
+                    if (!keyHint && _isSafeImportedCacheKey(reverseKey)) keyHint = reverseKey;
+                } else if (getMediaBlob(trimmed)) {
+                    dataUrl = '';
+                    sourceCacheKey = trimmed;
+                    if (!keyHint && _isSafeImportedCacheKey(trimmed)) keyHint = trimmed;
+                } else if (_isSafeInlineImageDataUrl(trimmed) || trimmed.startsWith('blob:')) {
+                    dataUrl = trimmed;
+                }
             }
         }
-        if (!dataUrl && keyHint && state.globalImageCache[keyHint] && _isSafeImageRenderSrc(state.globalImageCache[keyHint])) {
-            dataUrl = state.globalImageCache[keyHint].trim();
+        if (dataUrl === null && keyHint) {
+            if (Object.prototype.hasOwnProperty.call(state.globalImageCache, keyHint) && _isSafeImageRenderSrc(state.globalImageCache[keyHint])) {
+                dataUrl = state.globalImageCache[keyHint].trim();
+                sourceCacheKey = keyHint;
+            } else if (getMediaBlob(keyHint)) {
+                dataUrl = '';
+                sourceCacheKey = keyHint;
+            }
         }
-        if (!dataUrl) return null;
+        if (dataUrl === null) return null;
 
-        if (canonicalByDataUrl.has(dataUrl)) {
-            return canonicalByDataUrl.get(dataUrl);
+        const dedupKey = sourceCacheKey ? `key:${sourceCacheKey}` : `src:${dataUrl}`;
+        if (canonicalByDataUrl.has(dedupKey)) {
+            return canonicalByDataUrl.get(dedupKey);
         }
 
         let key = keyHint && !usedImgKeys.has(keyHint) ? keyHint : '';
@@ -1205,10 +1262,13 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
         usedImgKeys.add(key);
 
         const rec = { key, zipPath: '' };
-        canonicalByDataUrl.set(dataUrl, rec);
+        canonicalByDataUrl.set(dedupKey, rec);
 
         packPromises.push(
-            packImageEntryForZip(mediaImgFolder, key, dataUrl, tempImgCache, packOpts).then(() => {
+            packImageEntryForZip(mediaImgFolder, key, dataUrl, tempImgCache, {
+                ...packOpts,
+                sourceCacheKey,
+            }).then(() => {
                 const rawRel = tempImgCache[key];
                 const finalPath = (typeof rawRel === 'string' && rawRel.startsWith('images/'))
                     ? 'media/' + rawRel
@@ -1324,8 +1384,14 @@ export async function buildProjectBundleBlob(groupId, { includeGenMeta = true, i
             if (b.type === 'storyflow' && Array.isArray(boardData.frames)) {
                 boardData.frames.forEach((frame, fIdx) => {
                     if (!frame || typeof frame !== 'object') return;
-                    const rec = registerImageRef(frame.imageId || `frame_img_${fIdx}`, frame.imageId || frame.image)
-                        || registerImageRef(`frame_img_${fIdx}`, frame.image);
+                    const primaryRef = (typeof frame.image === 'string' && frame.image.trim())
+                        || (typeof frame.imageId === 'string' && frame.imageId.trim())
+                        || '';
+                    if (!primaryRef) return;
+                    const preferred = (_isSafeImportedCacheKey(primaryRef) && !primaryRef.startsWith('data:') && !primaryRef.startsWith('blob:'))
+                        ? primaryRef
+                        : `frame_img_${fIdx}`;
+                    const rec = registerImageRef(preferred, primaryRef);
                     if (rec) {
                         frame.image = rec.key;
                         frame.imageId = rec.key;

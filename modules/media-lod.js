@@ -200,7 +200,8 @@ export function getBestImageDrawable(item, screenW, screenH, dpr = 1, onReady = 
 
 export function evictImageLods(imageId) {
     if (imageId == null) return;
-    const prefix = `${String(imageId)}@`;
+    const idStr = String(imageId);
+    const prefix = `${idStr}@`;
     for (const [key, entry] of _lru.entries()) {
         if (key.startsWith(prefix)) {
             _lru.delete(key);
@@ -215,6 +216,13 @@ export function evictImageLods(imageId) {
     for (const k of _failedKeys) {
         if (k.startsWith(prefix)) _failedKeys.delete(k);
     }
+    for (const [tKey, tEntry] of _thumbLru.entries()) {
+        if (tKey === idStr || (tEntry && tEntry.cacheKey === idStr)) {
+            _thumbLru.delete(tKey);
+            _revokeThumbEntry(tEntry);
+        }
+    }
+    _thumbFailedKeys.delete(idStr);
 }
 
 export function clearAllLods() {
@@ -230,6 +238,14 @@ export function clearAllLods() {
     _failedKeys.clear();
     _queue.length = 0;
     _totalVramBytes = 0;
+
+    for (const tEntry of _thumbLru.values()) {
+        _revokeThumbEntry(tEntry);
+    }
+    _thumbLru.clear();
+    _thumbInFlight.clear();
+    _thumbFailedKeys.clear();
+    _thumbQueue.length = 0;
 }
 
 export function getMediaLodStats() {
@@ -238,5 +254,357 @@ export function getMediaLodStats() {
         vramBytes: _totalVramBytes,
         queuedDecodes: _queue.length,
         activeDecodes: _activeDecodes,
+        cachedThumbnails: _thumbLru.size,
+        queuedThumbnails: _thumbQueue.length,
+        activeThumbnails: _activeThumbJobs,
     };
 }
+
+// ── ASSET LIBRARY THUMBNAIL CACHE (DOWNSCALED WEBP OBJECT URLS) ──
+
+const MAX_THUMB_ENTRIES = 400;
+const DEFAULT_THUMB_MAX_EDGE = 320;
+const MAX_CONCURRENT_THUMBS = 3;
+
+// Map<thumbKey, { thumbUrl: string, width: number, height: number, owned: boolean, cacheKey: string }>
+const _thumbLru = new Map();
+const _thumbInFlight = new Map();
+const _thumbFailedKeys = new Set();
+const _thumbQueue = [];
+let _activeThumbJobs = 0;
+
+function _revokeThumbEntry(entry) {
+    if (!entry || !entry.owned || !entry.thumbUrl) return;
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try { URL.revokeObjectURL(entry.thumbUrl); } catch (_) {}
+    }
+}
+
+function _touchThumbLru(key, entry) {
+    _thumbLru.delete(key);
+    _thumbLru.set(key, entry);
+}
+
+function _evictThumbsIfOverLimit() {
+    while (_thumbLru.size > MAX_THUMB_ENTRIES) {
+        const oldest = _thumbLru.entries().next().value;
+        if (!oldest) break;
+        const [oldKey, oldEntry] = oldest;
+        _thumbLru.delete(oldKey);
+        _revokeThumbEntry(oldEntry);
+    }
+}
+
+function _yieldToMain() {
+    if (typeof globalThis !== 'undefined' && globalThis.scheduler && typeof globalThis.scheduler.yield === 'function') {
+        return globalThis.scheduler.yield();
+    }
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function _isVectorOrAnimatedBlobOrSrc(blob, src) {
+    const mime = (blob && typeof blob.type === 'string') ? blob.type.toLowerCase() : '';
+    if (mime === 'image/svg+xml' || mime === 'image/gif') return true;
+    if (typeof src === 'string' && src) {
+        const low = src.slice(0, 64).toLowerCase();
+        if (low.startsWith('data:image/svg+xml') || low.startsWith('data:image/gif')) return true;
+    }
+    return false;
+}
+
+function _probeImageDimensions(src) {
+    return new Promise((resolve) => {
+        if (typeof Image === 'undefined' || !src) {
+            resolve({ width: 0, height: 0, img: null });
+            return;
+        }
+        const img = new Image();
+        img.decoding = 'async';
+        const done = (ok) => {
+            img.onload = null;
+            img.onerror = null;
+            resolve({
+                width: ok ? (img.naturalWidth || 0) : 0,
+                height: ok ? (img.naturalHeight || 0) : 0,
+                img: ok ? img : null,
+            });
+        };
+        img.onload = () => done(true);
+        img.onerror = () => done(false);
+        img.src = src;
+    });
+}
+
+async function _canvasToThumbBlob(canvas) {
+    if (typeof OffscreenCanvas !== 'undefined' && canvas instanceof OffscreenCanvas && typeof canvas.convertToBlob === 'function') {
+        try {
+            const webp = await canvas.convertToBlob({ type: 'image/webp', quality: 0.74 });
+            if (webp && webp.type === 'image/webp' && webp.size > 0) return webp;
+        } catch (_) {}
+        try {
+            const jpg = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.78 });
+            if (jpg && jpg.size > 0) return jpg;
+        } catch (_) {}
+        return null;
+    }
+    return new Promise((resolve) => {
+        if (!canvas || typeof canvas.toBlob !== 'function') {
+            resolve(null);
+            return;
+        }
+        canvas.toBlob((webp) => {
+            if (webp && webp.type === 'image/webp' && webp.size > 0) {
+                resolve(webp);
+                return;
+            }
+            canvas.toBlob((jpg) => {
+                resolve(jpg && jpg.size > 0 ? jpg : null);
+            }, 'image/jpeg', 0.78);
+        }, 'image/webp', 0.74);
+    });
+}
+
+async function _renderScaledThumbBlob(source, srcW, srcH, maxEdge) {
+    const scale = maxEdge / Math.max(srcW, srcH);
+    const tw = Math.max(1, Math.round(srcW * scale));
+    const th = Math.max(1, Math.round(srcH * scale));
+
+    let canvas = null;
+    let ctx = null;
+    if (typeof OffscreenCanvas !== 'undefined') {
+        try {
+            canvas = new OffscreenCanvas(tw, th);
+            ctx = canvas.getContext('2d');
+        } catch (_) {
+            canvas = null;
+            ctx = null;
+        }
+    }
+    if (!ctx && typeof document !== 'undefined') {
+        canvas = document.createElement('canvas');
+        canvas.width = tw;
+        canvas.height = th;
+        ctx = canvas.getContext('2d');
+    }
+    if (!canvas || !ctx) return null;
+
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'medium';
+    ctx.drawImage(source, 0, 0, tw, th);
+    return _canvasToThumbBlob(canvas);
+}
+
+function _allSignalsAborted(signals) {
+    if (!signals || signals.size === 0) return false;
+    for (const sig of signals) {
+        if (!sig || !sig.aborted) return false;
+    }
+    return true;
+}
+
+async function _generateThumbnail(cacheKey, fallbackSrc, maxEdge) {
+    let blob = (cacheKey && _blobResolver) ? _blobResolver(cacheKey) : null;
+    const safeFallback = typeof fallbackSrc === 'string' ? fallbackSrc.trim() : '';
+
+    if (!blob && safeFallback && (safeFallback.startsWith('blob:') || safeFallback.startsWith('data:'))) {
+        try {
+            const resp = await fetch(safeFallback);
+            if (resp && resp.ok) {
+                blob = await resp.blob();
+            }
+        } catch (_) {
+            blob = null;
+        }
+    }
+
+    if (_isVectorOrAnimatedBlobOrSrc(blob, safeFallback)) {
+        const probed = await _probeImageDimensions(safeFallback);
+        if (probed.width > 0 && probed.height > 0) {
+            return {
+                thumbUrl: safeFallback,
+                width: probed.width,
+                height: probed.height,
+                owned: false,
+                cacheKey,
+            };
+        }
+        return null;
+    }
+
+    let bmp = null;
+    let fallbackImg = null;
+    let natW = 0;
+    let natH = 0;
+    let drawable = null;
+
+    try {
+        if (blob && typeof createImageBitmap === 'function') {
+            try {
+                bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+                natW = bmp.width || 0;
+                natH = bmp.height || 0;
+                drawable = bmp;
+            } catch (_) {
+                bmp = null;
+            }
+        }
+
+        if (!drawable) {
+            let probeSrc = safeFallback;
+            let tempUrl = '';
+            if (!probeSrc && blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+                tempUrl = URL.createObjectURL(blob);
+                probeSrc = tempUrl;
+            }
+            const probed = await _probeImageDimensions(probeSrc);
+            if (tempUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                try { URL.revokeObjectURL(tempUrl); } catch (_) {}
+            }
+            if (!probed.img || !(probed.width > 0) || !(probed.height > 0)) {
+                return null;
+            }
+            fallbackImg = probed.img;
+            natW = probed.width;
+            natH = probed.height;
+            drawable = fallbackImg;
+        }
+
+        if (!(natW > 0) || !(natH > 0)) return null;
+
+        if (Math.max(natW, natH) <= maxEdge && safeFallback) {
+            return {
+                thumbUrl: safeFallback,
+                width: natW,
+                height: natH,
+                owned: false,
+                cacheKey,
+            };
+        }
+
+        const thumbBlob = await _renderScaledThumbBlob(drawable, natW, natH, maxEdge);
+        if (thumbBlob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+            const thumbUrl = URL.createObjectURL(thumbBlob);
+            return {
+                thumbUrl,
+                width: natW,
+                height: natH,
+                owned: true,
+                cacheKey,
+            };
+        }
+
+        if (safeFallback) {
+            return {
+                thumbUrl: safeFallback,
+                width: natW,
+                height: natH,
+                owned: false,
+                cacheKey,
+            };
+        }
+        return null;
+    } finally {
+        if (bmp && typeof bmp.close === 'function') {
+            try { bmp.close(); } catch (_) {}
+        }
+        fallbackImg = null;
+    }
+}
+
+function _drainThumbQueue() {
+    while (_activeThumbJobs < MAX_CONCURRENT_THUMBS && _thumbQueue.length > 0) {
+        const job = _thumbQueue.shift();
+        if (!job) continue;
+
+        const existing = _thumbLru.get(job.thumbKey);
+        if (existing) {
+            _touchThumbLru(job.thumbKey, existing);
+            _thumbInFlight.delete(job.thumbKey);
+            job.resolve({ thumbUrl: existing.thumbUrl, width: existing.width, height: existing.height });
+            continue;
+        }
+
+        if (_allSignalsAborted(job.signals) || _thumbFailedKeys.has(job.thumbKey)) {
+            _thumbInFlight.delete(job.thumbKey);
+            job.resolve(null);
+            continue;
+        }
+
+        _activeThumbJobs++;
+        Promise.resolve()
+            .then(() => _generateThumbnail(job.cacheKey, job.fallbackSrc, job.maxEdge))
+            .then((entry) => {
+                if (entry && entry.thumbUrl) {
+                    const prev = _thumbLru.get(job.thumbKey);
+                    if (prev && prev !== entry) _revokeThumbEntry(prev);
+                    _touchThumbLru(job.thumbKey, entry);
+                    _evictThumbsIfOverLimit();
+                    job.resolve({ thumbUrl: entry.thumbUrl, width: entry.width, height: entry.height });
+                } else {
+                    _thumbFailedKeys.add(job.thumbKey);
+                    job.resolve(null);
+                }
+            })
+            .catch(() => {
+                _thumbFailedKeys.add(job.thumbKey);
+                job.resolve(null);
+            })
+            .finally(async () => {
+                _thumbInFlight.delete(job.thumbKey);
+                _activeThumbJobs = Math.max(0, _activeThumbJobs - 1);
+                if (_thumbQueue.length > 0) {
+                    await _yieldToMain();
+                    _drainThumbQueue();
+                }
+            });
+    }
+}
+
+export function peekAssetThumbnail(cacheKey, fallbackSrc = '') {
+    const thumbKey = (typeof cacheKey === 'string' && cacheKey.trim())
+        ? cacheKey.trim()
+        : (typeof fallbackSrc === 'string' ? fallbackSrc.trim() : '');
+    if (!thumbKey) return null;
+    const entry = _thumbLru.get(thumbKey);
+    if (!entry) return null;
+    _touchThumbLru(thumbKey, entry);
+    return { thumbUrl: entry.thumbUrl, width: entry.width, height: entry.height };
+}
+
+export function requestAssetThumbnail(cacheKey, fallbackSrc = '', { maxEdge = DEFAULT_THUMB_MAX_EDGE, signal = null } = {}) {
+    const cleanKey = typeof cacheKey === 'string' ? cacheKey.trim() : '';
+    const cleanSrc = typeof fallbackSrc === 'string' ? fallbackSrc.trim() : '';
+    const thumbKey = cleanKey || cleanSrc;
+    if (!thumbKey) return Promise.resolve(null);
+
+    const cached = _thumbLru.get(thumbKey);
+    if (cached) {
+        _touchThumbLru(thumbKey, cached);
+        return Promise.resolve({ thumbUrl: cached.thumbUrl, width: cached.width, height: cached.height });
+    }
+    if (signal && signal.aborted) return Promise.resolve(null);
+    if (_thumbFailedKeys.has(thumbKey)) return Promise.resolve(null);
+
+    const existingJob = _thumbInFlight.get(thumbKey);
+    if (existingJob) {
+        existingJob.signals.add(signal || null);
+        return existingJob.promise;
+    }
+
+    let resolveFn;
+    const promise = new Promise((resolve) => { resolveFn = resolve; });
+    const job = {
+        thumbKey,
+        cacheKey: cleanKey,
+        fallbackSrc: cleanSrc,
+        maxEdge: Math.max(64, Number(maxEdge) || DEFAULT_THUMB_MAX_EDGE),
+        signals: new Set([signal || null]),
+        resolve: resolveFn,
+        promise,
+    };
+    _thumbInFlight.set(thumbKey, job);
+    _thumbQueue.push(job);
+    _drainThumbQueue();
+    return promise;
+}
+

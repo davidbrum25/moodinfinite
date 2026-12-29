@@ -114,6 +114,52 @@ test('duration parsing, formatting, caption composition, and payload assembly', 
     assert.ok(payload.frames[0].blob instanceof Blob);
 });
 
+import { state } from '../modules/state.js';
+import { ensureImageInCache } from '../modules/storage.js';
+
+test('ensureImageInCache is idempotent on keys and reverse-matches existing blob/data values', () => {
+    const prevCache = state.globalImageCache;
+    try {
+        state.globalImageCache = {
+            img_blob_1: 'blob:https://brusan.ar/11111111-2222-3333-4444-555555555555',
+            img_data_1: 'data:image/png;base64,AAAA',
+        };
+        assert.equal(ensureImageInCache('img_blob_1'), 'img_blob_1');
+        assert.equal(ensureImageInCache('blob:https://brusan.ar/11111111-2222-3333-4444-555555555555'), 'img_blob_1');
+        assert.equal(ensureImageInCache('data:image/png;base64,AAAA'), 'img_data_1');
+        const created = ensureImageInCache('data:image/png;base64,BBBB');
+        assert.ok(created && created.startsWith('img_'));
+        assert.equal(state.globalImageCache[created], 'data:image/png;base64,BBBB');
+        assert.equal(ensureImageInCache('data:image/png;base64,BBBB'), created);
+    } finally {
+        state.globalImageCache = prevCache;
+    }
+});
+
+test('buildMoodflowConnectPayload resolves frame.imageId fallback and reverse imageMap values', async () => {
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=';
+    const board = {
+        id: 'mf_fallback',
+        name: 'Fallback Test',
+        type: 'storyflow',
+        data: {
+            frames: [
+                { id: 'f1', title: 'Via imageId', image: null, imageId: 'img_legacy', meta: { duration: '3s' } },
+                { id: 'f2', title: 'Via value match', image: 'blob:https://brusan.ar/fake-match', meta: { duration: '2s' } },
+            ],
+        },
+    };
+    const payload = await buildMoodflowConnectPayload(board, {
+        imageMap: {
+            img_legacy: tinyPng,
+            img_rev: 'blob:https://brusan.ar/fake-match',
+        },
+        onlyWithImages: true,
+    });
+    assert.equal(payload.frames.length, 2);
+    assert.equal(payload.board.durationLabel, '5s');
+});
+
 test('server.js serves /picker.html with COOP unsafe-none and noindex', async () => {
     const port = '41749';
     const child = spawn('node', ['server.js'], {

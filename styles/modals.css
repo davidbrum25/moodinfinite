@@ -2,29 +2,399 @@
    Moodinfinite: Native <dialog> Modals, CloudSync UI, ComfyUI & Share Modals
    ========================================================================== */
 
-        .asset-library-item {
-            aspect-ratio: 1;
-            background: rgba(0,0,0,0.2);
-            border-radius: 0.5rem;
-            overflow: hidden;
-            cursor: pointer;
-            border: 2px solid transparent;
-            transition: all 0.2s;
+        .asset-library-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            flex-shrink: 0;
         }
 
-        .asset-library-item:hover {
-            border-color: var(--switch-bg-checked);
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        .asset-library-title-group {
+            display: flex;
+            align-items: baseline;
+            gap: 0.65rem;
+            min-width: 0;
+        }
+
+        .asset-library-title-group h2 {
+            margin: 0;
+            white-space: nowrap;
+        }
+
+        .asset-library-count {
+            font-size: 0.78rem;
+            color: var(--text-color-light);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+
+        .asset-library-close-btn {
+            padding: 0.35rem 0.7rem;
+            width: auto;
+            height: auto;
+            min-width: 34px;
+            min-height: 34px;
+            line-height: 1;
+            font-size: 1.25rem;
+            flex-shrink: 0;
+        }
+
+        .asset-library-toolbar {
+            display: flex;
+            flex-direction: column;
+            gap: 0.55rem;
+            flex-shrink: 0;
+        }
+
+        .asset-library-toolbar-row {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            min-width: 0;
+        }
+
+        .asset-library-toolbar-row--filters {
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 0.45rem 0.75rem;
+        }
+
+        .asset-library-search-wrap {
+            position: relative;
+            flex: 1 1 240px;
+            min-width: 0;
+            display: flex;
+            align-items: center;
+        }
+
+        .asset-library-search-wrap iconify-icon {
+            position: absolute;
+            left: 0.6rem;
+            color: var(--text-color-light);
+            pointer-events: none;
+        }
+
+        .asset-library-search-input {
+            width: 100%;
+            min-width: 0;
+            height: 34px;
+            padding: 0.35rem 1.9rem 0.35rem 2rem;
+            background: #121110;
+            border: 1px solid var(--border-color);
+            color: var(--text-color);
+            border-radius: 0;
+            font-size: 0.84rem;
+            box-sizing: border-box;
+        }
+
+        .asset-library-search-input:focus {
+            outline: none;
+            border-color: #D4A359;
+        }
+
+        .asset-library-search-clear {
+            position: absolute;
+            right: 0.25rem;
+            width: 24px;
+            height: 24px;
+            padding: 0;
+            border: none;
+            background: transparent;
+            color: var(--text-color-light);
+            font-size: 1rem;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        .asset-library-search-clear:hover {
+            color: var(--text-color-strong);
+        }
+
+        .asset-library-scope-select {
+            flex: 0 1 230px;
+            min-width: 140px;
+            height: 34px;
+            background: #121110;
+            border: 1px solid var(--border-color);
+            color: var(--text-color);
+            border-radius: 0;
+            padding: 0.3rem 0.5rem;
+            font-size: 0.82rem;
+            box-sizing: border-box;
+        }
+
+        .asset-library-sort-select {
+            flex: 0 0 120px;
+            height: 34px;
+            background: #121110;
+            border: 1px solid var(--border-color);
+            color: var(--text-color);
+            border-radius: 0;
+            padding: 0.3rem 0.45rem;
+            font-size: 0.82rem;
+            box-sizing: border-box;
+        }
+
+        .asset-library-pill-group {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.3rem;
+        }
+
+        .asset-library-view-controls {
+            display: flex;
+            align-items: center;
+            gap: 0.35rem;
+            margin-left: auto;
+        }
+
+        .asset-library-density-group {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+        }
+
+        .asset-library-pill {
+            appearance: none;
+            height: 26px;
+            padding: 0 0.55rem;
+            background: #121110;
+            border: 1px solid var(--border-color);
+            border-radius: 0;
+            color: var(--text-color-light);
+            font-family: var(--font-body);
+            font-size: 0.72rem;
+            font-weight: 500;
+            letter-spacing: 0.01em;
+            line-height: 1;
+            white-space: nowrap;
+            cursor: pointer;
+            transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+        }
+
+        .asset-library-pill:hover {
+            background: var(--bg-ui-hover);
+            color: var(--text-color-strong);
+        }
+
+        .asset-library-pill[aria-pressed="true"] {
+            background: #D4A359;
+            border-color: #D4A359;
+            color: #121110;
+            font-weight: 600;
+        }
+
+        .asset-library-pill[hidden] {
+            display: none;
+        }
+
+        .asset-library-pill:disabled {
+            opacity: 0.42;
+            cursor: default;
+        }
+
+        .asset-library-pill-count {
+            margin-left: 0.25rem;
+            opacity: 0.78;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .asset-library-reset-btn {
+            border-color: #B86B5D;
+            color: #F4F1EA;
+        }
+
+        .asset-library-body {
+            flex: 1 1 auto;
+            min-height: 0;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .asset-library-item {
+            appearance: none;
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            min-width: 0;
+            padding: 0;
+            margin: 0;
+            text-align: left;
+            font: inherit;
+            color: var(--text-color);
+            background: #121110;
+            border: 1px solid var(--border-color);
+            border-radius: 0;
+            overflow: hidden;
+            cursor: pointer;
+            transition: border-color 140ms ease, background-color 140ms ease;
+        }
+
+        .asset-library-item:hover,
+        .asset-library-item:focus-visible {
+            border-color: #D4A359;
+            background: #1B1815;
+        }
+
+        .asset-library-item--deferred {
+            content-visibility: auto;
+            contain-intrinsic-size: auto none auto 190px;
+        }
+
+        @supports not (content-visibility: auto) {
+            .asset-library-item--deferred {
+                contain: layout style paint;
+            }
+        }
+
+        .asset-library-thumb {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 4 / 3;
+            min-height: 96px;
+            flex-shrink: 0;
+            background: #0B0A09;
+            overflow: hidden;
+        }
+
+        .asset-library-thumb::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(110deg, #161412 25%, #231F1B 45%, #161412 65%);
+            background-size: 200% 100%;
+            opacity: 1;
+            transition: opacity 150ms ease;
+        }
+
+        .asset-library-item.is-loaded .asset-library-thumb::before {
+            opacity: 0;
+            pointer-events: none;
         }
 
         .asset-library-item img {
+            position: absolute;
+            inset: 0;
             width: 100%;
             height: 100%;
+            display: block;
+            object-fit: contain;
+            opacity: 0;
+            transition: opacity 140ms ease;
+        }
+
+        #asset-library-grid[data-fit="cover"] .asset-library-item img {
             object-fit: cover;
         }
 
-        #asset-library-filter option {
+        .asset-library-item.is-loaded img {
+            opacity: 1;
+        }
+
+        .asset-library-badges {
+            position: absolute;
+            top: 4px;
+            left: 4px;
+            right: 4px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 4px;
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        .asset-library-badge-left {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 3px;
+        }
+
+        .asset-library-badge {
+            display: inline-block;
+            padding: 2px 5px;
+            font-size: 0.62rem;
+            font-weight: 600;
+            line-height: 1.1;
+            letter-spacing: 0.03em;
+            text-transform: uppercase;
+            background: rgba(18, 17, 16, 0.86);
+            color: #F4F1EA;
+            border: 1px solid rgba(122, 110, 96, 0.65);
+        }
+
+        .asset-library-badge--ai {
+            background: rgba(212, 163, 89, 0.92);
+            color: #121110;
+            border-color: #D4A359;
+        }
+
+        .asset-library-meta {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding: 0.4rem 0.5rem;
+            border-top: 1px solid rgba(122, 110, 96, 0.35);
+            min-width: 0;
+        }
+
+        .asset-library-meta-title {
+            font-size: 0.72rem;
+            font-weight: 500;
+            color: var(--text-color);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            line-height: 1.25;
+        }
+
+        .asset-library-meta-sub {
+            font-size: 0.65rem;
+            color: var(--text-color-light);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            line-height: 1.2;
+        }
+
+        .asset-library-sentinel {
+            grid-column: 1 / -1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0.75rem 0 0.25rem;
+        }
+
+        .asset-library-empty {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 0.65rem;
+            flex: 1 1 auto;
+            padding: 2.5rem 1.5rem;
+            color: var(--text-color-light);
+            text-align: center;
+        }
+
+        .asset-library-empty[hidden] {
+            display: none;
+        }
+
+        .asset-library-empty iconify-icon {
+            opacity: 0.5;
+        }
+
+        .asset-library-empty p {
+            margin: 0;
+        }
+
+        #asset-library-filter option,
+        #asset-library-sort option {
             background-color: var(--bg-ui);
             color: var(--text-color);
         }
@@ -80,14 +450,99 @@
         }
 
         #asset-library-modal {
-            width: min(800px, 90vw);
+            width: min(1060px, 94vw);
             max-width: 100%;
-            height: 80vh;
-            height: 80dvh;
+            height: min(86vh, 840px);
+            height: min(86dvh, 840px);
+            display: flex;
+            flex-direction: column;
+            text-align: left;
+            padding: 1.25rem 1.35rem;
+            gap: 0.75rem;
+            box-sizing: border-box;
         }
 
         #asset-library-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(var(--asset-tile-min, 168px), 1fr));
+            grid-auto-rows: max-content;
+            align-content: start;
+            align-items: start;
+            gap: 0.75rem;
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
             overscroll-behavior: contain;
+            padding: 2px 6px 10px 2px;
+        }
+
+        #asset-library-grid[hidden] {
+            display: none;
+        }
+
+        #asset-library-grid[data-density="sm"] {
+            --asset-tile-min: 126px;
+            gap: 0.55rem;
+        }
+
+        #asset-library-grid[data-density="md"] {
+            --asset-tile-min: 168px;
+            gap: 0.75rem;
+        }
+
+        #asset-library-grid[data-density="lg"] {
+            --asset-tile-min: 230px;
+            gap: 0.9rem;
+        }
+
+        @media (max-width: 700px) {
+            #asset-library-modal {
+                width: 96vw;
+                height: 92vh;
+                height: 92dvh;
+                padding: 0.85rem;
+                gap: 0.6rem;
+            }
+
+            .asset-library-toolbar-row {
+                flex-wrap: wrap;
+            }
+
+            .asset-library-search-wrap {
+                flex: 1 1 100%;
+            }
+
+            .asset-library-scope-select {
+                flex: 1 1 56%;
+                min-width: 0;
+            }
+
+            .asset-library-sort-select {
+                flex: 1 1 36%;
+                min-width: 0;
+            }
+
+            .asset-library-view-controls {
+                margin-left: 0;
+                width: 100%;
+                justify-content: flex-end;
+            }
+
+            #asset-library-grid,
+            #asset-library-grid[data-density="md"] {
+                --asset-tile-min: 132px;
+                gap: 0.5rem;
+            }
+
+            #asset-library-grid[data-density="sm"] {
+                --asset-tile-min: 102px;
+                gap: 0.4rem;
+            }
+
+            #asset-library-grid[data-density="lg"] {
+                --asset-tile-min: 170px;
+                gap: 0.6rem;
+            }
         }
 
         #gantt-workers-modal {
