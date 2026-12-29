@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>MoodFlow Picker · Moodinfinite</title>
+    <link rel="icon" type="image/png" href="./fav_icon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./styles/base.css">
+    <link rel="stylesheet" href="./styles/picker.css">
+</head>
+<body class="mf-picker-body">
+    <header class="mf-picker-head">
+        <div class="mf-picker-brand">
+            <img src="./_branding/_png/moodinfinite__Iso_small.png" alt="Moodinfinite" width="26" height="26">
+            <div>
+                <h1>MoodFlow Picker</h1>
+                <p id="picker-target-label">Select a storyboard board to import</p>
+            </div>
+        </div>
+        <div class="mf-picker-head-actions">
+            <label class="mf-picker-file-btn" for="picker-file-input">Open .mood / .moodbundle</label>
+            <input id="picker-file-input" type="file" accept=".mood,.moodbundle,.zip" hidden>
+            <a class="mf-picker-link-btn" href="./" target="_blank" rel="noopener noreferrer">Open Moodinfinite ↗</a>
+        </div>
+    </header>
+
+    <main class="mf-picker-main">
+        <div class="mf-picker-toolbar">
+            <input id="picker-search" type="search" class="mf-picker-search" placeholder="Search Moodflow boards…" autocomplete="off" aria-label="Search Moodflow boards">
+            <label class="mf-picker-check">
+                <input id="picker-include-sketches" type="checkbox" checked>
+                <span>Include sketch overlays</span>
+            </label>
+            <label class="mf-picker-check">
+                <input id="picker-only-images" type="checkbox" checked>
+                <span>Only frames with images</span>
+            </label>
+        </div>
+
+        <p id="picker-status" class="mf-picker-status" role="status" aria-live="polite">Loading local Moodflow boards…</p>
+        <div id="picker-grid" class="mf-picker-grid"></div>
+
+        <section id="picker-empty" class="mf-picker-empty" hidden>
+            <h2>No Moodflow boards found on this browser</h2>
+            <p>
+                Create a <strong>Moodflow</strong> board inside Moodinfinite on this same browser profile, or open an exported
+                <code>.mood</code> / <code>.moodbundle</code> file directly above.
+            </p>
+            <a class="mf-picker-btn mf-picker-btn--primary" href="./" target="_blank" rel="noopener noreferrer">Open Moodinfinite</a>
+        </section>
+    </main>
+
+    <script src="./vendor/jszip.min.js" defer></script>
+    <script type="module" src="./modules/moodflow-picker.js"></script>
+</body>
+</html>

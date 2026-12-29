@@ -1,0 +1,255 @@
+/* Standalone MoodFlow Picker & External Connectors UI (Arena & Silicio v1.2) */
+
+html,
+body.mf-picker-body {
+    position: static;
+    height: auto;
+    min-height: 100%;
+    overflow: auto;
+    background: var(--color-bg-dark, #121110);
+    color: var(--color-text-light, #F4F1EA);
+    font-family: var(--font-body, "Plus Jakarta Sans", sans-serif);
+}
+
+.mf-picker-head {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 20px;
+    background: var(--color-surface-elevated, #1E1B17);
+    border-bottom: 1px solid var(--color-border-strong, rgba(244, 241, 234, 0.22));
+}
+
+.mf-picker-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.mf-picker-brand h1 {
+    margin: 0;
+    font-family: var(--font-display, "Outfit", sans-serif);
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+
+.mf-picker-brand p {
+    margin: 2px 0 0;
+    font-size: 0.78rem;
+    color: var(--color-text-muted, rgba(244, 241, 234, 0.65));
+}
+
+.mf-picker-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.mf-picker-file-btn,
+.mf-picker-link-btn,
+.mf-picker-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 0;
+    border: 1px solid var(--color-border-strong, rgba(244, 241, 234, 0.28));
+    background: var(--color-surface, #24201B);
+    color: var(--color-text-light, #F4F1EA);
+    font-family: var(--font-body, "Plus Jakarta Sans", sans-serif);
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    transition: border-color 150ms ease, background 150ms ease;
+}
+
+.mf-picker-file-btn:hover,
+.mf-picker-link-btn:hover,
+.mf-picker-btn:hover {
+    border-color: var(--color-accent, #D4A359);
+}
+
+.mf-picker-btn--primary {
+    background: var(--color-accent, #D4A359);
+    border-color: var(--color-accent, #D4A359);
+    color: #121110;
+}
+
+.mf-picker-btn--primary:hover {
+    background: #e0b46e;
+    border-color: #e0b46e;
+}
+
+.mf-picker-btn:disabled {
+    opacity: 0.6;
+    cursor: progress;
+}
+
+.mf-picker-main {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 20px;
+}
+
+.mf-picker-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 14px;
+    background: var(--color-surface-elevated, #1E1B17);
+    border: 1px solid var(--color-border, rgba(244, 241, 234, 0.12));
+    margin-bottom: 16px;
+}
+
+.mf-picker-search {
+    flex: 1 1 220px;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 0;
+    border: 1px solid var(--color-border-strong, rgba(244, 241, 234, 0.25));
+    background: var(--color-bg-dark, #121110);
+    color: var(--color-text-light, #F4F1EA);
+    font-size: 0.85rem;
+}
+
+.mf-picker-search:focus-visible {
+    outline: 2px solid var(--color-secondary, #2589BD);
+    outline-offset: 1px;
+}
+
+.mf-picker-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.82rem;
+    color: var(--color-text-muted, rgba(244, 241, 234, 0.8));
+    cursor: pointer;
+}
+
+.mf-picker-status {
+    margin: 0 0 14px;
+    font-size: 0.82rem;
+    color: var(--color-accent, #D4A359);
+    min-height: 1.2em;
+}
+
+.mf-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 16px;
+}
+
+.mf-picker-card {
+    display: flex;
+    flex-direction: column;
+    background: var(--color-surface-elevated, #1E1B17);
+    border: 1px solid var(--color-border-strong, rgba(244, 241, 234, 0.18));
+    padding: 14px;
+    gap: 10px;
+}
+
+.mf-picker-thumbs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3px;
+    background: #0d0c0b;
+    padding: 3px;
+    min-height: 112px;
+}
+
+.mf-picker-thumbs img {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    display: block;
+    background: #1a1815;
+}
+
+.mf-picker-thumbs-empty {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.78rem;
+    color: var(--color-text-dim, rgba(244, 241, 234, 0.5));
+}
+
+.mf-picker-card-head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.mf-picker-group-badge {
+    align-self: flex-start;
+    padding: 2px 7px;
+    background: rgba(212, 163, 89, 0.14);
+    border: 1px solid rgba(212, 163, 89, 0.45);
+    color: var(--color-accent, #D4A359);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.mf-picker-card h2 {
+    margin: 0;
+    font-family: var(--font-display, "Outfit", sans-serif);
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.mf-picker-meta {
+    margin: 0;
+    font-size: 0.78rem;
+    color: var(--color-text-muted, rgba(244, 241, 234, 0.65));
+}
+
+.mf-picker-empty {
+    margin-top: 28px;
+    padding: 32px 24px;
+    background: var(--color-surface-elevated, #1E1B17);
+    border: 1px dashed var(--color-border-strong, rgba(244, 241, 234, 0.25));
+    text-align: center;
+}
+
+.mf-picker-empty h2 {
+    margin: 0 0 8px;
+    font-family: var(--font-display, "Outfit", sans-serif);
+    font-size: 1.1rem;
+}
+
+.mf-picker-empty p {
+    margin: 0 0 18px;
+    color: var(--color-text-muted, rgba(244, 241, 234, 0.72));
+    font-size: 0.88rem;
+}
+
+.mf-picker-empty code {
+    color: var(--color-accent, #D4A359);
+}
+
+@media (max-width: 640px) {
+    .mf-picker-head {
+        padding: 12px 14px;
+    }
+
+    .mf-picker-main {
+        padding: 14px;
+    }
+
+    .mf-picker-grid {
+        grid-template-columns: 1fr;
+    }
+}

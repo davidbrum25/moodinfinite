@@ -1217,4 +1217,146 @@
     white-space: nowrap;
 }
 
+/* Opt-in External Connectors (MoodFlow Connect v1) */
+.storyflow-connector-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.storyflow-connector-wrap[hidden] {
+    display: none;
+}
+
+.storyflow-connectors-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 60;
+    min-width: 200px;
+    padding: 4px;
+    background: #1E1B17;
+    border: 1px solid #7A6E60;
+    box-shadow: 0 14px 30px rgba(0, 0, 0, 0.48);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.storyflow-connectors-menu[hidden] {
+    display: none;
+}
+
+.mf-conn-menu-item {
+    width: 100%;
+    text-align: left;
+    padding: 8px 10px;
+    border: 0;
+    background: transparent;
+    color: #F4F1EA;
+    font-size: 0.82rem;
+    cursor: pointer;
+}
+
+.mf-conn-menu-item:hover,
+.mf-conn-menu-item:focus-visible {
+    background: rgba(212, 163, 89, 0.16);
+    outline: none;
+}
+
+.mf-conn-menu-item--muted {
+    border-top: 1px solid rgba(244, 241, 234, 0.14);
+    margin-top: 2px;
+    color: #D4A359;
+}
+
+dialog.mf-connectors-dialog {
+    width: min(520px, 92vw);
+}
+
+.mf-conn-intro code,
+.mf-conn-confirm-dl code {
+    color: #D4A359;
+    font-size: 0.78rem;
+}
+
+.mf-conn-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 10px 0 14px;
+}
+
+.mf-conn-empty {
+    margin: 0;
+    padding: 12px;
+    border: 1px dashed rgba(244, 241, 234, 0.2);
+    font-size: 0.82rem;
+    color: rgba(244, 241, 234, 0.65);
+}
+
+.mf-conn-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 10px;
+    background: #121110;
+    border: 1px solid rgba(244, 241, 234, 0.16);
+}
+
+.mf-conn-item__info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.mf-conn-item__meta {
+    font-size: 0.74rem;
+    color: rgba(244, 241, 234, 0.65);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mf-conn-del {
+    flex: none;
+    padding: 4px 9px;
+    font-size: 0.74rem;
+}
+
+.mf-conn-form {
+    padding-top: 12px;
+    border-top: 1px solid rgba(244, 241, 234, 0.14);
+}
+
+.mf-conn-error {
+    margin: 6px 0 0;
+    color: #E8A0A0;
+    font-size: 0.8rem;
+}
+
+.mf-conn-confirm-dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 12px;
+    margin: 12px 0;
+    padding: 12px;
+    background: #121110;
+    border: 1px solid rgba(244, 241, 234, 0.16);
+    font-size: 0.82rem;
+}
+
+.mf-conn-confirm-dl dt {
+    color: rgba(244, 241, 234, 0.6);
+    font-weight: 600;
+}
+
+.mf-conn-confirm-dl dd {
+    margin: 0;
+    word-break: break-all;
+}
+
+
 

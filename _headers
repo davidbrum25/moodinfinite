@@ -20,3 +20,15 @@
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
   Access-Control-Allow-Origin: *
   Cross-Origin-Resource-Policy: cross-origin
+
+/picker.html
+  ! Cross-Origin-Opener-Policy
+  Cross-Origin-Opener-Policy: unsafe-none
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-cache, must-revalidate
+
+/picker
+  ! Cross-Origin-Opener-Policy
+  Cross-Origin-Opener-Policy: unsafe-none
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-cache, must-revalidate

@@ -31,6 +31,7 @@ const IS_TEST_MODE = process.env.MOOD_SHARE_TEST_MODE === '1';
 
 const ALLOWED_ROOT_FILES = new Set([
     'index.html',
+    'picker.html',
     'analytics.html',
     'privacy.html',
     'terms.html',
@@ -713,7 +714,9 @@ const server = http.createServer(async (req, res) => {
         return serveVendorAsset(segments[1], req, res, pathname);
     }
 
-    const isAllowedRootFile = segments.length === 1 && ALLOWED_ROOT_FILES.has(top);
+    const isPicker = top === 'picker.html' || top === 'picker';
+    const resolvedFilePath = top === 'picker' ? path.join(ROOT, 'picker.html') : filePath;
+    const isAllowedRootFile = segments.length === 1 && (ALLOWED_ROOT_FILES.has(top) || top === 'picker');
     const isAllowedSubpath = segments.length >= 2 && ALLOWED_TOP_DIRS.has(top);
 
     if (!isAllowedRootFile && !isAllowedSubpath) {
@@ -727,15 +730,22 @@ const server = http.createServer(async (req, res) => {
         return serveNotFound(req, res, pathname);
     }
 
-    fs.stat(filePath, (err, stat) => {
+    fs.stat(resolvedFilePath, (err, stat) => {
         if (err || !stat.isFile()) {
             return serveNotFound(req, res, pathname);
         }
-        serveFile(filePath, res);
+        serveFile(resolvedFilePath, res, {
+            extraHeaders: isPicker
+                ? {
+                    'Cross-Origin-Opener-Policy': 'unsafe-none',
+                    'X-Robots-Tag': 'noindex, nofollow',
+                }
+                : null,
+        });
     });
 });
 
-function serveFile(filePath, res, { cacheControl = 'no-cache, must-revalidate' } = {}) {
+function serveFile(filePath, res, { cacheControl = 'no-cache, must-revalidate', extraHeaders = null } = {}) {
     const ext = path.extname(filePath).toLowerCase();
     const mimeType = MIME[ext] || 'application/octet-stream';
     const isHtml = ext === '.html';
@@ -747,6 +757,11 @@ function serveFile(filePath, res, { cacheControl = 'no-cache, must-revalidate' }
             return res.end('Server error');
         }
         applyStaticSecurityHeaders(res, { isHtml, cacheControl });
+        if (extraHeaders && typeof extraHeaders === 'object') {
+            for (const [k, v] of Object.entries(extraHeaders)) {
+                res.setHeader(k, v);
+            }
+        }
         res.writeHead(200, { 'Content-Type': mimeType });
         res.end(data);
     });

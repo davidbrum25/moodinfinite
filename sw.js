@@ -1,10 +1,11 @@
-const CACHE_VERSION = 'v1.9.4-fixes';
+const CACHE_VERSION = 'v1.10.0-moodflow-connect';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
 const PRECACHE_PATHS = [
     './',
     './index.html',
+    './picker.html',
     './404.html',
     './cloud.js',
     './manifest.webmanifest',
@@ -25,6 +26,7 @@ const PRECACHE_PATHS = [
     './styles/canvas.css',
     './styles/moodprompts.css',
     './styles/moodflow.css',
+    './styles/picker.css',
     './styles/moodgantt.css',
     './styles/modals.css',
     './styles/chrome-overrides.css',
@@ -54,6 +56,8 @@ const PRECACHE_PATHS = [
     './modules/board-productivity.js',
     './modules/layers-frames.js',
     './modules/moodflow.js',
+    './modules/moodflow-connect.js',
+    './modules/moodflow-picker.js',
     './modules/moodgantt.js',
     './modules/gen-meta.js',
     './modules/gen-meta-ui.js',

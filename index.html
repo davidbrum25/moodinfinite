@@ -843,6 +843,12 @@
                 <button id="storyflow-send-gantt-btn" type="button" class="storyflow-icon-btn" data-action="send-gantt" title="Send to Moodgantt" aria-label="Send to Moodgantt" data-i18n-title="sendToMoodgantt" data-i18n-aria-label="sendToMoodgantt">
                     <iconify-icon icon="lucide:gantt-chart" width="16" height="16" aria-hidden="true"></iconify-icon>
                 </button>
+                <div class="storyflow-connector-wrap" id="storyflow-connector-wrap" hidden>
+                    <button id="storyflow-send-connector-btn" type="button" class="storyflow-icon-btn" title="Send to external tool" aria-label="Send to external tool" aria-haspopup="false" aria-expanded="false" aria-controls="storyflow-connectors-menu">
+                        <iconify-icon icon="lucide:send" width="16" height="16" aria-hidden="true"></iconify-icon>
+                    </button>
+                    <div id="storyflow-connectors-menu" class="storyflow-connectors-menu" role="menu" hidden></div>
+                </div>
                 <div class="stats-item">
                     <iconify-icon icon="lucide:clock" width="16" height="16"></iconify-icon>
                     <span id="stats-total-duration">0s Total</span>
@@ -1212,6 +1218,10 @@
         <button id="cloud-menu-settings" class="cloud-menu-item" role="menuitem">
             <iconify-icon icon="lucide:settings" width="16" height="16"></iconify-icon>
             <span data-i18n="configureComfy">Configure ComfyUI</span>
+        </button>
+        <button id="cloud-menu-connectors" class="cloud-menu-item" role="menuitem">
+            <iconify-icon icon="lucide:plug" width="16" height="16"></iconify-icon>
+            <span data-i18n="externalConnectors">External Connectors</span>
         </button>
         <div class="cloud-menu-divider"></div>
         <div class="cloud-menu-prefs" role="group" aria-label="Preferences" data-i18n-aria-label="preferences">

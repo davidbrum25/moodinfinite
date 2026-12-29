@@ -150,6 +150,7 @@ import {
     stopStoryflowFullscreen,
     syncStoryflowToMoodgantt,
 } from './moodflow.js';
+import { initMoodflowConnectorsUi } from './moodflow-connect.js';
 import {
     exportGanttAsCsv,
     exportGanttAsIcal,
@@ -879,6 +880,16 @@ async function bootAfterDeferredScripts() {
 
     await bootLocalWorkspace();
     setupMoodtoneBridgeChannel();
+    initMoodflowConnectorsUi({
+        getActiveBoard: () => state.projects.find((p) => p && String(p.id) === String(state.activeProjectId)) || null,
+        getImageMap: () => state.globalImageCache || {},
+        getGroupName: (board) => {
+            if (!board || !board.groupId || !Array.isArray(state.projectGroups)) return '';
+            const g = state.projectGroups.find((gr) => gr && String(gr.id) === String(board.groupId));
+            return g ? String(g.name || '') : '';
+        },
+        isReadOnly: () => isShareReadOnly(),
+    });
 }
 
 // Synchronous initialization executes immediately (zero top-level await) before deferred/module siblings run
