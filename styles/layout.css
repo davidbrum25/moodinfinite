@@ -29,9 +29,6 @@
         .tabs-bar-sep {
             margin: 8px 4px;
         }
-        #mobile-tools-drawer-btn {
-            display: none;
-        }
         #tabs-bar::-webkit-scrollbar {
             display: none;
         }

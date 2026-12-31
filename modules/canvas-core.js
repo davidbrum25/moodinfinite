@@ -752,10 +752,16 @@ export function syncCanvasChrome() {
 
 export function updateMobileBottomToolbarHeight() {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
-    if (window.innerWidth < 1024) {
-        if (_lastToolbarCssCache.bottom !== '0px') {
-            _lastToolbarCssCache.bottom = '0px';
-            document.documentElement.style.setProperty('--bottom-toolbar-height', '0px');
+    const bar = document.getElementById('left-bar');
+    if (!bar) return;
+    const rect = bar.getBoundingClientRect();
+    if (window.innerWidth <= 768) {
+        if (rect.height > 0) {
+            const val = `${Math.ceil(rect.height)}px`;
+            if (_lastToolbarCssCache.bottom !== val) {
+                _lastToolbarCssCache.bottom = val;
+                document.documentElement.style.setProperty('--bottom-toolbar-height', val);
+            }
         }
         if (_lastToolbarCssCache.width !== '0px') {
             _lastToolbarCssCache.width = '0px';
@@ -767,9 +773,10 @@ export function updateMobileBottomToolbarHeight() {
         }
         return;
     }
-    const bar = document.getElementById('left-bar');
-    if (!bar) return;
-    const rect = bar.getBoundingClientRect();
+    if (_lastToolbarCssCache.bottom !== '0px') {
+        _lastToolbarCssCache.bottom = '0px';
+        document.documentElement.style.setProperty('--bottom-toolbar-height', '0px');
+    }
     if (rect.width > 0) {
         const wVal = `${Math.ceil(rect.width)}px`;
         const rVal = `${Math.ceil(rect.right)}px`;

@@ -2978,44 +2978,77 @@ async function assertB3MobileControls(page) {
         const overlap = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
         const box = (r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
         const leftBar = document.getElementById('left-bar');
+        const toggleBtn = document.getElementById('left-sidebar-toggle-btn');
         const mobileBtn = document.getElementById('mobile-tools-drawer-btn');
         const cloudEl = document.getElementById('cloud-sync-indicator');
         const navEl = document.getElementById('canvas-nav-panel');
         const pillEl = document.getElementById('legal-links-pill');
-        const tabsBar = document.getElementById('tabs-bar');
-        const tabsTrack = document.querySelector('#tabs-bar > .h-scroll-track');
+        const track = document.querySelector('#left-bar > .h-scroll-track');
 
         const cloud = cloudEl.getBoundingClientRect();
+        const bar = leftBar.getBoundingClientRect();
         const nav = navEl.getBoundingClientRect();
         const pill = pillEl.getBoundingClientRect();
-        const mobileBtnRect = mobileBtn.getBoundingClientRect();
+        const toggleRect = toggleBtn.getBoundingClientRect();
+
+        const atStart = {
+            leftBarRight: leftBar.classList.contains('can-scroll-right'),
+            leftBarLeft: leftBar.classList.contains('can-scroll-left'),
+            trackOverflows: track.scrollWidth > track.clientWidth + 2,
+        };
+
+        const textBtn = document.querySelector('#left-bar .tool-button[title="Text Tools (T, N, K, L)"]');
+        textBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+        const textRect = textBtn.getBoundingClientRect();
+        const trackForText = track.getBoundingClientRect();
+
+        const helpBtn = document.getElementById('open-help-btn');
+        helpBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+        const helpRect = helpBtn.getBoundingClientRect();
+        const trackForHelp = track.getBoundingClientRect();
+
+        track.scrollLeft = 0;
+        if (typeof updateHScrollOverflowHints === 'function') updateHScrollOverflowHints();
 
         return {
             leftBarDisplay: leftBar ? getComputedStyle(leftBar).display : 'missing',
-            mobileBtnDisplay: mobileBtn ? getComputedStyle(mobileBtn).display : 'missing',
-            mobileBtnRect: box(mobileBtnRect),
+            leftBarRadius: leftBar ? getComputedStyle(leftBar).borderRadius : '',
+            hasMobileDrawerBtn: Boolean(mobileBtn),
+            toggleRect: box(toggleRect),
+            toggleInsideBar: leftBar.contains(toggleBtn),
             cloudInViewport: cloud.left >= 0 && cloud.top >= 0 && cloud.right <= window.innerWidth && cloud.bottom <= window.innerHeight,
+            cloudOverlapsBar: overlap(cloud, bar),
             cloudOverlapsNav: overlap(cloud, nav),
             cloudOverlapsPill: overlap(cloud, pill),
             cloud: box(cloud),
+            bar: box(bar),
             nav: box(nav),
             pill: box(pill),
-            tabsRight: tabsBar.classList.contains('can-scroll-right'),
-            tabsOverflows: tabsTrack.scrollWidth > tabsTrack.clientWidth + 2,
+            atStart,
+            textFullyInTrack: textRect.left >= trackForText.left - 1 && textRect.right <= trackForText.right + 1,
+            helpFullyInTrack: helpRect.left >= trackForHelp.left - 1 && helpRect.right <= trackForHelp.right + 1,
         };
     });
 
-    assert.equal(mobileChrome.leftBarDisplay, 'none', '#left-bar must be hidden at 390px');
-    assert.notEqual(mobileChrome.mobileBtnDisplay, 'none', '#mobile-tools-drawer-btn must be visible at 390px');
-    assert.ok(mobileChrome.mobileBtnRect.width >= 44 && mobileChrome.mobileBtnRect.height >= 44, `#mobile-tools-drawer-btn must meet 44px target: ${JSON.stringify(mobileChrome.mobileBtnRect)}`);
+    assert.equal(mobileChrome.leftBarDisplay, 'flex', '#left-bar must remain visible on mobile 390px');
+    assert.ok(Math.abs(mobileChrome.bar.bottom - 626) <= 1, `#left-bar must anchor flush to bottom edge at 390x626: ${JSON.stringify(mobileChrome.bar)}`);
+    assert.equal(mobileChrome.leftBarRadius, '0px', '#left-bar must keep border-radius: 0px on mobile');
+    assert.equal(mobileChrome.hasMobileDrawerBtn, false, '#mobile-tools-drawer-btn must be removed from #tabs-bar');
+    assert.equal(mobileChrome.toggleInsideBar, true, '#left-sidebar-toggle-btn must live inside #left-bar');
+    assert.ok(mobileChrome.toggleRect.width >= 44 && mobileChrome.toggleRect.height >= 44, `#left-sidebar-toggle-btn must meet 44px target: ${JSON.stringify(mobileChrome.toggleRect)}`);
     assert.equal(mobileChrome.cloudInViewport, true, `cloud indicator must stay inside viewport at 390px: ${JSON.stringify(mobileChrome.cloud)}`);
+    assert.equal(mobileChrome.cloudOverlapsBar, false, `cloud indicator overlaps #left-bar at 390px: cloud=${JSON.stringify(mobileChrome.cloud)} bar=${JSON.stringify(mobileChrome.bar)}`);
+    assert.ok(mobileChrome.cloud.bottom <= mobileChrome.bar.top + 0.5, `cloud indicator must sit above bottom dock: cloud=${JSON.stringify(mobileChrome.cloud)} bar=${JSON.stringify(mobileChrome.bar)}`);
     assert.equal(mobileChrome.cloudOverlapsNav, false, `cloud indicator overlaps #canvas-nav-panel at 390px: cloud=${JSON.stringify(mobileChrome.cloud)} nav=${JSON.stringify(mobileChrome.nav)}`);
     assert.equal(mobileChrome.cloudOverlapsPill, false, `cloud indicator overlaps #legal-links-pill at 390px: cloud=${JSON.stringify(mobileChrome.cloud)} pill=${JSON.stringify(mobileChrome.pill)}`);
-    assert.equal(mobileChrome.tabsOverflows, true, 'top bar should overflow on a 390px viewport');
-    assert.equal(mobileChrome.tabsRight, true, 'top bar should show a can-scroll-right hint');
+    assert.equal(mobileChrome.atStart.trackOverflows, true, '#left-bar > .h-scroll-track should overflow on 390px');
+    assert.equal(mobileChrome.atStart.leftBarRight, true, '#left-bar should show can-scroll-right hint at start');
+    assert.equal(mobileChrome.atStart.leftBarLeft, false, '#left-bar should not show can-scroll-left hint at start');
+    assert.equal(mobileChrome.textFullyInTrack, true, 'Text Tools button must be reachable directly in #left-bar on mobile');
+    assert.equal(mobileChrome.helpFullyInTrack, true, 'open-help-btn must be reachable directly in #left-bar on mobile');
 
-    // Open mobile drawer and verify tools are reachable by vertical scroll inside .left-sidebar-body
-    await page.click('#mobile-tools-drawer-btn');
+    // Open mobile drawer from pinned #left-sidebar-toggle-btn and verify proxy buttons are reachable
+    await page.click('#left-sidebar-toggle-btn');
     const drawerCheck = await page.evaluate(async () => {
         const drawer = document.getElementById('left-sidebar-drawer');
         const body = drawer?.querySelector('.left-sidebar-body');
@@ -3039,7 +3072,7 @@ async function assertB3MobileControls(page) {
         };
     });
     assert.equal(drawerCheck.ok, true, `mobile drawer missing expected proxy buttons: ${JSON.stringify(drawerCheck)}`);
-    assert.equal(drawerCheck.open, true, '#left-sidebar-drawer must open on #mobile-tools-drawer-btn click');
+    assert.equal(drawerCheck.open, true, '#left-sidebar-drawer must open on #left-sidebar-toggle-btn click');
     assert.equal(drawerCheck.textReachable, true, 'add-text-btn proxy must be reachable inside .left-sidebar-body');
     assert.equal(drawerCheck.helpReachable, true, 'open-help-btn proxy must be reachable inside .left-sidebar-body');
 
@@ -3740,7 +3773,7 @@ async function assertFitViewGeometry(page) {
 }
 
 async function assertBottomToolbarScrollEnd(page) {
-    console.log('Testing top tabs-bar scroll-end hint & hidden mobile #left-bar at 390px...');
+    console.log('Testing bottom toolbar scroll-end hint at 390px...');
     await page.setViewport({ width: 390, height: 780, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     await page.waitForFunction(() => window.innerWidth === 390);
     const result = await page.evaluate(async () => {
@@ -3750,8 +3783,7 @@ async function assertBottomToolbarScrollEnd(page) {
         if (typeof updateMobileBottomToolbarHeight === 'function') updateMobileBottomToolbarHeight();
         updateHScrollOverflowHints();
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const leftBar = document.getElementById('left-bar');
-        const bar = document.getElementById('tabs-bar');
+        const bar = document.getElementById('left-bar');
         const track = bar.querySelector(':scope > .h-scroll-track');
         const scroller = track && getComputedStyle(track).overflowX !== 'hidden' && track.scrollWidth > track.clientWidth + 2
             ? track
@@ -3759,7 +3791,7 @@ async function assertBottomToolbarScrollEnd(page) {
         scroller.scrollLeft = scroller.scrollWidth;
         updateHScrollOverflowHints();
         return {
-            leftBarDisplay: leftBar ? getComputedStyle(leftBar).display : 'missing',
+            leftBarDisplay: bar ? getComputedStyle(bar).display : 'missing',
             canRight: bar.classList.contains('can-scroll-right'),
             canLeft: bar.classList.contains('can-scroll-left'),
             scrollLeft: scroller.scrollLeft,
@@ -3768,13 +3800,13 @@ async function assertBottomToolbarScrollEnd(page) {
             atEnd: scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 2,
         };
     });
-    assert.equal(result.leftBarDisplay, 'none', '#left-bar must be hidden at 390px');
-    assert.equal(result.atEnd, true, `tabs bar did not scroll to the end: ${JSON.stringify(result)}`);
+    assert.equal(result.leftBarDisplay, 'flex', '#left-bar must be visible on mobile 390px');
+    assert.equal(result.atEnd, true, `bottom toolbar did not scroll to the end: ${JSON.stringify(result)}`);
     assert.equal(result.canRight, false, `can-scroll-right stayed on at the end: ${JSON.stringify(result)}`);
     assert.equal(result.canLeft, true, `can-scroll-left missing after scrolling to the end: ${JSON.stringify(result)}`);
     await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false });
     await page.waitForFunction(() => window.innerWidth === 1280);
-    console.log('Top tabs-bar scroll-end hint & hidden mobile #left-bar passed.');
+    console.log('Bottom toolbar scroll-end hint passed.');
 }
 
 function boxItem(id, x, y, width = 80, height = 50) {
@@ -6419,11 +6451,13 @@ async function assertMultiResolutionAndQoLFixes(page) {
     assert.equal(textListCheck.tool, 'textList', 'clicking #add-text-list-btn should set currentTool to textList');
     assert.equal(textListCheck.active, true, 'clicking #add-text-list-btn should add .active to #add-text-list-btn');
 
-    // 3. Opening a .tool-group on desktop (1280x720, 1024x768) displays .tool-group-flyout fully within viewport;
-    // below 1024px (800x600, 390x844), #left-bar is hidden and #mobile-tools-drawer-btn is shown for stage-first drawer UX.
+    // 3. Opening a .tool-group on desktop (1280x720, 1024x768), tablet (800x600), and mobile (390x844)
+    // displays .tool-group-flyout fully within viewport while keeping #left-bar always visible.
     const flyoutViewports = [
         { width: 1280, height: 720, isMobile: false, hasTouch: false },
         { width: 1024, height: 768, isMobile: false, hasTouch: false },
+        { width: 800, height: 600, isMobile: false, hasTouch: false },
+        { width: 390, height: 844, isMobile: true, hasTouch: true },
     ];
     for (const vp of flyoutViewports) {
         await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.isMobile, hasTouch: vp.hasTouch });
@@ -6433,6 +6467,7 @@ async function assertMultiResolutionAndQoLFixes(page) {
             if (board) switchTab(board.id);
             const groups = [...document.querySelectorAll('#left-bar .tool-group')];
             return groups.map((group, idx) => {
+                group.scrollIntoView({ inline: 'nearest', block: 'nearest' });
                 const trigger = group.querySelector(':scope > .tool-button');
                 if (trigger && !trigger.disabled) {
                     trigger.click();
@@ -6468,23 +6503,6 @@ async function assertMultiResolutionAndQoLFixes(page) {
             assert.ok(res.right <= res.vw, `${vp.width}x${vp.height} group ${res.idx}: flyout right (${res.right}) > innerWidth (${res.vw})`);
             assert.ok(res.bottom <= res.vh, `${vp.width}x${vp.height} group ${res.idx}: flyout bottom (${res.bottom}) > innerHeight (${res.vh})`);
         }
-    }
-    for (const vp of [
-        { width: 800, height: 600, isMobile: false, hasTouch: false },
-        { width: 390, height: 844, isMobile: true, hasTouch: true },
-    ]) {
-        await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.isMobile, hasTouch: vp.hasTouch });
-        await page.waitForFunction((w, h) => window.innerWidth === w && window.innerHeight === h, {}, vp.width, vp.height);
-        const mobileMode = await page.evaluate(() => {
-            const lb = document.getElementById('left-bar');
-            const btn = document.getElementById('mobile-tools-drawer-btn');
-            return {
-                leftBarDisplay: lb ? getComputedStyle(lb).display : 'missing',
-                drawerBtnDisplay: btn ? getComputedStyle(btn).display : 'missing',
-            };
-        });
-        assert.equal(mobileMode.leftBarDisplay, 'none', `${vp.width}x${vp.height}: #left-bar must be hidden below 1024px`);
-        assert.notEqual(mobileMode.drawerBtnDisplay, 'none', `${vp.width}x${vp.height}: #mobile-tools-drawer-btn must be visible below 1024px`);
     }
 
     // 3b. Real-pointer hover traversal across trigger -> #left-bar border -> gap -> .tool-group-flyout must never drop hover
@@ -8158,7 +8176,6 @@ async function assertDesktopNarrowTopbar(page) {
             const mobileBtn = document.getElementById('mobile-tabs-btn');
             const mobileBtnCs = mobileBtn ? getComputedStyle(mobileBtn) : null;
             const drawerBtn = document.getElementById('mobile-tools-drawer-btn');
-            const drawerBtnCs = drawerBtn ? getComputedStyle(drawerBtn) : null;
 
             return {
                 vw: window.innerWidth,
@@ -8187,7 +8204,7 @@ async function assertDesktopNarrowTopbar(page) {
                 containerCanRight: container ? container.classList.contains('can-scroll-right') : false,
                 containerCanLeft: container ? container.classList.contains('can-scroll-left') : false,
                 mobileBtnDisplay: mobileBtnCs ? mobileBtnCs.display : 'none',
-                drawerBtnDisplay: drawerBtnCs ? drawerBtnCs.display : 'none',
+                hasDrawerBtn: Boolean(drawerBtn),
             };
         });
 
@@ -8196,7 +8213,7 @@ async function assertDesktopNarrowTopbar(page) {
             `${vp.width}x${vp.height}: documentElement has horizontal overflow (${stateAtStart.docScrollWidth} > ${stateAtStart.docClientWidth})`
         );
         assert.equal(stateAtStart.mobileBtnDisplay, 'none', `${vp.width}x${vp.height}: #mobile-tabs-btn must be hidden on desktop`);
-        assert.equal(stateAtStart.drawerBtnDisplay, 'none', `${vp.width}x${vp.height}: #mobile-tools-drawer-btn must be hidden on desktop`);
+        assert.equal(stateAtStart.hasDrawerBtn, false, `${vp.width}x${vp.height}: #mobile-tools-drawer-btn must not exist in #tabs-bar`);
         assert.ok(
             stateAtStart.listScrollWidth > stateAtStart.listClientWidth,
             `${vp.width}x${vp.height}: #tabs-list scrollWidth (${stateAtStart.listScrollWidth}) should exceed clientWidth (${stateAtStart.listClientWidth})`
@@ -12647,13 +12664,15 @@ async function assertPhase1Regressions(page) {
         `F2/M-13: #storyflow-fullscreen-sketch must align within <=1px: ${JSON.stringify(fullscreenSketchCheck)}`);
     assert.ok(fullscreenSketchCheck.painted > 100, `F2/M-13: fullscreen sketch overlay must paint visible pixels (got ${fullscreenSketchCheck.painted})`);
 
-    // M-22 mobile 390x844 stage-first #left-bar hidden, #selection-toolbar inside viewport, #moodboard-canvas touch-action (Bug F3)
+    // M-22 mobile 390x844 always-visible #left-bar dock, #selection-toolbar clears #left-bar, #moodboard-canvas touch-action (Bug F3)
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await page.waitForFunction(() => window.innerWidth === 390 && window.innerHeight === 844 && window.projects && window.projects.length > 0 && typeof switchTab === 'function');
-    const mobileClearance = await page.evaluate(() => {
+    const mobileClearance = await page.evaluate(async () => {
         const mb = projects.find((p) => p.type === 'moodinfinite');
         if (mb) switchTab(mb.id);
         else createNewProject('moodinfinite');
+        if (typeof updateMobileBottomToolbarHeight === 'function') updateMobileBottomToolbarHeight();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         items.length = 0;
         const box = { id: 'm22-box', type: 'box', x: 0, y: 0, width: 100, height: 80, color: '#D4A359' };
         items.push(box);
@@ -12661,9 +12680,11 @@ async function assertPhase1Regressions(page) {
         updateSelectionToolbar();
         const st = document.getElementById('selection-toolbar').getBoundingClientRect();
         const lb = document.getElementById('left-bar');
+        const lbRect = lb ? lb.getBoundingClientRect() : null;
         const canvasEl = document.getElementById('moodboard-canvas');
         return {
             stBottom: st.bottom,
+            lbTop: lbRect ? lbRect.top : window.innerHeight,
             innerHeight: window.innerHeight,
             leftBarDisplay: lb ? getComputedStyle(lb).display : 'missing',
             canvasTouchAction: getComputedStyle(canvasEl).touchAction,
@@ -12671,7 +12692,11 @@ async function assertPhase1Regressions(page) {
             bodyTouchAction: getComputedStyle(document.body).touchAction,
         };
     });
-    assert.equal(mobileClearance.leftBarDisplay, 'none', 'M-22: #left-bar must be hidden on mobile 390x844 (tools live in #left-sidebar-drawer)');
+    assert.notEqual(mobileClearance.leftBarDisplay, 'none', 'M-22: #left-bar must stay visible on mobile 390x844');
+    assert.ok(
+        mobileClearance.stBottom <= mobileClearance.lbTop + 1,
+        `M-22: #selection-toolbar (bottom=${mobileClearance.stBottom}) must clear #left-bar (top=${mobileClearance.lbTop}) at 390x844`
+    );
     assert.ok(
         mobileClearance.stBottom <= mobileClearance.innerHeight,
         `M-22: #selection-toolbar (bottom=${mobileClearance.stBottom}) must stay inside viewport (${mobileClearance.innerHeight}) at 390x844`
@@ -16332,26 +16357,28 @@ async function assertMaterialityV13AndSidebar(page, browser, port) {
         await persistCtx.close();
     }
 
-    // 4. Below 1024px (800x600 & 390x844): stage-first slide-over drawer + backdrop dismiss
+    // 4. Below 1024px (800x600 & 390x844): unexpanded #left-bar stays visible, tooltips stay disabled, drawer opens via #left-sidebar-toggle-btn
     for (const vp of [
         { width: 800, height: 600, isMobile: false, hasTouch: false },
         { width: 390, height: 844, isMobile: true, hasTouch: true },
     ]) {
         await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.isMobile, hasTouch: vp.hasTouch });
         await page.waitForFunction((w, h) => window.innerWidth === w && window.innerHeight === h, {}, vp.width, vp.height);
-        await page.click('#mobile-tools-drawer-btn');
+        await page.click('#left-sidebar-toggle-btn');
         const opened = await page.evaluate(() => {
             const drawer = document.getElementById('left-sidebar-drawer');
             const backdrop = document.getElementById('left-sidebar-backdrop');
             return {
                 leftBarDisplay: getComputedStyle(document.getElementById('left-bar')).display,
+                tooltipDisplay: getComputedStyle(document.getElementById('rail-tooltip-portal')).display,
                 open: drawer.classList.contains('is-open'),
                 backdropHidden: backdrop.hidden,
                 role: drawer.getAttribute('role'),
                 ariaModal: drawer.getAttribute('aria-modal'),
             };
         });
-        assert.equal(opened.leftBarDisplay, 'none', `${vp.width}x${vp.height}: #left-bar must be hidden`);
+        assert.equal(opened.leftBarDisplay, 'flex', `${vp.width}x${vp.height}: #left-bar must remain visible`);
+        assert.equal(opened.tooltipDisplay, 'none', `${vp.width}x${vp.height}: #rail-tooltip-portal must remain hidden below 1024px`);
         assert.equal(opened.open, true, `${vp.width}x${vp.height}: mobile drawer must open`);
         assert.equal(opened.backdropHidden, false, `${vp.width}x${vp.height}: backdrop must show when drawer opens`);
         assert.equal(opened.role, 'dialog');
@@ -16396,7 +16423,7 @@ async function assertMaterialityV13AndSidebar(page, browser, port) {
             const r = getComputedStyle(el).borderRadius;
             if (r !== '0px') badRadii.push(`${sel}=${r}`);
         }
-        const drawerBtnDisplay = getComputedStyle(document.getElementById('mobile-tools-drawer-btn')).display;
+        const hasDrawerBtn = Boolean(document.getElementById('mobile-tools-drawer-btn'));
         const menu = document.getElementById('cloud-user-menu');
         const tabsBar = document.getElementById('tabs-bar');
         const movedIds = ['load-project-btn', 'save-project-btn', 'install-app-btn'];
@@ -16408,11 +16435,11 @@ async function assertMaterialityV13AndSidebar(page, browser, port) {
                 inTabsBar: Boolean(tabsBar && el && tabsBar.contains(el)),
             };
         });
-        return { missingTokens, badRadii, drawerBtnDisplay, placement };
+        return { missingTokens, badRadii, hasDrawerBtn, placement };
     });
     assert.deepEqual(v13Audit.missingTokens, [], `Missing v1.3 CSS tokens: ${v13Audit.missingTokens.join(', ')}`);
     assert.deepEqual(v13Audit.badRadii, [], `Expected 0px border-radius on sharp panels: ${v13Audit.badRadii.join(', ')}`);
-    assert.equal(v13Audit.drawerBtnDisplay, 'none', 'Desktop 1280x800 must hide #mobile-tools-drawer-btn so expand sidebar button is not duplicated');
+    assert.equal(v13Audit.hasDrawerBtn, false, 'Desktop 1280x800 must not have #mobile-tools-drawer-btn in #tabs-bar');
     for (const p of v13Audit.placement) {
         assert.equal(p.inMenu, true, `#${p.id} must reside inside #cloud-user-menu`);
         assert.equal(p.inTabsBar, false, `#${p.id} must not reside inside #tabs-bar`);

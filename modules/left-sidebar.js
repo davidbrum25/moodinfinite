@@ -22,12 +22,17 @@ function getElements() {
         drawer: document.getElementById('left-sidebar-drawer'),
         backdrop: document.getElementById('left-sidebar-backdrop'),
         toggleBtn: document.getElementById('left-sidebar-toggle-btn'),
-        mobileToggleBtn: document.getElementById('mobile-tools-drawer-btn'),
         closeBtn: document.getElementById('left-sidebar-close-btn'),
         tooltip: document.getElementById('rail-tooltip-portal'),
         toolbarColorPicker: document.getElementById('toolbar-accent-color-picker'),
         sidebarColorPicker: document.getElementById('sidebar-accent-color-picker'),
     };
+}
+
+function syncLeftBarOrientation() {
+    const { leftBar } = getElements();
+    if (!leftBar || typeof window === 'undefined') return;
+    leftBar.setAttribute('aria-orientation', window.innerWidth <= 768 ? 'horizontal' : 'vertical');
 }
 
 function readStoredExpanded() {
@@ -197,7 +202,7 @@ export function refreshLeftSidebarLabels() {
 }
 
 function applyDrawerState(open, { persist = false, manageFocus = false } = {}) {
-    const { drawer, backdrop, toggleBtn, mobileToggleBtn, closeBtn } = getElements();
+    const { drawer, backdrop, toggleBtn, closeBtn } = getElements();
     if (!drawer) return;
 
     const desktop = isDesktopViewport();
@@ -228,7 +233,6 @@ function applyDrawerState(open, { persist = false, manageFocus = false } = {}) {
     }
 
     if (toggleBtn) toggleBtn.setAttribute('aria-expanded', String(nextOpen));
-    if (mobileToggleBtn) mobileToggleBtn.setAttribute('aria-expanded', String(nextOpen));
 
     if (persist && desktop) {
         writeStoredExpanded(nextOpen);
@@ -249,8 +253,8 @@ export function isLeftSidebarOpen() {
 }
 
 export function openLeftSidebar(opts = {}) {
-    const { toggleBtn, mobileToggleBtn } = getElements();
-    _lastTrigger = opts.trigger || (isDesktopViewport() ? toggleBtn : mobileToggleBtn) || null;
+    const { toggleBtn } = getElements();
+    _lastTrigger = opts.trigger || toggleBtn || null;
     applyDrawerState(true, {
         persist: opts.persist !== false,
         manageFocus: Boolean(opts.manageFocus ?? !isDesktopViewport()),
@@ -284,7 +288,6 @@ export function setupLeftSidebar() {
         drawer,
         backdrop,
         toggleBtn,
-        mobileToggleBtn,
         closeBtn,
         toolbarColorPicker,
         sidebarColorPicker,
@@ -297,7 +300,10 @@ export function setupLeftSidebar() {
         window._refreshLeftSidebarLabels = refreshLeftSidebarLabels;
         window.toggleLeftSidebar = toggleLeftSidebar;
         window.isLeftSidebarOpen = isLeftSidebarOpen;
+        window.addEventListener('resize', syncLeftBarOrientation);
     }
+
+    syncLeftBarOrientation();
 
     // Restore desktop preference; always start closed (stage-first) below 1024px.
     if (isDesktopViewport() && readStoredExpanded()) {
@@ -310,15 +316,11 @@ export function setupLeftSidebar() {
         toggleBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             hideRailTooltip();
-            toggleLeftSidebar({ trigger: toggleBtn, persist: true, manageFocus: false });
-        });
-    }
-
-    if (mobileToggleBtn) {
-        mobileToggleBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            hideRailTooltip();
-            toggleLeftSidebar({ trigger: mobileToggleBtn, persist: false, manageFocus: true });
+            toggleLeftSidebar({
+                trigger: toggleBtn,
+                persist: isDesktopViewport(),
+                manageFocus: !isDesktopViewport(),
+            });
         });
     }
 
