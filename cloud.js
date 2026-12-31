@@ -3447,8 +3447,10 @@ const CloudSync = (() => {
             if (isOpening) {
                 _syncSaveMenuLabels();
                 const rect = btn.getBoundingClientRect();
-                menu.style.top = (rect.bottom + 8) + 'px';
-                menu.style.right = (window.innerWidth - rect.right) + 'px';
+                const rawRight = Math.round(window.innerWidth - rect.right);
+                const clampedRight = Math.max(8, Math.min(rawRight, Math.max(8, window.innerWidth - 276)));
+                menu.style.top = Math.max(8, Math.round(rect.bottom + 6)) + 'px';
+                menu.style.right = clampedRight + 'px';
                 if (_userInfo) _loadStorageMeter();
             }
             menu.classList.toggle('open', isOpening);
@@ -3461,14 +3463,14 @@ const CloudSync = (() => {
             signIn();
         });
 
-        // Close menu on outside click (keep open when interacting with embedded preference/autosave controls)
+        // Close menu on outside click or when selecting an action item/link (keep open on prefs/autosave/headers)
         document.addEventListener('click', (e) => {
             const menu = document.getElementById('cloud-user-menu');
-            if (!menu) return;
+            if (!menu || !menu.classList.contains('open')) return;
             const targetEl = e.target && typeof e.target.closest === 'function'
                 ? e.target
                 : e.target?.parentElement;
-            if (targetEl && menu.contains(targetEl) && targetEl.closest('.cloud-menu-prefs, .cloud-menu-autosave-section')) {
+            if (targetEl && menu.contains(targetEl) && !targetEl.closest('.cloud-menu-item, .cloud-menu-legal a')) {
                 return;
             }
             _closeUserMenu();

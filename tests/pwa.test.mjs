@@ -369,30 +369,49 @@ try {
                 window.dispatchEvent(ev);
 
                 const btn = document.getElementById('install-app-btn');
-                const tabsTrack = document.querySelector('#tabs-bar > .h-scroll-track');
-                if (tabsTrack) tabsTrack.scrollLeft = 0;
-                const rect = btn.getBoundingClientRect();
-                const cs = getComputedStyle(btn);
                 return {
                     defaultPrevented: ev.defaultPrevented,
                     hidden: btn.hidden,
+                    inCloudMenu: Boolean(document.getElementById('cloud-user-menu')?.contains(btn)),
+                    inTabsBar: Boolean(document.getElementById('tabs-bar')?.contains(btn)),
+                };
+            });
+            assert.equal(duringPrompt.defaultPrevented, true, 'beforeinstallprompt must call preventDefault()');
+            assert.equal(duringPrompt.hidden, false, '#install-app-btn must appear after beforeinstallprompt');
+            assert.equal(duringPrompt.inCloudMenu, true, '#install-app-btn must live inside #cloud-user-menu');
+            assert.equal(duringPrompt.inTabsBar, false, '#install-app-btn must not live inside #tabs-bar');
+
+            await mobilePage.click('#cloud-login-btn');
+            await mobilePage.waitForSelector('#cloud-user-menu.open', { timeout: 5000 });
+            await mobilePage.waitForFunction(() => {
+                const menu = document.getElementById('cloud-user-menu');
+                const btn = document.getElementById('install-app-btn');
+                return Boolean(menu && btn && getComputedStyle(menu).opacity === '1' && btn.getBoundingClientRect().height >= 44);
+            }, { timeout: 5000 });
+
+            const menuInstallMetrics = await mobilePage.evaluate(() => {
+                const btn = document.getElementById('install-app-btn');
+                btn.scrollIntoView({ block: 'nearest' });
+                const rect = btn.getBoundingClientRect();
+                const cs = getComputedStyle(btn);
+                return {
                     radius: cs.borderRadius,
                     shadow: cs.boxShadow,
                     left: rect.left,
                     right: rect.right,
+                    bottom: rect.bottom,
                     width: rect.width,
                     height: rect.height,
                     scrollW: document.documentElement.scrollWidth,
                     innerW: window.innerWidth,
                 };
             });
-            assert.equal(duringPrompt.defaultPrevented, true, 'beforeinstallprompt must call preventDefault()');
-            assert.equal(duringPrompt.hidden, false, '#install-app-btn must appear after beforeinstallprompt');
-            assert.equal(duringPrompt.radius, '0px', '#install-app-btn must keep Dark Mineral square corners');
-            assert.equal(duringPrompt.shadow, 'none', '#install-app-btn must have no box-shadow');
-            assert.ok(duringPrompt.width >= 44 && duringPrompt.height >= 44, '#install-app-btn mobile touch target >= 44px');
-            assert.ok(duringPrompt.left >= 0 && duringPrompt.right <= 390, '#install-app-btn must be visible at scrollLeft=0 on 390px');
-            assert.ok(duringPrompt.scrollW <= duringPrompt.innerW + 1, 'install button must not cause horizontal overflow');
+            assert.equal(menuInstallMetrics.radius, '0px', '#install-app-btn must keep Dark Mineral square corners');
+            assert.equal(menuInstallMetrics.shadow, 'none', '#install-app-btn must have no box-shadow');
+            assert.ok(menuInstallMetrics.width >= 44 && menuInstallMetrics.height >= 44, '#install-app-btn mobile touch target >= 44px');
+            assert.ok(menuInstallMetrics.left >= 0 && menuInstallMetrics.right <= 390, '#install-app-btn must fit within 390px viewport');
+            assert.ok(menuInstallMetrics.bottom <= 844, '#install-app-btn must fit within 844px viewport');
+            assert.ok(menuInstallMetrics.scrollW <= menuInstallMetrics.innerW + 1, 'install button must not cause horizontal overflow');
 
             await mobilePage.click('#install-app-btn');
             await mobilePage.waitForFunction(() => document.getElementById('install-app-btn').hidden === true, { timeout: 5000 });
@@ -400,10 +419,12 @@ try {
                 promptCalls: window.__promptCalls,
                 status: document.getElementById('pwa-install-status')?.textContent,
                 hidden: document.getElementById('install-app-btn').hidden,
+                menuOpen: document.getElementById('cloud-user-menu')?.classList.contains('open') || false,
             }));
             assert.equal(afterInstallClick.promptCalls, 1, 'clicking #install-app-btn must invoke prompt()');
             assert.ok(afterInstallClick.status.includes('installed'), `unexpected status: ${afterInstallClick.status}`);
             assert.equal(afterInstallClick.hidden, true, '#install-app-btn must hide after accepted install');
+            assert.equal(afterInstallClick.menuOpen, false, 'clicking #install-app-btn must close #cloud-user-menu');
             await mobilePage.close();
         } finally {
             await mobileCtx.close();

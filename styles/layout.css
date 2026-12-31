@@ -29,7 +29,7 @@
         .tabs-bar-sep {
             margin: 8px 4px;
         }
-        .mobile-tools-drawer-btn {
+        #mobile-tools-drawer-btn {
             display: none;
         }
         #tabs-bar::-webkit-scrollbar {
@@ -1044,15 +1044,27 @@ button.menu-item .menu-label {
 }
 
 #install-app-btn.pwa-install-btn {
-    border: 1px solid var(--switch-bg-checked, #D4A359);
+    border: 1px solid var(--active-wash-border, rgba(212, 163, 89, 0.42));
     border-radius: 0;
     box-shadow: none;
-    color: var(--switch-bg-checked, #D4A359);
+    color: #F4F1EA;
     background-color: transparent;
+    background-image: var(--active-wash-bg);
+    font-weight: 600;
+    margin-top: 0.2rem;
+}
+
+#install-app-btn.pwa-install-btn iconify-icon {
+    color: var(--switch-bg-checked, #D4A359);
 }
 
 #install-app-btn.pwa-install-btn:hover {
     background-color: var(--switch-bg-checked, #D4A359);
+    background-image: none;
+    color: var(--on-accent, #121110);
+}
+
+#install-app-btn.pwa-install-btn:hover iconify-icon {
     color: var(--on-accent, #121110);
 }
 

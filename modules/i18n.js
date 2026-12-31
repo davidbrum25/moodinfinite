@@ -29,6 +29,12 @@ const DICTIONARIES = Object.freeze({
         scrollTabsRight: 'Scroll tabs right',
 
         // Account Menu & Preferences / Privacy
+        openProjectLabel: 'Open Project',
+        saveProjectLabel: 'Save Project',
+        menuSectionProject: 'Project',
+        menuSectionCloud: 'Google Drive',
+        menuSectionApp: 'Tools & App',
+        menuSectionAccount: 'Account',
         preferences: 'Preferences',
         preferencesAndPrivacy: 'Preferences & Privacy',
         saveToDrive: 'Save to Drive',
@@ -1168,6 +1174,12 @@ const DICTIONARIES = Object.freeze({
         scrollTabsRight: 'Desplazar pestañas a la derecha',
 
         // Account Menu & Preferences / Privacy
+        openProjectLabel: 'Abrir proyecto',
+        saveProjectLabel: 'Guardar proyecto',
+        menuSectionProject: 'Proyecto',
+        menuSectionCloud: 'Google Drive',
+        menuSectionApp: 'Herramientas y app',
+        menuSectionAccount: 'Cuenta',
         preferences: 'Preferencias',
         preferencesAndPrivacy: 'Preferencias y privacidad',
         saveToDrive: 'Guardar en Drive',

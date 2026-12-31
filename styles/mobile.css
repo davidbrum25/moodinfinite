@@ -85,6 +85,10 @@
                 padding-bottom: var(--safe-area-inset-bottom, 0px);
                 box-sizing: border-box;
             }
+
+            .cloud-menu-item {
+                min-height: 44px;
+            }
         }
 
         /* --- MOBILE & TABLET RESPONSIVENESS --- */

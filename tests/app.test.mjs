@@ -8126,8 +8126,6 @@ async function assertDesktopNarrowTopbar(page) {
             const rightIds = ['moodprompts-toggle-btn', 'save-png-btn', 'print-btn', 'copy-to-clipboard-btn', 'palette-btn', 'cloud-login-btn'];
             const leftIds = [
                 'app-logo',
-                'load-project-btn',
-                'save-project-btn',
                 'add-moodinfinite-tab-btn',
                 'add-storyflow-tab-btn',
                 'add-moodgantt-tab-btn',
@@ -8159,6 +8157,8 @@ async function assertDesktopNarrowTopbar(page) {
             const rightArrowCs = rightArrow ? getComputedStyle(rightArrow) : null;
             const mobileBtn = document.getElementById('mobile-tabs-btn');
             const mobileBtnCs = mobileBtn ? getComputedStyle(mobileBtn) : null;
+            const drawerBtn = document.getElementById('mobile-tools-drawer-btn');
+            const drawerBtnCs = drawerBtn ? getComputedStyle(drawerBtn) : null;
 
             return {
                 vw: window.innerWidth,
@@ -8187,6 +8187,7 @@ async function assertDesktopNarrowTopbar(page) {
                 containerCanRight: container ? container.classList.contains('can-scroll-right') : false,
                 containerCanLeft: container ? container.classList.contains('can-scroll-left') : false,
                 mobileBtnDisplay: mobileBtnCs ? mobileBtnCs.display : 'none',
+                drawerBtnDisplay: drawerBtnCs ? drawerBtnCs.display : 'none',
             };
         });
 
@@ -8195,6 +8196,7 @@ async function assertDesktopNarrowTopbar(page) {
             `${vp.width}x${vp.height}: documentElement has horizontal overflow (${stateAtStart.docScrollWidth} > ${stateAtStart.docClientWidth})`
         );
         assert.equal(stateAtStart.mobileBtnDisplay, 'none', `${vp.width}x${vp.height}: #mobile-tabs-btn must be hidden on desktop`);
+        assert.equal(stateAtStart.drawerBtnDisplay, 'none', `${vp.width}x${vp.height}: #mobile-tools-drawer-btn must be hidden on desktop`);
         assert.ok(
             stateAtStart.listScrollWidth > stateAtStart.listClientWidth,
             `${vp.width}x${vp.height}: #tabs-list scrollWidth (${stateAtStart.listScrollWidth}) should exceed clientWidth (${stateAtStart.listClientWidth})`
@@ -16385,6 +16387,7 @@ async function assertMaterialityV13AndSidebar(page, browser, port) {
             '#layers-panel', '.layers-list', '#moodprompts-panel', '#gen-meta-panel',
             '#context-menu', '#new-board-panel', '#palette-panel',
             '#legal-links-pill', '#toolbar-accent-color-picker',
+            '#cloud-user-menu', '#load-project-btn', '#save-project-btn', '#install-app-btn',
         ];
         const badRadii = [];
         for (const sel of sharpSelectors) {
@@ -16393,10 +16396,57 @@ async function assertMaterialityV13AndSidebar(page, browser, port) {
             const r = getComputedStyle(el).borderRadius;
             if (r !== '0px') badRadii.push(`${sel}=${r}`);
         }
-        return { missingTokens, badRadii };
+        const drawerBtnDisplay = getComputedStyle(document.getElementById('mobile-tools-drawer-btn')).display;
+        const menu = document.getElementById('cloud-user-menu');
+        const tabsBar = document.getElementById('tabs-bar');
+        const movedIds = ['load-project-btn', 'save-project-btn', 'install-app-btn'];
+        const placement = movedIds.map((id) => {
+            const el = document.getElementById(id);
+            return {
+                id,
+                inMenu: Boolean(menu && el && menu.contains(el)),
+                inTabsBar: Boolean(tabsBar && el && tabsBar.contains(el)),
+            };
+        });
+        return { missingTokens, badRadii, drawerBtnDisplay, placement };
     });
     assert.deepEqual(v13Audit.missingTokens, [], `Missing v1.3 CSS tokens: ${v13Audit.missingTokens.join(', ')}`);
     assert.deepEqual(v13Audit.badRadii, [], `Expected 0px border-radius on sharp panels: ${v13Audit.badRadii.join(', ')}`);
+    assert.equal(v13Audit.drawerBtnDisplay, 'none', 'Desktop 1280x800 must hide #mobile-tools-drawer-btn so expand sidebar button is not duplicated');
+    for (const p of v13Audit.placement) {
+        assert.equal(p.inMenu, true, `#${p.id} must reside inside #cloud-user-menu`);
+        assert.equal(p.inTabsBar, false, `#${p.id} must not reside inside #tabs-bar`);
+    }
+
+    // 6. Verify #cloud-user-menu coherent ordering, section-label non-dismiss click, and Escape close
+    await page.click('#cloud-login-btn');
+    await page.waitForSelector('#cloud-user-menu.open', { timeout: 5000 });
+    const menuCheck = await page.evaluate(() => {
+        const menu = document.getElementById('cloud-user-menu');
+        const ordered = [
+            document.getElementById('load-project-btn'),
+            document.getElementById('save-project-btn'),
+            document.getElementById('cloud-menu-settings'),
+            document.getElementById('install-app-btn'),
+            menu.querySelector('.cloud-menu-prefs'),
+        ];
+        const inOrder = ordered.every((el, idx) => {
+            if (!el) return false;
+            if (idx === 0) return true;
+            return Boolean(ordered[idx - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+        });
+        const label = menu.querySelector('.cloud-menu-section-label');
+        label?.click();
+        const stillOpenAfterLabelClick = menu.classList.contains('open');
+        const menuRadius = getComputedStyle(menu).borderRadius;
+        return { inOrder, stillOpenAfterLabelClick, menuRadius };
+    });
+    assert.equal(menuCheck.inOrder, true, '#cloud-user-menu controls must follow Project -> Tools & App -> Preferences order');
+    assert.equal(menuCheck.stillOpenAfterLabelClick, true, 'Clicking a non-action section label inside #cloud-user-menu must keep it open');
+    assert.equal(menuCheck.menuRadius, '0px', '#cloud-user-menu must keep border-radius: 0px');
+    await page.keyboard.press('Escape');
+    const menuClosedByEsc = await page.evaluate(() => !document.getElementById('cloud-user-menu').classList.contains('open'));
+    assert.equal(menuClosedByEsc, true, 'Escape must close #cloud-user-menu');
 
     console.log('v1.3 tactile materiality, collapsible sidebar, tooltips, persistence & mobile drawer passed.');
 }

@@ -1070,11 +1070,15 @@
             position: fixed;
             top: 60px;
             right: 12px;
-            min-width: 220px;
-            max-width: min(300px, calc(100vw - 24px));
+            min-width: 268px;
+            max-width: min(312px, calc(100vw - 16px));
+            max-height: calc(100dvh - var(--tabs-bar-height, 48px) - 20px);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            scrollbar-width: thin;
             background: var(--bg-ui);
             border: 1px solid var(--border-color);
-            border-radius: .75rem;
+            border-radius: 0;
             box-shadow: 0 8px 32px 0 rgba(0, 0, 0, .37);
             padding: 0.5rem;
             z-index: 5000;
@@ -1122,9 +1126,29 @@
         }
 
         .cloud-menu-divider {
+            height: 0;
+            border: 0;
+            border-top: 1px solid var(--divider-dark, rgba(0, 0, 0, 0.55));
+            border-bottom: 1px solid var(--divider-light, rgba(244, 241, 234, 0.06));
+            background: transparent;
+            margin: 0.4rem 0;
+        }
+
+        .cloud-menu-subdivider {
             height: 1px;
-            background: var(--border-color);
-            margin: 0.25rem 0;
+            background: rgba(244, 241, 234, 0.06);
+            margin: 0.3rem 0.25rem;
+        }
+
+        .cloud-menu-section-label {
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            font-weight: 600;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: var(--text-color-dim, rgba(244, 241, 234, 0.55));
+            padding: 0.15rem 0.6rem 0.25rem;
+            user-select: none;
         }
 
         .cloud-menu-item {
@@ -1132,17 +1156,37 @@
             align-items: center;
             gap: 0.5rem;
             width: 100%;
-            padding: 0.5rem 0.6rem;
+            min-height: 36px;
+            padding: 0.45rem 0.6rem;
             background: transparent;
-            border: none;
-            border-radius: 7px;
+            border: 1px solid transparent;
+            border-radius: 0;
             color: var(--text-color);
             font-size: 0.82rem;
             font-family: var(--font-body);
             cursor: pointer;
             text-align: left;
             text-decoration: none;
-            transition: background 0.15s ease;
+            transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+
+        .cloud-menu-item iconify-icon {
+            color: var(--text-color-light, rgba(244, 241, 234, 0.65));
+            flex-shrink: 0;
+        }
+
+        .cloud-menu-item[data-shortcut]::after {
+            content: attr(data-shortcut);
+            margin-left: auto;
+            padding: 0.1rem 0.35rem;
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            letter-spacing: 0.04em;
+            color: var(--text-color-dim, rgba(244, 241, 234, 0.55));
+            background: var(--well-bg, #121110);
+            border: 1px solid rgba(244, 241, 234, 0.12);
+            white-space: nowrap;
+            flex-shrink: 0;
         }
 
         .cloud-menu-item[hidden] {
@@ -1153,16 +1197,32 @@
             background: var(--bg-ui-hover);
         }
 
+        .cloud-menu-item:hover iconify-icon {
+            color: #F4F1EA;
+        }
+
         .cloud-menu-item--primary {
-            background: rgba(212, 163, 89, 0.14);
-            border: 1px solid rgba(212, 163, 89, 0.45);
-            color: var(--switch-bg-checked);
+            background-color: var(--color-surface, #24201B);
+            background-image: var(--active-wash-bg);
+            border: 1px solid var(--active-wash-border);
+            box-shadow: var(--bevel-top-accent);
+            color: #F4F1EA;
             font-weight: 600;
             margin: 0.25rem 0;
         }
 
+        .cloud-menu-item--primary iconify-icon {
+            color: var(--switch-bg-checked, #D4A359);
+        }
+
         .cloud-menu-item--primary:hover {
-            background: rgba(212, 163, 89, 0.24);
+            background-color: var(--switch-bg-checked, #D4A359);
+            background-image: none;
+            color: var(--on-accent, #121110);
+        }
+
+        .cloud-menu-item--primary:hover iconify-icon {
+            color: var(--on-accent, #121110);
         }
 
         .cloud-user-menu.is-logged-out .cloud-menu-signed-in-only {
@@ -1177,8 +1237,16 @@
             color: #E8A0A0;
         }
 
+        .cloud-menu-item--danger iconify-icon {
+            color: #E8A0A0;
+        }
+
         .cloud-menu-item--danger:hover {
             background: rgba(232, 160, 160, 0.12);
+        }
+
+        .cloud-menu-item--danger:hover iconify-icon {
+            color: #E8A0A0;
         }
 
         .cloud-menu-legal {
@@ -1381,8 +1449,11 @@
 
         /* ─── STORAGE METER (account menu) ───────────────────────────────── */
         .cloud-menu-storage {
-            padding: 0.5rem 0.6rem 0.35rem;
-            margin-bottom: 0.25rem;
+            padding: 0.5rem 0.6rem 0.45rem;
+            margin: 0.25rem 0.15rem;
+            background: var(--well-bg, #121110);
+            border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+            box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
         }
 
         .cloud-storage-row {
@@ -1408,7 +1479,7 @@
             position: relative;
             height: 5px;
             background: rgba(255, 255, 255, 0.06);
-            border-radius: 99px;
+            border-radius: 0;
             overflow: hidden;
             margin-bottom: 4px;
         }
@@ -1418,7 +1489,7 @@
             left: 0;
             top: 0;
             height: 100%;
-            border-radius: 99px;
+            border-radius: 0;
             transition: width 0.5s ease;
         }
 
@@ -1491,6 +1562,10 @@
         /* ─── AUTOSAVE SETTINGS ─── */
         .cloud-menu-autosave-section {
             padding: 0.5rem 0.6rem;
+            margin: 0.25rem 0.15rem;
+            background: var(--well-bg, #121110);
+            border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+            box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
             display: flex;
             flex-direction: column;
             gap: 0.6rem;
@@ -1512,7 +1587,7 @@
         .cloud-autosave-select {
             background: rgba(0, 0, 0, 0.3);
             border: 1px solid var(--border-color);
-            border-radius: 4px;
+            border-radius: 0;
             color: var(--text-color);
             padding: 0.2rem 0.4rem;
             font-size: 0.75rem;
@@ -1532,6 +1607,10 @@
         /* ─── PREFERENCES, LANGUAGE SWITCHER & TELEMETRY OPT-OUT ─── */
         .cloud-menu-prefs {
             padding: 0.5rem 0.6rem;
+            margin: 0.25rem 0.15rem;
+            background: var(--well-bg, #121110);
+            border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+            box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
             display: flex;
             flex-direction: column;
             gap: 0.6rem;

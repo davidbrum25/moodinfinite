@@ -88,18 +88,6 @@
         <button id="mobile-tools-drawer-btn" type="button" class="tab-add-btn mobile-tools-drawer-btn" title="Tools sidebar" aria-label="Tools sidebar" data-i18n-title="toolsSidebar" data-i18n-aria-label="toolsSidebar" aria-expanded="false" aria-controls="left-sidebar-drawer">
             <iconify-icon icon="lucide:panel-left-open" width="20" height="20" aria-hidden="true"></iconify-icon>
         </button>
-        <button id="install-app-btn" type="button" class="tab-add-btn pwa-install-btn" title="Install Moodinfinite" aria-label="Install Moodinfinite" data-i18n-title="installApp" data-i18n-aria-label="installApp" hidden>
-            <iconify-icon icon="lucide:smartphone" width="20" height="20" aria-hidden="true"></iconify-icon>
-        </button>
-        <span id="pwa-install-status" class="gen-meta-visually-hidden" role="status" aria-live="polite"></span>
-        <div class="tabs-bar-sep divider-bevel-v" aria-hidden="true"></div>
-
-        <button id="load-project-btn" title="Open Project (Ctrl+O)" aria-label="Open Project (Ctrl+O)" data-i18n-title="openProject" data-i18n-aria-label="openProject" class="tab-add-btn">
-            <iconify-icon icon="lucide:folder-open" width="20" height="20"></iconify-icon>
-        </button>
-        <button id="save-project-btn" title="Save Project (Ctrl+S)" aria-label="Save Project (Ctrl+S)" data-i18n-title="saveProject" data-i18n-aria-label="saveProject" class="tab-add-btn">
-            <iconify-icon icon="lucide:save" width="20" height="20"></iconify-icon>
-        </button>
         <div class="tabs-bar-sep divider-bevel-v" aria-hidden="true"></div>
 
         <button id="add-moodinfinite-tab-btn" class="tab-add-btn" title="New Moodinfinite Board" aria-label="New Moodinfinite Board" data-i18n-title="newMoodinfinite" data-i18n-aria-label="newMoodinfinite" aria-haspopup="menu" aria-expanded="false" aria-controls="new-board-panel">
@@ -1342,6 +1330,8 @@
     <input type="file" id="pdf-input" accept="application/pdf,.pdf" multiple style="display: none;">
     <input type="file" id="audio-input" accept="audio/*" multiple style="display: none;">
 
+    <span id="pwa-install-status" class="gen-meta-visually-hidden" role="status" aria-live="polite"></span>
+
     <!-- User account dropdown menu -->
     <div id="cloud-user-menu" class="cloud-user-menu is-logged-out" role="menu" aria-label="Account, Sign in &amp; Settings" data-i18n-aria-label="accountMenu">
         <div class="cloud-menu-profile">
@@ -1353,33 +1343,39 @@
             </div>
         </div>
         <button id="cloud-menu-signin" type="button" class="cloud-menu-item cloud-menu-item--primary cloud-menu-signed-out-only" role="menuitem">
-            <iconify-icon icon="lucide:log-in" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:log-in" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="signInDrive">Sign in to Google Drive</span>
         </button>
-        <div class="cloud-menu-divider"></div>
 
-        <button id="cloud-menu-save" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+S" aria-label="Save to Drive (Ctrl+Alt+S)" data-i18n-aria-label="cloudSaveShortcutAria" role="menuitem">
-            <iconify-icon icon="lucide:cloud-upload" width="16" height="16"></iconify-icon>
+        <div class="cloud-menu-divider divider-bevel" role="separator"></div>
+        <div class="cloud-menu-section-label" data-i18n="menuSectionProject" aria-hidden="true">Project</div>
+        <button id="load-project-btn" type="button" class="cloud-menu-item" title="Open Project (Ctrl+O)" aria-label="Open Project (Ctrl+O)" data-i18n-title="openProject" data-i18n-aria-label="openProject" data-shortcut="Ctrl+O" role="menuitem">
+            <iconify-icon icon="lucide:folder-open" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="openProjectLabel">Open Project</span>
+        </button>
+        <button id="save-project-btn" type="button" class="cloud-menu-item" title="Save Project (Ctrl+S)" aria-label="Save Project (Ctrl+S)" data-i18n-title="saveProject" data-i18n-aria-label="saveProject" data-shortcut="Ctrl+S" role="menuitem">
+            <iconify-icon icon="lucide:save" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="saveProjectLabel">Save Project</span>
+        </button>
+
+        <div class="cloud-menu-subdivider cloud-menu-signed-in-only" aria-hidden="true"></div>
+        <div class="cloud-menu-section-label cloud-menu-signed-in-only" data-i18n="menuSectionCloud" aria-hidden="true">Google Drive</div>
+        <button id="cloud-menu-open" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+O" aria-label="Open from Drive (Ctrl+Alt+O)" data-i18n-aria-label="cloudOpenShortcutAria" data-shortcut="Ctrl+Alt+O" role="menuitem">
+            <iconify-icon icon="lucide:cloud-download" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="openFromDrive">Open from Drive</span>
+        </button>
+        <button id="cloud-menu-save" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+S" aria-label="Save to Drive (Ctrl+Alt+S)" data-i18n-aria-label="cloudSaveShortcutAria" data-shortcut="Ctrl+Alt+S" role="menuitem">
+            <iconify-icon icon="lucide:cloud-upload" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="saveToDrive">Save to Drive</span>
         </button>
         <button id="cloud-menu-save-board" type="button" class="cloud-menu-item cloud-menu-signed-in-only" aria-label="Save Current Board Only" data-i18n-aria-label="saveBoardOnlyToDrive" role="menuitem" hidden>
-            <iconify-icon icon="lucide:save" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:save" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="saveBoardOnlyToDrive">Save Current Board Only</span>
         </button>
-        <button id="cloud-menu-open" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+O" aria-label="Open from Drive (Ctrl+Alt+O)" data-i18n-aria-label="cloudOpenShortcutAria" role="menuitem">
-            <iconify-icon icon="lucide:cloud-download" width="16" height="16"></iconify-icon>
-            <span data-i18n="openFromDrive">Open from Drive</span>
-        </button>
         <button id="cloud-menu-shares" class="cloud-menu-item cloud-menu-signed-in-only" role="menuitem">
-            <iconify-icon icon="lucide:link-2" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:link-2" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="sharedLinks">Shared Links</span>
         </button>
-        <a id="cloud-menu-metrics" class="cloud-menu-item cloud-menu-signed-in-only" href="analytics.html" target="_blank" rel="noopener noreferrer" role="menuitem" hidden>
-            <iconify-icon icon="lucide:bar-chart-3" width="16" height="16"></iconify-icon>
-            <span data-i18n="internalMetrics">Internal Metrics</span>
-        </a>
-        <div class="cloud-menu-divider cloud-menu-signed-in-only"></div>
-
         <!-- Autosave Settings -->
         <div class="cloud-menu-autosave-section cloud-menu-signed-in-only">
             <div class="cloud-autosave-row">
@@ -1403,15 +1399,27 @@
             </div>
         </div>
 
+        <div class="cloud-menu-divider divider-bevel" role="separator"></div>
+        <div class="cloud-menu-section-label" data-i18n="menuSectionApp" aria-hidden="true">Tools &amp; App</div>
         <button id="cloud-menu-settings" class="cloud-menu-item" role="menuitem">
-            <iconify-icon icon="lucide:settings" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:settings" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="configureComfy">Configure ComfyUI</span>
         </button>
         <button id="cloud-menu-connectors" class="cloud-menu-item" role="menuitem">
-            <iconify-icon icon="lucide:plug" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:plug" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="externalConnectors">External Connectors</span>
         </button>
-        <div class="cloud-menu-divider"></div>
+        <a id="cloud-menu-metrics" class="cloud-menu-item cloud-menu-signed-in-only" href="analytics.html" target="_blank" rel="noopener noreferrer" role="menuitem" hidden>
+            <iconify-icon icon="lucide:bar-chart-3" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="internalMetrics">Internal Metrics</span>
+        </a>
+        <button id="install-app-btn" type="button" class="cloud-menu-item pwa-install-btn" title="Install Moodinfinite" aria-label="Install Moodinfinite" data-i18n-title="installApp" data-i18n-aria-label="installApp" role="menuitem" hidden>
+            <iconify-icon icon="lucide:smartphone" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="installApp">Install Moodinfinite</span>
+        </button>
+
+        <div class="cloud-menu-divider divider-bevel" role="separator"></div>
+        <div class="cloud-menu-section-label" data-i18n="preferences" aria-hidden="true">Preferences</div>
         <div class="cloud-menu-prefs" role="group" aria-label="Preferences" data-i18n-aria-label="preferences">
             <div class="cloud-autosave-row">
                 <span class="cloud-autosave-label" id="lang-switcher-label" data-i18n="language">Language</span>
@@ -1431,18 +1439,21 @@
                 Disabled by your browser's Do Not Track / Global Privacy Control signal.
             </p>
         </div>
-        <div class="cloud-menu-divider cloud-menu-signed-in-only"></div>
+
+        <div class="cloud-menu-divider divider-bevel cloud-menu-signed-in-only" role="separator"></div>
+        <div class="cloud-menu-section-label cloud-menu-signed-in-only" data-i18n="menuSectionAccount" aria-hidden="true">Account</div>
         <!-- Storage meter -->
         <div id="cloud-menu-storage" class="cloud-menu-storage cloud-menu-signed-in-only" style="display:none;"></div>
         <button id="cloud-menu-switch" class="cloud-menu-item cloud-menu-signed-in-only" role="menuitem">
-            <iconify-icon icon="lucide:refresh-cw" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:refresh-cw" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="switchAccount">Switch Account</span>
         </button>
         <button id="cloud-menu-signout" class="cloud-menu-item cloud-menu-item--danger cloud-menu-signed-in-only" role="menuitem">
-            <iconify-icon icon="lucide:log-out" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:log-out" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="signOut">Sign Out</span>
         </button>
-        <div class="cloud-menu-divider"></div>
+
+        <div class="cloud-menu-divider divider-bevel" role="separator"></div>
         <div class="cloud-menu-legal">
             <a href="privacy.html" target="_blank" rel="noopener noreferrer" data-i18n="privacy">Privacy</a>
             <span class="cloud-menu-legal-sep">·</span>
