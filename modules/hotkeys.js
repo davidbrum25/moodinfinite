@@ -49,6 +49,7 @@ export const MOODINFINITE_SHORTCUTS = Object.freeze({
     shareComment: 'Shift+K',
 
     // Panels, Navigation & View
+    toggleSidebar: '\\',
     layers: 'O',
     presentation: 'Shift+P',
     minimap: 'Shift+O',

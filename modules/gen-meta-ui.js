@@ -360,7 +360,7 @@ export function openGenShareDialog(opener) {
     if (optBox) optBox.checked = false;
     const ctxMenu = dom.contextMenu || document.getElementById('context-menu');
     if (ctxMenu) ctxMenu.style.display = 'none';
-    const fallbackEl = document.getElementById('save-project-btn');
+    const fallbackEl = document.getElementById('cloud-login-btn');
     const cancelBtn = document.getElementById('gen-share-cancel');
     openModal(overlay, {
         returnFocusTo: returnFocusEl,
@@ -382,8 +382,8 @@ export function closeGenShareDialog(returnValue = 'cancel') {
     }
     if (opener || !overlay) {
         if (!focusIfVisible(opener)) {
-            const saveBtn = document.getElementById('save-project-btn');
-            if (saveBtn) saveBtn.focus();
+            const loginBtn = document.getElementById('cloud-login-btn');
+            if (loginBtn) loginBtn.focus();
         }
     }
 }

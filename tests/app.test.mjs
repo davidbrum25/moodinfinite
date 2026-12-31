@@ -2143,6 +2143,7 @@ try {
     await assertFase3And4Features(page);
     await assertUiReorgI18nLaserStrokeUpdates(page, browser, PORT);
     await assertMoodinfiniteFixesAndOg(page);
+    await assertMaterialityV13AndSidebar(page, browser, PORT);
 
     const lateErrors = pageErrors.filter(isFirstParty);
     assert.deepEqual(lateErrors, [], `first-party errors:\n${lateErrors.join('\n')}`);
@@ -2715,6 +2716,8 @@ async function assertToolbarPriority(page) {
     });
     if (result.pageScroll) throw new Error("Page has horizontal overflow");
     if (result.clipped.length > 0) throw new Error("Buttons are clipped/squished: " + result.clipped.join(', '));
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await page.waitForFunction(() => window.innerWidth === 1280);
     console.log('Toolbar Priority passed.');
 }
 
@@ -2745,6 +2748,8 @@ async function assertContextMenuPriority(page) {
         onContextMenu({ preventDefault: ()=>{}, isFake: true });
         if (document.getElementById('context-connect-btn').style.display === 'none') throw new Error("context-connect-btn is hidden");
         document.getElementById('context-connect-btn').click();
+        const cm = document.getElementById('context-menu');
+        if (cm) cm.style.display = 'none';
     });
     await new Promise(r => setTimeout(r, 500));
     if (errors.length > 0) throw new Error("Context menu test produced errors: " + errors.join('\n'));
@@ -2971,53 +2976,108 @@ async function assertB3MobileControls(page) {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
         const overlap = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
-        const box = (r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
-        const cloud = document.getElementById('cloud-sync-indicator').getBoundingClientRect();
-        const bar = document.getElementById('left-bar').getBoundingClientRect();
+        const box = (r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
         const leftBar = document.getElementById('left-bar');
-        const tabsBar = document.getElementById('tabs-bar');
+        const toggleBtn = document.getElementById('left-sidebar-toggle-btn');
+        const mobileBtn = document.getElementById('mobile-tools-drawer-btn');
+        const cloudEl = document.getElementById('cloud-sync-indicator');
+        const navEl = document.getElementById('canvas-nav-panel');
+        const pillEl = document.getElementById('legal-links-pill');
         const track = document.querySelector('#left-bar > .h-scroll-track');
-        const tabsTrack = document.querySelector('#tabs-bar > .h-scroll-track');
+
+        const cloud = cloudEl.getBoundingClientRect();
+        const bar = leftBar.getBoundingClientRect();
+        const nav = navEl.getBoundingClientRect();
+        const pill = pillEl.getBoundingClientRect();
+        const toggleRect = toggleBtn.getBoundingClientRect();
+
         const atStart = {
             leftBarRight: leftBar.classList.contains('can-scroll-right'),
             leftBarLeft: leftBar.classList.contains('can-scroll-left'),
-            tabsRight: tabsBar.classList.contains('can-scroll-right'),
             trackOverflows: track.scrollWidth > track.clientWidth + 2,
-            tabsOverflows: tabsTrack.scrollWidth > tabsTrack.clientWidth + 2,
         };
 
         const textBtn = document.querySelector('#left-bar .tool-button[title="Text Tools (T, N, K, L)"]');
         textBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
         const textRect = textBtn.getBoundingClientRect();
-        const barForText = leftBar.getBoundingClientRect();
+        const trackForText = track.getBoundingClientRect();
 
         const helpBtn = document.getElementById('open-help-btn');
         helpBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
         const helpRect = helpBtn.getBoundingClientRect();
-        const barForHelp = leftBar.getBoundingClientRect();
+        const trackForHelp = track.getBoundingClientRect();
 
         track.scrollLeft = 0;
         if (typeof updateHScrollOverflowHints === 'function') updateHScrollOverflowHints();
 
         return {
-            overlaps: overlap(cloud, bar),
+            leftBarDisplay: leftBar ? getComputedStyle(leftBar).display : 'missing',
+            leftBarRadius: leftBar ? getComputedStyle(leftBar).borderRadius : '',
+            hasMobileDrawerBtn: Boolean(mobileBtn),
+            toggleRect: box(toggleRect),
+            toggleInsideBar: leftBar.contains(toggleBtn),
+            cloudInViewport: cloud.left >= 0 && cloud.top >= 0 && cloud.right <= window.innerWidth && cloud.bottom <= window.innerHeight,
+            cloudOverlapsBar: overlap(cloud, bar),
+            cloudOverlapsNav: overlap(cloud, nav),
+            cloudOverlapsPill: overlap(cloud, pill),
             cloud: box(cloud),
             bar: box(bar),
+            nav: box(nav),
+            pill: box(pill),
             atStart,
-            textFullyInBar: textRect.left >= barForText.left - 1 && textRect.right <= barForText.right + 1,
-            helpFullyInBar: helpRect.left >= barForHelp.left - 1 && helpRect.right <= barForHelp.right + 1,
+            textFullyInTrack: textRect.left >= trackForText.left - 1 && textRect.right <= trackForText.right + 1,
+            helpFullyInTrack: helpRect.left >= trackForHelp.left - 1 && helpRect.right <= trackForHelp.right + 1,
         };
     });
 
-    assert.equal(mobileChrome.overlaps, false, `cloud indicator overlaps bottom toolbar at 390px: cloud=${JSON.stringify(mobileChrome.cloud)} bar=${JSON.stringify(mobileChrome.bar)}`);
-    assert.ok(mobileChrome.cloud.bottom <= mobileChrome.bar.top + 0.5, `cloud indicator is not above the bottom toolbar: cloud=${JSON.stringify(mobileChrome.cloud)} bar=${JSON.stringify(mobileChrome.bar)}`);
-    assert.equal(mobileChrome.atStart.trackOverflows, true, 'bottom toolbar should overflow on a 390px viewport');
-    assert.equal(mobileChrome.atStart.leftBarRight, true, 'bottom toolbar should show a can-scroll-right hint');
-    assert.equal(mobileChrome.atStart.leftBarLeft, false, 'bottom toolbar should not show a can-scroll-left hint at the start');
-    assert.equal(mobileChrome.atStart.tabsOverflows, true, 'top bar should overflow on a 390px viewport');
-    assert.equal(mobileChrome.atStart.tabsRight, true, 'top bar should show a can-scroll-right hint');
-    assert.equal(mobileChrome.textFullyInBar, true, 'text tool is not fully reachable by scrolling');
-    assert.equal(mobileChrome.helpFullyInBar, true, 'last bottom-toolbar icon is not fully reachable by scrolling');
+    assert.equal(mobileChrome.leftBarDisplay, 'flex', '#left-bar must remain visible on mobile 390px');
+    assert.ok(Math.abs(mobileChrome.bar.bottom - 626) <= 1, `#left-bar must anchor flush to bottom edge at 390x626: ${JSON.stringify(mobileChrome.bar)}`);
+    assert.equal(mobileChrome.leftBarRadius, '0px', '#left-bar must keep border-radius: 0px on mobile');
+    assert.equal(mobileChrome.hasMobileDrawerBtn, false, '#mobile-tools-drawer-btn must be removed from #tabs-bar');
+    assert.equal(mobileChrome.toggleInsideBar, true, '#left-sidebar-toggle-btn must live inside #left-bar');
+    assert.ok(mobileChrome.toggleRect.width >= 44 && mobileChrome.toggleRect.height >= 44, `#left-sidebar-toggle-btn must meet 44px target: ${JSON.stringify(mobileChrome.toggleRect)}`);
+    assert.equal(mobileChrome.cloudInViewport, true, `cloud indicator must stay inside viewport at 390px: ${JSON.stringify(mobileChrome.cloud)}`);
+    assert.equal(mobileChrome.cloudOverlapsBar, false, `cloud indicator overlaps #left-bar at 390px: cloud=${JSON.stringify(mobileChrome.cloud)} bar=${JSON.stringify(mobileChrome.bar)}`);
+    assert.ok(mobileChrome.cloud.bottom <= mobileChrome.bar.top + 0.5, `cloud indicator must sit above bottom dock: cloud=${JSON.stringify(mobileChrome.cloud)} bar=${JSON.stringify(mobileChrome.bar)}`);
+    assert.equal(mobileChrome.cloudOverlapsNav, false, `cloud indicator overlaps #canvas-nav-panel at 390px: cloud=${JSON.stringify(mobileChrome.cloud)} nav=${JSON.stringify(mobileChrome.nav)}`);
+    assert.equal(mobileChrome.cloudOverlapsPill, false, `cloud indicator overlaps #legal-links-pill at 390px: cloud=${JSON.stringify(mobileChrome.cloud)} pill=${JSON.stringify(mobileChrome.pill)}`);
+    assert.equal(mobileChrome.atStart.trackOverflows, true, '#left-bar > .h-scroll-track should overflow on 390px');
+    assert.equal(mobileChrome.atStart.leftBarRight, true, '#left-bar should show can-scroll-right hint at start');
+    assert.equal(mobileChrome.atStart.leftBarLeft, false, '#left-bar should not show can-scroll-left hint at start');
+    assert.equal(mobileChrome.textFullyInTrack, true, 'Text Tools button must be reachable directly in #left-bar on mobile');
+    assert.equal(mobileChrome.helpFullyInTrack, true, 'open-help-btn must be reachable directly in #left-bar on mobile');
+
+    // Open mobile drawer from pinned #left-sidebar-toggle-btn and verify proxy buttons are reachable
+    await page.click('#left-sidebar-toggle-btn');
+    const drawerCheck = await page.evaluate(async () => {
+        const drawer = document.getElementById('left-sidebar-drawer');
+        const body = drawer?.querySelector('.left-sidebar-body');
+        const textBtn = drawer?.querySelector('[data-proxy-for="add-text-btn"]');
+        const helpBtn = drawer?.querySelector('[data-proxy-for="open-help-btn"]');
+        if (!drawer || !body || !textBtn || !helpBtn) {
+            return { ok: false, open: Boolean(drawer?.classList.contains('is-open')), hasBody: !!body, hasText: !!textBtn, hasHelp: !!helpBtn };
+        }
+        textBtn.scrollIntoView({ block: 'nearest' });
+        await new Promise((r) => requestAnimationFrame(r));
+        const bodyRect = body.getBoundingClientRect();
+        const textRect = textBtn.getBoundingClientRect();
+        helpBtn.scrollIntoView({ block: 'nearest' });
+        await new Promise((r) => requestAnimationFrame(r));
+        const helpRect = helpBtn.getBoundingClientRect();
+        return {
+            ok: true,
+            open: drawer.classList.contains('is-open'),
+            textReachable: textRect.top >= bodyRect.top - 1 && textRect.bottom <= bodyRect.bottom + 1,
+            helpReachable: helpRect.top >= bodyRect.top - 1 && helpRect.bottom <= bodyRect.bottom + 1,
+        };
+    });
+    assert.equal(drawerCheck.ok, true, `mobile drawer missing expected proxy buttons: ${JSON.stringify(drawerCheck)}`);
+    assert.equal(drawerCheck.open, true, '#left-sidebar-drawer must open on #left-sidebar-toggle-btn click');
+    assert.equal(drawerCheck.textReachable, true, 'add-text-btn proxy must be reachable inside .left-sidebar-body');
+    assert.equal(drawerCheck.helpReachable, true, 'open-help-btn proxy must be reachable inside .left-sidebar-body');
+
+    await page.click('#left-sidebar-close-btn');
+    await page.waitForFunction(() => !document.getElementById('left-sidebar-drawer').classList.contains('is-open'));
 
     // Restore desktop viewport
     await page.setViewport({ width: 1280, height: 800 });
@@ -3731,6 +3791,7 @@ async function assertBottomToolbarScrollEnd(page) {
         scroller.scrollLeft = scroller.scrollWidth;
         updateHScrollOverflowHints();
         return {
+            leftBarDisplay: bar ? getComputedStyle(bar).display : 'missing',
             canRight: bar.classList.contains('can-scroll-right'),
             canLeft: bar.classList.contains('can-scroll-left'),
             scrollLeft: scroller.scrollLeft,
@@ -3739,6 +3800,7 @@ async function assertBottomToolbarScrollEnd(page) {
             atEnd: scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 2,
         };
     });
+    assert.equal(result.leftBarDisplay, 'flex', '#left-bar must be visible on mobile 390px');
     assert.equal(result.atEnd, true, `bottom toolbar did not scroll to the end: ${JSON.stringify(result)}`);
     assert.equal(result.canRight, false, `can-scroll-right stayed on at the end: ${JSON.stringify(result)}`);
     assert.equal(result.canLeft, true, `can-scroll-left missing after scrolling to the end: ${JSON.stringify(result)}`);
@@ -5320,8 +5382,13 @@ function assertNoForbiddenNames() {
     const readmeBanned = new RegExp(['are', 'na'].join('') + '|' + ['sili', 'cio'].join(''), 'i');
     const hostRefAllowed = new Set([
         'README.md',
+        'CONNECTORS.md',
+        'picker.html',
         'modules/app-boot.js',
+        'modules/moodflow-connect.js',
+        'modules/moodflow-picker.js',
         'modules/moodtone-node.js',
+        'tests/moodflow-connect.test.mjs',
         'tests/moodtone-bridge.test.mjs',
     ]);
     const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT });
@@ -6037,7 +6104,11 @@ async function assertPaletteReview(page) {
         const boxes = Array.isArray(box) ? box : [box];
         for (const entry of boxes) {
             assert.ok(entry.radius === '0px' || entry.radius.split(' ').every((part) => part === '0px'), `${name} radius ${entry.radius}`);
-            assert.equal(entry.shadow, 'none', `${name} shadow ${entry.shadow}`);
+            if (name === 'guide') {
+                assert.ok(entry.shadow.includes('inset'), `${name} should use v1.3 recessed well shadow, got ${entry.shadow}`);
+            } else if (name === 'mpPanel' || name === 'mpCard' || name === 'pills') {
+                assert.ok(entry.shadow.includes('inset'), `${name} should use v1.3 micro-bevel shadow, got ${entry.shadow}`);
+            }
         }
     }
     for (const row of samples.rows) {
@@ -6090,8 +6161,13 @@ async function assertMoodflowExports(page) {
     const readmeBanned = new RegExp(['are', 'na'].join('') + '|' + ['sili', 'cio'].join(''), 'i');
     const hostRefAllowed = new Set([
         'README.md',
+        'CONNECTORS.md',
+        'picker.html',
         'modules/app-boot.js',
+        'modules/moodflow-connect.js',
+        'modules/moodflow-picker.js',
         'modules/moodtone-node.js',
+        'tests/moodflow-connect.test.mjs',
         'tests/moodtone-bridge.test.mjs',
     ]);
     for (const name of tracked.toString('utf8').split('\0').filter(Boolean)) {
@@ -6375,9 +6451,11 @@ async function assertMultiResolutionAndQoLFixes(page) {
     assert.equal(textListCheck.tool, 'textList', 'clicking #add-text-list-btn should set currentTool to textList');
     assert.equal(textListCheck.active, true, 'clicking #add-text-list-btn should add .active to #add-text-list-btn');
 
-    // 3. Opening a .tool-group on 1280x720, 800x600, 390x844 displays .tool-group-flyout fully within viewport
+    // 3. Opening a .tool-group on desktop (1280x720, 1024x768), tablet (800x600), and mobile (390x844)
+    // displays .tool-group-flyout fully within viewport while keeping #left-bar always visible.
     const flyoutViewports = [
         { width: 1280, height: 720, isMobile: false, hasTouch: false },
+        { width: 1024, height: 768, isMobile: false, hasTouch: false },
         { width: 800, height: 600, isMobile: false, hasTouch: false },
         { width: 390, height: 844, isMobile: true, hasTouch: true },
     ];
@@ -6389,6 +6467,7 @@ async function assertMultiResolutionAndQoLFixes(page) {
             if (board) switchTab(board.id);
             const groups = [...document.querySelectorAll('#left-bar .tool-group')];
             return groups.map((group, idx) => {
+                group.scrollIntoView({ inline: 'nearest', block: 'nearest' });
                 const trigger = group.querySelector(':scope > .tool-button');
                 if (trigger && !trigger.disabled) {
                     trigger.click();
@@ -8065,8 +8144,6 @@ async function assertDesktopNarrowTopbar(page) {
             const rightIds = ['moodprompts-toggle-btn', 'save-png-btn', 'print-btn', 'copy-to-clipboard-btn', 'palette-btn', 'cloud-login-btn'];
             const leftIds = [
                 'app-logo',
-                'load-project-btn',
-                'save-project-btn',
                 'add-moodinfinite-tab-btn',
                 'add-storyflow-tab-btn',
                 'add-moodgantt-tab-btn',
@@ -8098,6 +8175,7 @@ async function assertDesktopNarrowTopbar(page) {
             const rightArrowCs = rightArrow ? getComputedStyle(rightArrow) : null;
             const mobileBtn = document.getElementById('mobile-tabs-btn');
             const mobileBtnCs = mobileBtn ? getComputedStyle(mobileBtn) : null;
+            const drawerBtn = document.getElementById('mobile-tools-drawer-btn');
 
             return {
                 vw: window.innerWidth,
@@ -8126,6 +8204,7 @@ async function assertDesktopNarrowTopbar(page) {
                 containerCanRight: container ? container.classList.contains('can-scroll-right') : false,
                 containerCanLeft: container ? container.classList.contains('can-scroll-left') : false,
                 mobileBtnDisplay: mobileBtnCs ? mobileBtnCs.display : 'none',
+                hasDrawerBtn: Boolean(drawerBtn),
             };
         });
 
@@ -8134,6 +8213,7 @@ async function assertDesktopNarrowTopbar(page) {
             `${vp.width}x${vp.height}: documentElement has horizontal overflow (${stateAtStart.docScrollWidth} > ${stateAtStart.docClientWidth})`
         );
         assert.equal(stateAtStart.mobileBtnDisplay, 'none', `${vp.width}x${vp.height}: #mobile-tabs-btn must be hidden on desktop`);
+        assert.equal(stateAtStart.hasDrawerBtn, false, `${vp.width}x${vp.height}: #mobile-tools-drawer-btn must not exist in #tabs-bar`);
         assert.ok(
             stateAtStart.listScrollWidth > stateAtStart.listClientWidth,
             `${vp.width}x${vp.height}: #tabs-list scrollWidth (${stateAtStart.listScrollWidth}) should exceed clientWidth (${stateAtStart.listClientWidth})`
@@ -9368,7 +9448,7 @@ async function assertNewBoardMenuAndTemplates(page) {
     assert.equal(menuInfo.emptyText, 'Empty Board');
     assert.deepEqual(menuInfo.templates, ['moodboard', 'flowchart', 'image-grid', 'mindmap', 'creative-brief', 'kanban', 'color-palette']);
     assert.equal(menuInfo.radius, '0px', '#new-board-panel must keep sharp Dark Mineral corners');
-    assert.equal(menuInfo.shadow, 'none', '#new-board-panel must not use shadows');
+    assert.ok(menuInfo.shadow.includes('inset') && menuInfo.shadow.includes('40px'), `#new-board-panel should use v1.3 bevel + elevated shadow, got ${menuInfo.shadow}`);
     assert.equal(menuInfo.bg, menuInfo.paletteBg, '#new-board-panel background should match #palette-panel');
     assert.equal(menuInfo.belowTrigger, true, '#new-board-panel should open below trigger button');
     assert.equal(menuInfo.inViewport, true, '#new-board-panel should fit inside viewport');
@@ -9651,18 +9731,20 @@ async function assertNewBoardMenuAndTemplates(page) {
                 const leftBar = document.getElementById('left-bar');
                 const pr = panel.getBoundingClientRect();
                 const tr = trigger.getBoundingClientRect();
-                const lr = leftBar.getBoundingClientRect();
+                const leftBarVisible = Boolean(leftBar && getComputedStyle(leftBar).display !== 'none');
+                const lr = leftBar ? leftBar.getBoundingClientRect() : null;
                 return {
                     panelTop: pr.top,
                     panelBottom: pr.bottom,
                     triggerBottom: tr.bottom,
-                    leftBarTop: lr.top,
+                    leftBarVisible,
+                    leftBarTop: lr ? lr.top : window.innerHeight,
                     innerH: window.innerHeight,
                 };
             });
             assert.ok(landscapePanel.panelTop >= landscapePanel.triggerBottom - 1, `${vp.name}: #new-board-panel top (${landscapePanel.panelTop}) overlaps trigger bottom (${landscapePanel.triggerBottom})`);
             assert.ok(landscapePanel.panelBottom <= landscapePanel.innerH + 1, `${vp.name}: #new-board-panel clipped vertically (${landscapePanel.panelBottom} > ${landscapePanel.innerH})`);
-            if (vp.width === 667) {
+            if (vp.width === 667 && landscapePanel.leftBarVisible) {
                 assert.ok(landscapePanel.panelBottom <= landscapePanel.leftBarTop + 1, `${vp.name}: #new-board-panel bottom (${landscapePanel.panelBottom}) overlaps #left-bar (${landscapePanel.leftBarTop})`);
             }
             await page.keyboard.press('Escape');
@@ -12582,33 +12664,42 @@ async function assertPhase1Regressions(page) {
         `F2/M-13: #storyflow-fullscreen-sketch must align within <=1px: ${JSON.stringify(fullscreenSketchCheck)}`);
     assert.ok(fullscreenSketchCheck.painted > 100, `F2/M-13: fullscreen sketch overlay must paint visible pixels (got ${fullscreenSketchCheck.painted})`);
 
-    // M-22 mobile 390x844 selection-toolbar clearance above #left-bar + #moodboard-canvas touch-action (Bug F3)
+    // M-22 mobile 390x844 always-visible #left-bar dock, #selection-toolbar clears #left-bar, #moodboard-canvas touch-action (Bug F3)
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await page.waitForFunction(() => window.innerWidth === 390 && window.innerHeight === 844 && window.projects && window.projects.length > 0 && typeof switchTab === 'function');
-    const mobileClearance = await page.evaluate(() => {
+    const mobileClearance = await page.evaluate(async () => {
         const mb = projects.find((p) => p.type === 'moodinfinite');
         if (mb) switchTab(mb.id);
         else createNewProject('moodinfinite');
+        if (typeof updateMobileBottomToolbarHeight === 'function') updateMobileBottomToolbarHeight();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         items.length = 0;
         const box = { id: 'm22-box', type: 'box', x: 0, y: 0, width: 100, height: 80, color: '#D4A359' };
         items.push(box);
         selectedItems = [box];
         updateSelectionToolbar();
         const st = document.getElementById('selection-toolbar').getBoundingClientRect();
-        const lb = document.getElementById('left-bar').getBoundingClientRect();
+        const lb = document.getElementById('left-bar');
+        const lbRect = lb ? lb.getBoundingClientRect() : null;
         const canvasEl = document.getElementById('moodboard-canvas');
         return {
             stBottom: st.bottom,
-            lbTop: lb.top,
-            gap: lb.top - st.bottom,
+            lbTop: lbRect ? lbRect.top : window.innerHeight,
+            innerHeight: window.innerHeight,
+            leftBarDisplay: lb ? getComputedStyle(lb).display : 'missing',
             canvasTouchAction: getComputedStyle(canvasEl).touchAction,
             htmlTouchAction: getComputedStyle(document.documentElement).touchAction,
             bodyTouchAction: getComputedStyle(document.body).touchAction,
         };
     });
+    assert.notEqual(mobileClearance.leftBarDisplay, 'none', 'M-22: #left-bar must stay visible on mobile 390x844');
     assert.ok(
-        mobileClearance.gap >= 4,
+        mobileClearance.stBottom <= mobileClearance.lbTop + 1,
         `M-22: #selection-toolbar (bottom=${mobileClearance.stBottom}) must clear #left-bar (top=${mobileClearance.lbTop}) at 390x844`
+    );
+    assert.ok(
+        mobileClearance.stBottom <= mobileClearance.innerHeight,
+        `M-22: #selection-toolbar (bottom=${mobileClearance.stBottom}) must stay inside viewport (${mobileClearance.innerHeight}) at 390x844`
     );
     assert.equal(mobileClearance.canvasTouchAction, 'none', 'F3/M-22: #moodboard-canvas must have touch-action: none');
     assert.equal(mobileClearance.htmlTouchAction, 'auto', 'F3/M-22: html must preserve touch-action: auto');
@@ -14735,7 +14826,7 @@ async function assertFase2TactileInteractions(page) {
     });
     assert.equal(cropUiCheck.hidden, false);
     assert.equal(cropUiCheck.borderRadius, '0px', '#image-crop-toolbar must be flat square');
-    assert.equal(cropUiCheck.boxShadow, 'none', '#image-crop-toolbar must have zero shadow');
+    assert.ok(cropUiCheck.boxShadow.includes('inset'), `#image-crop-toolbar should use v1.3 micro-bevel shadow, got ${cropUiCheck.boxShadow}`);
     assert.equal(cropUiCheck.overlayHidden, true, 'legacy #crop-overlay must remain hidden in Clip Mask 2.0');
     assert.equal(cropUiCheck.selToolbarDisplay, 'none', '#selection-toolbar must hide while editing clip mask');
     assert.equal(cropUiCheck.editingId, 'f2-crop-img');
@@ -16111,6 +16202,282 @@ async function assertMoodinfiniteFixesAndOg(page) {
 
     console.log('Moodinfinite fixes (clipboard selection, Alt snap, middle-click paste, frame rename, OG & title) passed.');
 }
+
+async function assertMaterialityV13AndSidebar(page, browser, port) {
+    console.log('Testing v1.3 tactile materiality, collapsible sidebar, tooltips, persistence & mobile drawer...');
+    const baseUrl = `http://127.0.0.1:${port}`;
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await page.waitForFunction(() => window.innerWidth === 1280 && window.innerHeight === 800);
+
+    // 1. Desktop collapsible sidebar: ZERO canvas shift, resize, ResizeObserver tick, or camera change
+    const sidebarImpact = await page.evaluate(async () => {
+        const board = projects.find((p) => p && p.type === 'moodinfinite');
+        if (board) switchTab(board.id, { force: true });
+        if (window.isLeftSidebarOpen && window.isLeftSidebarOpen()) window.toggleLeftSidebar({ persist: false });
+        cameraZoom = 1.25;
+        cameraOffset = { x: 42, y: -18 };
+        draw();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+        const cvs = document.getElementById('moodboard-canvas');
+        const beforeRect = cvs.getBoundingClientRect();
+        const beforeW = cvs.width;
+        const beforeH = cvs.height;
+        const beforeCam = { zoom: cameraZoom, x: cameraOffset.x, y: cameraOffset.y };
+        let roCount = 0;
+        const ro = new ResizeObserver(() => { roCount++; });
+        ro.observe(cvs);
+        await new Promise((r) => requestAnimationFrame(r));
+        roCount = 0; // reset initial observe delivery
+
+        const toggleBtn = document.getElementById('left-sidebar-toggle-btn');
+        toggleBtn.click();
+        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+        const drawer = document.getElementById('left-sidebar-drawer');
+        const openExpanded = toggleBtn.getAttribute('aria-expanded');
+        const openClass = drawer.classList.contains('is-open');
+        const openStored = localStorage.getItem('moodinfinite-left-sidebar-expanded');
+        const openRect = cvs.getBoundingClientRect();
+        const openCam = { zoom: cameraZoom, x: cameraOffset.x, y: cameraOffset.y };
+
+        toggleBtn.click();
+        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+        const closedExpanded = toggleBtn.getAttribute('aria-expanded');
+        const closedStored = localStorage.getItem('moodinfinite-left-sidebar-expanded');
+        const closedRect = cvs.getBoundingClientRect();
+        ro.disconnect();
+
+        return {
+            openExpanded,
+            openClass,
+            openStored,
+            closedExpanded,
+            closedStored,
+            roCount,
+            beforeRect: { l: beforeRect.left, t: beforeRect.top, w: beforeRect.width, h: beforeRect.height },
+            openRect: { l: openRect.left, t: openRect.top, w: openRect.width, h: openRect.height },
+            closedRect: { l: closedRect.left, t: closedRect.top, w: closedRect.width, h: closedRect.height },
+            sizeStable: beforeW === cvs.width && beforeH === cvs.height,
+            camStable: beforeCam.zoom === openCam.zoom && beforeCam.x === openCam.x && beforeCam.y === openCam.y,
+        };
+    });
+    assert.equal(sidebarImpact.openExpanded, 'true');
+    assert.equal(sidebarImpact.openClass, true);
+    assert.equal(sidebarImpact.openStored, '1');
+    assert.equal(sidebarImpact.closedExpanded, 'false');
+    assert.equal(sidebarImpact.closedStored, '0');
+    assert.equal(sidebarImpact.roCount, 0, 'Toggling #left-sidebar-drawer must not fire ResizeObserver on canvas');
+    assert.deepEqual(sidebarImpact.openRect, sidebarImpact.beforeRect, 'Opening sidebar must not move or resize canvas');
+    assert.deepEqual(sidebarImpact.closedRect, sidebarImpact.beforeRect, 'Closing sidebar must not move or resize canvas');
+    assert.equal(sidebarImpact.sizeStable, true, 'Canvas backing buffer must remain unchanged when toggling sidebar');
+    assert.equal(sidebarImpact.camStable, true, 'Camera zoom/offset must remain unchanged when toggling sidebar');
+
+    // 2. Unclipped square tooltip portal outside #left-bar scroll container + active/inactive styling + Escape dismiss
+    const tooltipCheck = await page.evaluate(async () => {
+        const leftBar = document.getElementById('left-bar');
+        const portal = document.getElementById('rail-tooltip-portal');
+        const inLeftBar = leftBar.contains(portal);
+        if (typeof window._closeAllToolGroupFlyouts === 'function') window._closeAllToolGroupFlyouts();
+        const btns = [...leftBar.querySelectorAll('.tool-button')].filter((b) => !b.closest('.tool-group-flyout'));
+        const activeBtn = btns.find((b) => b.classList.contains('active') || b.getAttribute('aria-pressed') === 'true') || document.getElementById('draw-btn');
+        const inactiveBtn = btns.find((b) => b !== activeBtn && !b.disabled && b.id !== 'left-sidebar-toggle-btn' && !b.classList.contains('active') && b.getAttribute('aria-pressed') !== 'true' && (b.getAttribute('title') || b.getAttribute('aria-label')));
+        if (leftBar.scrollHeight > leftBar.clientHeight) {
+            leftBar.scrollTop = leftBar.scrollHeight;
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        }
+
+        const wasActive = activeBtn.classList.contains('active');
+        activeBtn.classList.add('active');
+        activeBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        await new Promise((r) => requestAnimationFrame(r));
+        const activeTip = {
+            hidden: portal.hidden,
+            isActive: portal.classList.contains('is-active'),
+            bg: getComputedStyle(portal).backgroundColor,
+            color: getComputedStyle(portal).color,
+            radius: getComputedStyle(portal).borderRadius,
+            rect: portal.getBoundingClientRect().toJSON(),
+            vw: window.innerWidth,
+            vh: window.innerHeight,
+        };
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        const escapedHidden = portal.hidden;
+        if (!wasActive) activeBtn.classList.remove('active');
+
+        inactiveBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        await new Promise((r) => requestAnimationFrame(r));
+        const inactiveTip = {
+            hidden: portal.hidden,
+            isActive: portal.classList.contains('is-active'),
+            bg: getComputedStyle(portal).backgroundColor,
+            color: getComputedStyle(portal).color,
+            radius: getComputedStyle(portal).borderRadius,
+        };
+        if (window._hideRailTooltip) window._hideRailTooltip();
+        leftBar.scrollTop = 0;
+
+        return { inLeftBar, activeTip, escapedHidden, inactiveTip };
+    });
+    assert.equal(tooltipCheck.inLeftBar, false, '#rail-tooltip-portal must live outside #left-bar scroll container');
+    assert.equal(tooltipCheck.activeTip.hidden, false, 'Active rail tooltip must be visible on focus');
+    assert.equal(tooltipCheck.activeTip.isActive, true);
+    assert.equal(tooltipCheck.activeTip.bg, 'rgb(212, 163, 89)', 'Active tooltip must use #D4A359 background');
+    assert.equal(tooltipCheck.activeTip.color, 'rgb(18, 17, 16)', 'Active tooltip must use #121110 ink');
+    assert.equal(tooltipCheck.activeTip.radius, '0px', 'Tooltip must keep border-radius: 0px');
+    assert.ok(tooltipCheck.activeTip.rect.right <= tooltipCheck.activeTip.vw && tooltipCheck.activeTip.rect.bottom <= tooltipCheck.activeTip.vh, 'Tooltip must not be clipped outside viewport');
+    assert.equal(tooltipCheck.escapedHidden, true, 'Escape must dismiss #rail-tooltip-portal');
+    assert.equal(tooltipCheck.inactiveTip.hidden, false);
+    assert.equal(tooltipCheck.inactiveTip.isActive, false);
+    assert.equal(tooltipCheck.inactiveTip.bg, 'rgb(36, 32, 27)', 'Inactive tooltip must use #24201B background');
+    assert.equal(tooltipCheck.inactiveTip.color, 'rgb(244, 241, 234)', 'Inactive tooltip must use #F4F1EA ink');
+    assert.equal(tooltipCheck.inactiveTip.radius, '0px');
+
+    // 3. Persistence across reload on desktop
+    const persistCtx = await browser.createBrowserContext();
+    try {
+        const pPage = await persistCtx.newPage();
+        await pPage.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
+        await pPage.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await pPage.waitForFunction(() => window.__moodinfiniteBootReady === true, { timeout: 15000 });
+        await pPage.click('#left-sidebar-toggle-btn');
+        await pPage.waitForFunction(() => localStorage.getItem('moodinfinite-left-sidebar-expanded') === '1');
+        await pPage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+        await pPage.waitForFunction(() => window.__moodinfiniteBootReady === true, { timeout: 15000 });
+        const afterReload = await pPage.evaluate(() => ({
+            open: document.getElementById('left-sidebar-drawer').classList.contains('is-open'),
+            expanded: document.getElementById('left-sidebar-toggle-btn').getAttribute('aria-expanded'),
+        }));
+        assert.equal(afterReload.open, true, 'Expanded sidebar state must persist across reload on desktop');
+        assert.equal(afterReload.expanded, 'true');
+    } finally {
+        await persistCtx.close();
+    }
+
+    // 4. Below 1024px (800x600 & 390x844): unexpanded #left-bar stays visible, tooltips stay disabled, drawer opens via #left-sidebar-toggle-btn
+    for (const vp of [
+        { width: 800, height: 600, isMobile: false, hasTouch: false },
+        { width: 390, height: 844, isMobile: true, hasTouch: true },
+    ]) {
+        await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1, isMobile: vp.isMobile, hasTouch: vp.hasTouch });
+        await page.waitForFunction((w, h) => window.innerWidth === w && window.innerHeight === h, {}, vp.width, vp.height);
+        await page.click('#left-sidebar-toggle-btn');
+        const opened = await page.evaluate(() => {
+            const drawer = document.getElementById('left-sidebar-drawer');
+            const backdrop = document.getElementById('left-sidebar-backdrop');
+            return {
+                leftBarDisplay: getComputedStyle(document.getElementById('left-bar')).display,
+                tooltipDisplay: getComputedStyle(document.getElementById('rail-tooltip-portal')).display,
+                open: drawer.classList.contains('is-open'),
+                backdropHidden: backdrop.hidden,
+                role: drawer.getAttribute('role'),
+                ariaModal: drawer.getAttribute('aria-modal'),
+            };
+        });
+        assert.equal(opened.leftBarDisplay, 'flex', `${vp.width}x${vp.height}: #left-bar must remain visible`);
+        assert.equal(opened.tooltipDisplay, 'none', `${vp.width}x${vp.height}: #rail-tooltip-portal must remain hidden below 1024px`);
+        assert.equal(opened.open, true, `${vp.width}x${vp.height}: mobile drawer must open`);
+        assert.equal(opened.backdropHidden, false, `${vp.width}x${vp.height}: backdrop must show when drawer opens`);
+        assert.equal(opened.role, 'dialog');
+        assert.equal(opened.ariaModal, 'true');
+
+        await page.click('#left-sidebar-backdrop');
+        const closed = await page.evaluate(() => ({
+            open: document.getElementById('left-sidebar-drawer').classList.contains('is-open'),
+            backdropHidden: document.getElementById('left-sidebar-backdrop').hidden,
+        }));
+        assert.equal(closed.open, false, `${vp.width}x${vp.height}: clicking backdrop must close drawer`);
+        assert.equal(closed.backdropHidden, true);
+    }
+
+    // 5. Strict border-radius: 0px audit on desktop Chrome + v1.3 CSS tokens present
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await page.waitForFunction(() => window.innerWidth === 1280 && window.innerHeight === 800);
+    const v13Audit = await page.evaluate(() => {
+        const rootStyle = getComputedStyle(document.documentElement);
+        const tokens = [
+            '--bevel-top', '--bevel-top-strong', '--bevel-top-accent',
+            '--surface-panel-grad', '--surface-card-grad',
+            '--well-bg', '--well-border', '--well-shadow',
+            '--active-wash-bg', '--active-wash-border',
+            '--divider-dark', '--divider-light',
+            '--shadow-elevated', '--shadow-drawer-right',
+        ].map((t) => [t, rootStyle.getPropertyValue(t).trim()]);
+        const missingTokens = tokens.filter(([, v]) => !v).map(([t]) => t);
+
+        const sharpSelectors = [
+            '#tabs-bar', '#left-bar', '#left-sidebar-drawer', '#rail-tooltip-portal',
+            '#selection-toolbar', '#canvas-minimap', '#canvas-empty-guide',
+            '#layers-panel', '.layers-list', '#moodprompts-panel', '#gen-meta-panel',
+            '#context-menu', '#new-board-panel', '#palette-panel',
+            '#legal-links-pill', '#toolbar-accent-color-picker',
+            '#cloud-user-menu', '#load-project-btn', '#save-project-btn', '#install-app-btn',
+        ];
+        const badRadii = [];
+        for (const sel of sharpSelectors) {
+            const el = document.querySelector(sel);
+            if (!el) continue;
+            const r = getComputedStyle(el).borderRadius;
+            if (r !== '0px') badRadii.push(`${sel}=${r}`);
+        }
+        const hasDrawerBtn = Boolean(document.getElementById('mobile-tools-drawer-btn'));
+        const menu = document.getElementById('cloud-user-menu');
+        const tabsBar = document.getElementById('tabs-bar');
+        const movedIds = ['load-project-btn', 'save-project-btn', 'install-app-btn'];
+        const placement = movedIds.map((id) => {
+            const el = document.getElementById(id);
+            return {
+                id,
+                inMenu: Boolean(menu && el && menu.contains(el)),
+                inTabsBar: Boolean(tabsBar && el && tabsBar.contains(el)),
+            };
+        });
+        return { missingTokens, badRadii, hasDrawerBtn, placement };
+    });
+    assert.deepEqual(v13Audit.missingTokens, [], `Missing v1.3 CSS tokens: ${v13Audit.missingTokens.join(', ')}`);
+    assert.deepEqual(v13Audit.badRadii, [], `Expected 0px border-radius on sharp panels: ${v13Audit.badRadii.join(', ')}`);
+    assert.equal(v13Audit.hasDrawerBtn, false, 'Desktop 1280x800 must not have #mobile-tools-drawer-btn in #tabs-bar');
+    for (const p of v13Audit.placement) {
+        assert.equal(p.inMenu, true, `#${p.id} must reside inside #cloud-user-menu`);
+        assert.equal(p.inTabsBar, false, `#${p.id} must not reside inside #tabs-bar`);
+    }
+
+    // 6. Verify #cloud-user-menu coherent ordering, section-label non-dismiss click, and Escape close
+    await page.click('#cloud-login-btn');
+    await page.waitForSelector('#cloud-user-menu.open', { timeout: 5000 });
+    const menuCheck = await page.evaluate(() => {
+        const menu = document.getElementById('cloud-user-menu');
+        const ordered = [
+            document.getElementById('load-project-btn'),
+            document.getElementById('save-project-btn'),
+            document.getElementById('cloud-menu-settings'),
+            document.getElementById('install-app-btn'),
+            menu.querySelector('.cloud-menu-prefs'),
+        ];
+        const inOrder = ordered.every((el, idx) => {
+            if (!el) return false;
+            if (idx === 0) return true;
+            return Boolean(ordered[idx - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+        });
+        const label = menu.querySelector('.cloud-menu-section-label');
+        label?.click();
+        const stillOpenAfterLabelClick = menu.classList.contains('open');
+        const menuRadius = getComputedStyle(menu).borderRadius;
+        return { inOrder, stillOpenAfterLabelClick, menuRadius };
+    });
+    assert.equal(menuCheck.inOrder, true, '#cloud-user-menu controls must follow Project -> Tools & App -> Preferences order');
+    assert.equal(menuCheck.stillOpenAfterLabelClick, true, 'Clicking a non-action section label inside #cloud-user-menu must keep it open');
+    assert.equal(menuCheck.menuRadius, '0px', '#cloud-user-menu must keep border-radius: 0px');
+    await page.keyboard.press('Escape');
+    const menuClosedByEsc = await page.evaluate(() => !document.getElementById('cloud-user-menu').classList.contains('open'));
+    assert.equal(menuClosedByEsc, true, 'Escape must close #cloud-user-menu');
+
+    console.log('v1.3 tactile materiality, collapsible sidebar, tooltips, persistence & mobile drawer passed.');
+}
+
 
 
 

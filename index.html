@@ -46,7 +46,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Outfit:wght@400;600;700;800;900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@400;600;700;800;900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap"
         rel="stylesheet">
 
     <link rel="stylesheet" href="styles/base.css">
@@ -85,19 +85,7 @@
             <img src="fav_icon_alternative.png"
                 alt="Moodinfinite Logo" style="width: 24px; height: 24px;">
         </div>
-        <button id="install-app-btn" type="button" class="tab-add-btn pwa-install-btn" title="Install Moodinfinite" aria-label="Install Moodinfinite" data-i18n-title="installApp" data-i18n-aria-label="installApp" hidden>
-            <iconify-icon icon="lucide:smartphone" width="20" height="20" aria-hidden="true"></iconify-icon>
-        </button>
-        <span id="pwa-install-status" class="gen-meta-visually-hidden" role="status" aria-live="polite"></span>
-        <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
-
-        <button id="load-project-btn" title="Open Project (Ctrl+O)" aria-label="Open Project (Ctrl+O)" data-i18n-title="openProject" data-i18n-aria-label="openProject" class="tab-add-btn">
-            <iconify-icon icon="lucide:folder-open" width="20" height="20"></iconify-icon>
-        </button>
-        <button id="save-project-btn" title="Save Project (Ctrl+S)" aria-label="Save Project (Ctrl+S)" data-i18n-title="saveProject" data-i18n-aria-label="saveProject" class="tab-add-btn">
-            <iconify-icon icon="lucide:save" width="20" height="20"></iconify-icon>
-        </button>
-        <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
+        <div class="tabs-bar-sep divider-bevel-v" aria-hidden="true"></div>
 
         <button id="add-moodinfinite-tab-btn" class="tab-add-btn" title="New Moodinfinite Board" aria-label="New Moodinfinite Board" data-i18n-title="newMoodinfinite" data-i18n-aria-label="newMoodinfinite" aria-haspopup="menu" aria-expanded="false" aria-controls="new-board-panel">
             <iconify-icon icon="lucide:image" width="22" height="22"></iconify-icon>
@@ -112,7 +100,7 @@
             <iconify-icon icon="lucide:folder-plus" width="20" height="20" aria-hidden="true"></iconify-icon>
         </button>
 
-        <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
+        <div class="tabs-bar-sep divider-bevel-v" aria-hidden="true"></div>
 
         <button id="undo-btn" class="tab-add-btn" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)" data-i18n-title="undo" data-i18n-aria-label="undo">
             <iconify-icon icon="lucide:undo-2" width="20" height="20"></iconify-icon>
@@ -121,7 +109,7 @@
             <iconify-icon icon="lucide:redo-2" width="20" height="20"></iconify-icon>
         </button>
 
-        <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
+        <div class="tabs-bar-sep divider-bevel-v" aria-hidden="true"></div>
 
         <div class="tabs-list-container">
             <div id="scroll-left-indicator" class="scroll-indicator left" role="button" tabindex="0" title="Scroll tabs left" aria-label="Scroll tabs left" data-i18n-title="scrollTabsLeft" data-i18n-aria-label="scrollTabsLeft">
@@ -170,7 +158,7 @@
             </button>
 
             <!-- Cloud Sync separator -->
-            <div style="width: 1px; background-color: var(--border-color); margin: 8px 4px; align-self: stretch;"></div>
+            <div class="tabs-bar-sep divider-bevel-v" aria-hidden="true"></div>
 
             <!-- Share Board button -->
             <button id="share-board-btn" type="button" class="tab-add-btn share-board-btn" title="Share Board" aria-label="Share Board" data-i18n-title="shareBoard" data-i18n-aria-label="shareBoard">
@@ -419,6 +407,10 @@
             </form>
             <div id="share-comment-thread" class="share-comment-popover" role="dialog" aria-label="Comment thread" data-i18n-aria-label="commentThreadAria" hidden></div>
             <div id="left-bar" role="toolbar" aria-orientation="vertical" aria-label="Canvas tools" data-i18n-aria-label="canvasTools">
+                <button id="left-sidebar-toggle-btn" type="button" class="tool-button left-sidebar-toggle-btn" title="Expand tools sidebar (\)" aria-label="Expand tools sidebar (\)" data-i18n-title="expandSidebar" data-i18n-aria-label="expandSidebar" aria-expanded="false" aria-controls="left-sidebar-drawer">
+                    <iconify-icon icon="lucide:panel-left-open" width="20" height="20" aria-hidden="true"></iconify-icon>
+                </button>
+                <div class="separator divider-bevel" aria-hidden="true"></div>
                 <div class="h-scroll-track">
                 <div id="toolbar-color-picker-container"><input type="color" id="toolbar-accent-color-picker"
                         class="color-picker-input" title="Accent Color" aria-label="Accent Color" data-i18n-title="accentColor" data-i18n-aria-label="accentColor"></div>
@@ -447,7 +439,7 @@
                     </div>
                 </div>
 
-                <div class="separator"></div>
+                <div class="separator divider-bevel" aria-hidden="true"></div>
                 <button id="add-image-btn" title="Add Image (I)" aria-label="Add Image (I)" data-i18n-title="uploadImageTool" data-i18n-aria-label="uploadImageTool" class="tool-button">
                     <iconify-icon icon="lucide:image" width="20" height="20"></iconify-icon>
                 </button>
@@ -469,7 +461,7 @@
                         </button>
                     </div>
                 </div>
-                <div class="separator"></div>
+                <div class="separator divider-bevel" aria-hidden="true"></div>
 
                 <button id="draw-btn" title="Draw (D)" aria-label="Draw (D)" data-i18n-title="drawTool" data-i18n-aria-label="drawTool" class="tool-button">
                     <iconify-icon icon="lucide:pencil" width="20" height="20"></iconify-icon>
@@ -535,7 +527,7 @@
                     </div>
                 </div>
 
-                <div class="separator"></div>
+                <div class="separator divider-bevel" aria-hidden="true"></div>
 
                 <!-- Arrange Tools Group -->
                 <div class="tool-group">
@@ -650,13 +642,190 @@
                         </button>
                     </div>
                 </div>
-                <div class="separator"></div>
+                <div class="separator divider-bevel" aria-hidden="true"></div>
 
                 <button id="open-help-btn" title="Help &amp; Shortcuts (?)" aria-label="Help &amp; Shortcuts (?)" data-i18n-title="helpShortcuts" data-i18n-aria-label="helpShortcuts" class="tool-button">
                     <iconify-icon icon="lucide:info" width="20" height="20"></iconify-icon>
                 </button>
                 </div>
             </div>
+            <div id="left-sidebar-backdrop" class="left-sidebar-backdrop" hidden></div>
+            <aside id="left-sidebar-drawer" class="left-sidebar-drawer" aria-label="Tools sidebar" data-i18n-aria-label="toolsSidebar" aria-hidden="true" inert>
+                <div class="left-sidebar-header">
+                    <div class="left-sidebar-title-group">
+                        <span class="left-sidebar-kicker" data-i18n="toolsSidebarHeading">Tools</span>
+                        <kbd class="left-sidebar-shortcut-hint" aria-hidden="true">\</kbd>
+                    </div>
+                    <button id="left-sidebar-close-btn" type="button" class="left-sidebar-close-btn" title="Collapse tools sidebar (\)" aria-label="Collapse tools sidebar (\)" data-i18n-title="collapseSidebar" data-i18n-aria-label="collapseSidebar">
+                        <iconify-icon icon="lucide:panel-left-close" width="18" height="18" aria-hidden="true"></iconify-icon>
+                    </button>
+                </div>
+                <div class="left-sidebar-body">
+                    <section class="left-sidebar-section" aria-label="Color &amp; Pointer">
+                        <span class="left-sidebar-section-label" data-i18n="sidebarGroupColorPointer">Color &amp; Pointer</span>
+                        <div class="recessed-well left-sidebar-well">
+                            <label class="left-sidebar-color-row" for="sidebar-accent-color-picker">
+                                <span data-i18n="accentColor">Accent Color</span>
+                                <input type="color" id="sidebar-accent-color-picker" class="color-picker-input" value="#D4A359">
+                            </label>
+                            <button type="button" class="left-sidebar-btn" data-proxy-for="eyedropper-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:pipette" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Eyedropper</span></span>
+                                <kbd class="left-sidebar-btn-kbd">E</kbd>
+                            </button>
+                            <button type="button" class="left-sidebar-btn" data-proxy-for="add-moodtone-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:swatch-book" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Moodtone Palette</span></span>
+                                <kbd class="left-sidebar-btn-kbd">Shift+M</kbd>
+                            </button>
+                        </div>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="select-tool-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:mouse-pointer-2" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Select</span></span>
+                            <kbd class="left-sidebar-btn-kbd">A</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="hand-tool-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:hand" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Hand / Pan</span></span>
+                            <kbd class="left-sidebar-btn-kbd">Shift+H</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="laser-tool-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:flame" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Laser Pointer</span></span>
+                            <kbd class="left-sidebar-btn-kbd">Z</kbd>
+                        </button>
+                    </section>
+                    <div class="divider-bevel" aria-hidden="true"></div>
+
+                    <section class="left-sidebar-section" aria-label="Media &amp; AI">
+                        <span class="left-sidebar-section-label" data-i18n="sidebarGroupMedia">Media &amp; AI</span>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-image-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:image" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Image</span></span>
+                            <kbd class="left-sidebar-btn-kbd">I</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="ai-generate-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:sparkles" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Generate with AI</span></span>
+                            <kbd class="left-sidebar-btn-kbd">Shift+G</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-video-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:video" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Video</span></span>
+                            <kbd class="left-sidebar-btn-kbd">Shift+V</kbd>
+                        </button>
+                        <div class="left-sidebar-row-pair">
+                            <button type="button" class="left-sidebar-btn left-sidebar-btn--compact" data-proxy-for="video-play-all-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:play" width="16" height="16" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Play All</span></span>
+                            </button>
+                            <button type="button" class="left-sidebar-btn left-sidebar-btn--compact" data-proxy-for="video-pause-all-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:pause" width="16" height="16" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Pause All</span></span>
+                            </button>
+                        </div>
+                    </section>
+                    <div class="divider-bevel" aria-hidden="true"></div>
+
+                    <section class="left-sidebar-section" aria-label="Create &amp; Shapes">
+                        <span class="left-sidebar-section-label" data-i18n="sidebarGroupCreate">Create &amp; Shapes</span>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="draw-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:pencil" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Draw</span></span>
+                            <kbd class="left-sidebar-btn-kbd">D</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-text-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:type" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Text</span></span>
+                            <kbd class="left-sidebar-btn-kbd">T</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-comment-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:message-square" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Comment</span></span>
+                            <kbd class="left-sidebar-btn-kbd">N</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-link-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:link" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Link</span></span>
+                            <kbd class="left-sidebar-btn-kbd">K</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-text-list-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:list-todo" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Text List</span></span>
+                            <kbd class="left-sidebar-btn-kbd">L</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-arrow-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:arrow-up-right" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Arrow</span></span>
+                            <kbd class="left-sidebar-btn-kbd">Shift+A</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-box-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:square" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Box</span></span>
+                            <kbd class="left-sidebar-btn-kbd">B</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-circle-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:circle" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Circle</span></span>
+                            <kbd class="left-sidebar-btn-kbd">C</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-grid-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:grid-3x3" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Grid</span></span>
+                            <kbd class="left-sidebar-btn-kbd">Alt+G</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-counter-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:hash" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Counter</span></span>
+                            <kbd class="left-sidebar-btn-kbd">#</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-measure-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:ruler" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Measure</span></span>
+                            <kbd class="left-sidebar-btn-kbd">M</kbd>
+                        </button>
+                    </section>
+                    <div class="divider-bevel" aria-hidden="true"></div>
+
+                    <section class="left-sidebar-section" aria-label="Stage &amp; Arrange">
+                        <span class="left-sidebar-section-label" data-i18n="sidebarGroupStage">Stage &amp; Arrange</span>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="align-grid-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:layout-grid" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Grid</span></span>
+                            <kbd class="left-sidebar-btn-kbd">Ctrl+Shift+A</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="add-frame-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:frame" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Frame / Artboard</span></span>
+                            <kbd class="left-sidebar-btn-kbd">F</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="layers-toggle-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:layers" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Layers / Outliner</span></span>
+                            <kbd class="left-sidebar-btn-kbd">O</kbd>
+                        </button>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="presentation-mode-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:presentation" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Presentation Mode</span></span>
+                            <kbd class="left-sidebar-btn-kbd">Shift+P</kbd>
+                        </button>
+                    </section>
+                    <div class="divider-bevel" aria-hidden="true"></div>
+
+                    <section class="left-sidebar-section" aria-label="Productivity">
+                        <span class="left-sidebar-section-label" data-i18n="sidebarGroupProductivity">Productivity</span>
+                        <div class="recessed-well left-sidebar-well">
+                            <button type="button" class="left-sidebar-btn" data-proxy-for="add-portal-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:external-link" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Portal</span></span>
+                                <kbd class="left-sidebar-btn-kbd">W</kbd>
+                            </button>
+                            <button type="button" class="left-sidebar-btn" data-proxy-for="add-table-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:table-2" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Table</span></span>
+                                <kbd class="left-sidebar-btn-kbd">Shift+T</kbd>
+                            </button>
+                            <button type="button" class="left-sidebar-btn" data-proxy-for="add-pdf-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:file-text" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add PDF</span></span>
+                                <kbd class="left-sidebar-btn-kbd">U</kbd>
+                            </button>
+                            <button type="button" class="left-sidebar-btn" data-proxy-for="add-audio-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:mic" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Add Voice Note</span></span>
+                                <kbd class="left-sidebar-btn-kbd">Shift+R</kbd>
+                            </button>
+                            <button type="button" class="left-sidebar-btn" data-proxy-for="bookmarks-toggle-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:bookmark" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Camera Bookmarks</span></span>
+                                <kbd class="left-sidebar-btn-kbd">Shift+B</kbd>
+                            </button>
+                            <button type="button" class="left-sidebar-btn" data-proxy-for="snapshots-toggle-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:history" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Snapshots</span></span>
+                                <kbd class="left-sidebar-btn-kbd">Y</kbd>
+                            </button>
+                            <button type="button" class="left-sidebar-btn" data-proxy-for="share-comments-toggle-btn">
+                                <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:message-circle-plus" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Anchored Comments</span></span>
+                                <kbd class="left-sidebar-btn-kbd">Shift+K</kbd>
+                            </button>
+                        </div>
+                        <button type="button" class="left-sidebar-btn" data-proxy-for="open-help-btn">
+                            <span class="left-sidebar-btn-main"><iconify-icon icon="lucide:info" width="18" height="18" aria-hidden="true"></iconify-icon><span class="left-sidebar-btn-label">Help &amp; Shortcuts</span></span>
+                            <kbd class="left-sidebar-btn-kbd">?</kbd>
+                        </button>
+                    </section>
+                </div>
+            </aside>
             <div id="selection-toolbar">
                 <span id="selection-count-badge" class="selection-count-badge" style="display: none;"></span>
                 <div id="image-caption-container" style="display: none;">
@@ -844,7 +1013,7 @@
                     <iconify-icon icon="lucide:gantt-chart" width="16" height="16" aria-hidden="true"></iconify-icon>
                 </button>
                 <div class="storyflow-connector-wrap" id="storyflow-connector-wrap" hidden>
-                    <button id="storyflow-send-connector-btn" type="button" class="storyflow-icon-btn" title="Send to external tool" aria-label="Send to external tool" aria-haspopup="false" aria-expanded="false" aria-controls="storyflow-connectors-menu">
+                    <button id="storyflow-send-connector-btn" type="button" class="storyflow-icon-btn" title="Send to external tool" aria-label="Send to external tool" data-i18n-title="connectorSendMenu" data-i18n-aria-label="connectorSendMenu" aria-haspopup="false" aria-expanded="false" aria-controls="storyflow-connectors-menu">
                         <iconify-icon icon="lucide:send" width="16" height="16" aria-hidden="true"></iconify-icon>
                     </button>
                     <div id="storyflow-connectors-menu" class="storyflow-connectors-menu" role="menu" hidden></div>
@@ -1158,6 +1327,8 @@
     <input type="file" id="pdf-input" accept="application/pdf,.pdf" multiple style="display: none;">
     <input type="file" id="audio-input" accept="audio/*" multiple style="display: none;">
 
+    <span id="pwa-install-status" class="gen-meta-visually-hidden" role="status" aria-live="polite"></span>
+
     <!-- User account dropdown menu -->
     <div id="cloud-user-menu" class="cloud-user-menu is-logged-out" role="menu" aria-label="Account, Sign in &amp; Settings" data-i18n-aria-label="accountMenu">
         <div class="cloud-menu-profile">
@@ -1169,33 +1340,39 @@
             </div>
         </div>
         <button id="cloud-menu-signin" type="button" class="cloud-menu-item cloud-menu-item--primary cloud-menu-signed-out-only" role="menuitem">
-            <iconify-icon icon="lucide:log-in" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:log-in" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="signInDrive">Sign in to Google Drive</span>
         </button>
-        <div class="cloud-menu-divider"></div>
 
-        <button id="cloud-menu-save" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+S" aria-label="Save to Drive (Ctrl+Alt+S)" data-i18n-aria-label="cloudSaveShortcutAria" role="menuitem">
-            <iconify-icon icon="lucide:cloud-upload" width="16" height="16"></iconify-icon>
+        <div class="cloud-menu-divider divider-bevel" role="separator"></div>
+        <div class="cloud-menu-section-label" data-i18n="menuSectionProject" aria-hidden="true">Project</div>
+        <button id="load-project-btn" type="button" class="cloud-menu-item" title="Open Project (Ctrl+O)" aria-label="Open Project (Ctrl+O)" data-i18n-title="openProject" data-i18n-aria-label="openProject" data-shortcut="Ctrl+O" role="menuitem">
+            <iconify-icon icon="lucide:folder-open" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="openProjectLabel">Open Project</span>
+        </button>
+        <button id="save-project-btn" type="button" class="cloud-menu-item" title="Save Project (Ctrl+S)" aria-label="Save Project (Ctrl+S)" data-i18n-title="saveProject" data-i18n-aria-label="saveProject" data-shortcut="Ctrl+S" role="menuitem">
+            <iconify-icon icon="lucide:save" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="saveProjectLabel">Save Project</span>
+        </button>
+
+        <div class="cloud-menu-subdivider cloud-menu-signed-in-only" aria-hidden="true"></div>
+        <div class="cloud-menu-section-label cloud-menu-signed-in-only" data-i18n="menuSectionCloud" aria-hidden="true">Google Drive</div>
+        <button id="cloud-menu-open" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+O" aria-label="Open from Drive (Ctrl+Alt+O)" data-i18n-aria-label="cloudOpenShortcutAria" data-shortcut="Ctrl+Alt+O" role="menuitem">
+            <iconify-icon icon="lucide:cloud-download" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="openFromDrive">Open from Drive</span>
+        </button>
+        <button id="cloud-menu-save" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+S" aria-label="Save to Drive (Ctrl+Alt+S)" data-i18n-aria-label="cloudSaveShortcutAria" data-shortcut="Ctrl+Alt+S" role="menuitem">
+            <iconify-icon icon="lucide:cloud-upload" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="saveToDrive">Save to Drive</span>
         </button>
         <button id="cloud-menu-save-board" type="button" class="cloud-menu-item cloud-menu-signed-in-only" aria-label="Save Current Board Only" data-i18n-aria-label="saveBoardOnlyToDrive" role="menuitem" hidden>
-            <iconify-icon icon="lucide:save" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:save" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="saveBoardOnlyToDrive">Save Current Board Only</span>
         </button>
-        <button id="cloud-menu-open" class="cloud-menu-item cloud-menu-signed-in-only" title="Ctrl+Alt+O" aria-label="Open from Drive (Ctrl+Alt+O)" data-i18n-aria-label="cloudOpenShortcutAria" role="menuitem">
-            <iconify-icon icon="lucide:cloud-download" width="16" height="16"></iconify-icon>
-            <span data-i18n="openFromDrive">Open from Drive</span>
-        </button>
         <button id="cloud-menu-shares" class="cloud-menu-item cloud-menu-signed-in-only" role="menuitem">
-            <iconify-icon icon="lucide:link-2" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:link-2" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="sharedLinks">Shared Links</span>
         </button>
-        <a id="cloud-menu-metrics" class="cloud-menu-item cloud-menu-signed-in-only" href="analytics.html" target="_blank" rel="noopener noreferrer" role="menuitem" hidden>
-            <iconify-icon icon="lucide:bar-chart-3" width="16" height="16"></iconify-icon>
-            <span data-i18n="internalMetrics">Internal Metrics</span>
-        </a>
-        <div class="cloud-menu-divider cloud-menu-signed-in-only"></div>
-
         <!-- Autosave Settings -->
         <div class="cloud-menu-autosave-section cloud-menu-signed-in-only">
             <div class="cloud-autosave-row">
@@ -1219,15 +1396,27 @@
             </div>
         </div>
 
+        <div class="cloud-menu-divider divider-bevel" role="separator"></div>
+        <div class="cloud-menu-section-label" data-i18n="menuSectionApp" aria-hidden="true">Tools &amp; App</div>
         <button id="cloud-menu-settings" class="cloud-menu-item" role="menuitem">
-            <iconify-icon icon="lucide:settings" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:settings" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="configureComfy">Configure ComfyUI</span>
         </button>
         <button id="cloud-menu-connectors" class="cloud-menu-item" role="menuitem">
-            <iconify-icon icon="lucide:plug" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:plug" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="externalConnectors">External Connectors</span>
         </button>
-        <div class="cloud-menu-divider"></div>
+        <a id="cloud-menu-metrics" class="cloud-menu-item cloud-menu-signed-in-only" href="analytics.html" target="_blank" rel="noopener noreferrer" role="menuitem" hidden>
+            <iconify-icon icon="lucide:bar-chart-3" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="internalMetrics">Internal Metrics</span>
+        </a>
+        <button id="install-app-btn" type="button" class="cloud-menu-item pwa-install-btn" title="Install Moodinfinite" aria-label="Install Moodinfinite" data-i18n-title="installApp" data-i18n-aria-label="installApp" role="menuitem" hidden>
+            <iconify-icon icon="lucide:smartphone" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="installApp">Install Moodinfinite</span>
+        </button>
+
+        <div class="cloud-menu-divider divider-bevel" role="separator"></div>
+        <div class="cloud-menu-section-label" data-i18n="preferences" aria-hidden="true">Preferences</div>
         <div class="cloud-menu-prefs" role="group" aria-label="Preferences" data-i18n-aria-label="preferences">
             <div class="cloud-autosave-row">
                 <span class="cloud-autosave-label" id="lang-switcher-label" data-i18n="language">Language</span>
@@ -1247,18 +1436,21 @@
                 Disabled by your browser's Do Not Track / Global Privacy Control signal.
             </p>
         </div>
-        <div class="cloud-menu-divider cloud-menu-signed-in-only"></div>
+
+        <div class="cloud-menu-divider divider-bevel cloud-menu-signed-in-only" role="separator"></div>
+        <div class="cloud-menu-section-label cloud-menu-signed-in-only" data-i18n="menuSectionAccount" aria-hidden="true">Account</div>
         <!-- Storage meter -->
         <div id="cloud-menu-storage" class="cloud-menu-storage cloud-menu-signed-in-only" style="display:none;"></div>
         <button id="cloud-menu-switch" class="cloud-menu-item cloud-menu-signed-in-only" role="menuitem">
-            <iconify-icon icon="lucide:refresh-cw" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:refresh-cw" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="switchAccount">Switch Account</span>
         </button>
         <button id="cloud-menu-signout" class="cloud-menu-item cloud-menu-item--danger cloud-menu-signed-in-only" role="menuitem">
-            <iconify-icon icon="lucide:log-out" width="16" height="16"></iconify-icon>
+            <iconify-icon icon="lucide:log-out" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="signOut">Sign Out</span>
         </button>
-        <div class="cloud-menu-divider"></div>
+
+        <div class="cloud-menu-divider divider-bevel" role="separator"></div>
         <div class="cloud-menu-legal">
             <a href="privacy.html" target="_blank" rel="noopener noreferrer" data-i18n="privacy">Privacy</a>
             <span class="cloud-menu-legal-sep">·</span>
@@ -2309,6 +2501,7 @@
         </div>
     </div>
 
+    <div id="rail-tooltip-portal" class="rail-tooltip-portal" role="tooltip" hidden></div>
     <!-- Classic non-deferred vendor globals & localforage fallback shim -->
     <script src="vendor/jszip.min.js"></script>
     <script src="modules/storage-shim.js"></script>

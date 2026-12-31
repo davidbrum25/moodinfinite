@@ -54,6 +54,7 @@ const PRECACHE_PATHS = [
     './modules/canvas-render.js',
     './modules/canvas-export.js',
     './modules/canvas-interact.js',
+    './modules/left-sidebar.js',
     './modules/board-productivity.js',
     './modules/layers-frames.js',
     './modules/moodflow.js',

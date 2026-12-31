@@ -763,7 +763,19 @@ export function updateMobileBottomToolbarHeight() {
                 document.documentElement.style.setProperty('--bottom-toolbar-height', val);
             }
         }
+        if (_lastToolbarCssCache.width !== '0px') {
+            _lastToolbarCssCache.width = '0px';
+            document.documentElement.style.setProperty('--left-toolbar-width', '0px');
+        }
+        if (_lastToolbarCssCache.right !== '0px') {
+            _lastToolbarCssCache.right = '0px';
+            document.documentElement.style.setProperty('--left-toolbar-right', '0px');
+        }
         return;
+    }
+    if (_lastToolbarCssCache.bottom !== '0px') {
+        _lastToolbarCssCache.bottom = '0px';
+        document.documentElement.style.setProperty('--bottom-toolbar-height', '0px');
     }
     if (rect.width > 0) {
         const wVal = `${Math.ceil(rect.width)}px`;

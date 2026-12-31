@@ -853,7 +853,7 @@
         #note-md-hint {
             font-size: 0.72rem;
             color: var(--color-text-dim);
-            font-family: 'Source Code Pro', monospace;
+            font-family: var(--font-mono);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -1046,7 +1046,7 @@
         }
 
         .cloud-sync-indicator.not-synced #cloud-sync-icon {
-            color: #B8AFA0;
+            color: var(--color-text-muted);
             filter: drop-shadow(0 0 4px rgba(148, 163, 184, 0.4));
         }
 
@@ -1056,7 +1056,7 @@
         }
 
         .cloud-sync-indicator.paused #cloud-sync-icon {
-            color: #B8AFA0;
+            color: var(--color-text-muted);
             opacity: 0.65;
         }
 
@@ -1070,11 +1070,15 @@
             position: fixed;
             top: 60px;
             right: 12px;
-            min-width: 220px;
-            max-width: min(300px, calc(100vw - 24px));
+            min-width: 268px;
+            max-width: min(312px, calc(100vw - 16px));
+            max-height: calc(100dvh - var(--tabs-bar-height, 48px) - 20px);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            scrollbar-width: thin;
             background: var(--bg-ui);
             border: 1px solid var(--border-color);
-            border-radius: .75rem;
+            border-radius: 0;
             box-shadow: 0 8px 32px 0 rgba(0, 0, 0, .37);
             padding: 0.5rem;
             z-index: 5000;
@@ -1122,9 +1126,29 @@
         }
 
         .cloud-menu-divider {
+            height: 0;
+            border: 0;
+            border-top: 1px solid var(--divider-dark, rgba(0, 0, 0, 0.55));
+            border-bottom: 1px solid var(--divider-light, rgba(244, 241, 234, 0.06));
+            background: transparent;
+            margin: 0.4rem 0;
+        }
+
+        .cloud-menu-subdivider {
             height: 1px;
-            background: var(--border-color);
-            margin: 0.25rem 0;
+            background: rgba(244, 241, 234, 0.06);
+            margin: 0.3rem 0.25rem;
+        }
+
+        .cloud-menu-section-label {
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            font-weight: 600;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: var(--text-color-dim, rgba(244, 241, 234, 0.55));
+            padding: 0.15rem 0.6rem 0.25rem;
+            user-select: none;
         }
 
         .cloud-menu-item {
@@ -1132,17 +1156,37 @@
             align-items: center;
             gap: 0.5rem;
             width: 100%;
-            padding: 0.5rem 0.6rem;
+            min-height: 36px;
+            padding: 0.45rem 0.6rem;
             background: transparent;
-            border: none;
-            border-radius: 7px;
+            border: 1px solid transparent;
+            border-radius: 0;
             color: var(--text-color);
             font-size: 0.82rem;
             font-family: var(--font-body);
             cursor: pointer;
             text-align: left;
             text-decoration: none;
-            transition: background 0.15s ease;
+            transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+
+        .cloud-menu-item iconify-icon {
+            color: var(--text-color-light, rgba(244, 241, 234, 0.65));
+            flex-shrink: 0;
+        }
+
+        .cloud-menu-item[data-shortcut]::after {
+            content: attr(data-shortcut);
+            margin-left: auto;
+            padding: 0.1rem 0.35rem;
+            font-family: var(--font-mono);
+            font-size: 0.65rem;
+            letter-spacing: 0.04em;
+            color: var(--text-color-dim, rgba(244, 241, 234, 0.55));
+            background: var(--well-bg, #121110);
+            border: 1px solid rgba(244, 241, 234, 0.12);
+            white-space: nowrap;
+            flex-shrink: 0;
         }
 
         .cloud-menu-item[hidden] {
@@ -1153,16 +1197,32 @@
             background: var(--bg-ui-hover);
         }
 
+        .cloud-menu-item:hover iconify-icon {
+            color: #F4F1EA;
+        }
+
         .cloud-menu-item--primary {
-            background: rgba(212, 163, 89, 0.14);
-            border: 1px solid rgba(212, 163, 89, 0.45);
-            color: var(--switch-bg-checked);
+            background-color: var(--color-surface, #24201B);
+            background-image: var(--active-wash-bg);
+            border: 1px solid var(--active-wash-border);
+            box-shadow: var(--bevel-top-accent);
+            color: #F4F1EA;
             font-weight: 600;
             margin: 0.25rem 0;
         }
 
+        .cloud-menu-item--primary iconify-icon {
+            color: var(--switch-bg-checked, #D4A359);
+        }
+
         .cloud-menu-item--primary:hover {
-            background: rgba(212, 163, 89, 0.24);
+            background-color: var(--switch-bg-checked, #D4A359);
+            background-image: none;
+            color: var(--on-accent, #121110);
+        }
+
+        .cloud-menu-item--primary:hover iconify-icon {
+            color: var(--on-accent, #121110);
         }
 
         .cloud-user-menu.is-logged-out .cloud-menu-signed-in-only {
@@ -1177,8 +1237,16 @@
             color: #E8A0A0;
         }
 
+        .cloud-menu-item--danger iconify-icon {
+            color: #E8A0A0;
+        }
+
         .cloud-menu-item--danger:hover {
             background: rgba(232, 160, 160, 0.12);
+        }
+
+        .cloud-menu-item--danger:hover iconify-icon {
+            color: #E8A0A0;
         }
 
         .cloud-menu-legal {
@@ -1381,8 +1449,11 @@
 
         /* ─── STORAGE METER (account menu) ───────────────────────────────── */
         .cloud-menu-storage {
-            padding: 0.5rem 0.6rem 0.35rem;
-            margin-bottom: 0.25rem;
+            padding: 0.5rem 0.6rem 0.45rem;
+            margin: 0.25rem 0.15rem;
+            background: var(--well-bg, #121110);
+            border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+            box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
         }
 
         .cloud-storage-row {
@@ -1408,7 +1479,7 @@
             position: relative;
             height: 5px;
             background: rgba(255, 255, 255, 0.06);
-            border-radius: 99px;
+            border-radius: 0;
             overflow: hidden;
             margin-bottom: 4px;
         }
@@ -1418,7 +1489,7 @@
             left: 0;
             top: 0;
             height: 100%;
-            border-radius: 99px;
+            border-radius: 0;
             transition: width 0.5s ease;
         }
 
@@ -1491,6 +1562,10 @@
         /* ─── AUTOSAVE SETTINGS ─── */
         .cloud-menu-autosave-section {
             padding: 0.5rem 0.6rem;
+            margin: 0.25rem 0.15rem;
+            background: var(--well-bg, #121110);
+            border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+            box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
             display: flex;
             flex-direction: column;
             gap: 0.6rem;
@@ -1512,7 +1587,7 @@
         .cloud-autosave-select {
             background: rgba(0, 0, 0, 0.3);
             border: 1px solid var(--border-color);
-            border-radius: 4px;
+            border-radius: 0;
             color: var(--text-color);
             padding: 0.2rem 0.4rem;
             font-size: 0.75rem;
@@ -1532,6 +1607,10 @@
         /* ─── PREFERENCES, LANGUAGE SWITCHER & TELEMETRY OPT-OUT ─── */
         .cloud-menu-prefs {
             padding: 0.5rem 0.6rem;
+            margin: 0.25rem 0.15rem;
+            background: var(--well-bg, #121110);
+            border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+            box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
             display: flex;
             flex-direction: column;
             gap: 0.6rem;
@@ -1755,7 +1834,7 @@ dialog.comfy-modal-dialog::backdrop {
 .comfy-icon-btn {
     background: transparent;
     border: none;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     cursor: pointer;
     padding: 6px;
     border-radius: 0;
@@ -1922,7 +2001,7 @@ dialog.comfy-modal-dialog::backdrop {
     border-radius: 9999px;
     background: #121110;
     border: 1px solid #7A6E60;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .comfy-status-badge.comfy-status-success {
@@ -1961,7 +2040,7 @@ dialog.comfy-modal-dialog::backdrop {
 
 .comfy-command-title {
     font-size: 0.8rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .comfy-code-block {
@@ -1976,7 +2055,7 @@ dialog.comfy-modal-dialog::backdrop {
 }
 
 .comfy-code-block code {
-    font-family: monospace;
+    font-family: var(--font-mono);
     font-size: 0.75rem;
     color: #D4A359;
     overflow-x: auto;
@@ -2025,7 +2104,7 @@ dialog.comfy-modal-dialog::backdrop {
 
 .comfy-workflow-select-wrap label {
     font-size: 0.8rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .comfy-validation-box {
@@ -2049,7 +2128,7 @@ dialog.comfy-modal-dialog::backdrop {
 
 .comfy-details summary {
     font-size: 0.82rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     cursor: pointer;
 }
 
@@ -2301,7 +2380,7 @@ body.share-viewer-mode #canvas-empty-state {
     letter-spacing: 0.02em;
     border: 1px solid #7A6E60;
     background: #24201B;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     border-radius: 0;
 }
 
@@ -2462,7 +2541,7 @@ body.share-viewer-mode #canvas-empty-state {
 .share-gate-desc {
     margin: 0;
     font-size: 0.88rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     line-height: 1.5;
 }
 
@@ -2523,7 +2602,7 @@ dialog.share-dialog::backdrop {
 .share-dialog-close {
     background: transparent;
     border: 1px solid transparent;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     font-size: 1.3rem;
     line-height: 1;
     width: 30px;
@@ -2618,7 +2697,7 @@ dialog.share-dialog::backdrop {
 
 .share-cache-hint {
     font-size: 0.76rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     line-height: 1.35;
     flex: 1 1 200px;
 }
@@ -2684,7 +2763,7 @@ dialog.share-dialog::backdrop {
 }
 
 .share-radio-copy small {
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     font-size: 0.76rem;
     line-height: 1.35;
 }
@@ -2700,7 +2779,7 @@ dialog.share-dialog::backdrop {
 
 .share-checkbox-row--subtle {
     font-size: 0.78rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .share-field-error {
@@ -2821,7 +2900,7 @@ dialog.share-dialog::backdrop {
 .share-muted-note {
     margin: 0;
     font-size: 0.8rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .share-review-contact {
@@ -2964,7 +3043,7 @@ dialog.share-dialog::backdrop {
     font-weight: 700;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .project-dialog {
@@ -3014,7 +3093,7 @@ dialog.share-dialog::backdrop {
 .project-field label {
     font-size: 0.8rem;
     font-weight: 600;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .project-field input[type="text"],
@@ -3141,23 +3220,23 @@ dialog.share-dialog::backdrop {
 }
 
 .cmd-palette-header input::placeholder {
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .cmd-kbd {
-    font-family: 'Source Code Pro', monospace;
+    font-family: var(--font-mono);
     font-size: 0.7rem;
     padding: 2px 6px;
     background: #24201B;
     border: 1px solid #7A6E60;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     flex-shrink: 0;
 }
 
 .cmd-palette-close-btn {
     background: transparent;
     border: 1px solid transparent;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     cursor: pointer;
     padding: 4px 6px;
     min-width: 30px;
@@ -3192,7 +3271,7 @@ dialog.share-dialog::backdrop {
     padding: 4px 9px;
     background: #121110;
     border: 1px solid #7A6E60;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     font: 600 0.75rem/1.2 var(--font-body);
     cursor: pointer;
     white-space: nowrap;
@@ -3279,7 +3358,7 @@ dialog.share-dialog::backdrop {
 
 .cmd-result-sub {
     font-size: 0.74rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3293,7 +3372,7 @@ dialog.share-dialog::backdrop {
 }
 
 .cmd-result-shortcut {
-    font-family: 'Source Code Pro', monospace;
+    font-family: var(--font-mono);
     font-size: 0.7rem;
     font-weight: 700;
     line-height: 1.2;
@@ -3313,7 +3392,7 @@ dialog.share-dialog::backdrop {
     padding: 2px 6px;
     background: #121110;
     border: 1px solid #7A6E60;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .cmd-result-sec-btn {
@@ -3334,7 +3413,7 @@ dialog.share-dialog::backdrop {
 .cmd-palette-empty {
     padding: 24px 12px;
     text-align: center;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     font-size: 0.85rem;
 }
 
@@ -3347,7 +3426,7 @@ dialog.share-dialog::backdrop {
     border-top: 1px solid #7A6E60;
     background: #121110;
     font-size: 0.72rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     flex-shrink: 0;
 }
 
@@ -3413,7 +3492,7 @@ dialog.share-dialog::backdrop {
 .productivity-field label {
     font-size: 0.78rem;
     font-weight: 600;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .productivity-field input,
@@ -3485,7 +3564,7 @@ dialog.share-dialog::backdrop {
     padding: 2px 6px;
     background: transparent;
     border: 1px solid #4A4238;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     cursor: pointer;
 }
 
@@ -3512,7 +3591,7 @@ dialog.share-dialog::backdrop {
     padding: 0.16rem 0.45rem;
     border: 1px solid #7A6E60;
     background: #121110;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     font: 700 0.68rem/1 var(--font-body);
     letter-spacing: 0.05em;
     text-transform: uppercase;
@@ -3607,7 +3686,7 @@ dialog.share-dialog::backdrop {
     font-size: 0.68rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .voice-hud-bottom {
@@ -3625,7 +3704,7 @@ dialog.share-dialog::backdrop {
 
 .voice-rec-hint {
     font-size: 0.72rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     background: rgba(18, 17, 16, 0.78);
     padding: 0.14rem 0.4rem;
     white-space: nowrap;
@@ -3680,5 +3759,5 @@ dialog.share-dialog::backdrop {
     margin: 0;
     min-height: 1.05rem;
     font-size: 0.76rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
