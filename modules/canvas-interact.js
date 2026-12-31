@@ -7577,6 +7577,7 @@ export function setupCanvasInteractListeners() {
                 group._flyoutCloseTimer = null;
             }
             group.classList.remove('flyout-dismissed');
+            if (typeof window !== 'undefined' && typeof window._hideRailTooltip === 'function') window._hideRailTooltip();
             closeAllToolGroupFlyouts(group, { keepClickOpen: true });
             group.classList.add('flyout-hover-open');
             positionToolGroupFlyout(group);

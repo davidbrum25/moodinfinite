@@ -562,9 +562,10 @@
         /* Group rename input in sidebar */
         .gantt-group-rename-input {
             flex: 1;
-            background: rgba(0,0,0,0.2);
+            background: var(--well-bg);
             border: 1px solid var(--switch-bg-checked);
-            border-radius: 4px;
+            border-radius: 0;
+            box-shadow: var(--well-shadow);
             color: var(--text-color);
             font-size: 0.82rem;
             font-weight: 600;
@@ -575,11 +576,14 @@
 
 
 .gantt-group-count-badge {
+    font-family: var(--font-mono);
     font-size: 0.7rem;
-    color: var(--text-color-light);
-    background: rgba(255, 255, 255, 0.06);
+    color: var(--color-text-muted);
+    background: var(--well-bg);
+    border: var(--well-border);
+    box-shadow: var(--well-shadow);
     padding: 1px 6px;
-    border-radius: 9999px;
+    border-radius: 0;
     margin-left: auto;
     margin-right: 4px;
     white-space: nowrap;

@@ -5,20 +5,22 @@
         :root {
             --tabs-bar-height: 48px;
             --bottom-toolbar-height: 60px;
-            --left-toolbar-width: 56px;
-            --left-toolbar-right: 72px;
+            --left-toolbar-width: 60px;
+            --left-toolbar-right: 60px;
             --safe-area-inset-top: env(safe-area-inset-top, 0px);
             --safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
             --safe-area-inset-left: env(safe-area-inset-left, 0px);
             --safe-area-inset-right: env(safe-area-inset-right, 0px);
             --color-bg-dark: #121110;
-            --color-surface: #24201B;
+            --color-surface-card: #181512;
             --color-surface-elevated: #1E1B17;
+            --color-surface: #24201B;
             --color-text-light: #F4F1EA;
             --color-text-muted: rgba(244, 241, 234, 0.65);
             --color-text-dim: rgba(244, 241, 234, 0.55);
             --color-accent: #D4A359;
-            --color-accent-glow: rgba(212, 163, 89, 0.25);
+            --color-accent-hover: #E2B670;
+            --color-accent-glow: rgba(212, 163, 89, 0.22);
             --color-secondary: #2589BD;
             --color-secondary-glow: rgba(37, 137, 189, 0.30);
             --color-border: rgba(244, 241, 234, 0.08);
@@ -26,8 +28,24 @@
             --color-border-accent: rgba(212, 163, 89, 0.40);
             --color-border-cobalt: rgba(37, 137, 189, 0.40);
             --color-error: #E8A0A0;
+            /* Tactile Materiality Tokens (Dark Mineral v1.3) */
+            --bevel-top: inset 0 1px 0 rgba(244, 241, 234, 0.07);
+            --bevel-top-strong: inset 0 1px 0 rgba(244, 241, 234, 0.12);
+            --bevel-top-accent: inset 0 1px 0 rgba(226, 182, 112, 0.22);
+            --surface-panel-grad: linear-gradient(180deg, #1E1B17 0%, #181512 100%);
+            --surface-card-grad: linear-gradient(180deg, #24201B 0%, #1A1714 100%);
+            --well-bg: #121110;
+            --well-border: 1px solid rgba(244, 241, 234, 0.06);
+            --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+            --active-wash-bg: linear-gradient(90deg, rgba(212, 163, 89, 0.16) 0%, rgba(212, 163, 89, 0.04) 100%);
+            --active-wash-border: rgba(212, 163, 89, 0.42);
+            --divider-dark: rgba(0, 0, 0, 0.55);
+            --divider-light: rgba(244, 241, 234, 0.06);
+            --shadow-elevated: 0 16px 40px rgba(0, 0, 0, 0.5);
+            --shadow-drawer-right: 12px 0 36px rgba(0, 0, 0, 0.55);
             --font-display: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
             --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
             --dur-1: 150ms;
             --dur-2: 300ms;
@@ -106,13 +124,35 @@
 
         ::-webkit-scrollbar-thumb {
             background-color: var(--border-color);
-            border-radius: 10px;
+            border-radius: 0;
             border: 2px solid transparent;
             background-clip: content-box;
         }
 
         ::-webkit-scrollbar-thumb:hover {
-            background-color: rgba(255, 255, 255, 0.3);
+            background-color: rgba(244, 241, 234, 0.35);
+        }
+
+        /* Dark mineral v1.3 materiality utilities */
+        .divider-bevel {
+            height: 2px;
+            width: 100%;
+            flex-shrink: 0;
+            background: linear-gradient(180deg, var(--divider-dark) 0 1px, var(--divider-light) 1px 2px);
+        }
+
+        .divider-bevel-v {
+            width: 2px;
+            align-self: stretch;
+            flex-shrink: 0;
+            background: linear-gradient(90deg, var(--divider-dark) 0 1px, var(--divider-light) 1px 2px);
+        }
+
+        .recessed-well {
+            background: var(--well-bg);
+            border: var(--well-border);
+            box-shadow: var(--well-shadow);
+            border-radius: 0;
         }
 
 

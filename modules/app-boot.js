@@ -104,6 +104,10 @@ import {
     enterPresentationMode,
 } from './layers-frames.js';
 import {
+    setupLeftSidebar,
+    refreshLeftSidebarLabels,
+} from './left-sidebar.js';
+import {
     applyImageCrop,
     cancelImageCrop,
     cancelNoteEditing,
@@ -532,6 +536,7 @@ function setupLangRefreshListeners() {
         }
         buildPaletteMenu();
         buildNewBoardMenu();
+        refreshLeftSidebarLabels();
         renderTabs();
         const mobilePopup = document.getElementById('mobile-tabs-popup');
         if (mobilePopup && !mobilePopup.hidden) {
@@ -605,6 +610,7 @@ function initSyncStage() {
     setupCanvasCoreListeners();
     setupCanvasExportListeners();
     setupCanvasInteractListeners();
+    setupLeftSidebar();
     setupMoodflowListeners();
     setupGanttListeners();
     setupGenMetaUi();

@@ -1,4 +1,4 @@
-/* Standalone MoodFlow Picker & External Connectors UI (Arena & Silicio v1.2) */
+/* Standalone MoodFlow Picker & External Connectors UI (Dark Mineral v1.3) */
 
 html,
 body.mf-picker-body {
@@ -21,8 +21,10 @@ body.mf-picker-body {
     justify-content: space-between;
     gap: 12px;
     padding: 14px 20px;
-    background: var(--color-surface-elevated, #1E1B17);
+    background-color: var(--color-surface-elevated, #1E1B17);
+    background-image: var(--surface-panel-grad);
     border-bottom: 1px solid var(--color-border-strong, rgba(244, 241, 234, 0.22));
+    box-shadow: var(--bevel-top);
 }
 
 .mf-picker-brand {
@@ -59,11 +61,13 @@ body.mf-picker-body {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 14px;
     border-radius: 0;
     border: 1px solid var(--color-border-strong, rgba(244, 241, 234, 0.28));
-    background: var(--color-surface, #24201B);
+    background-color: var(--color-surface, #24201B);
+    background-image: var(--surface-card-grad);
+    box-shadow: var(--bevel-top);
     color: var(--color-text-light, #F4F1EA);
     font-family: var(--font-body, "Plus Jakarta Sans", sans-serif);
     font-size: 0.8rem;
@@ -80,14 +84,16 @@ body.mf-picker-body {
 }
 
 .mf-picker-btn--primary {
-    background: var(--color-accent, #D4A359);
+    background-color: var(--color-accent, #D4A359);
+    background-image: none;
     border-color: var(--color-accent, #D4A359);
+    box-shadow: var(--bevel-top-accent);
     color: #121110;
 }
 
 .mf-picker-btn--primary:hover {
-    background: #e0b46e;
-    border-color: #e0b46e;
+    background-color: var(--color-accent-hover, #E2B670);
+    border-color: var(--color-accent-hover, #E2B670);
 }
 
 .mf-picker-btn:disabled {
@@ -107,18 +113,21 @@ body.mf-picker-body {
     align-items: center;
     gap: 14px;
     padding: 12px 14px;
-    background: var(--color-surface-elevated, #1E1B17);
-    border: 1px solid var(--color-border, rgba(244, 241, 234, 0.12));
+    background-color: var(--color-surface-elevated, #1E1B17);
+    background-image: var(--surface-panel-grad);
+    border: 1px solid var(--color-border, rgba(244, 241, 234, 0.08));
+    box-shadow: var(--bevel-top);
     margin-bottom: 16px;
 }
 
 .mf-picker-search {
     flex: 1 1 220px;
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 12px;
     border-radius: 0;
-    border: 1px solid var(--color-border-strong, rgba(244, 241, 234, 0.25));
-    background: var(--color-bg-dark, #121110);
+    border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+    background: var(--well-bg, #121110);
+    box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
     color: var(--color-text-light, #F4F1EA);
     font-size: 0.85rem;
 }
@@ -133,13 +142,14 @@ body.mf-picker-body {
     align-items: center;
     gap: 7px;
     font-size: 0.82rem;
-    color: var(--color-text-muted, rgba(244, 241, 234, 0.8));
+    color: var(--color-text-muted, rgba(244, 241, 234, 0.65));
     cursor: pointer;
 }
 
 .mf-picker-status {
     margin: 0 0 14px;
     font-size: 0.82rem;
+    font-family: var(--font-mono, monospace);
     color: var(--color-accent, #D4A359);
     min-height: 1.2em;
 }
@@ -153,8 +163,10 @@ body.mf-picker-body {
 .mf-picker-card {
     display: flex;
     flex-direction: column;
-    background: var(--color-surface-elevated, #1E1B17);
+    background-color: var(--color-surface, #24201B);
+    background-image: var(--surface-card-grad);
     border: 1px solid var(--color-border-strong, rgba(244, 241, 234, 0.18));
+    box-shadow: var(--bevel-top);
     padding: 14px;
     gap: 10px;
 }
@@ -163,7 +175,9 @@ body.mf-picker-body {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 3px;
-    background: #0d0c0b;
+    background: var(--well-bg, #121110);
+    border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+    box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
     padding: 3px;
     min-height: 112px;
 }
@@ -182,7 +196,7 @@ body.mf-picker-body {
     align-items: center;
     justify-content: center;
     font-size: 0.78rem;
-    color: var(--color-text-dim, rgba(244, 241, 234, 0.5));
+    color: var(--color-text-dim, rgba(244, 241, 234, 0.55));
 }
 
 .mf-picker-card-head {
@@ -195,8 +209,10 @@ body.mf-picker-body {
     align-self: flex-start;
     padding: 2px 7px;
     background: rgba(212, 163, 89, 0.14);
-    border: 1px solid rgba(212, 163, 89, 0.45);
+    border: 1px solid var(--active-wash-border, rgba(212, 163, 89, 0.42));
+    box-shadow: var(--bevel-top-accent);
     color: var(--color-accent, #D4A359);
+    font-family: var(--font-mono, monospace);
     font-size: 0.68rem;
     font-weight: 700;
     letter-spacing: 0.08em;
@@ -212,15 +228,17 @@ body.mf-picker-body {
 
 .mf-picker-meta {
     margin: 0;
-    font-size: 0.78rem;
+    font-family: var(--font-mono, monospace);
+    font-size: 0.75rem;
     color: var(--color-text-muted, rgba(244, 241, 234, 0.65));
 }
 
 .mf-picker-empty {
     margin-top: 28px;
     padding: 32px 24px;
-    background: var(--color-surface-elevated, #1E1B17);
-    border: 1px dashed var(--color-border-strong, rgba(244, 241, 234, 0.25));
+    background: var(--well-bg, #121110);
+    border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+    box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
     text-align: center;
 }
 
@@ -232,12 +250,13 @@ body.mf-picker-body {
 
 .mf-picker-empty p {
     margin: 0 0 18px;
-    color: var(--color-text-muted, rgba(244, 241, 234, 0.72));
+    color: var(--color-text-muted, rgba(244, 241, 234, 0.65));
     font-size: 0.88rem;
 }
 
 .mf-picker-empty code {
     color: var(--color-accent, #D4A359);
+    font-family: var(--font-mono, monospace);
 }
 
 @media (max-width: 640px) {

@@ -853,7 +853,7 @@
         #note-md-hint {
             font-size: 0.72rem;
             color: var(--color-text-dim);
-            font-family: 'Source Code Pro', monospace;
+            font-family: var(--font-mono);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -1046,7 +1046,7 @@
         }
 
         .cloud-sync-indicator.not-synced #cloud-sync-icon {
-            color: #B8AFA0;
+            color: var(--color-text-muted);
             filter: drop-shadow(0 0 4px rgba(148, 163, 184, 0.4));
         }
 
@@ -1056,7 +1056,7 @@
         }
 
         .cloud-sync-indicator.paused #cloud-sync-icon {
-            color: #B8AFA0;
+            color: var(--color-text-muted);
             opacity: 0.65;
         }
 
@@ -1755,7 +1755,7 @@ dialog.comfy-modal-dialog::backdrop {
 .comfy-icon-btn {
     background: transparent;
     border: none;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     cursor: pointer;
     padding: 6px;
     border-radius: 0;
@@ -1922,7 +1922,7 @@ dialog.comfy-modal-dialog::backdrop {
     border-radius: 9999px;
     background: #121110;
     border: 1px solid #7A6E60;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .comfy-status-badge.comfy-status-success {
@@ -1961,7 +1961,7 @@ dialog.comfy-modal-dialog::backdrop {
 
 .comfy-command-title {
     font-size: 0.8rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .comfy-code-block {
@@ -1976,7 +1976,7 @@ dialog.comfy-modal-dialog::backdrop {
 }
 
 .comfy-code-block code {
-    font-family: monospace;
+    font-family: var(--font-mono);
     font-size: 0.75rem;
     color: #D4A359;
     overflow-x: auto;
@@ -2025,7 +2025,7 @@ dialog.comfy-modal-dialog::backdrop {
 
 .comfy-workflow-select-wrap label {
     font-size: 0.8rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .comfy-validation-box {
@@ -2049,7 +2049,7 @@ dialog.comfy-modal-dialog::backdrop {
 
 .comfy-details summary {
     font-size: 0.82rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     cursor: pointer;
 }
 
@@ -2301,7 +2301,7 @@ body.share-viewer-mode #canvas-empty-state {
     letter-spacing: 0.02em;
     border: 1px solid #7A6E60;
     background: #24201B;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     border-radius: 0;
 }
 
@@ -2462,7 +2462,7 @@ body.share-viewer-mode #canvas-empty-state {
 .share-gate-desc {
     margin: 0;
     font-size: 0.88rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     line-height: 1.5;
 }
 
@@ -2523,7 +2523,7 @@ dialog.share-dialog::backdrop {
 .share-dialog-close {
     background: transparent;
     border: 1px solid transparent;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     font-size: 1.3rem;
     line-height: 1;
     width: 30px;
@@ -2618,7 +2618,7 @@ dialog.share-dialog::backdrop {
 
 .share-cache-hint {
     font-size: 0.76rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     line-height: 1.35;
     flex: 1 1 200px;
 }
@@ -2684,7 +2684,7 @@ dialog.share-dialog::backdrop {
 }
 
 .share-radio-copy small {
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     font-size: 0.76rem;
     line-height: 1.35;
 }
@@ -2700,7 +2700,7 @@ dialog.share-dialog::backdrop {
 
 .share-checkbox-row--subtle {
     font-size: 0.78rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .share-field-error {
@@ -2821,7 +2821,7 @@ dialog.share-dialog::backdrop {
 .share-muted-note {
     margin: 0;
     font-size: 0.8rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .share-review-contact {
@@ -2964,7 +2964,7 @@ dialog.share-dialog::backdrop {
     font-weight: 700;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .project-dialog {
@@ -3014,7 +3014,7 @@ dialog.share-dialog::backdrop {
 .project-field label {
     font-size: 0.8rem;
     font-weight: 600;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .project-field input[type="text"],
@@ -3141,23 +3141,23 @@ dialog.share-dialog::backdrop {
 }
 
 .cmd-palette-header input::placeholder {
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .cmd-kbd {
-    font-family: 'Source Code Pro', monospace;
+    font-family: var(--font-mono);
     font-size: 0.7rem;
     padding: 2px 6px;
     background: #24201B;
     border: 1px solid #7A6E60;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     flex-shrink: 0;
 }
 
 .cmd-palette-close-btn {
     background: transparent;
     border: 1px solid transparent;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     cursor: pointer;
     padding: 4px 6px;
     min-width: 30px;
@@ -3192,7 +3192,7 @@ dialog.share-dialog::backdrop {
     padding: 4px 9px;
     background: #121110;
     border: 1px solid #7A6E60;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     font: 600 0.75rem/1.2 var(--font-body);
     cursor: pointer;
     white-space: nowrap;
@@ -3279,7 +3279,7 @@ dialog.share-dialog::backdrop {
 
 .cmd-result-sub {
     font-size: 0.74rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3293,7 +3293,7 @@ dialog.share-dialog::backdrop {
 }
 
 .cmd-result-shortcut {
-    font-family: 'Source Code Pro', monospace;
+    font-family: var(--font-mono);
     font-size: 0.7rem;
     font-weight: 700;
     line-height: 1.2;
@@ -3313,7 +3313,7 @@ dialog.share-dialog::backdrop {
     padding: 2px 6px;
     background: #121110;
     border: 1px solid #7A6E60;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .cmd-result-sec-btn {
@@ -3334,7 +3334,7 @@ dialog.share-dialog::backdrop {
 .cmd-palette-empty {
     padding: 24px 12px;
     text-align: center;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     font-size: 0.85rem;
 }
 
@@ -3347,7 +3347,7 @@ dialog.share-dialog::backdrop {
     border-top: 1px solid #7A6E60;
     background: #121110;
     font-size: 0.72rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     flex-shrink: 0;
 }
 
@@ -3413,7 +3413,7 @@ dialog.share-dialog::backdrop {
 .productivity-field label {
     font-size: 0.78rem;
     font-weight: 600;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .productivity-field input,
@@ -3485,7 +3485,7 @@ dialog.share-dialog::backdrop {
     padding: 2px 6px;
     background: transparent;
     border: 1px solid #4A4238;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     cursor: pointer;
 }
 
@@ -3512,7 +3512,7 @@ dialog.share-dialog::backdrop {
     padding: 0.16rem 0.45rem;
     border: 1px solid #7A6E60;
     background: #121110;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     font: 700 0.68rem/1 var(--font-body);
     letter-spacing: 0.05em;
     text-transform: uppercase;
@@ -3607,7 +3607,7 @@ dialog.share-dialog::backdrop {
     font-size: 0.68rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }
 
 .voice-hud-bottom {
@@ -3625,7 +3625,7 @@ dialog.share-dialog::backdrop {
 
 .voice-rec-hint {
     font-size: 0.72rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
     background: rgba(18, 17, 16, 0.78);
     padding: 0.14rem 0.4rem;
     white-space: nowrap;
@@ -3680,5 +3680,5 @@ dialog.share-dialog::backdrop {
     margin: 0;
     min-height: 1.05rem;
     font-size: 0.76rem;
-    color: #B8AFA0;
+    color: var(--color-text-muted);
 }

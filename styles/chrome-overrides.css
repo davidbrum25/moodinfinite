@@ -8,26 +8,33 @@
     #new-board-panel,
     #moodprompts-panel,
     #moodprompts-backdrop,
+    #left-sidebar-drawer,
+    #left-sidebar-backdrop,
+    #rail-tooltip-portal,
+    .left-sidebar-btn,
+    .left-sidebar-close-btn,
+    .tool-button,
     .mp-card,
     .palette-option,
     .new-board-option,
     .new-board-empty-btn,
     .set-default-btn {
-        transition: none;
+        transition: none !important;
+        animation: none !important;
     }
 }
 
-/* Sharp dark mineral chrome. Canvas color, accent and grid stay on the preset variables.
+/* Sharp dark mineral chrome (v1.3).
    Border #7A6E60 is 3.26:1 on #24201B. #3A342C is only 1.32:1, so it is a hover fill.
    Link cobalt #2589BD is 4.16:1 on #24201B, so chrome links keep the text color. */
 html {
-    scrollbar-color: #7A6E60 #24201B;
+    scrollbar-color: #7A6E60 #181512;
 }
 :root {
     --bg-ui: #24201B;
     --bg-ui-hover: #3A342C;
     --text-color: #F4F1EA;
-    --text-color-light: #B8AFA0;
+    --text-color-light: rgba(244, 241, 234, 0.65);
     --text-color-strong: #F4F1EA;
     --border-color: #7A6E60;
 }
@@ -57,10 +64,14 @@ h3,
 }
 .tab-item.active {
     border-radius: 0;
-    box-shadow: inset 0 -2px 0 #D4A359;
+    background-image: var(--active-wash-bg);
+    border-color: var(--active-wash-border);
+    box-shadow: var(--bevel-top-accent), inset 0 -2px 0 #D4A359;
 }
 #tabs-bar,
 #left-bar,
+#left-sidebar-drawer,
+#rail-tooltip-portal,
 #selection-toolbar,
 #palette-panel,
 #new-board-panel,
@@ -103,6 +114,7 @@ h3,
 #gantt-stats-bar,
 #gantt-bottom-bar,
 #gantt-detail-panel,
+#gantt-sidebar,
 .tool-button,
 .tab-add-btn,
 .tab-item,
@@ -131,10 +143,31 @@ h3,
 .voice-rec-timer {
     border-radius: 0;
 }
+
+/* v1.3 Panel Surfaces: vertical panel gradient + 1px zenith micro-bevel */
 #tabs-bar,
 #left-bar,
 #selection-toolbar,
 #image-crop-toolbar,
+#canvas-nav-panel,
+#layers-panel,
+.productivity-panel,
+#moodprompts-panel,
+.mp-header,
+.mp-filters,
+.share-legacy-moodprompt-viewer .moodprompt-top-bar,
+#storyflow-stats-bar,
+#storyflow-minimap,
+#gantt-stats-bar,
+#gantt-bottom-bar,
+#gantt-sidebar,
+#gantt-detail-panel {
+    background-color: var(--bg-ui, #24201B);
+    background-image: var(--surface-panel-grad);
+    box-shadow: var(--bevel-top);
+}
+
+/* v1.3 Elevated Overlays, Modals, Menus & Popovers */
 #palette-panel,
 #new-board-panel,
 #icon-picker-panel,
@@ -142,48 +175,77 @@ h3,
 #tab-context-menu,
 #storyflow-context-menu,
 #gantt-context-menu,
+#mobile-tabs-popup,
+#canvas-zoom-menu,
 .app-modal,
 #input-modal,
 #note-editor-modal,
+.cloud-modal,
+.cloud-user-menu,
 .toast-notification,
 .tool-group-flyout,
-.story-card,
-#storyflow-minimap,
-#moodprompts-panel,
 .mp-export-menu,
 .mp-provider-listbox,
-.mp-card,
-#gantt-detail-panel,
-.cloud-sync-indicator,
-#cloud-sync-indicator,
-.footer-btn,
-.crop-action-btn {
-    box-shadow: none;
+.share-comment-popover,
+#gen-meta-panel,
+.gen-share-dialog {
+    background-color: var(--bg-ui, #24201B);
+    background-image: var(--surface-panel-grad);
+    box-shadow: var(--bevel-top-strong), var(--shadow-elevated);
 }
+
+#left-sidebar-drawer {
+    background-color: var(--color-surface-card, #181512);
+    background-image: var(--surface-panel-grad);
+    box-shadow: var(--bevel-top-strong), var(--shadow-drawer-right);
+}
+
+/* v1.3 Cards: contained vertical card gradient + micro-bevel */
+.mp-card,
+.story-card,
+.share-legacy-moodprompt-viewer .prompt-card {
+    background-color: var(--color-surface, #24201B);
+    background-image: var(--surface-card-grad);
+    box-shadow: var(--bevel-top);
+}
+
+/* Active Wash on selected tools, pills, options and tabs */
+.tool-button.active,
+.tool-button[aria-pressed="true"],
+.left-sidebar-btn.active,
+.left-sidebar-btn[aria-pressed="true"],
+.mp-media-pill.active,
+.mp-media-pill[aria-pressed="true"],
+.mp-provider-option[aria-selected="true"],
+.asset-library-pill[aria-pressed="true"],
+.gantt-group-sidebar-row.active {
+    background-color: var(--color-surface, #24201B);
+    background-image: var(--active-wash-bg);
+    border-color: var(--active-wash-border);
+    box-shadow: var(--bevel-top-accent);
+    color: #F4F1EA;
+}
+
+.tool-button.active iconify-icon,
+.tool-button[aria-pressed="true"] iconify-icon,
+.left-sidebar-btn.active iconify-icon,
+.left-sidebar-btn[aria-pressed="true"] iconify-icon {
+    color: #D4A359;
+}
+
 #note-editor-modal,
 #context-menu,
 #tab-context-menu,
 #gantt-context-menu,
 #storyflow-context-menu {
-    background: #24201B !important;
-}
-#moodprompts-panel,
-.mp-header,
-.mp-filters,
-.mp-export-menu,
-.mp-provider-listbox,
-.share-legacy-moodprompt-viewer .moodprompt-top-bar,
-#storyflow-stats-bar,
-#mobile-tabs-popup,
-#gantt-stats-bar,
-#gantt-bottom-bar {
-    background: var(--bg-ui, #24201B);
-    box-shadow: none;
+    background-color: #181512 !important;
+    background-image: var(--surface-panel-grad) !important;
 }
 .stats-item iconify-icon,
 .share-legacy-moodprompt-viewer .moodprompt-top-bar .stats-item:hover iconify-icon {
     filter: none;
 }
+/* v1.3 Recessed Wells: inputs, logs, dense lists, metadata blocks & telemetry */
 .story-desc-area,
 .story-card input,
 .story-card select,
@@ -198,17 +260,25 @@ h3,
 #moodprompts-panel .mp-param-field select,
 .share-legacy-moodprompt-viewer .moodprompt-top-bar .form-input,
 .input-modal-group input,
-.gantt-zoom-group {
-    background: #121110;
+.gantt-zoom-group,
+.mp-preview-box,
+.mp-details,
+.layers-list,
+.productivity-panel-list,
+#canvas-minimap,
+#storyflow-minimap-track-container,
+#gantt-sidebar-body,
+#gantt-workers-list {
+    background: var(--well-bg, #121110);
     color: #F4F1EA;
-    border: 1px solid #7A6E60;
-    box-shadow: none;
+    border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+    box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
 }
 .story-desc-area::placeholder,
 .input-modal-group input::placeholder,
 #note-title-input::placeholder,
 #note-body-input::placeholder {
-    color: #B8AFA0;
+    color: rgba(244, 241, 234, 0.55);
 }
 .set-default-btn,
 .set-default-btn:hover,
@@ -249,22 +319,20 @@ a {
 }
 
 /* Sharp square rules cover every element. Circles that are round controls stay round, in their own rule.
-   Webkit and moz pseudos stay out of these lists so an unknown pseudo cannot drop the rule.
-   #7A6E60 is the 1px edge: #3A342C on #24201B is 1.32:1, #7A6E60 is 3.26:1. */
+   No global box-shadow: none so v1.3 micro-bevels, recessed wells, and directional shadows render cleanly. */
 html {
     color-scheme: dark;
 }
 body,
 body * {
     border-radius: 0 !important;
-    box-shadow: none !important;
     text-shadow: none !important;
 }
 .tab-close-btn,
 .story-image-overlay-btn,
-#toolbar-accent-color-picker,
 .footer-btn,
 #storyflow-lightbox-close,
+#cloud-avatar-img,
 .cloud-status-dot,
 .cloud-modal-icon,
 .cloud-storage-dot,
@@ -274,6 +342,12 @@ body * {
 .tab-group-sync-dot {
     border-radius: 50% !important;
 }
+input[type="range"]::-webkit-slider-thumb {
+    border-radius: 9999px !important;
+}
+input[type="range"]::-moz-range-thumb {
+    border-radius: 9999px !important;
+}
 .minimap-status-lights {
     background-color: #121110;
     border-top: 1px solid #7A6E60;
@@ -282,7 +356,7 @@ body * {
     box-shadow: 0 0 0 1px rgba(18, 17, 16, 0.95), 0 0 0 2px rgba(244, 241, 234, 0.4) !important;
 }
 .tab-item.active {
-    box-shadow: inset 0 -2px 0 #D4A359 !important;
+    box-shadow: var(--bevel-top-accent), inset 0 -2px 0 #D4A359 !important;
 }
 html[data-page-tone="light"] .tab-item.active {
     box-shadow: inset 0 -2px 0 #7A5C22 !important;
@@ -354,10 +428,10 @@ dialog.cloud-modal-overlay::backdrop {
 select,
 .form-input,
 #canvas-empty-guide {
-    background: #121110;
+    background: var(--well-bg, #121110);
     color: #F4F1EA;
-    border: 1px solid #7A6E60;
-    box-shadow: none !important;
+    border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+    box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
 }
 .story-image-slot:hover,
 .image-upload-slot:hover,
@@ -377,7 +451,7 @@ select option,
 }
 #canvas-empty-guide,
 #canvas-empty-guide p {
-    color: #B8AFA0;
+    color: rgba(244, 241, 234, 0.65);
 }
 #canvas-empty-guide .canvas-empty-title {
     color: #F4F1EA;
@@ -394,12 +468,13 @@ select option,
 #canvas-zoom-readout,
 .legal-links-pill {
     border-radius: 0 !important;
-    box-shadow: none !important;
 }
 #canvas-template-picker button {
-    background: #24201B;
+    background-color: #24201B;
+    background-image: var(--surface-card-grad);
     color: #F4F1EA;
     border: 1px solid #7A6E60;
+    box-shadow: var(--bevel-top);
 }
 .gantt-bar:hover,
 .asset-library-item:hover,
@@ -415,7 +490,6 @@ select option,
 .moodtone-image-choice img,
 #storyflow-lightbox-img {
     border-radius: 0 !important;
-    box-shadow: none !important;
 }
 #storyflow-lightbox-close {
     background: #24201B;
@@ -428,8 +502,9 @@ select option,
     color: #E8A0A0;
 }
 #gantt-workers-list > div {
-    background: #121110 !important;
-    border: 1px solid #7A6E60;
+    background: var(--well-bg, #121110) !important;
+    border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
+    box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
 }
 .cloud-sync-indicator,
 .cloud-sync-indicator iconify-icon,
@@ -438,7 +513,7 @@ select option,
 }
 .cloud-sync-indicator.not-logged-in #cloud-sync-icon,
 .cloud-sync-indicator.not-synced #cloud-sync-icon {
-    color: #B8AFA0;
+    color: rgba(244, 241, 234, 0.65);
 }
 .board-empty-guide {
     border-style: solid;
@@ -456,9 +531,12 @@ html[data-page-tone="light"] .board-empty-guide a {
     background: #121110;
     color: #F4F1EA;
     border: 1px solid #7A6E60;
+    font-family: var(--font-mono);
 }
 .mobile-tab-item.active {
-    background: #3A342C;
+    background-image: var(--active-wash-bg);
+    border-color: var(--active-wash-border);
+    box-shadow: var(--bevel-top-accent);
     color: #F4F1EA;
 }
 .gantt-nav-btn {
@@ -490,11 +568,12 @@ html[data-page-tone="light"] .board-empty-guide a {
 #gen-meta-panel,
 #gen-meta-search,
 .gen-share-dialog {
-    background: #24201B;
+    background-color: var(--bg-ui, #24201B);
+    background-image: var(--surface-panel-grad);
     color: #F4F1EA;
     border: 1px solid #7A6E60;
     border-radius: 0;
-    box-shadow: none;
+    box-shadow: var(--bevel-top-strong), var(--shadow-elevated);
 }
 
 #gen-meta-title,
@@ -513,11 +592,11 @@ html[data-page-tone="light"] .board-empty-guide a {
 #gen-meta-copy-all,
 #gen-meta-save-prompt,
 #gen-meta-close {
-    background: #121110;
+    background: var(--well-bg, #121110);
     color: #F4F1EA;
-    border: 1px solid #7A6E60;
+    border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
     border-radius: 0;
-    box-shadow: none;
+    box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
 }
 
 #gen-meta-save-prompt {
@@ -542,7 +621,6 @@ button.menu-item {
     color: #F4F1EA;
     border: none;
     border-radius: 0;
-    box-shadow: none;
 }
 
 button.menu-item:hover {
@@ -551,7 +629,7 @@ button.menu-item:hover {
 
 .gen-meta-field label,
 #gen-meta-search input::placeholder {
-    color: #B8AFA0;
+    color: rgba(244, 241, 234, 0.65);
 }
 
 .gen-meta-field select option,
@@ -561,18 +639,17 @@ button.menu-item:hover {
 }
 
 .lang-switcher {
-    background: #121110;
-    border: 1px solid #7A6E60;
+    background: var(--well-bg, #121110);
+    border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
     border-radius: 0;
-    box-shadow: none;
+    box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
 }
 
 .lang-switch-btn {
     background: transparent;
-    color: #B8AFA0;
+    color: rgba(244, 241, 234, 0.65);
     border-right: 1px solid #7A6E60;
     border-radius: 0;
-    box-shadow: none;
 }
 
 .lang-switch-btn:last-child {
@@ -590,19 +667,19 @@ button.menu-item:hover {
 }
 
 .cloud-menu-privacy-note {
-    background: #121110;
-    color: #B8AFA0;
-    border: 1px solid #7A6E60;
+    background: var(--well-bg, #121110);
+    color: rgba(244, 241, 234, 0.65);
+    border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
     border-radius: 0;
-    box-shadow: none;
+    box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
 }
 
 .help-prefs-section {
-    background: #121110;
+    background: var(--well-bg, #121110);
     color: #F4F1EA;
-    border: 1px solid #7A6E60;
+    border: var(--well-border, 1px solid rgba(244, 241, 234, 0.06));
     border-radius: 0;
-    box-shadow: none;
+    box-shadow: var(--well-shadow, inset 0 2px 6px rgba(0, 0, 0, 0.45));
 }
 
 .help-prefs-section .cloud-menu-privacy-note {

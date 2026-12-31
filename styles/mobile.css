@@ -55,11 +55,43 @@
             }
         }
 
+        /* --- STAGE-FIRST TOUCH & TABLET DRAWER (< 1024px) --- */
+        @media (max-width: 1023px) {
+            #left-bar,
+            #rail-tooltip-portal {
+                display: none !important;
+            }
+
+            #mobile-tools-drawer-btn {
+                display: inline-flex;
+                width: 44px;
+                height: 44px;
+                min-width: 44px;
+                min-height: 44px;
+                padding: 0;
+                flex: 0 0 44px;
+            }
+
+            #left-sidebar-drawer {
+                position: fixed;
+                top: 0;
+                bottom: 0;
+                left: 0;
+                width: min(300px, 86vw);
+                max-width: 100vw;
+                height: 100svh;
+                z-index: 2400;
+                padding-top: var(--safe-area-inset-top, 0px);
+                padding-bottom: var(--safe-area-inset-bottom, 0px);
+                box-sizing: border-box;
+            }
+        }
+
         /* --- MOBILE & TABLET RESPONSIVENESS --- */
         @media (max-width: 768px) {
 
             :root {
-                --bottom-toolbar-height: 66px;
+                --bottom-toolbar-height: 0px;
             }
 
             #tabs-bar > .h-scroll-track {
@@ -95,78 +127,16 @@
                 min-height: 44px;
             }
 
-            #left-bar {
-                flex-direction: row;
-                top: auto;
-                bottom: calc(1rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
-                left: 50%;
-                transform: translateX(-50%);
-                margin: 0;
-                width: auto;
-                height: auto;
-                max-width: 95vw;
-                max-height: none;
-                overflow: visible;
-                padding: 0.5rem;
-                gap: 0.5rem;
-            }
-
-            #left-bar > .h-scroll-track {
-                display: flex;
-                flex-direction: row;
-                align-items: center;
-                gap: 0.5rem;
-                overflow-x: auto;
-                overflow-y: hidden;
-                min-width: 0;
-                max-width: calc(95vw - 1rem);
-                -webkit-overflow-scrolling: touch;
-                scrollbar-width: none;
-            }
-
-            #left-bar > .h-scroll-track::-webkit-scrollbar {
-                display: none;
-            }
-
-            /* Flex overflow drops padding-inline-end; spacer keeps the last tool fully in reach. */
-            #left-bar > .h-scroll-track::after {
-                content: '';
-                flex: 0 0 0.85rem;
-                width: 0.85rem;
-                height: 1px;
-                pointer-events: none;
-            }
-
-            #left-bar .tool-button {
-                padding: .75rem;
-            }
-
-            #left-bar svg {
-                width: 20px;
-                height: 20px;
-            }
-
-            .tool-group-flyout::before {
-                left: 0;
-                right: 0;
-                top: 100%;
-                bottom: auto;
-                width: auto;
-                height: var(--flyout-bridge-h, 24px);
-            }
-
             #canvas-minimap {
-                bottom: calc(var(--bottom-toolbar-height, 66px) + 1.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
-                right: 1rem;
+                bottom: calc(3.6rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+                right: 0.75rem;
                 transform: scale(0.8);
                 transform-origin: bottom right;
             }
 
-            /* Fade + chevron on the overflowing side of horizontally scrollable toolbars. */
+            /* Fade + chevron on the overflowing side of horizontally scrollable tabs bar. */
             #tabs-bar::before,
-            #tabs-bar::after,
-            #left-bar::before,
-            #left-bar::after {
+            #tabs-bar::after {
                 content: '';
                 position: absolute;
                 top: 0;
@@ -179,47 +149,24 @@
                 background-repeat: no-repeat;
             }
 
-            #tabs-bar::before,
-            #left-bar::before {
+            #tabs-bar::before {
                 left: 0;
-                background-image:
-                    linear-gradient(to right, rgba(13, 13, 13, 0.92) 0%, rgba(13, 13, 13, 0.5) 45%, transparent 100%),
-                    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='15 18 9 12 15 6'/%3E%3C/svg%3E");
-                background-position: left center, left 0.35rem center;
-                background-size: 100% 100%, 12px 12px;
-            }
-
-            #tabs-bar::after,
-            #left-bar::after {
-                right: 0;
-                background-image:
-                    linear-gradient(to left, rgba(13, 13, 13, 0.92) 0%, rgba(13, 13, 13, 0.5) 45%, transparent 100%),
-                    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='9 18 15 12 9 6'/%3E%3C/svg%3E");
-                background-position: right center, right 0.35rem center;
-                background-size: 100% 100%, 12px 12px;
-            }
-
-            #tabs-bar::before,
-            #left-bar::before {
                 background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23B8AFA0' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='15 18 9 12 15 6'/%3E%3C/svg%3E");
-                background-color: #24201B;
-                background-repeat: no-repeat;
+                background-color: #181512;
                 background-position: left 0.35rem center;
                 background-size: 12px 12px;
             }
-            #tabs-bar::after,
-            #left-bar::after {
+
+            #tabs-bar::after {
+                right: 0;
                 background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23B8AFA0' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='9 18 15 12 9 6'/%3E%3C/svg%3E");
-                background-color: #24201B;
-                background-repeat: no-repeat;
+                background-color: #181512;
                 background-position: right 0.35rem center;
                 background-size: 12px 12px;
             }
 
             #tabs-bar.can-scroll-left::before,
-            #left-bar.can-scroll-left::before,
-            #tabs-bar.can-scroll-right::after,
-            #left-bar.can-scroll-right::after {
+            #tabs-bar.can-scroll-right::after {
                 opacity: 1;
             }
 
@@ -232,8 +179,8 @@
             }
 
             #canvas-nav-panel {
-                bottom: calc(var(--bottom-toolbar-height, 66px) + 1.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 92px);
-                right: 1rem;
+                bottom: calc(0.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+                right: 0.75rem;
             }
 
             #canvas-nav-panel .canvas-nav-btn,
@@ -260,14 +207,14 @@
             }
 
             #canvas-zoom-menu {
-                right: 1rem;
-                bottom: calc(var(--bottom-toolbar-height, 66px) + 1.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 92px + 2.35rem);
+                right: 0.75rem;
+                bottom: calc(3.1rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
             }
 
             #legal-links-pill,
             .legal-links-pill {
-                bottom: calc(var(--bottom-toolbar-height, 66px) + 1.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)) + 92px);
-                right: 12.75rem;
+                bottom: calc(0.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+                right: 12.25rem;
                 padding: 0 0.5rem;
             }
 
@@ -312,7 +259,7 @@
                 justify-content: center;
                 position: fixed !important;
                 top: auto !important;
-                bottom: calc(var(--bottom-toolbar-height, 66px) + 1.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))) !important;
+                bottom: calc(3.5rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))) !important;
                 left: 50% !important;
                 transform: translateX(-50%) !important;
                 z-index: 1001 !important;
@@ -355,8 +302,7 @@
             }
 
             #footer-container {
-                /* Adjust footer to not overlap with the bottom toolbar */
-                bottom: calc(4.5rem + var(--safe-area-inset-bottom, 0rem));
+                bottom: calc(1rem + var(--safe-area-inset-bottom, 0rem));
                 right: 1rem;
                 gap: .5rem;
             }
@@ -366,8 +312,7 @@
             }
 
             #toast-container {
-                /* Adjust toasts to not overlap with the bottom toolbar */
-                bottom: calc(5rem + var(--safe-area-inset-bottom, 0rem));
+                bottom: calc(3.5rem + var(--safe-area-inset-bottom, 0rem));
                 right: 1rem;
                 width: calc(100% - 2rem);
                 align-items: center;
@@ -496,22 +441,22 @@
             #canvas-fit-view-btn,
             #legal-links-pill,
             .legal-links-pill {
-                bottom: calc(var(--bottom-toolbar-height, 66px) + 1.5rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+                bottom: calc(0.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
             }
 
             #canvas-zoom-menu {
-                bottom: calc(var(--bottom-toolbar-height, 66px) + 3.85rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+                bottom: calc(3.1rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
             }
 
             #canvas-minimap {
-                bottom: calc(var(--bottom-toolbar-height, 66px) + 4rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+                bottom: calc(3.25rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
             }
 
             #canvas-empty-guide {
                 width: min(34rem, calc(100% - 2rem));
                 padding: 0.65rem 0.85rem;
-                top: calc((100% - var(--bottom-toolbar-height, 66px) - 4.25rem) / 2);
-                max-height: calc(100% - var(--bottom-toolbar-height, 66px) - 5rem);
+                top: calc((100% - 3rem) / 2);
+                max-height: calc(100% - 4rem);
             }
 
             #canvas-empty-guide p {
@@ -520,15 +465,18 @@
             }
         }
 
-        /* --- SHORT HEIGHT / LANDSCAPE RESPONSIVENESS --- */
-        @media (max-height: 980px) and (min-width: 769px) {
+        /* --- SHORT HEIGHT / LANDSCAPE RESPONSIVENESS (DESKTOP >= 1024px) --- */
+        @media (max-height: 980px) and (min-width: 1024px) {
             #left-bar {
-                padding: 0.3rem;
-                gap: 0.15rem;
+                padding: 6px;
+                gap: 2px;
+                width: 60px;
             }
 
             #left-bar .tool-button {
-                padding: 0.3rem;
+                min-width: 44px;
+                min-height: 44px;
+                padding: 0;
             }
 
             #left-bar .color-picker-input {
@@ -537,34 +485,29 @@
             }
 
             #left-bar .separator {
-                margin: 0.08rem 0.2rem;
+                margin: 2px 0;
             }
         }
 
-        @media (max-height: 768px) and (min-width: 769px) {
+        @media (max-height: 768px) and (min-width: 1024px) {
             #left-bar {
-                top: calc(var(--tabs-bar-height) + 0.75rem);
-                /* Space from top tab bar */
-                bottom: 0.75rem;
-                left: 0;
-                margin: auto 0;
+                top: calc(var(--tabs-bar-height) + var(--safe-area-inset-top, 0px));
+                bottom: 0;
+                left: var(--safe-area-inset-left, 0px);
+                margin: 0;
                 transform: none;
-                /* remove translateY(-50%) */
-                height: fit-content;
-                max-height: calc(100vh - var(--tabs-bar-height) - 1.5rem);
-                max-height: calc(100dvh - var(--tabs-bar-height) - 1.5rem);
-                border-radius: 0 0.75rem 0.75rem 0;
-                /* sticky to left edge */
+                width: 60px;
+                height: auto;
+                max-height: none;
+                border-radius: 0;
                 border-left: none;
-                padding: 0.3rem;
-                gap: 0.14rem;
+                padding: 6px;
+                gap: 2px;
                 overflow-y: auto;
                 overflow-x: hidden;
-                /* scroll/drag styling */
                 -ms-overflow-style: auto;
-                /* Firefox */
                 scrollbar-width: thin;
-                scrollbar-color: #7A6E60 #24201B;
+                scrollbar-color: #7A6E60 #181512;
             }
 
             #left-bar > .h-scroll-track {
@@ -572,11 +515,13 @@
             }
 
             #left-bar .tool-button {
-                padding: 0.28rem;
+                min-width: 44px;
+                min-height: 44px;
+                padding: 0;
             }
 
             #left-bar .separator {
-                margin: 0.08rem 0;
+                margin: 2px 0;
             }
 
             #left-bar::-webkit-scrollbar {
@@ -589,7 +534,7 @@
 
             #left-bar::-webkit-scrollbar-thumb {
                 background-color: var(--border-color);
-                border-radius: 10px;
+                border-radius: 0;
             }
 
             #left-bar::-webkit-scrollbar-thumb:hover {
@@ -603,7 +548,7 @@
                 width: min(620px, 97vw);
                 max-height: 92vh;
                 max-height: 92dvh;
-                border-radius: 12px;
+                border-radius: 0;
             }
             #note-editor-header {
                 flex-direction: column;
@@ -614,20 +559,18 @@
         }
 
 
-        @media (max-width: 768px) {
+        @media (max-width: 1023px) {
             .cloud-sync-indicator,
             #cloud-sync-indicator {
-                left: 1rem;
-                bottom: calc(var(--bottom-toolbar-height, 66px) + 1.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+                left: 0.75rem;
+                bottom: calc(0.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
             }
         }
 
 
 @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
     #tabs-bar::before,
-    #tabs-bar::after,
-    #left-bar::before,
-    #left-bar::after {
+    #tabs-bar::after {
         transition: none;
     }
 }
@@ -994,7 +937,7 @@
         padding: 1px 6px;
         background: #121110;
         border: 1px solid #7A6E60;
-        color: #B8AFA0;
+        color: var(--color-text-muted);
     }
 
     .mobile-tab-group-icon-btn {
@@ -1019,7 +962,7 @@
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.06em;
-        color: #B8AFA0;
+        color: var(--color-text-muted);
         background: #121110;
         border-bottom: 1px solid rgba(122, 110, 96, 0.45);
     }
