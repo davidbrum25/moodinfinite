@@ -22,6 +22,13 @@ import { getBestImageDrawable } from './media-lod.js';
 import { getStrokePathData } from './freehand.js';
 import { LaserManager } from './laser.js';
 import {
+    mapBlendModeToCanvasOp,
+    hasActiveImageFx,
+    getProcessedImageDrawable,
+    traceClipMaskPath,
+    getProceduralShaderCanvas,
+} from './image-fx.js';
+import {
     drawPortalItem,
     drawTableItem,
     drawPdfItem,
@@ -316,6 +323,9 @@ function _drawSingleItem(targetCtx, e, viewport, selectedSet, exporting, zoom, n
         targetCtx.save();
         saved = true;
         targetCtx.globalAlpha = e.opacity ?? 1;
+        if (e.blendMode && e.blendMode !== 'normal') {
+            targetCtx.globalCompositeOperation = mapBlendModeToCanvasOp(e.blendMode);
+        }
 
         if (state.showDropShadow && !navigating && selectedSet.has(e)) {
             targetCtx.shadowColor = 'rgba(0, 0, 0, 0.4)';
@@ -1659,8 +1669,22 @@ function _realDrawBoxItem(e, t) {
         }
 
         if (!t.style || t.style === 'fill') {
-            e.fillStyle = safeColor;
-            e.fill();
+            if (t.shaderFill && t.shaderFill.preset) {
+                const shCanvas = getProceduralShaderCanvas(t, Math.abs(w), Math.abs(h), { exporting: _isExportInProgress() });
+                if (shCanvas) {
+                    e.save();
+                    e.clip();
+                    e.globalAlpha = (e.globalAlpha ?? 1) * (Number(t.shaderFill.opacity) || 1);
+                    e.drawImage(shCanvas, -Math.abs(w) / 2, -Math.abs(h) / 2, Math.abs(w), Math.abs(h));
+                    e.restore();
+                } else {
+                    e.fillStyle = safeColor;
+                    e.fill();
+                }
+            } else {
+                e.fillStyle = safeColor;
+                e.fill();
+            }
         } else {
             if (hasText) {
                 e.save();
@@ -1718,8 +1742,22 @@ export function drawCircleItem(e, t) {
         e.beginPath();
         e.ellipse(0, 0, i, r, 0, 0, Math.PI * 2);
         if (!t.style || t.style === 'fill') {
-            e.fillStyle = safeColor;
-            e.fill();
+            if (t.shaderFill && t.shaderFill.preset) {
+                const shCanvas = getProceduralShaderCanvas(t, Math.abs(w), Math.abs(h), { exporting: _isExportInProgress() });
+                if (shCanvas) {
+                    e.save();
+                    e.clip();
+                    e.globalAlpha = (e.globalAlpha ?? 1) * (Number(t.shaderFill.opacity) || 1);
+                    e.drawImage(shCanvas, -i, -r, i * 2, r * 2);
+                    e.restore();
+                } else {
+                    e.fillStyle = safeColor;
+                    e.fill();
+                }
+            } else {
+                e.fillStyle = safeColor;
+                e.fill();
+            }
         } else {
             if (hasText) {
                 e.save();
@@ -1815,19 +1853,37 @@ export function drawImageItem(ctx, item) {
                     nh = best.height;
                 }
             }
-            const crop = item.crop;
-            if (crop && nw > 0 && nh > 0 && Number.isFinite(crop.w) && Number.isFinite(crop.h) && crop.w > 0 && crop.h > 0) {
-                const cx = Math.max(0, Math.min(1, Number(crop.x) || 0));
-                const cy = Math.max(0, Math.min(1, Number(crop.y) || 0));
-                const cw = Math.max(0.01, Math.min(1 - cx, Number(crop.w)));
-                const ch = Math.max(0.01, Math.min(1 - cy, Number(crop.h)));
-                ctx.drawImage(
-                    drawable,
-                    cx * nw, cy * nh, cw * nw, ch * nh,
-                    -item.width / 2, -item.height / 2, item.width, item.height
-                );
-            } else {
-                ctx.drawImage(drawable, -item.width / 2, -item.height / 2, item.width, item.height);
+            if (hasActiveImageFx(item)) {
+                const processed = getProcessedImageDrawable(item, drawable, { exporting: _isExportInProgress() });
+                if (processed && processed !== drawable) {
+                    drawable = processed;
+                    nw = processed.width || nw;
+                    nh = processed.height || nh;
+                }
+            }
+            const hasMask = Boolean(item.maskShape && item.maskShape !== 'rect');
+            if (hasMask) {
+                ctx.save();
+                traceClipMaskPath(ctx, -item.width / 2, -item.height / 2, item.width, item.height, item.maskShape, item.maskRadius);
+                ctx.clip();
+            }
+            try {
+                const crop = item.crop;
+                if (crop && nw > 0 && nh > 0 && Number.isFinite(crop.w) && Number.isFinite(crop.h) && crop.w > 0 && crop.h > 0) {
+                    const cx = Math.max(0, Math.min(1, Number(crop.x) || 0));
+                    const cy = Math.max(0, Math.min(1, Number(crop.y) || 0));
+                    const cw = Math.max(0.01, Math.min(1 - cx, Number(crop.w)));
+                    const ch = Math.max(0.01, Math.min(1 - cy, Number(crop.h)));
+                    ctx.drawImage(
+                        drawable,
+                        cx * nw, cy * nh, cw * nw, ch * nh,
+                        -item.width / 2, -item.height / 2, item.width, item.height
+                    );
+                } else {
+                    ctx.drawImage(drawable, -item.width / 2, -item.height / 2, item.width, item.height);
+                }
+            } finally {
+                if (hasMask) ctx.restore();
             }
         } catch (_) {
             // Fallback
@@ -3188,8 +3244,21 @@ export function drawFrameItem(ctx, item) {
         const rx = -w / 2;
         const ry = -h / 2;
 
-        ctx.fillStyle = hexToRgba(color, 0.04);
-        ctx.fillRect(rx, ry, w, h);
+        if (item.shaderFill && item.shaderFill.preset) {
+            const shaderCv = getProceduralShaderCanvas(item, Math.abs(w), Math.abs(h), { exporting: _isExportInProgress() });
+            if (shaderCv) {
+                ctx.save();
+                ctx.globalAlpha = (item.opacity ?? 1) * (Number(item.shaderFill.opacity) || 1);
+                ctx.drawImage(shaderCv, rx, ry, w, h);
+                ctx.restore();
+            } else {
+                ctx.fillStyle = hexToRgba(color, 0.04);
+                ctx.fillRect(rx, ry, w, h);
+            }
+        } else {
+            ctx.fillStyle = hexToRgba(color, 0.04);
+            ctx.fillRect(rx, ry, w, h);
+        }
 
         ctx.strokeStyle = color;
         ctx.lineWidth = 2 / zoom;
@@ -3211,6 +3280,24 @@ export function drawFrameItem(ctx, item) {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         ctx.fillText(title, rx + padX, ry + labelH / 2);
+
+        if (item.autoLayout && item.autoLayout.enabled) {
+            const mChar = item.autoLayout.mode === 'vertical' ? 'V' : (item.autoLayout.mode === 'wrap' ? 'W' : 'H');
+            const badgeText = `AUTO · ${mChar}`;
+            ctx.font = `600 ${10 / zoom}px 'JetBrains Mono', monospace`;
+            const bPad = 6 / zoom;
+            const bW = ctx.measureText(badgeText).width + bPad * 2;
+            const bX = rx + pillW + 4 / zoom;
+            if (bX + bW <= rx + Math.abs(w)) {
+                ctx.fillStyle = 'rgba(18, 17, 16, 0.88)';
+                ctx.fillRect(bX, ry, bW, labelH);
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 1 / zoom;
+                ctx.strokeRect(bX, ry, bW, labelH);
+                ctx.fillStyle = color;
+                ctx.fillText(badgeText, bX + bPad, ry + labelH / 2);
+            }
+        }
     } finally {
         ctx.restore();
     }

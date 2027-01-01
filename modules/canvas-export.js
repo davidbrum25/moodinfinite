@@ -23,6 +23,14 @@ import {
 } from './canvas-core.js';
 import { getStrokePathData } from './freehand.js';
 import {
+    mapBlendModeToCanvasOp,
+    normalizeBlendMode,
+    hasActiveImageFx,
+    getProcessedImageDrawable,
+    buildSvgClipMaskGeometry,
+    getProceduralShaderCanvas,
+} from './image-fx.js';
+import {
     drawImageItem,
     drawVideoItem,
     drawArrow,
@@ -125,6 +133,9 @@ export function drawItemToExportCtx(e, exportCtx) {
     exportCtx.save();
     try {
         exportCtx.globalAlpha = e.opacity ?? 1;
+        if (e.blendMode && e.blendMode !== 'normal') {
+            exportCtx.globalCompositeOperation = mapBlendModeToCanvasOp(e.blendMode);
+        }
         if (state.showDropShadow) {
             exportCtx.shadowColor = 'rgba(0,0,0,0.4)';
             exportCtx.shadowBlur = 15;
@@ -666,6 +677,15 @@ function _escSvgXml(val) {
 
 function _resolveImageDataHref(item) {
     if (!item) return '';
+    if (hasActiveImageFx(item) && item.img && (item.img.naturalWidth || item.img.width) && typeof document !== 'undefined') {
+        try {
+            const processed = getProcessedImageDrawable(item, item.img, { exporting: true });
+            if (processed && typeof processed.toDataURL === 'function') {
+                const url = processed.toDataURL('image/png');
+                if (_isSafeInlineImageDataUrl(url)) return url;
+            }
+        } catch (_) {}
+    }
     if (item.imageId && state.globalImageCache && typeof state.globalImageCache[item.imageId] === 'string') {
         const cached = state.globalImageCache[item.imageId];
         if (_isSafeInlineImageDataUrl(cached)) return cached;
@@ -686,6 +706,18 @@ function _resolveImageDataHref(item) {
             }
         } catch (_) {}
     }
+    return '';
+}
+
+function _resolveShaderDataHref(item, w, h) {
+    if (!item?.shaderFill?.preset || typeof document === 'undefined') return '';
+    try {
+        const shCanvas = getProceduralShaderCanvas(item, Math.abs(w), Math.abs(h), { exporting: true });
+        if (shCanvas && typeof shCanvas.toDataURL === 'function') {
+            const url = shCanvas.toDataURL('image/png');
+            if (_isSafeInlineImageDataUrl(url)) return url;
+        }
+    } catch (_) {}
     return '';
 }
 
@@ -725,6 +757,9 @@ export function exportBoardAsSvg(targetItems = null, options = {}) {
         const h = Number(item.height) || 0;
         const color = (typeof item.color === 'string' && item.color) ? item.color : (state.accentColor || '#D4A359');
         const op = item.opacity != null && Number(item.opacity) !== 1 ? ` opacity="${Number(item.opacity)}"` : '';
+        const blend = item.blendMode && normalizeBlendMode(item.blendMode) !== 'normal'
+            ? ` style="mix-blend-mode:${normalizeBlendMode(item.blendMode)}"`
+            : '';
         const cx = x + w / 2;
         const cy = y + h / 2;
         const rotDeg = ((Number(item.rotation) || 0) * 180) / Math.PI;
@@ -735,37 +770,59 @@ export function exportBoardAsSvg(targetItems = null, options = {}) {
 
         if (item.type === 'frame') {
             const title = (item.title != null && String(item.title).trim()) ? String(item.title).trim() : 'Frame';
-            return `<g${op}${tf}><rect x="${x}" y="${y}" width="${Math.abs(w)}" height="${Math.abs(h)}" fill="rgba(255,255,255,0.03)" stroke="${_escSvgXml(color)}" stroke-width="2" stroke-dasharray="8 4" /><rect x="${x}" y="${y}" width="${Math.min(Math.abs(w), Math.max(64, title.length * 8 + 16))}" height="22" fill="${_escSvgXml(color)}" /><text x="${x + 8}" y="${y + 15}" fill="#121110" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="700">${_escSvgXml(title)}</text></g>`;
+            const shHref = _resolveShaderDataHref(item, w, h);
+            const bgEl = shHref
+                ? `<image href="${_escSvgXml(shHref)}" x="${x}" y="${y}" width="${Math.abs(w)}" height="${Math.abs(h)}" preserveAspectRatio="none" opacity="${Number(item.shaderFill?.opacity) || 1}" />`
+                : `<rect x="${x}" y="${y}" width="${Math.abs(w)}" height="${Math.abs(h)}" fill="rgba(255,255,255,0.03)" />`;
+            return `<g${op}${blend}${tf}>${bgEl}<rect x="${x}" y="${y}" width="${Math.abs(w)}" height="${Math.abs(h)}" fill="none" stroke="${_escSvgXml(color)}" stroke-width="2" stroke-dasharray="8 4" /><rect x="${x}" y="${y}" width="${Math.min(Math.abs(w), Math.max(64, title.length * 8 + 16))}" height="22" fill="${_escSvgXml(color)}" /><text x="${x + 8}" y="${y + 15}" fill="#121110" font-family="Plus Jakarta Sans, sans-serif" font-size="12" font-weight="700">${_escSvgXml(title)}</text></g>`;
         }
         if (item.type === 'box') {
             const shape = item.shape || 'rect';
-            const fillAttr = (!item.style || item.style === 'fill') ? _escSvgXml(color) : 'none';
-            const strokeAttr = (!item.style || item.style === 'fill') ? 'none' : _escSvgXml(color);
-            const sw = (!item.style || item.style === 'fill') ? '0' : '4';
+            const isFill = !item.style || item.style === 'fill';
+            const shHref = isFill ? _resolveShaderDataHref(item, w, h) : '';
+            const fillAttr = isFill && !shHref ? _escSvgXml(color) : 'none';
+            const strokeAttr = isFill ? 'none' : _escSvgXml(color);
+            const sw = isFill ? '0' : '4';
+            let shapeGeom = '';
             let shapeEl = '';
             if (shape === 'diamond') {
                 const pts = `${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}`;
+                shapeGeom = `<polygon points="${pts}" />`;
                 shapeEl = `<polygon points="${pts}" fill="${fillAttr}" stroke="${strokeAttr}" stroke-width="${sw}" />`;
             } else {
                 const rx = shape === 'pill'
                     ? Math.min(Math.abs(w) / 2, Math.abs(h) / 2)
                     : (shape === 'rounded' ? Math.min(16, Math.abs(w) / 4, Math.abs(h) / 4) : 0);
                 const rxAttr = rx > 0 ? ` rx="${rx}" ry="${rx}"` : '';
+                shapeGeom = `<rect x="${x}" y="${y}" width="${Math.abs(w)}" height="${Math.abs(h)}"${rxAttr} />`;
                 shapeEl = `<rect x="${x}" y="${y}" width="${Math.abs(w)}" height="${Math.abs(h)}"${rxAttr} fill="${fillAttr}" stroke="${strokeAttr}" stroke-width="${sw}" />`;
+            }
+            if (shHref) {
+                const cid = `svg_sh_${clipSeq++}`;
+                defs.push(`<clipPath id="${cid}">${shapeGeom}</clipPath>`);
+                shapeEl = `<g clip-path="url(#${cid})"><image href="${_escSvgXml(shHref)}" x="${x}" y="${y}" width="${Math.abs(w)}" height="${Math.abs(h)}" preserveAspectRatio="none" opacity="${Number(item.shaderFill?.opacity) || 1}" /></g>${shapeEl}`;
             }
             const labelEl = (item.text != null && String(item.text).trim())
                 ? `<text x="${x + w / 2}" y="${y + h / 2}" dominant-baseline="central" text-anchor="middle" fill="#F4F1EA" font-family="Plus Jakarta Sans, sans-serif" font-size="14">${_escSvgXml(String(item.text))}</text>`
                 : '';
-            return `<g${op}${tf}>${shapeEl}${labelEl}</g>`;
+            return `<g${op}${blend}${tf}>${shapeEl}${labelEl}</g>`;
         }
         if (item.type === 'circle') {
-            const fillAttr = (!item.style || item.style === 'fill') ? _escSvgXml(color) : 'none';
-            const strokeAttr = (!item.style || item.style === 'fill') ? 'none' : _escSvgXml(color);
-            const sw = (!item.style || item.style === 'fill') ? '0' : '4';
+            const isFill = !item.style || item.style === 'fill';
+            const shHref = isFill ? _resolveShaderDataHref(item, w, h) : '';
+            const fillAttr = isFill && !shHref ? _escSvgXml(color) : 'none';
+            const strokeAttr = isFill ? 'none' : _escSvgXml(color);
+            const sw = isFill ? '0' : '4';
+            let shapeEl = `<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${Math.abs(w) / 2}" ry="${Math.abs(h) / 2}" fill="${fillAttr}" stroke="${strokeAttr}" stroke-width="${sw}" />`;
+            if (shHref) {
+                const cid = `svg_sh_${clipSeq++}`;
+                defs.push(`<clipPath id="${cid}"><ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${Math.abs(w) / 2}" ry="${Math.abs(h) / 2}" /></clipPath>`);
+                shapeEl = `<g clip-path="url(#${cid})"><image href="${_escSvgXml(shHref)}" x="${x}" y="${y}" width="${Math.abs(w)}" height="${Math.abs(h)}" preserveAspectRatio="none" opacity="${Number(item.shaderFill?.opacity) || 1}" /></g>${shapeEl}`;
+            }
             const labelEl = (item.text != null && String(item.text).trim())
                 ? `<text x="${x + w / 2}" y="${y + h / 2}" dominant-baseline="central" text-anchor="middle" fill="#F4F1EA" font-family="Plus Jakarta Sans, sans-serif" font-size="14">${_escSvgXml(String(item.text))}</text>`
                 : '';
-            return `<g${op}${tf}><ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${Math.abs(w) / 2}" ry="${Math.abs(h) / 2}" fill="${fillAttr}" stroke="${strokeAttr}" stroke-width="${sw}" />${labelEl}</g>`;
+            return `<g${op}${blend}${tf}>${shapeEl}${labelEl}</g>`;
         }
         if (item.type === 'text' || item.type === 'comment' || item.type === 'counter') {
             const lines = [];
@@ -786,25 +843,33 @@ export function exportBoardAsSvg(targetItems = null, options = {}) {
             const textEl = tspans
                 ? `<text x="${x + 10}" y="${y + fontSize + 8}" fill="${_escSvgXml(textColor)}" font-family="${_escSvgXml(item.fontFamily || 'Plus Jakarta Sans')}, sans-serif" font-size="${fontSize}">${tspans}</text>`
                 : '';
-            return `<g${op}${tf}>${rectEl}${textEl}</g>`;
+            return `<g${op}${blend}${tf}>${rectEl}${textEl}</g>`;
         }
         if (item.type === 'image') {
             const href = _resolveImageDataHref(item);
             let imgMarkup = '';
             if (href) {
                 const c = item.crop;
+                const hasShapeMask = item.maskShape && item.maskShape !== 'rect';
                 if (c && Number.isFinite(c.w) && Number.isFinite(c.h) && c.w > 0 && c.h > 0) {
                     const cid = `svg_crop_${clipSeq++}`;
                     const cxFrac = Math.max(0, Math.min(1, Number(c.x) || 0));
                     const cyFrac = Math.max(0, Math.min(1, Number(c.y) || 0));
                     const cwFrac = Math.max(0.01, Math.min(1 - cxFrac, Number(c.w)));
                     const chFrac = Math.max(0.01, Math.min(1 - cyFrac, Number(c.h)));
-                    defs.push(`<clipPath id="${cid}"><rect x="${x}" y="${y}" width="${w}" height="${h}" /></clipPath>`);
+                    const clipGeom = hasShapeMask
+                        ? buildSvgClipMaskGeometry(x, y, w, h, item.maskShape, item.maskRadius)
+                        : `<rect x="${x}" y="${y}" width="${w}" height="${h}" />`;
+                    defs.push(`<clipPath id="${cid}">${clipGeom}</clipPath>`);
                     const fullW = w / cwFrac;
                     const fullH = h / chFrac;
                     const imgX = x - cxFrac * fullW;
                     const imgY = y - cyFrac * fullH;
                     imgMarkup = `<g clip-path="url(#${cid})"><image href="${_escSvgXml(href)}" x="${imgX}" y="${imgY}" width="${fullW}" height="${fullH}" preserveAspectRatio="none" /></g>`;
+                } else if (hasShapeMask) {
+                    const cid = `svg_mask_${clipSeq++}`;
+                    defs.push(`<clipPath id="${cid}">${buildSvgClipMaskGeometry(x, y, w, h, item.maskShape, item.maskRadius)}</clipPath>`);
+                    imgMarkup = `<g clip-path="url(#${cid})"><image href="${_escSvgXml(href)}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="none" /></g>`;
                 } else {
                     imgMarkup = `<image href="${_escSvgXml(href)}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="none" />`;
                 }
@@ -815,7 +880,7 @@ export function exportBoardAsSvg(targetItems = null, options = {}) {
             const capEl = rawCaption
                 ? `<text x="${x + 12}" y="${y + 24}" fill="${_escSvgXml(state.accentColor || '#D4A359')}" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700">${_escSvgXml(rawCaption)}</text>`
                 : '';
-            return `<g${op}${tf}>${imgMarkup}${capEl}</g>`;
+            return `<g${op}${blend}${tf}>${imgMarkup}${capEl}</g>`;
         }
         if (item.type === 'stroke' && Array.isArray(item.points) && item.points.length > 0) {
             if (item.strokeStyle !== 'classic') {

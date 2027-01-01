@@ -123,6 +123,12 @@ import {
     isTextEntryTarget,
     markToolbarSizeDirty,
     openComfySettings,
+    openFrameAutoLayoutPanel,
+    openFontStudioForSelection,
+    openImageFxPanel,
+    openShaderFillPanel,
+    openTokenBindPopover,
+    removeBgLocalSelected,
     setCurrentTool,
     setupCanvasInteractListeners,
     syncCropToolbarPosition,
@@ -135,6 +141,15 @@ import {
     updateSelectionToolbar,
     updateToolbarPosition,
 } from './canvas-interact.js';
+import {
+    hydrateCustomFonts,
+    setupFontStudioListeners,
+} from './font-studio.js';
+import {
+    openProjectFromFolder,
+    saveProjectToFolder,
+    setupFolderSyncListeners,
+} from './folder-sync.js';
 import {
     clearGenMetaSearch,
     closeGenMetaPanel,
@@ -451,6 +466,15 @@ function registerAppHooks() {
         openShareCommentComposerAt,
         closeShareCommentPopovers,
         onProductivityBoardChanged,
+        hydrateCustomFonts,
+        openProjectFromFolder,
+        saveProjectToFolder,
+        openImageFxPanel,
+        openShaderFillPanel,
+        openFrameAutoLayoutPanel,
+        openTokenBindPopover,
+        openFontStudioForSelection,
+        removeBgLocalSelected,
     });
 }
 
@@ -618,6 +642,8 @@ function initSyncStage() {
     setupSearchPaletteListeners();
     setupLayersFramesListeners();
     setupBoardProductivityListeners();
+    setupFontStudioListeners();
+    setupFolderSyncListeners();
 
     buildPaletteMenu();
     buildNewBoardMenu();
@@ -707,6 +733,7 @@ async function bootLocalWorkspace() {
     let ws = null;
     try {
         ws = await MoodStorage.loadWorkspace({ applyToState: true });
+        void hydrateCustomFonts();
     } catch (err) {
         console.error('Failed to load workspace from indexedDB', err);
         showToast('Could not read saved projects from browser storage.', 'error');

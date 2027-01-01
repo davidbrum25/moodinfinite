@@ -2381,6 +2381,7 @@ export function saveSettings() {
             minimapCollapsed: Boolean(state.minimapCollapsed),
             gridSize: state.gridSize,
             gridOpacity: state.gridOpacity,
+            customFonts: Array.isArray(state.customFonts) ? state.customFonts : [],
         });
         localStorage.setItem('moodinfinite-settings', JSON.stringify(settings));
         void setMeta('settings', settings).catch(() => {});
@@ -2402,6 +2403,7 @@ export function loadSettings() {
             state.minimapCollapsed = Boolean(settings.minimapCollapsed ?? state.minimapCollapsed);
             state.gridSize = settings.gridSize ?? state.gridSize;
             state.gridOpacity = settings.gridOpacity ?? state.gridOpacity;
+            if (Array.isArray(settings.customFonts)) state.customFonts = settings.customFonts;
             state.defaultCanvasBg = settings.defaultCanvasBg ?? state.defaultCanvasBg;
             state.defaultAccent = settings.defaultAccent ?? state.defaultAccent;
             state.defaultGridColor = settings.defaultGridColor ?? state.defaultGridColor;

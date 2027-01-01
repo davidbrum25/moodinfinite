@@ -56,6 +56,7 @@
     <link rel="stylesheet" href="styles/moodflow.css">
     <link rel="stylesheet" href="styles/moodgantt.css">
     <link rel="stylesheet" href="styles/modals.css">
+    <link rel="stylesheet" href="styles/canvas-studio.css">
     <link rel="stylesheet" href="styles/chrome-overrides.css">
     <link rel="stylesheet" href="styles/mobile.css">
     <link rel="stylesheet" href="styles/print.css" media="print">
@@ -349,6 +350,20 @@
                 <label for="crop-zoom-slider" class="crop-zoom-label">Zoom</label>
                 <input type="range" id="crop-zoom-slider" class="crop-zoom-slider" min="1" max="4" step="0.01" value="1" aria-label="Zoom inside crop" data-i18n-aria-label="zoomInsideCropAria" aria-valuetext="100%">
                 <span id="crop-zoom-value" class="crop-zoom-value" aria-live="off">100%</span>
+                <span role="separator" aria-orientation="vertical" class="crop-toolbar-sep"></span>
+                <div class="crop-mask-strip" role="group" aria-label="Shape mask" data-i18n-aria-label="imageMask">
+                    <button type="button" class="crop-mask-btn" data-crop-mask="rect" title="Rectangle" aria-label="Rectangle" data-i18n-title="maskRect" data-i18n-aria-label="maskRect" aria-pressed="true">▭</button>
+                    <button type="button" class="crop-mask-btn" data-crop-mask="rounded" title="Rounded" aria-label="Rounded" data-i18n-title="maskRounded" data-i18n-aria-label="maskRounded" aria-pressed="false">▢</button>
+                    <button type="button" class="crop-mask-btn" data-crop-mask="circle" title="Circle" aria-label="Circle" data-i18n-title="maskCircle" data-i18n-aria-label="maskCircle" aria-pressed="false">○</button>
+                    <button type="button" class="crop-mask-btn" data-crop-mask="pill" title="Pill" aria-label="Pill" data-i18n-title="maskPill" data-i18n-aria-label="maskPill" aria-pressed="false">⬭</button>
+                    <button type="button" class="crop-mask-btn" data-crop-mask="diamond" title="Diamond" aria-label="Diamond" data-i18n-title="maskDiamond" data-i18n-aria-label="maskDiamond" aria-pressed="false">◇</button>
+                    <button type="button" class="crop-mask-btn" data-crop-mask="hexagon" title="Hexagon" aria-label="Hexagon" data-i18n-title="maskHexagon" data-i18n-aria-label="maskHexagon" aria-pressed="false">⬡</button>
+                    <button type="button" class="crop-mask-btn" data-crop-mask="star" title="Star" aria-label="Star" data-i18n-title="maskStar" data-i18n-aria-label="maskStar" aria-pressed="false">★</button>
+                    <button type="button" class="crop-mask-btn" data-crop-mask="arch" title="Arch" aria-label="Arch" data-i18n-title="maskArch" data-i18n-aria-label="maskArch" aria-pressed="false">∩</button>
+                </div>
+                <span id="crop-mask-radius-wrap" class="crop-mask-radius-wrap" hidden>
+                    <input type="range" id="crop-mask-radius-slider" class="crop-zoom-slider" min="0" max="120" step="2" value="24" aria-label="Mask corner radius" data-i18n-aria-label="maskRadius">
+                </span>
                 <span role="separator" aria-orientation="vertical" class="crop-toolbar-sep"></span>
                 <button type="button" id="crop-reset-btn" class="crop-action-btn" title="Reset crop" data-i18n-title="resetCrop" data-i18n="reset">Reset</button>
                 <button type="button" id="crop-apply-btn" class="crop-action-btn crop-action-btn--primary" data-action="apply-crop" data-i18n="noteEditorDone">Done</button>
@@ -833,6 +848,9 @@
                 </div>
                 <div id="frame-title-container" style="display: none;">
                     <input id="frame-title-input" type="text" maxlength="80" placeholder="Frame title" title="Frame title" aria-label="Frame title" data-i18n-placeholder="frameTitlePlaceholder" data-i18n-title="frameTitleTitle" data-i18n-aria-label="frameTitleTitle" autocomplete="off">
+                    <button id="frame-autolayout-btn" type="button" class="selection-tool-btn" title="Auto-Layout" aria-label="Auto-Layout" aria-expanded="false" aria-controls="frame-autolayout-panel" data-i18n-title="autoLayoutTitle" data-i18n-aria-label="autoLayoutTitle">
+                        <iconify-icon icon="lucide:layout-list" width="16" height="16" aria-hidden="true"></iconify-icon>
+                    </button>
                 </div>
                 <div id="connector-tools-container" style="display: none; align-items: center; gap: 0.35rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;">
                     <input id="connector-label-input" type="text" maxlength="60" placeholder="Label (e.g. Yes)" title="Label on this connector" data-i18n-placeholder="connectorLabelPlaceholder" data-i18n-title="connectorLabelTitle" autocomplete="off">
@@ -858,6 +876,11 @@
                             <iconify-icon icon="lucide:pipette" width="14" height="14"></iconify-icon>
                         </button>
                     </div>
+                    <button id="item-token-bind-btn" type="button" class="selection-tool-btn" title="Bind Moodtone Token" aria-label="Bind Moodtone Token" aria-expanded="false" aria-controls="token-bind-popover" data-i18n-title="bindDesignToken" data-i18n-aria-label="bindDesignToken"
+                        style="width: 24px; height: 24px; padding: 0; display: flex; align-items: center; justify-content: center;">
+                        <iconify-icon icon="lucide:swatch-book" width="14" height="14" aria-hidden="true"></iconify-icon>
+                    </button>
+                    <span id="item-token-badge" class="studio-token-badge" hidden></span>
                 </div>
                 <div id="video-tools-container" class="video-tools-container" style="display: none;">
                     <button id="video-prev-frame-btn" type="button" class="selection-tool-btn" title="Previous Frame (←)" aria-label="Previous Frame" data-i18n-title="videoPrevFrameTitle" data-i18n-aria-label="videoPrevFrameAria">
@@ -924,7 +947,9 @@
                         <option value="Merriweather">Merriweather</option>
                         <option value="Playfair Display">Playfair</option>
                         <option value="Source Code Pro">Code</option>
-                    </select><button id="text-align-left-btn" class="selection-tool-btn"
+                    </select><button type="button" id="font-studio-btn" class="selection-tool-btn"
+                        title="Font Studio" aria-label="Font Studio" data-i18n-title="fontStudioTitle" data-i18n-aria-label="fontStudioTitle"><iconify-icon icon="lucide:a-large-small" width="18"
+                            height="18" aria-hidden="true"></iconify-icon></button><button id="text-align-left-btn" class="selection-tool-btn"
                         title="Align Left" aria-label="Align Left" data-i18n-title="alignLeft" data-i18n-aria-label="alignLeft"><iconify-icon icon="lucide:align-left" width="18"
                             height="18"></iconify-icon></button><button id="text-align-center-btn"
                         class="selection-tool-btn" title="Align Center" aria-label="Align Center" data-i18n-title="alignCenter" data-i18n-aria-label="alignCenter"><iconify-icon icon="lucide:align-center"
@@ -960,7 +985,24 @@
                             height="18"></iconify-icon></label><input type="number" id="grid-cols-input"
                         class="grid-input" min="1" aria-label="Columns" data-i18n-aria-label="columnsLabel"><button type="button" id="grid-add-image-btn" class="selection-tool-btn" title="Add image to grid cell" aria-label="Add image to grid cell" data-i18n-title="addImageToGridCell" data-i18n-aria-label="addImageToGridCell"><iconify-icon icon="lucide:image-plus" width="18" height="18" aria-hidden="true"></iconify-icon></button><button type="button" id="grid-library-image-btn" class="selection-tool-btn" title="Add image from Asset Library" aria-label="Add image from Asset Library" data-i18n-title="addImageFromAssetLibrary" data-i18n-aria-label="addImageFromAssetLibrary"><iconify-icon icon="lucide:library" width="18" height="18" aria-hidden="true"></iconify-icon></button></div><button id="toggle-box-style-btn" class="selection-tool-btn"
                     title="Toggle Box Style" aria-label="Toggle Box Style" data-i18n-title="toggleBoxStyle" data-i18n-aria-label="toggleBoxStyle"><iconify-icon icon="lucide:square" width="18"
-                        height="18"></iconify-icon></button><div id="box-shape-container" style="display: none; align-items: center; gap: 0.2rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;"><button type="button" class="selection-tool-btn" data-box-shape="rect" title="Rectangle" aria-label="Rectangle shape" data-i18n-title="shapeRect" data-i18n-aria-label="shapeRect"><iconify-icon icon="lucide:square" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="pill" title="Pill (Start / End)" aria-label="Pill shape" data-i18n-title="shapePill" data-i18n-aria-label="shapePill"><iconify-icon icon="lucide:rectangle-horizontal" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="diamond" title="Diamond (Decision)" aria-label="Diamond shape" data-i18n-title="shapeDiamond" data-i18n-aria-label="shapeDiamond"><iconify-icon icon="lucide:diamond" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="rounded" title="Rounded Rectangle" aria-label="Rounded rectangle shape" data-i18n-title="shapeRounded" data-i18n-aria-label="shapeRounded"><iconify-icon icon="lucide:square" width="16" height="16" style="border-radius:4px"></iconify-icon></button></div><button id="group-btn" class="selection-tool-btn"
+                        height="18"></iconify-icon></button><div id="box-shape-container" style="display: none; align-items: center; gap: 0.2rem; border-right: 1px solid var(--border-color); padding-right: 0.35rem; margin-right: 0.35rem;"><button type="button" class="selection-tool-btn" data-box-shape="rect" title="Rectangle" aria-label="Rectangle shape" data-i18n-title="shapeRect" data-i18n-aria-label="shapeRect"><iconify-icon icon="lucide:square" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="pill" title="Pill (Start / End)" aria-label="Pill shape" data-i18n-title="shapePill" data-i18n-aria-label="shapePill"><iconify-icon icon="lucide:rectangle-horizontal" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="diamond" title="Diamond (Decision)" aria-label="Diamond shape" data-i18n-title="shapeDiamond" data-i18n-aria-label="shapeDiamond"><iconify-icon icon="lucide:diamond" width="16" height="16"></iconify-icon></button><button type="button" class="selection-tool-btn" data-box-shape="rounded" title="Rounded Rectangle" aria-label="Rounded rectangle shape" data-i18n-title="shapeRounded" data-i18n-aria-label="shapeRounded"><iconify-icon icon="lucide:square" width="16" height="16" style="border-radius:4px"></iconify-icon></button></div><div id="studio-toolbar-group" role="group" aria-label="Studio controls" data-i18n-aria-label="studioControlsAria"><select id="item-blend-mode-select" class="selection-tool-select" title="Blend Mode" aria-label="Blend Mode" data-i18n-title="blendMode" data-i18n-aria-label="blendMode">
+                        <option value="normal">Normal</option>
+                        <option value="multiply">Multiply</option>
+                        <option value="screen">Screen</option>
+                        <option value="overlay">Overlay</option>
+                        <option value="soft-light">Soft Light</option>
+                        <option value="hard-light">Hard Light</option>
+                        <option value="darken">Darken</option>
+                        <option value="lighten">Lighten</option>
+                        <option value="color-dodge">Color Dodge</option>
+                        <option value="color-burn">Color Burn</option>
+                        <option value="difference">Difference</option>
+                        <option value="exclusion">Exclusion</option>
+                        <option value="hue">Hue</option>
+                        <option value="saturation">Saturation</option>
+                        <option value="color">Color</option>
+                        <option value="luminosity">Luminosity</option>
+                    </select><button type="button" id="image-fx-btn" class="selection-tool-btn" title="Image FX &amp; LUTs" aria-label="Image FX &amp; LUTs" aria-expanded="false" aria-controls="image-fx-panel" data-i18n-title="imageFxTitle" data-i18n-aria-label="imageFxTitle" style="display: none;"><iconify-icon icon="lucide:sliders-horizontal" width="18" height="18" aria-hidden="true"></iconify-icon></button><button type="button" id="image-mask-btn" class="selection-tool-btn" title="Shape Mask" aria-label="Shape Mask" aria-expanded="false" aria-controls="image-mask-popover" data-i18n-title="imageMask" data-i18n-aria-label="imageMask" style="display: none;"><iconify-icon icon="lucide:shapes" width="18" height="18" aria-hidden="true"></iconify-icon></button><button type="button" id="remove-bg-local-btn" class="selection-tool-btn" title="Remove Background (Local)" aria-label="Remove Background (Local)" data-i18n-title="localRemoveBg" data-i18n-aria-label="localRemoveBg" style="display: none;"><iconify-icon icon="lucide:scissors" width="18" height="18" aria-hidden="true"></iconify-icon></button><button type="button" id="shader-fill-btn" class="selection-tool-btn" title="Procedural Shader Fill" aria-label="Procedural Shader Fill" aria-expanded="false" aria-controls="shader-fill-panel" data-i18n-title="shaderFillTitle" data-i18n-aria-label="shaderFillTitle" style="display: none;"><iconify-icon icon="lucide:wand-sparkles" width="18" height="18" aria-hidden="true"></iconify-icon></button><button type="button" id="item-frame-link-btn" class="selection-tool-btn" title="Presentation Frame Link" aria-label="Presentation Frame Link" aria-expanded="false" aria-controls="frame-link-popover" data-i18n-title="frameLinkTitle" data-i18n-aria-label="frameLinkTitle" style="display: none;"><iconify-icon icon="lucide:milestone" width="18" height="18" aria-hidden="true"></iconify-icon></button></div><button id="group-btn" class="selection-tool-btn"
                     title="Group (Ctrl+G)" aria-label="Group (Ctrl+G)" data-i18n-title="groupItems" data-i18n-aria-label="groupItems"><iconify-icon icon="lucide:layers" width="18"
                         height="18"></iconify-icon></button><button id="group-ordered-btn" class="selection-tool-btn"
                     title="Group Ordered (Ctrl+Shift+O)" aria-label="Group Ordered (Ctrl+Shift+O)" data-i18n-title="groupOrdered" data-i18n-aria-label="groupOrdered"><iconify-icon icon="lucide:list-ordered" width="18"
@@ -1354,6 +1396,14 @@
             <iconify-icon icon="lucide:save" width="16" height="16" aria-hidden="true"></iconify-icon>
             <span data-i18n="saveProjectLabel">Save Project</span>
         </button>
+        <button id="open-folder-project-btn" type="button" class="cloud-menu-item" title="Open Project Folder" aria-label="Open Project Folder" data-i18n-title="openFolderProjectLabel" data-i18n-aria-label="openFolderProjectLabel" role="menuitem">
+            <iconify-icon icon="lucide:folder-input" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="openFolderProjectLabel">Open Project Folder</span>
+        </button>
+        <button id="save-folder-project-btn" type="button" class="cloud-menu-item" title="Save to Project Folder" aria-label="Save to Project Folder" data-i18n-title="saveFolderProjectLabel" data-i18n-aria-label="saveFolderProjectLabel" role="menuitem">
+            <iconify-icon icon="lucide:folder-output" width="16" height="16" aria-hidden="true"></iconify-icon>
+            <span data-i18n="saveFolderProjectLabel">Save to Project Folder</span>
+        </button>
 
         <div class="cloud-menu-subdivider cloud-menu-signed-in-only" aria-hidden="true"></div>
         <div class="cloud-menu-section-label cloud-menu-signed-in-only" data-i18n="menuSectionCloud" aria-hidden="true">Google Drive</div>
@@ -1479,6 +1529,27 @@
                 <div id="item-opacity-value" class="slider-value-box">100%</div>
             </div>
         </div>
+        <div class="menu-control-row" id="context-blend-mode-row" style="display:none"><label for="context-blend-mode-select"
+                class="menu-label" data-i18n="blendMode">Blend Mode</label>
+            <select id="context-blend-mode-select" class="menu-blend-select" aria-label="Blend Mode" data-i18n-aria-label="blendMode">
+                <option value="normal">Normal</option>
+                <option value="multiply">Multiply</option>
+                <option value="screen">Screen</option>
+                <option value="overlay">Overlay</option>
+                <option value="soft-light">Soft Light</option>
+                <option value="hard-light">Hard Light</option>
+                <option value="darken">Darken</option>
+                <option value="lighten">Lighten</option>
+                <option value="color-dodge">Color Dodge</option>
+                <option value="color-burn">Color Burn</option>
+                <option value="difference">Difference</option>
+                <option value="exclusion">Exclusion</option>
+                <option value="hue">Hue</option>
+                <option value="saturation">Saturation</option>
+                <option value="color">Color</option>
+                <option value="luminosity">Luminosity</option>
+            </select>
+        </div>
         <div class="border-t my-2" style="border-color:var(--border-color)"></div>
         <div class="menu-control-row"><label for="show-grid-toggle" class="menu-label" data-i18n="showGrid">Show Grid</label><label
                 class="switch"><input type="checkbox" id="show-grid-toggle" checked><span class="slider"></span></label>
@@ -1506,6 +1577,7 @@
         <button type="button" class="menu-item" role="menuitem" id="context-copy-selection-btn" style="display:none"><span class="menu-label" data-i18n="copySelectionClipboardMenu">Copy selection to clipboard</span><iconify-icon icon="lucide:clipboard-copy" width="18" height="18" aria-hidden="true"></iconify-icon></button>
         <button type="button" class="menu-item" role="menuitem" id="context-export-selection-btn" style="display:none"><span class="menu-label" data-i18n="exportSelectionPng">Export selection as PNG</span><iconify-icon icon="lucide:download" width="18" height="18"></iconify-icon></button>
         <button type="button" class="menu-item" role="menuitem" id="context-ai-edit-btn" style="display:none"><span class="menu-label" data-i18n="aiEdit">Edit with AI...</span><iconify-icon icon="lucide:sparkles" width="18" height="18"></iconify-icon></button>
+        <button type="button" class="menu-item" role="menuitem" id="context-local-remove-bg-btn" style="display:none"><span class="menu-label" data-i18n="localRemoveBg">Remove background (Local)</span><iconify-icon icon="lucide:scissors" width="18" height="18"></iconify-icon></button>
         <button type="button" class="menu-item" role="menuitem" id="context-ai-remove-bg-btn" style="display:none"><span class="menu-label" data-i18n="aiRemoveBg">Remove background (AI)</span><iconify-icon icon="lucide:scissors" width="18" height="18"></iconify-icon></button>
         <button type="button" class="menu-item" role="menuitem" id="context-ai-regenerate-btn" style="display:none"><span class="menu-label" data-i18n="aiRegenerate">Regenerate with AI</span><iconify-icon icon="lucide:refresh-cw" width="18" height="18"></iconify-icon></button>
         <button type="button" class="menu-item" role="menuitem" id="gen-meta-open-btn" style="display:none"><span class="menu-label" data-i18n="genMetaOpen">Generation metadata</span><iconify-icon icon="lucide:file-text" width="18" height="18"></iconify-icon></button>
@@ -2480,10 +2552,263 @@
         </div>
     </dialog>
 
+    <!-- Canvas Studio floating panels & Font Studio dialog -->
+    <aside id="image-fx-panel" class="studio-panel" role="region" aria-label="Image FX &amp; LUTs" data-i18n-aria-label="imageFxTitle" hidden>
+        <div class="studio-panel-header">
+            <span data-i18n="imageFxTitle">Image FX &amp; LUTs</span>
+            <button type="button" class="studio-panel-close" data-studio-close aria-label="Close" data-i18n-aria-label="close">
+                <iconify-icon icon="lucide:x" width="14" height="14" aria-hidden="true"></iconify-icon>
+            </button>
+        </div>
+        <div class="studio-tabs" role="tablist" aria-label="Image FX tabs" data-i18n-aria-label="imageFxTitle">
+            <button type="button" class="studio-tab-btn" role="tab" data-fx-tab="adjust" aria-selected="true" data-i18n="fxTabAdjust">Adjust</button>
+            <button type="button" class="studio-tab-btn" role="tab" data-fx-tab="lut" aria-selected="false" data-i18n="fxTabLut">LUT &amp; Duo</button>
+            <button type="button" class="studio-tab-btn" role="tab" data-fx-tab="match" aria-selected="false" data-i18n="fxTabMatch">Match</button>
+        </div>
+        <div class="studio-panel-body">
+            <div class="studio-tab-pane" data-fx-pane="adjust">
+                <div class="studio-slider-row"><label class="studio-label" for="fx-exposure" data-i18n="fxExposure">Exposure</label><input id="fx-exposure" class="studio-slider" type="range" min="-2" max="2" step="0.05" value="0" data-fx-key="exposure"><span class="studio-value" data-fx-val="exposure">0</span></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-contrast" data-i18n="fxContrast">Contrast</label><input id="fx-contrast" class="studio-slider" type="range" min="-1" max="1" step="0.02" value="0" data-fx-key="contrast"><span class="studio-value" data-fx-val="contrast">0</span></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-highlights" data-i18n="fxHighlights">Highlights</label><input id="fx-highlights" class="studio-slider" type="range" min="-1" max="1" step="0.02" value="0" data-fx-key="highlights"><span class="studio-value" data-fx-val="highlights">0</span></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-shadows" data-i18n="fxShadows">Shadows</label><input id="fx-shadows" class="studio-slider" type="range" min="-1" max="1" step="0.02" value="0" data-fx-key="shadows"><span class="studio-value" data-fx-val="shadows">0</span></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-temperature" data-i18n="fxTemperature">Temp</label><input id="fx-temperature" class="studio-slider" type="range" min="-1" max="1" step="0.02" value="0" data-fx-key="temperature"><span class="studio-value" data-fx-val="temperature">0</span></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-tint" data-i18n="fxTint">Tint</label><input id="fx-tint" class="studio-slider" type="range" min="-1" max="1" step="0.02" value="0" data-fx-key="tint"><span class="studio-value" data-fx-val="tint">0</span></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-saturation" data-i18n="fxSaturation">Saturation</label><input id="fx-saturation" class="studio-slider" type="range" min="-1" max="1" step="0.02" value="0" data-fx-key="saturation"><span class="studio-value" data-fx-val="saturation">0</span></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-vignette" data-i18n="fxVignette">Vignette</label><input id="fx-vignette" class="studio-slider" type="range" min="0" max="1" step="0.02" value="0" data-fx-key="vignette"><span class="studio-value" data-fx-val="vignette">0</span></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-grain" data-i18n="fxGrain">Grain</label><input id="fx-grain" class="studio-slider" type="range" min="0" max="1" step="0.02" value="0" data-fx-key="grain"><span class="studio-value" data-fx-val="grain">0</span></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-blur" data-i18n="fxBlur">Blur</label><input id="fx-blur" class="studio-slider" type="range" min="0" max="12" step="0.5" value="0" data-fx-key="blur"><span class="studio-value" data-fx-val="blur">0</span></div>
+                <div class="studio-row">
+                    <span class="studio-label" data-i18n="fxBw">Black &amp; White</span>
+                    <button type="button" id="fx-bw-toggle" class="studio-btn" aria-pressed="false" data-i18n="fxBw">Black &amp; White</button>
+                </div>
+            </div>
+            <div class="studio-tab-pane" data-fx-pane="lut" hidden>
+                <div class="studio-label" data-i18n="fxLutPresets">3D LUT Presets</div>
+                <div id="fx-lut-grid" class="studio-preset-grid"></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-lut-strength" data-i18n="fxStrength">Strength</label><input id="fx-lut-strength" class="studio-slider" type="range" min="0" max="1" step="0.02" value="1"><span class="studio-value" id="fx-lut-strength-val">100%</span></div>
+                <div class="studio-row">
+                    <button type="button" id="fx-cube-upload-btn" class="studio-btn">
+                        <iconify-icon icon="lucide:upload" width="14" height="14" aria-hidden="true"></iconify-icon>
+                        <span data-i18n="fxImportCube">Import .cube</span>
+                    </button>
+                    <input type="file" id="fx-cube-file-input" accept=".cube" hidden>
+                    <span id="fx-cube-name" class="studio-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;"></span>
+                </div>
+                <div class="studio-label" style="margin-top:4px;" data-i18n="fxDuotonePresets">Duotone</div>
+                <div id="fx-duotone-grid" class="studio-preset-grid"></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-duotone-strength" data-i18n="fxStrength">Strength</label><input id="fx-duotone-strength" class="studio-slider" type="range" min="0" max="1" step="0.02" value="1"><span class="studio-value" id="fx-duotone-strength-val">100%</span></div>
+            </div>
+            <div class="studio-tab-pane" data-fx-pane="match" hidden>
+                <p class="studio-empty-note" data-i18n="fxMatchHint">Pick a reference image on this board to match OKLab color balance.</p>
+                <div id="fx-match-list" class="studio-match-list"></div>
+                <div class="studio-slider-row"><label class="studio-label" for="fx-match-strength" data-i18n="fxStrength">Strength</label><input id="fx-match-strength" class="studio-slider" type="range" min="0" max="1" step="0.02" value="0.8"><span class="studio-value" id="fx-match-strength-val">80%</span></div>
+                <button type="button" id="fx-match-clear-btn" class="studio-btn" data-i18n="fxClearMatch">Clear match</button>
+            </div>
+        </div>
+        <div class="studio-panel-footer">
+            <button type="button" id="fx-reset-btn" class="studio-btn">
+                <iconify-icon icon="lucide:rotate-ccw" width="14" height="14" aria-hidden="true"></iconify-icon>
+                <span data-i18n="fxReset">Reset FX</span>
+            </button>
+        </div>
+    </aside>
+
+    <aside id="image-mask-popover" class="studio-panel studio-panel--compact" role="region" aria-label="Shape Mask" data-i18n-aria-label="imageMask" hidden>
+        <div class="studio-panel-header">
+            <span data-i18n="imageMask">Shape Mask</span>
+            <button type="button" class="studio-panel-close" data-studio-close aria-label="Close" data-i18n-aria-label="close">
+                <iconify-icon icon="lucide:x" width="14" height="14" aria-hidden="true"></iconify-icon>
+            </button>
+        </div>
+        <div class="studio-panel-body">
+            <div class="studio-preset-grid studio-preset-grid--4">
+                <button type="button" class="studio-preset-chip" data-mask-shape="rect" aria-pressed="true"><span style="font-size:1rem;">▭</span><span data-i18n="maskRect">Rect</span></button>
+                <button type="button" class="studio-preset-chip" data-mask-shape="rounded" aria-pressed="false"><span style="font-size:1rem;">▢</span><span data-i18n="maskRounded">Round</span></button>
+                <button type="button" class="studio-preset-chip" data-mask-shape="circle" aria-pressed="false"><span style="font-size:1rem;">○</span><span data-i18n="maskCircle">Circle</span></button>
+                <button type="button" class="studio-preset-chip" data-mask-shape="pill" aria-pressed="false"><span style="font-size:1rem;">⬭</span><span data-i18n="maskPill">Pill</span></button>
+                <button type="button" class="studio-preset-chip" data-mask-shape="diamond" aria-pressed="false"><span style="font-size:1rem;">◇</span><span data-i18n="maskDiamond">Diamond</span></button>
+                <button type="button" class="studio-preset-chip" data-mask-shape="hexagon" aria-pressed="false"><span style="font-size:1rem;">⬡</span><span data-i18n="maskHexagon">Hex</span></button>
+                <button type="button" class="studio-preset-chip" data-mask-shape="star" aria-pressed="false"><span style="font-size:1rem;">★</span><span data-i18n="maskStar">Star</span></button>
+                <button type="button" class="studio-preset-chip" data-mask-shape="arch" aria-pressed="false"><span style="font-size:1rem;">∩</span><span data-i18n="maskArch">Arch</span></button>
+            </div>
+            <div id="mask-radius-row" class="studio-slider-row" hidden>
+                <label class="studio-label" for="mask-radius-slider" data-i18n="maskRadius">Radius</label>
+                <input id="mask-radius-slider" class="studio-slider" type="range" min="0" max="120" step="2" value="24">
+                <span id="mask-radius-val" class="studio-value">24px</span>
+            </div>
+        </div>
+    </aside>
+
+    <aside id="shader-fill-panel" class="studio-panel" role="region" aria-label="Procedural Shader Fill" data-i18n-aria-label="shaderFillTitle" hidden>
+        <div class="studio-panel-header">
+            <span data-i18n="shaderFillTitle">Shader Fill</span>
+            <button type="button" class="studio-panel-close" data-studio-close aria-label="Close" data-i18n-aria-label="close">
+                <iconify-icon icon="lucide:x" width="14" height="14" aria-hidden="true"></iconify-icon>
+            </button>
+        </div>
+        <div class="studio-panel-body">
+            <div id="shader-preset-grid" class="studio-preset-grid"></div>
+            <div class="studio-color-grid">
+                <div class="studio-color-slot">
+                    <label class="studio-label" for="shader-color-a">A</label>
+                    <input type="color" id="shader-color-a" value="#241B2F">
+                    <button type="button" class="studio-btn" data-shader-token-slot="colorA" title="Bind Moodtone Token" data-i18n-title="bindDesignToken" style="width:100%;padding:3px;">
+                        <iconify-icon icon="lucide:swatch-book" width="12" height="12" aria-hidden="true"></iconify-icon>
+                    </button>
+                </div>
+                <div class="studio-color-slot">
+                    <label class="studio-label" for="shader-color-b">B</label>
+                    <input type="color" id="shader-color-b" value="#D4A359">
+                    <button type="button" class="studio-btn" data-shader-token-slot="colorB" title="Bind Moodtone Token" data-i18n-title="bindDesignToken" style="width:100%;padding:3px;">
+                        <iconify-icon icon="lucide:swatch-book" width="12" height="12" aria-hidden="true"></iconify-icon>
+                    </button>
+                </div>
+                <div class="studio-color-slot">
+                    <label class="studio-label" for="shader-color-c">C</label>
+                    <input type="color" id="shader-color-c" value="#3B6E8C">
+                    <button type="button" class="studio-btn" data-shader-token-slot="colorC" title="Bind Moodtone Token" data-i18n-title="bindDesignToken" style="width:100%;padding:3px;">
+                        <iconify-icon icon="lucide:swatch-book" width="12" height="12" aria-hidden="true"></iconify-icon>
+                    </button>
+                </div>
+            </div>
+            <div class="studio-slider-row"><label class="studio-label" for="shader-scale" data-i18n="shaderScale">Scale</label><input id="shader-scale" class="studio-slider" type="range" min="0.3" max="3" step="0.05" value="1"><span class="studio-value" id="shader-scale-val">1.00</span></div>
+            <div class="studio-slider-row"><label class="studio-label" for="shader-intensity" data-i18n="shaderIntensity">Intensity</label><input id="shader-intensity" class="studio-slider" type="range" min="0.1" max="1" step="0.02" value="0.75"><span class="studio-value" id="shader-intensity-val">75%</span></div>
+            <div class="studio-slider-row"><label class="studio-label" for="shader-seed" data-i18n="shaderSeed">Seed</label><input id="shader-seed" class="studio-slider" type="range" min="1" max="999" step="1" value="3"><span class="studio-value" id="shader-seed-val">3</span></div>
+            <div class="studio-slider-row"><label class="studio-label" for="shader-opacity" data-i18n="opacity">Opacity</label><input id="shader-opacity" class="studio-slider" type="range" min="0.1" max="1" step="0.02" value="1"><span class="studio-value" id="shader-opacity-val">100%</span></div>
+        </div>
+        <div class="studio-panel-footer">
+            <button type="button" id="shader-randomize-btn" class="studio-btn">
+                <iconify-icon icon="lucide:dices" width="14" height="14" aria-hidden="true"></iconify-icon>
+                <span data-i18n="shaderRandomize">Randomize</span>
+            </button>
+            <button type="button" id="shader-clear-btn" class="studio-btn" data-i18n="shaderClear">Clear</button>
+        </div>
+    </aside>
+
+    <aside id="frame-autolayout-panel" class="studio-panel studio-panel--compact" role="region" aria-label="Auto-Layout" data-i18n-aria-label="autoLayoutTitle" hidden>
+        <div class="studio-panel-header">
+            <span data-i18n="autoLayoutTitle">Auto-Layout</span>
+            <button type="button" class="studio-panel-close" data-studio-close aria-label="Close" data-i18n-aria-label="close">
+                <iconify-icon icon="lucide:x" width="14" height="14" aria-hidden="true"></iconify-icon>
+            </button>
+        </div>
+        <div class="studio-panel-body">
+            <div class="studio-row">
+                <label class="studio-label" for="autolayout-enabled-toggle" data-i18n="autoLayoutEnable">Enable Auto-Layout</label>
+                <label class="switch"><input type="checkbox" id="autolayout-enabled-toggle"><span class="slider"></span></label>
+            </div>
+            <div class="studio-seg-group" role="group" aria-label="Direction" data-i18n-aria-label="autoLayoutDirection">
+                <button type="button" class="studio-seg-btn" data-al-mode="horizontal" aria-pressed="true" data-i18n="autoLayoutHorizontal">Row</button>
+                <button type="button" class="studio-seg-btn" data-al-mode="vertical" aria-pressed="false" data-i18n="autoLayoutVertical">Col</button>
+                <button type="button" class="studio-seg-btn" data-al-mode="wrap" aria-pressed="false" data-i18n="autoLayoutWrap">Wrap</button>
+            </div>
+            <div class="studio-row">
+                <label class="studio-label" for="autolayout-gap-input" data-i18n="autoLayoutGap">Gap (px)</label>
+                <input id="autolayout-gap-input" class="studio-num-input" type="number" min="0" max="200" step="2" value="16">
+            </div>
+            <div class="studio-row">
+                <label class="studio-label" for="autolayout-padding-input" data-i18n="autoLayoutPadding">Padding (px)</label>
+                <input id="autolayout-padding-input" class="studio-num-input" type="number" min="0" max="200" step="2" value="24">
+            </div>
+            <div class="studio-seg-group" role="group" aria-label="Alignment" data-i18n-aria-label="autoLayoutAlign">
+                <button type="button" class="studio-seg-btn" data-al-align="start" aria-pressed="true" data-i18n="autoLayoutAlignStart">Start</button>
+                <button type="button" class="studio-seg-btn" data-al-align="center" aria-pressed="false" data-i18n="autoLayoutAlignCenter">Center</button>
+                <button type="button" class="studio-seg-btn" data-al-align="end" aria-pressed="false" data-i18n="autoLayoutAlignEnd">End</button>
+            </div>
+            <div class="studio-row">
+                <label class="studio-label" for="autolayout-hug-toggle" data-i18n="autoLayoutHug">Hug contents</label>
+                <label class="switch"><input type="checkbox" id="autolayout-hug-toggle" checked><span class="slider"></span></label>
+            </div>
+            <p class="studio-empty-note" data-i18n="autoLayoutArrowHint">Select one child inside and press arrow keys to reorder.</p>
+        </div>
+        <div class="studio-panel-footer">
+            <button type="button" id="autolayout-reflow-btn" class="studio-btn studio-btn--primary" style="width:100%;" data-i18n="autoLayoutReflow">Reflow now</button>
+        </div>
+    </aside>
+
+    <aside id="token-bind-popover" class="studio-panel studio-panel--compact" role="region" aria-label="Bind Moodtone Token" data-i18n-aria-label="bindDesignToken" hidden>
+        <div class="studio-panel-header">
+            <span data-i18n="bindDesignToken">Design Tokens</span>
+            <button type="button" class="studio-panel-close" data-studio-close aria-label="Close" data-i18n-aria-label="close">
+                <iconify-icon icon="lucide:x" width="14" height="14" aria-hidden="true"></iconify-icon>
+            </button>
+        </div>
+        <div class="studio-panel-body">
+            <div id="token-target-row" class="studio-seg-group" hidden>
+                <button type="button" class="studio-seg-btn" data-token-prop="color" aria-pressed="true" data-i18n="tokenTargetColor">Ink / Accent</button>
+                <button type="button" class="studio-seg-btn" data-token-prop="bgColor" aria-pressed="false" data-i18n="tokenTargetBg">Background</button>
+            </div>
+            <div id="token-bind-list" class="studio-token-list"></div>
+        </div>
+        <div class="studio-panel-footer">
+            <button type="button" id="token-unbind-btn" class="studio-btn" style="width:100%;">
+                <iconify-icon icon="lucide:unlink" width="14" height="14" aria-hidden="true"></iconify-icon>
+                <span data-i18n="tokenUnbind">Detach token</span>
+            </button>
+        </div>
+    </aside>
+
+    <aside id="frame-link-popover" class="studio-panel studio-panel--compact" role="region" aria-label="Presentation Frame Link" data-i18n-aria-label="frameLinkTitle" hidden>
+        <div class="studio-panel-header">
+            <span data-i18n="frameLinkTitle">Frame Link</span>
+            <button type="button" class="studio-panel-close" data-studio-close aria-label="Close" data-i18n-aria-label="close">
+                <iconify-icon icon="lucide:x" width="14" height="14" aria-hidden="true"></iconify-icon>
+            </button>
+        </div>
+        <div class="studio-panel-body">
+            <p class="studio-empty-note" data-i18n="frameLinkHint">Jump to a target frame when clicked in Presentation Mode.</p>
+            <div id="frame-link-list" class="studio-link-list"></div>
+        </div>
+        <div class="studio-panel-footer">
+            <button type="button" id="frame-link-clear-btn" class="studio-btn" style="width:100%;" data-i18n="frameLinkClear">Remove link</button>
+        </div>
+    </aside>
+
+    <dialog id="font-studio-dialog" class="font-studio-dialog" closedby="any" aria-labelledby="font-studio-title">
+        <div class="font-studio-shell">
+            <div class="font-studio-header">
+                <h2 id="font-studio-title" data-i18n="fontStudioTitle">Font Studio</h2>
+                <button type="button" id="font-studio-close-btn" class="studio-panel-close" aria-label="Close" data-i18n-aria-label="close">
+                    <iconify-icon icon="lucide:x" width="16" height="16" aria-hidden="true"></iconify-icon>
+                </button>
+            </div>
+            <div class="font-studio-controls">
+                <div class="font-studio-search-row">
+                    <input id="font-studio-search" class="studio-input" type="search" placeholder="Search font or vibe (e.g. editorial, swiss)" data-i18n-placeholder="fontStudioSearchPlaceholder" autocomplete="off">
+                    <input id="font-studio-sample" class="studio-input" type="text" placeholder="Sample text..." data-i18n-placeholder="fontStudioSamplePlaceholder" value="Visual direction 2027" autocomplete="off">
+                    <button type="button" id="font-studio-upload-btn" class="studio-btn">
+                        <iconify-icon icon="lucide:upload" width="14" height="14" aria-hidden="true"></iconify-icon>
+                        <span data-i18n="fontStudioImportLocal">Import font</span>
+                    </button>
+                    <input type="file" id="font-studio-file-input" accept=".woff2,.ttf,.otf" multiple hidden>
+                </div>
+                <div id="font-studio-vibe-chips" class="font-studio-vibes" role="group" aria-label="Font vibes" data-i18n-aria-label="fontStudioVibesAria">
+                    <button type="button" class="font-studio-vibe-chip active" data-font-vibe="all" aria-pressed="true" data-i18n="vibeAll">All</button>
+                    <button type="button" class="font-studio-vibe-chip" data-font-vibe="editorial" aria-pressed="false" data-i18n="vibeEditorial">Editorial</button>
+                    <button type="button" class="font-studio-vibe-chip" data-font-vibe="swiss" aria-pressed="false" data-i18n="vibeSwiss">Swiss</button>
+                    <button type="button" class="font-studio-vibe-chip" data-font-vibe="cinema" aria-pressed="false" data-i18n="vibeCinema">Cinema</button>
+                    <button type="button" class="font-studio-vibe-chip" data-font-vibe="geometric" aria-pressed="false" data-i18n="vibeGeometric">Geometric</button>
+                    <button type="button" class="font-studio-vibe-chip" data-font-vibe="mono" aria-pressed="false" data-i18n="vibeMono">Mono</button>
+                    <button type="button" class="font-studio-vibe-chip" data-font-vibe="handwritten" aria-pressed="false" data-i18n="vibeHandwritten">Script</button>
+                    <button type="button" class="font-studio-vibe-chip" data-font-vibe="retro" aria-pressed="false" data-i18n="vibeRetro">Retro</button>
+                    <button type="button" class="font-studio-vibe-chip" data-font-vibe="minimal" aria-pressed="false" data-i18n="vibeMinimal">Minimal</button>
+                    <button type="button" class="font-studio-vibe-chip" data-font-vibe="custom" aria-pressed="false" data-i18n="vibeCustom">Local</button>
+                </div>
+            </div>
+            <div id="font-studio-grid" class="font-studio-grid"></div>
+        </div>
+    </dialog>
+
     <div id="presentation-overlay" class="presentation-overlay" role="dialog" aria-modal="true" aria-label="Presentation Mode" data-i18n-aria-label="presentationModeAria" hidden>
         <canvas id="presentation-canvas" class="presentation-canvas"></canvas>
         <canvas id="presentation-laser-canvas" class="presentation-laser-canvas" aria-hidden="true"></canvas>
         <div class="presentation-hud">
+            <button id="presentation-back-btn" type="button" class="presentation-hud-btn" title="History Back (Alt+Left)" aria-label="History Back" data-i18n-title="presentationBackTitle" data-i18n-aria-label="presentationBackAria" disabled>
+                <iconify-icon icon="lucide:arrow-left" width="16" height="16"></iconify-icon>
+            </button>
+            <button id="presentation-forward-btn" type="button" class="presentation-hud-btn" title="History Forward (Alt+Right)" aria-label="History Forward" data-i18n-title="presentationForwardTitle" data-i18n-aria-label="presentationForwardAria" disabled>
+                <iconify-icon icon="lucide:arrow-right" width="16" height="16"></iconify-icon>
+            </button>
             <button id="presentation-prev-btn" type="button" class="presentation-hud-btn" title="Previous Frame (Left Arrow)" aria-label="Previous Frame" data-i18n-title="presentationPrevTitle" data-i18n-aria-label="presentationPrevAria">
                 <iconify-icon icon="lucide:chevron-left" width="16" height="16"></iconify-icon>
             </button>
@@ -2491,6 +2816,9 @@
             <span id="presentation-slide-counter">1 / 1</span>
             <button id="presentation-next-btn" type="button" class="presentation-hud-btn" title="Next Frame (Right Arrow)" aria-label="Next Frame" data-i18n-title="presentationNextTitle" data-i18n-aria-label="presentationNextAria">
                 <iconify-icon icon="lucide:chevron-right" width="16" height="16"></iconify-icon>
+            </button>
+            <button id="presentation-morph-toggle" type="button" class="presentation-hud-btn" title="Morph Transitions" aria-label="Morph Transitions" data-i18n-title="presentationMorphTitle" data-i18n-aria-label="presentationMorphTitle" aria-pressed="true">
+                <iconify-icon icon="lucide:sparkles" width="16" height="16"></iconify-icon>
             </button>
             <button id="presentation-laser-btn" type="button" class="presentation-hud-btn" title="Laser Pointer (Z)" aria-label="Laser Pointer (Z)" data-i18n-title="laserPointer" data-i18n-aria-label="laserPointer" aria-pressed="false">
                 <iconify-icon icon="lucide:flame" width="16" height="16"></iconify-icon>

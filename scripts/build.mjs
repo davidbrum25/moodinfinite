@@ -412,6 +412,8 @@ export function buildDist(rootDir = REPO_ROOT) {
     }
     copyDirFiltered(path.join(rootDir, 'workflows'), path.join(distDir, 'workflows'), '.json');
     copyDirFiltered(path.join(rootDir, 'icons'), path.join(distDir, 'icons'), '.png');
+    copyDirFiltered(path.join(rootDir, 'data'), path.join(distDir, 'data'), '.bin');
+    copyDirFiltered(path.join(rootDir, 'data'), path.join(distDir, 'data'), '.txt');
 
     for (const rel of WHITELISTED_EXACT_ASSETS) {
         const src = path.join(rootDir, rel);

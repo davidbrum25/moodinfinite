@@ -668,6 +668,30 @@ function _runPaletteToolCommand(cmd) {
         case 'action:open-help':
             document.getElementById('open-help-btn')?.click();
             return true;
+        case 'action:local-remove-bg':
+            callHook('removeBgLocalSelected');
+            return true;
+        case 'action:image-fx':
+            callHook('openImageFxPanel');
+            return true;
+        case 'action:font-studio':
+            callHook('openFontStudioForSelection');
+            return true;
+        case 'action:shader-fill':
+            callHook('openShaderFillPanel');
+            return true;
+        case 'action:frame-autolayout':
+            callHook('openFrameAutoLayoutPanel');
+            return true;
+        case 'action:bind-token':
+            callHook('openTokenBindPopover');
+            return true;
+        case 'action:open-folder-project':
+            callHook('openProjectFromFolder');
+            return true;
+        case 'action:save-folder-project':
+            callHook('saveProjectToFolder');
+            return true;
         default:
             return false;
     }

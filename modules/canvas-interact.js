@@ -137,6 +137,7 @@ import {
     resetCanvasZoom,
     centerView,
     focusOnSelection,
+    fitAllToView,
     syncSnapIndicator,
     setupCanvasCoreListeners,
     spatialIndex,
@@ -157,6 +158,40 @@ import {
     getAudioPlayBtnHit,
 } from './canvas-widgets.js';
 import { isVideoPlayButtonHit } from './canvas-render.js';
+import {
+    normalizeBlendMode,
+    normalizeMaskShape,
+    DEFAULT_IMAGE_FX,
+    normalizeImageFx,
+    LUT_PRESETS,
+    DUOTONE_PRESETS,
+    SHADER_PRESETS,
+    SHADER_PRESET_MAP,
+    parseCubeLut,
+    computeMatchColorStats,
+    evictImageFxCache,
+    normalizeShaderFill,
+} from './image-fx.js';
+import { removeImageBackgroundLocal } from './bg-remove-local.js';
+import {
+    normalizeFrameAutoLayout,
+    findEnclosingAutoLayoutFrame,
+    applyFrameAutoLayout,
+    reorderAutoLayoutChild,
+} from './auto-layout.js';
+import {
+    openFontStudioDialog,
+    importLocalFontFile,
+    ensureFontLoaded,
+    syncFontFamilySelectOptions,
+    pickReadableTextColorAt,
+} from './font-studio.js';
+import {
+    getBoardMoodtonePalettes,
+    bindItemColorToken,
+    unbindItemColorToken,
+    getTokenBindingLabel,
+} from './design-tokens.js';
 import {
     copySelectionToClipboard,
     copyToClipboard,
@@ -2069,6 +2104,7 @@ export function handleKeyDown(e) {
         clearHoverStates();
         if (_activeCropState || state.editingCropItem) { cancelImageCrop(); return; }
         if (dom.helpModalOverlay && isModalOpen(dom.helpModalOverlay)) { closeModal(dom.helpModalOverlay, 'cancel'); return; }
+        if (hasOpenStudioPanel()) { closeAllStudioPanels(); return; }
         if (callHook('closeShareCommentPopovers')) return;
         const sfLightbox = document.getElementById('storyflow-lightbox');
         if (sfLightbox && sfLightbox.classList.contains('open')) { return; }
@@ -2098,18 +2134,21 @@ export function handleKeyDown(e) {
         if (!e.altKey && e.shiftKey && key === 'z') {
             e.preventDefault();
             if (!isTextEntryTarget(e.target) && _isMoodpromptsUndoContext(e.target, activeEl)) { _triggerMoodpromptsHistory('redo'); return; }
+            _resetRepeatDupState();
             redoLastAction();
             return;
         }
         if (!e.altKey && !e.shiftKey && key === 'z') {
             e.preventDefault();
             if (!isTextEntryTarget(e.target) && _isMoodpromptsUndoContext(e.target, activeEl)) { _triggerMoodpromptsHistory('undo'); return; }
+            _resetRepeatDupState();
             undoLastAction();
             return;
         }
         if (!e.altKey && !e.shiftKey && key === 'y') {
             e.preventDefault();
             if (!isTextEntryTarget(e.target) && _isMoodpromptsUndoContext(e.target, activeEl)) { _triggerMoodpromptsHistory('redo'); return; }
+            _resetRepeatDupState();
             redoLastAction();
             return;
         }
@@ -2168,6 +2207,24 @@ export function handleKeyDown(e) {
             e.preventDefault();
             stepVideoFrame(selVideo, 1);
             return;
+        }
+    }
+
+    if (!mod && !e.altKey && state.selectedItems.length === 1 && !state.selectedItems[0]?.isPinned &&
+        (key === 'arrowleft' || key === 'arrowright' || key === 'arrowup' || key === 'arrowdown')) {
+        const selChild = state.selectedItems[0];
+        if (selChild && selChild.type !== 'frame') {
+            const alFrame = findEnclosingAutoLayoutFrame(selChild, state.items, getItemBoundingBox);
+            if (alFrame) {
+                const delta = (key === 'arrowleft' || key === 'arrowup') ? -1 : 1;
+                if (reorderAutoLayoutChild(alFrame, selChild, delta, state.items, getItemBoundingBox)?.changed) {
+                    e.preventDefault();
+                    syncSpatialIndex();
+                    saveStateForUndo();
+                    requestUpdate();
+                    return;
+                }
+            }
         }
     }
 
@@ -2658,14 +2715,18 @@ export function onMouseDown(e) {
             const item = state.selectedItems[0];
             if (state._pickingForElement === 'bgColor' && item.type === 'text') {
                 item.bgColor = hexColor;
+                unbindItemColorToken(item, 'bgColor');
                 item._isDirty = true;
                 if (dom.noteBgColorInput) dom.noteBgColorInput.value = hexColor;
+                updateSelectionToolbar();
                 saveStateForUndo();
                 requestUpdate();
             } else if (state._pickingForElement === 'color' && COLORABLE_ITEM_TYPES.includes(item.type)) {
                 item.color = hexColor;
+                unbindItemColorToken(item, 'color');
                 item._isDirty = true;
                 if (dom.itemColorPicker) dom.itemColorPicker.value = hexColor;
+                updateSelectionToolbar();
                 saveStateForUndo();
                 requestUpdate();
             }
@@ -2811,10 +2872,12 @@ export function onMouseDown(e) {
             if (state.currentTool === 'arrow') {
                 newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'arrow', startX: o.x, startY: o.y, endX: o.x, endY: o.y, rotation: 0, isPinned: false, x: o.x, y: o.y, width: 0, height: 0, opacity: 1, scaleX: 1, scaleY: 1, color: state.accentColor };
             } else if (state.currentTool === 'text') {
-                newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'text', text: 'Write your note here...', title: '', x: o.x, y: o.y, width: 220, height: 180, fontSize: 16, rotation: 0, isPinned: false, opacity: 1, fontFamily: 'Nunito', color: state.accentColor, scaleX: 1, scaleY: 1 };
+                const autoInk = pickReadableTextColorAt(o.x, o.y, state.items, getItemBoundingBox) || state.accentColor;
+                newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'text', text: 'Write your note here...', title: '', x: o.x, y: o.y, width: 220, height: 180, fontSize: 16, rotation: 0, isPinned: false, opacity: 1, fontFamily: 'Nunito', color: autoInk, scaleX: 1, scaleY: 1 };
                 updateNoteDimensions(newItem);
             } else if (state.currentTool === 'comment') {
-                newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'comment', text: 'Note...', x: o.x, y: o.y, width: 0, height: 0, fontSize: 16, rotation: 0, isPinned: false, opacity: 1, fontFamily: 'Nunito', textAlign: 'left', fontWeight: 'bold', fontStyle: 'normal', color: state.accentColor, scaleX: 1, scaleY: 1, icon: 'none' };
+                const autoInk = pickReadableTextColorAt(o.x, o.y, state.items, getItemBoundingBox) || state.accentColor;
+                newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'comment', text: 'Note...', x: o.x, y: o.y, width: 0, height: 0, fontSize: 16, rotation: 0, isPinned: false, opacity: 1, fontFamily: 'Nunito', textAlign: 'left', fontWeight: 'bold', fontStyle: 'normal', color: autoInk, scaleX: 1, scaleY: 1, icon: 'none' };
             } else if (state.currentTool === 'box') {
                 newItem = { id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), type: 'box', color: state.accentColor, x: o.x, y: o.y, width: 0, height: 0, rotation: 0, isPinned: false, style: 'fill', opacity: 1, scaleX: 1, scaleY: 1 };
                 Object.defineProperty(newItem, '_drawStart', { value: { x: o.x, y: o.y }, enumerable: false, configurable: true });
@@ -3001,6 +3064,12 @@ export function onMouseDown(e) {
                     }
                     state.isMovingItems = true;
                     _lastMoveSnap = null;
+                    _preMoveAutoLayoutFrameIds = _collectEnclosingAutoLayoutFrameIds(state.selectedItems);
+                    if (_sameIdSet(state.selectedItems, _repeatDupState.ids)) {
+                        _repeatDupState.anchor = _selectionAnchor(state.selectedItems);
+                    } else {
+                        _resetRepeatDupState();
+                    }
                     state.moveStart.x = o.x;
                     state.moveStart.y = o.y;
                     state.selectedItems.forEach((si) => {
@@ -3278,6 +3347,24 @@ export function onMouseUp(e) {
                     normalizeTextNoteDimensions(transformedItem, { preserveLargerHeight: true });
                 }
             }
+            if (!isPointerCancel && (state.isMovingItems || state.isTransforming)) {
+                if (state.isMovingItems && _sameIdSet(state.selectedItems, _repeatDupState.ids) && _repeatDupState.anchor) {
+                    const nextAnchor = _selectionAnchor(state.selectedItems);
+                    if (nextAnchor && (Math.abs(nextAnchor.x - _repeatDupState.anchor.x) > 0.5 || Math.abs(nextAnchor.y - _repeatDupState.anchor.y) > 0.5)) {
+                        _repeatDupState.offset = {
+                            x: nextAnchor.x - _repeatDupState.anchor.x,
+                            y: nextAnchor.y - _repeatDupState.anchor.y,
+                        };
+                        _repeatDupState.anchor = nextAnchor;
+                    }
+                }
+                const alIds = _collectEnclosingAutoLayoutFrameIds(state.selectedItems);
+                _preMoveAutoLayoutFrameIds.forEach((fid) => alIds.add(fid));
+                _preMoveAutoLayoutFrameIds.clear();
+                _reflowAutoLayoutFrameIds(alIds);
+            } else {
+                _preMoveAutoLayoutFrameIds.clear();
+            }
             if (!discardedDrawing) {
                 state._graphMutationSeq = (state._graphMutationSeq || 0) + 1;
                 const hStack = __getHistoryStack();
@@ -3308,6 +3395,7 @@ export function onMouseUp(e) {
             }
         }
         endActiveOverlayItems();
+        stopEdgeAutoPan();
         state.isDrawing = false;
         state.isMovingItems = false;
         state.isTransforming = false;
@@ -3525,6 +3613,7 @@ export function onMouseMove(e) {
         state.isDragging || state.isMovingItems || state.isTransforming ||
         state.isTransformingArrow || state.isDrawing || state.isSelectingBox || state.isCroppingEdge
     );
+    updateEdgeAutoPanFromEvent(e);
 
     if (state.isDraggingConnector) {
         const snapPort = getHoveredPort(worldPos);
@@ -4278,6 +4367,8 @@ export function onContextMenu(e) {
         updateSelectionToolbar();
         updateLeftBarState();
     }
+    const ctxBlendRow = typeof document !== 'undefined' ? document.getElementById('context-blend-mode-row') : null;
+    const ctxBlendSel = typeof document !== 'undefined' ? document.getElementById('context-blend-mode-select') : null;
     const delSep = typeof document !== 'undefined' ? document.getElementById('delete-separator') : null;
     if (state.selectedItems.length > 0) {
         if (dom.opacitySliderContainer) dom.opacitySliderContainer.style.display = 'flex';
@@ -4285,11 +4376,14 @@ export function onContextMenu(e) {
         const op = state.selectedItems[0].opacity ?? 1;
         if (dom.itemOpacitySlider) dom.itemOpacitySlider.value = op;
         if (dom.itemOpacityValue) dom.itemOpacityValue.textContent = `${Math.round(op * 100)}%`;
+        if (ctxBlendRow) ctxBlendRow.style.display = 'flex';
+        if (ctxBlendSel) ctxBlendSel.value = normalizeBlendMode(state.selectedItems[0].blendMode);
         if (dom.deleteItemBtn) dom.deleteItemBtn.style.display = 'flex';
         if (delSep) delSep.style.display = 'block';
     } else {
         if (dom.opacitySliderContainer) dom.opacitySliderContainer.style.display = 'none';
         if (dom.opacitySeparator) dom.opacitySeparator.style.display = 'none';
+        if (ctxBlendRow) ctxBlendRow.style.display = 'none';
         if (dom.deleteItemBtn) dom.deleteItemBtn.style.display = 'none';
         if (delSep) delSep.style.display = 'none';
     }
@@ -4301,6 +4395,9 @@ export function onContextMenu(e) {
 
     const aiEditBtn = typeof document !== 'undefined' ? document.getElementById('context-ai-edit-btn') : null;
     if (aiEditBtn) aiEditBtn.style.display = isImg ? 'flex' : 'none';
+
+    const localRemoveBgBtn = typeof document !== 'undefined' ? document.getElementById('context-local-remove-bg-btn') : null;
+    if (localRemoveBgBtn) localRemoveBgBtn.style.display = isImg ? 'flex' : 'none';
 
     const aiRemoveBgBtn = typeof document !== 'undefined' ? document.getElementById('context-ai-remove-bg-btn') : null;
     if (aiRemoveBgBtn) aiRemoveBgBtn.style.display = isImg ? 'flex' : 'none';
@@ -4611,11 +4708,42 @@ export function handleDrop(e) {
         }
     } else {
         const files = Array.from(e.dataTransfer.files);
+        const fontFiles = files.filter((f) => /\.(woff2?|ttf|otf)$/i.test(f.name || ''));
+        const cubeFiles = files.filter((f) => /\.cube$/i.test(f.name || ''));
         const imageFiles = files.filter((f) => f.type.startsWith('image/'));
         const videoFiles = files.filter((f) => f.type.startsWith('video/'));
         const pdfFiles = files.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
         const audioFiles = files.filter((f) => f.type.startsWith('audio/'));
         const worldPos = screenToWorld(getEventLocation(e));
+        if (fontFiles.length > 0) {
+            fontFiles.forEach((f) => {
+                importLocalFontFile(f).then((res) => {
+                    if (res && res.ok && state.selectedItems.length === 1 && ['text', 'comment', 'textList'].includes(state.selectedItems[0].type)) {
+                        _applyFontFamilyToSelection(res.family);
+                    }
+                }).catch(() => {});
+            });
+        }
+        if (cubeFiles.length > 0) {
+            const targetImg = state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' ? state.selectedItems[0] : null;
+            if (targetImg) {
+                cubeFiles[0].text().then((txt) => {
+                    const parsed = parseCubeLut(txt, cubeFiles[0].name);
+                    if (!parsed) throw new Error('invalid');
+                    const fx = normalizeImageFx(targetImg.fx);
+                    fx.customLut = parsed;
+                    fx.lutPreset = '';
+                    targetImg.fx = fx;
+                    evictImageFxCache(targetImg.id);
+                    targetImg._isDirty = true;
+                    saveStateForUndo();
+                    requestUpdate();
+                    showToast(t('fxCubeImported', { name: parsed.name || cubeFiles[0].name }));
+                }).catch(() => showToast(t('fxCubeInvalid'), 'error'));
+            } else {
+                showToast(t('selectSingleImageHint'), 'info');
+            }
+        }
         if (imageFiles.length > 0) {
             const dropTarget = getItemAtPosition(worldPos);
             const gridHit = dropTarget && dropTarget.type === 'grid' ? getGridCellAtPosition(dropTarget, worldPos) : null;
@@ -4632,8 +4760,9 @@ export function handleDrop(e) {
 }
 
 export function processFiles(files, worldPos, explicitGenMeta = null) {
+    const wasEmpty = !Array.isArray(state.items) || state.items.length === 0;
     const filePromises = Array.from(files).map((file, index) => new Promise((resolve) => {
-        if (!file || !file.type.startsWith('image/')) return resolve(false);
+        if (!file || !file.type.startsWith('image/')) return resolve(null);
         const bufferPromise = (file.arrayBuffer ? file.arrayBuffer() : Promise.resolve(null)).catch(() => null);
         const imageId = Date.now() + '_' + index + '_' + Math.random().toString(36).substr(2, 9);
         const objUrl = registerImageBlob(imageId, file);
@@ -4643,20 +4772,18 @@ export function processFiles(files, worldPos, explicitGenMeta = null) {
             img.decoding = 'async';
             img.onload = () => {
                 const finish = (genMeta) => {
-                    const aspectRatio = img.width / (img.height || 1);
+                    const aspectRatio = (img.width || 1) / (img.height || 1);
                     const initialWidth = 250;
-                    const initialHeight = initialWidth / aspectRatio;
-
+                    const initialHeight = Math.max(40, initialWidth / aspectRatio);
                     state.globalImageCache[imageId] = srcUrl;
                     markMediaCacheDirty('image');
-
                     const item = {
                         id: 'group_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5) + index,
                         type: 'image',
                         imageId: imageId,
                         img: img,
-                        x: worldPos.x - initialWidth / 2 + index * 20,
-                        y: worldPos.y - initialHeight / 2 + index * 20,
+                        x: worldPos.x - initialWidth / 2,
+                        y: worldPos.y - initialHeight / 2,
                         width: initialWidth,
                         height: initialHeight,
                         originalWidth: initialWidth,
@@ -4669,8 +4796,7 @@ export function processFiles(files, worldPos, explicitGenMeta = null) {
                     };
                     const finalMeta = explicitGenMeta || genMeta;
                     if (finalMeta) item.genMeta = finalMeta;
-                    addItemToLayeredItems(item);
-                    resolve(true);
+                    resolve(item);
                 };
                 if (explicitGenMeta) {
                     finish(explicitGenMeta);
@@ -4686,7 +4812,7 @@ export function processFiles(files, worldPos, explicitGenMeta = null) {
                     }).catch(() => finish(null));
                 }).catch(() => finish(null));
             };
-            img.onerror = () => resolve(false);
+            img.onerror = () => resolve(null);
             img.src = srcUrl;
         };
 
@@ -4695,15 +4821,51 @@ export function processFiles(files, worldPos, explicitGenMeta = null) {
         } else {
             const reader = new FileReader();
             reader.onload = (readEvent) => placeWithSrc(readEvent.target.result);
-            reader.onerror = () => resolve(false);
+            reader.onerror = () => resolve(null);
             reader.readAsDataURL(file);
         }
     }));
-    return Promise.all(filePromises).then((results) => {
-        if (results.some(Boolean)) {
-            bringSelectedToFront();
-            saveStateForUndo();
+    return Promise.all(filePromises).then((items) => {
+        const created = items.filter(Boolean);
+        if (created.length === 0) return;
+        if (created.length >= 2) {
+            const gap = 20;
+            const cols = Math.ceil(Math.sqrt(created.length));
+            const rows = Math.ceil(created.length / cols);
+            const rowHeights = new Array(rows).fill(0);
+            const colWidths = new Array(cols).fill(0);
+            created.forEach((it, idx) => {
+                const r = Math.floor(idx / cols);
+                const c = idx % cols;
+                colWidths[c] = Math.max(colWidths[c], it.width);
+                rowHeights[r] = Math.max(rowHeights[r], it.height);
+            });
+            const totalW = colWidths.reduce((s, w) => s + w, 0) + gap * (cols - 1);
+            const totalH = rowHeights.reduce((s, h) => s + h, 0) + gap * (rows - 1);
+            const startX = worldPos.x - totalW / 2;
+            const startY = worldPos.y - totalH / 2;
+            const colX = [];
+            let cx = startX;
+            for (let c = 0; c < cols; c++) { colX.push(cx); cx += colWidths[c] + gap; }
+            const rowY = [];
+            let ry = startY;
+            for (let r = 0; r < rows; r++) { rowY.push(ry); ry += rowHeights[r] + gap; }
+            created.forEach((it, idx) => {
+                const r = Math.floor(idx / cols);
+                const c = idx % cols;
+                it.x = colX[c] + (colWidths[c] - it.width) / 2;
+                it.y = rowY[r] + (rowHeights[r] - it.height) / 2;
+            });
         }
+        created.forEach((it) => addItemToLayeredItems(it));
+        state.selectedItems = created;
+        bringSelectedToFront();
+        updateSelectionToolbar();
+        if (wasEmpty && created.length >= 2) {
+            fitAllToView({ animate: false });
+        }
+        saveStateForUndo();
+        requestUpdate();
     });
 }
 
@@ -5038,7 +5200,11 @@ export function pasteItems(opts = {}) {
 
 export function duplicateItems() {
     if (state.selectedItems.length === 0) return;
-    const e = state.selectedItems, t = [], o = 20 / (state.cameraZoom || 1);
+    const e = state.selectedItems, t = [], defOff = 20 / (state.cameraZoom || 1);
+    const useRepeatOffset = _sameIdSet(e, _repeatDupState.ids) && _repeatDupState.offset !== null;
+    const dx = useRepeatOffset ? _repeatDupState.offset.x : defOff;
+    const dy = useRepeatOffset ? _repeatDupState.offset.y : defOff;
+    const carriedOffset = useRepeatOffset ? { x: dx, y: dy } : null;
     e.forEach((src) => {
         const a = JSON.parse(JSON.stringify(src, storageReplacer));
         const reattach = (item, clone) => {
@@ -5096,14 +5262,21 @@ export function duplicateItems() {
             delete a._runtime;
         }
         a.isPinned = false;
-        if (typeof a.x === 'number') a.x += o;
-        if (typeof a.y === 'number') a.y += o;
-        if (a.type === 'arrow' || a.type === 'measure') { a.startX += o; a.startY += o; a.endX += o; a.endY += o; }
-        else if (a.type === 'stroke' && Array.isArray(a.points)) { a.points.forEach((pt) => { if (pt && typeof pt === 'object') { pt.x += o; pt.y += o; } }); }
+        if (typeof a.x === 'number') a.x += dx;
+        if (typeof a.y === 'number') a.y += dy;
+        if (a.type === 'arrow' || a.type === 'measure') { a.startX += dx; a.startY += dy; a.endX += dx; a.endY += dy; }
+        else if (a.type === 'stroke' && Array.isArray(a.points)) { a.points.forEach((pt) => { if (pt && typeof pt === 'object') { pt.x += dx; pt.y += dy; } }); }
         addItemToLayeredItems(a);
         t.push(a);
     });
     state.selectedItems = t;
+    const alFrames = _collectEnclosingAutoLayoutFrameIds(t);
+    _reflowAutoLayoutFrameIds(alFrames);
+    _repeatDupState = {
+        ids: new Set(t.map((it) => it.id)),
+        anchor: _selectionAnchor(t),
+        offset: carriedOffset,
+    };
     updateSelectionToolbar();
     updateLeftBarState();
     saveStateForUndo();
@@ -5164,10 +5337,13 @@ export function deleteSelectedItems() {
         state.activeInlineListEdit = null;
         if (dom.textlistInlineEditForm) dom.textlistInlineEditForm.hidden = true;
     }
+    const affectedAlFrames = _collectEnclosingAutoLayoutFrameIds(state.selectedItems);
+    _resetRepeatDupState();
     syncTextListOverlay();
     rejoinConnectorsAround(removedIds);
     state.items = state.items.filter((item) => !removedIds.has(item.id));
     state.items = state.items.filter((item) => !(item.type === 'connector' && (removedIds.has(item.sourceId) || removedIds.has(item.targetId))));
+    _reflowAutoLayoutFrameIds(affectedAlFrames);
     state.selectedItems = [];
     updateSelectionToolbar();
     updateLeftBarState();
@@ -5422,8 +5598,11 @@ export function updateMeasureUnit(e) {
 
 export function setTextFontFamily(e) {
     if (state.selectedItems.length === 1 && (state.selectedItems[0].type === 'text' || state.selectedItems[0].type === 'comment' || state.selectedItems[0].type === 'textList')) {
-        state.selectedItems[0].fontFamily = e.target.value;
-        ensureCanvasFontLoaded(e.target.value);
+        const fam = e.target.value;
+        state.selectedItems[0].fontFamily = fam;
+        syncFontFamilySelectOptions(fam);
+        ensureFontLoaded(fam);
+        ensureCanvasFontLoaded(fam);
         if (state.selectedItems[0].type === 'comment') updateCommentDimensions(state.selectedItems[0]);
         else if (state.selectedItems[0].type === 'textList') updateTextListDimensions(state.selectedItems[0]);
         else if (state.selectedItems[0].type === 'text') normalizeTextNoteDimensions(state.selectedItems[0], { preserveLargerHeight: true });
@@ -5829,6 +6008,7 @@ function _syncProSelectionToolbarButtons() {
     if (cropBtn) cropBtn.style.display = isSingleImage ? 'flex' : 'none';
     if (expFramePng) expFramePng.style.display = isSingleFrame ? 'flex' : 'none';
     if (expFrameSvg) expFrameSvg.style.display = isSingleFrame ? 'flex' : 'none';
+    _syncStudioToolbarState(single, state.selectedItems.length > 0 && state.selectedItems.some((it) => it && it.type !== 'reroute'));
 }
 
 function syncCropZoomSliderFromItem(item) {
@@ -5954,9 +6134,12 @@ export function resetImageCrop() {
         item.y = newCy - newH / 2;
         delete item.crop;
     }
+    delete item.maskShape;
+    delete item.maskRadius;
     item._isDirty = true;
     delete item._cachedBox;
     syncCropZoomSliderFromItem(item);
+    _syncCropMaskControls(item);
     syncCropToolbarPosition();
     requestUpdate();
 }
@@ -5976,6 +6159,13 @@ export function cancelImageCrop() {
                 st.item.crop = { ...st.origCrop };
             } else {
                 delete st.item.crop;
+            }
+            if (st.origMaskShape && st.origMaskShape !== 'rect') {
+                st.item.maskShape = st.origMaskShape;
+                if (st.origMaskRadius != null) st.item.maskRadius = st.origMaskRadius;
+            } else {
+                delete st.item.maskShape;
+                delete st.item.maskRadius;
             }
             st.item._isDirty = true;
             delete st.item._cachedBox;
@@ -6082,10 +6272,13 @@ export function openImageCropMode(item) {
         origW: Number(item.width) || 100,
         origH: Number(item.height) || 100,
         origCrop,
+        origMaskShape: item.maskShape || null,
+        origMaskRadius: item.maskRadius != null ? item.maskRadius : null,
         keyHandler,
     };
     state.editingCropItem = item;
     state.activeGizmo = null;
+    closeAllStudioPanels();
 
     if (dom.selectionToolbar) dom.selectionToolbar.style.display = 'none';
     beginActiveOverlayItems([item]);
@@ -6099,6 +6292,7 @@ export function openImageCropMode(item) {
     if (toolbar) toolbar.hidden = false;
 
     syncCropZoomSliderFromItem(item);
+    _syncCropMaskControls(item);
     syncCropToolbarPosition();
     requestUpdate();
 }
@@ -7331,6 +7525,7 @@ export function setupCanvasInteractListeners() {
         const handleGlobalPointerCancel = (e) => {
             _isMiddleMouseDown = false;
             endCanvasPan();
+            stopEdgeAutoPan();
             state.pointerHeld = false;
             if (state.isLaserDrawing) {
                 state.isLaserDrawing = false;
@@ -7856,12 +8051,14 @@ export function setupCanvasInteractListeners() {
         dom.itemColorPicker.addEventListener('input', (e) => {
             if (state.selectedItems.length === 1 && COLORABLE_ITEM_TYPES.includes(state.selectedItems[0].type)) {
                 state.selectedItems[0].color = e.target.value;
+                unbindItemColorToken(state.selectedItems[0], 'color');
                 state.selectedItems[0]._isDirty = true;
                 requestUpdate();
             }
         });
         dom.itemColorPicker.addEventListener('change', () => {
             if (state.selectedItems.length === 1 && COLORABLE_ITEM_TYPES.includes(state.selectedItems[0].type)) {
+                updateSelectionToolbar();
                 saveStateForUndo();
             }
         });
@@ -7934,12 +8131,14 @@ export function setupCanvasInteractListeners() {
         dom.noteBgColorInput.addEventListener('input', (e) => {
             if (state.selectedItems.length === 1 && state.selectedItems[0].type === 'text') {
                 state.selectedItems[0].bgColor = e.target.value;
+                unbindItemColorToken(state.selectedItems[0], 'bgColor');
                 state.selectedItems[0]._isDirty = true;
                 requestUpdate();
             }
         });
         dom.noteBgColorInput.addEventListener('change', () => {
             if (state.selectedItems.length === 1 && state.selectedItems[0].type === 'text') {
+                updateSelectionToolbar();
                 saveStateForUndo();
             }
         });
@@ -7955,8 +8154,10 @@ export function setupCanvasInteractListeners() {
                     const hexColor = result.sRGBHex;
                     if (state.selectedItems.length === 1 && COLORABLE_ITEM_TYPES.includes(state.selectedItems[0].type)) {
                         state.selectedItems[0].color = hexColor;
+                        unbindItemColorToken(state.selectedItems[0], 'color');
                         state.selectedItems[0]._isDirty = true;
                         if (dom.itemColorPicker) dom.itemColorPicker.value = hexColor;
+                        updateSelectionToolbar();
                         saveStateForUndo();
                         requestUpdate();
                     }
@@ -7980,7 +8181,9 @@ export function setupCanvasInteractListeners() {
                     const hexColor = result.sRGBHex;
                     if (state.selectedItems.length === 1 && state.selectedItems[0].type === 'text') {
                         state.selectedItems[0].bgColor = hexColor;
+                        unbindItemColorToken(state.selectedItems[0], 'bgColor');
                         if (dom.noteBgColorInput) dom.noteBgColorInput.value = hexColor;
+                        updateSelectionToolbar();
                         saveStateForUndo();
                         requestUpdate();
                     }
@@ -8211,4 +8414,1092 @@ export function setupCanvasInteractListeners() {
             }
         });
     }
+
+    setupCanvasStudioListeners();
 }
+
+// ── Canvas Studio Suite (A1-A5, B6-B9, D13-D15) ─────────────────────────────
+
+let _repeatDupState = { ids: null, anchor: null, offset: null };
+let _preMoveAutoLayoutFrameIds = new Set();
+let _edgeAutoPan = { rafId: 0, lastEvent: null, screenX: 0, screenY: 0, active: false };
+let _inEdgeAutoPanTick = false;
+let _studioListenersBound = false;
+let _activeTokenTarget = { prop: 'color', shaderSlot: null };
+let _lastStudioSelSig = '';
+
+function _resetRepeatDupState() {
+    _repeatDupState = { ids: null, anchor: null, offset: null };
+}
+
+function _sameIdSet(items, idSet) {
+    if (!idSet || !Array.isArray(items) || items.length === 0 || items.length !== idSet.size) return false;
+    return items.every((it) => it && idSet.has(it.id));
+}
+
+function _selectionAnchor(items) {
+    if (!Array.isArray(items) || items.length === 0) return null;
+    const b = getCollectiveBoundingBox(items);
+    return b ? { x: Number(b.x) || 0, y: Number(b.y) || 0 } : null;
+}
+
+function _collectEnclosingAutoLayoutFrameIds(targetItems) {
+    const ids = new Set();
+    if (!Array.isArray(targetItems) || !Array.isArray(state.items)) return ids;
+    for (const it of targetItems) {
+        if (!it || it.type === 'frame') continue;
+        const fr = findEnclosingAutoLayoutFrame(it, state.items, getItemBoundingBox);
+        if (fr && fr.id) ids.add(fr.id);
+    }
+    return ids;
+}
+
+function _reflowAutoLayoutFrameIds(frameIds) {
+    if (!frameIds || frameIds.size === 0 || !Array.isArray(state.items)) return false;
+    let changed = false;
+    for (const fid of frameIds) {
+        const fr = state.items.find((i) => i && i.id === fid && i.type === 'frame');
+        if (fr && fr.autoLayout && fr.autoLayout.enabled) {
+            if (applyFrameAutoLayout(fr, state.items, getItemBoundingBox)?.changed) changed = true;
+        }
+    }
+    if (changed) {
+        syncSpatialIndex();
+        requestUpdate();
+    }
+    return changed;
+}
+
+function _getEdgeAutoPanVelocity(clientX, clientY) {
+    const canvas = _canvasEl();
+    if (!canvas) return { vx: 0, vy: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const EDGE = 42;
+    const MAX = 18;
+    let vx = 0;
+    let vy = 0;
+    if (clientX < rect.left + EDGE) vx = -MAX * Math.min(1, (rect.left + EDGE - clientX) / EDGE);
+    else if (clientX > rect.right - EDGE) vx = MAX * Math.min(1, (clientX - (rect.right - EDGE)) / EDGE);
+    if (clientY < rect.top + EDGE) vy = -MAX * Math.min(1, (rect.top + EDGE - clientY) / EDGE);
+    else if (clientY > rect.bottom - EDGE) vy = MAX * Math.min(1, (clientY - (rect.bottom - EDGE)) / EDGE);
+    return { vx, vy };
+}
+
+function stopEdgeAutoPan() {
+    if (_edgeAutoPan.rafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(_edgeAutoPan.rafId);
+    }
+    _edgeAutoPan.rafId = 0;
+    _edgeAutoPan.active = false;
+    _edgeAutoPan.lastEvent = null;
+}
+
+function _tickEdgeAutoPan() {
+    _edgeAutoPan.rafId = 0;
+    const dragging = Boolean(
+        state.isMovingItems || state.isSelectingBox || state.isDraggingConnector ||
+        state.isDrawing || state.isTransforming || state.isTransformingArrow || state.isCroppingEdge
+    );
+    if (!dragging || !_edgeAutoPan.lastEvent || typeof requestAnimationFrame !== 'function') {
+        stopEdgeAutoPan();
+        return;
+    }
+    const { vx, vy } = _getEdgeAutoPanVelocity(_edgeAutoPan.screenX, _edgeAutoPan.screenY);
+    if (Math.abs(vx) < 0.25 && Math.abs(vy) < 0.25) {
+        _edgeAutoPan.active = false;
+        return;
+    }
+    state.cameraOffset.x -= vx;
+    state.cameraOffset.y -= vy;
+    _inEdgeAutoPanTick = true;
+    try {
+        onMouseMove(_edgeAutoPan.lastEvent);
+    } finally {
+        _inEdgeAutoPanTick = false;
+    }
+    requestUpdate();
+    _edgeAutoPan.rafId = requestAnimationFrame(_tickEdgeAutoPan);
+}
+
+function updateEdgeAutoPanFromEvent(e) {
+    if (_inEdgeAutoPanTick || !e || typeof requestAnimationFrame !== 'function') return;
+    const dragging = Boolean(
+        state.isMovingItems || state.isSelectingBox || state.isDraggingConnector ||
+        state.isDrawing || state.isTransforming || state.isTransformingArrow || state.isCroppingEdge
+    );
+    if (!dragging) {
+        if (_edgeAutoPan.active || _edgeAutoPan.rafId) stopEdgeAutoPan();
+        return;
+    }
+    const cx = Number(e.clientX);
+    const cy = Number(e.clientY);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+    _edgeAutoPan.screenX = cx;
+    _edgeAutoPan.screenY = cy;
+    _edgeAutoPan.lastEvent = {
+        clientX: cx,
+        clientY: cy,
+        pageX: e.pageX,
+        pageY: e.pageY,
+        shiftKey: Boolean(e.shiftKey),
+        ctrlKey: Boolean(e.ctrlKey),
+        metaKey: Boolean(e.metaKey),
+        altKey: Boolean(e.altKey),
+        buttons: e.buttons,
+        target: e.target,
+    };
+    const { vx, vy } = _getEdgeAutoPanVelocity(cx, cy);
+    if (Math.abs(vx) >= 0.25 || Math.abs(vy) >= 0.25) {
+        _edgeAutoPan.active = true;
+        if (!_edgeAutoPan.rafId) {
+            _edgeAutoPan.rafId = requestAnimationFrame(_tickEdgeAutoPan);
+        }
+    } else if (_edgeAutoPan.rafId) {
+        cancelAnimationFrame(_edgeAutoPan.rafId);
+        _edgeAutoPan.rafId = 0;
+        _edgeAutoPan.active = false;
+    }
+}
+
+const STUDIO_PANEL_IDS = [
+    'image-fx-panel',
+    'image-mask-popover',
+    'shader-fill-panel',
+    'frame-autolayout-panel',
+    'token-bind-popover',
+    'frame-link-popover',
+];
+
+const STUDIO_PANEL_BUTTON_MAP = {
+    'image-fx-panel': 'image-fx-btn',
+    'image-mask-popover': 'image-mask-btn',
+    'shader-fill-panel': 'shader-fill-btn',
+    'frame-autolayout-panel': 'frame-autolayout-btn',
+    'token-bind-popover': 'item-token-bind-btn',
+    'frame-link-popover': 'item-frame-link-btn',
+};
+
+export function hasOpenStudioPanel() {
+    if (typeof document === 'undefined') return false;
+    return STUDIO_PANEL_IDS.some((id) => {
+        const el = document.getElementById(id);
+        return Boolean(el && !el.hidden);
+    });
+}
+
+export function closeAllStudioPanels() {
+    if (typeof document === 'undefined') return;
+    STUDIO_PANEL_IDS.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.hidden = true;
+        const btnId = STUDIO_PANEL_BUTTON_MAP[id];
+        const btn = btnId ? document.getElementById(btnId) : null;
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+}
+
+function positionStudioPanel(panel, anchorEl) {
+    if (!panel || typeof window === 'undefined') return;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    if (vw <= 768) {
+        panel.style.left = '';
+        panel.style.top = '';
+        return;
+    }
+    const anchor = (anchorEl && typeof anchorEl.getBoundingClientRect === 'function')
+        ? anchorEl.getBoundingClientRect()
+        : (dom.selectionToolbar?.getBoundingClientRect?.() || { left: vw / 2 - 150, bottom: 100, top: 60 });
+    const leftBar = typeof document !== 'undefined' ? document.getElementById('left-bar')?.getBoundingClientRect() : null;
+    const minLeft = (leftBar && leftBar.right > 0 && leftBar.width < vw / 2) ? Math.round(leftBar.right + 12) : 12;
+    const pw = panel.offsetWidth || 312;
+    const ph = Math.min(panel.offsetHeight || 360, vh - 88);
+    let left = Math.round(anchor.left);
+    left = Math.max(minLeft, Math.min(vw - pw - 12, left));
+    let top = Math.round((anchor.bottom || 80) + 8);
+    if (top + ph > vh - 16) {
+        top = Math.max(52, Math.min(vh - ph - 16, Math.round((anchor.top || vh - ph) - ph - 8)));
+    }
+    panel.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
+}
+
+function _toggleStudioPanel(panelId, anchorId, populateFn) {
+    if (typeof document === 'undefined') return;
+    const panel = document.getElementById(panelId);
+    if (!panel) return;
+    const wasOpen = !panel.hidden;
+    closeAllStudioPanels();
+    if (wasOpen) return;
+    if (typeof populateFn === 'function') populateFn();
+    panel.hidden = false;
+    const btn = anchorId ? document.getElementById(anchorId) : null;
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    positionStudioPanel(panel, btn);
+}
+
+function _applyFontFamilyToSelection(family) {
+    if (!family || state.selectedItems.length !== 1) return;
+    const it = state.selectedItems[0];
+    if (!['text', 'comment', 'textList'].includes(it.type)) return;
+    ensureFontLoaded(family);
+    syncFontFamilySelectOptions(family);
+    it.fontFamily = family;
+    if (dom.fontFamilySelect) dom.fontFamilySelect.value = family;
+    if (it.type === 'comment') updateCommentDimensions(it);
+    else if (it.type === 'textList') updateTextListDimensions(it);
+    else if (it.type === 'text') normalizeTextNoteDimensions(it, { preserveLargerHeight: true });
+    it._isDirty = true;
+    saveStateForUndo();
+    requestUpdate();
+}
+
+export function openFontStudioForSelection() {
+    openFontStudioDialog({ onApply: _applyFontFamilyToSelection });
+}
+
+export function removeBgLocalSelected() {
+    const img = state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' ? state.selectedItems[0] : null;
+    if (!img) {
+        showToast(t('selectSingleImageHint'), 'info');
+        return Promise.resolve(null);
+    }
+    return removeImageBackgroundLocal(img);
+}
+
+function _syncCropMaskControls(item) {
+    if (typeof document === 'undefined') return;
+    const shape = normalizeMaskShape(item?.maskShape);
+    const radius = Number.isFinite(Number(item?.maskRadius)) ? Math.round(Number(item.maskRadius)) : 24;
+    document.querySelectorAll('[data-crop-mask]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.cropMask === shape ? 'true' : 'false');
+    });
+    const rWrap = document.getElementById('crop-mask-radius-wrap');
+    const rSlider = document.getElementById('crop-mask-radius-slider');
+    if (rWrap) rWrap.hidden = shape !== 'rounded';
+    if (rSlider) rSlider.value = String(radius);
+}
+
+function _syncMaskPopoverFromItem(item) {
+    if (typeof document === 'undefined' || !item) return;
+    const shape = normalizeMaskShape(item.maskShape);
+    const radius = Number.isFinite(Number(item.maskRadius)) ? Math.round(Number(item.maskRadius)) : 24;
+    document.querySelectorAll('#image-mask-popover [data-mask-shape]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.maskShape === shape ? 'true' : 'false');
+    });
+    const rRow = document.getElementById('mask-radius-row');
+    const rSlider = document.getElementById('mask-radius-slider');
+    const rVal = document.getElementById('mask-radius-val');
+    if (rRow) rRow.hidden = shape !== 'rounded';
+    if (rSlider) rSlider.value = String(radius);
+    if (rVal) rVal.textContent = `${radius}px`;
+}
+
+function _setImageMask(item, shape, radius) {
+    if (!item || item.type !== 'image' || isShareReadOnly()) return;
+    const norm = normalizeMaskShape(shape);
+    if (norm === 'rect') {
+        delete item.maskShape;
+        delete item.maskRadius;
+    } else {
+        item.maskShape = norm;
+        if (norm === 'rounded') {
+            item.maskRadius = Math.max(0, Math.min(120, Math.round(Number(radius ?? item.maskRadius ?? 24) || 24)));
+        }
+    }
+    item._isDirty = true;
+    _syncMaskPopoverFromItem(item);
+    _syncCropMaskControls(item);
+    requestUpdate();
+}
+
+function _syncImageFxPanelFromItem(item) {
+    if (typeof document === 'undefined' || !item) return;
+    const fx = normalizeImageFx(item.fx);
+    document.querySelectorAll('#image-fx-panel [data-fx-key]').forEach((input) => {
+        const k = input.dataset.fxKey;
+        const v = Number(fx[k]) || 0;
+        input.value = String(v);
+        const readout = document.querySelector(`#image-fx-panel [data-fx-val="${k}"]`);
+        if (readout) readout.textContent = k === 'blur' ? `${v.toFixed(1)}px` : `${Math.round(v * 100)}`;
+    });
+    const bwBtn = document.getElementById('fx-bw-toggle');
+    if (bwBtn) bwBtn.setAttribute('aria-pressed', fx.bw ? 'true' : 'false');
+
+    document.querySelectorAll('#fx-lut-grid [data-lut-id]').forEach((el) => {
+        el.setAttribute('aria-pressed', el.dataset.lutId === fx.lutPreset ? 'true' : 'false');
+    });
+    const lutStr = document.getElementById('fx-lut-strength');
+    const lutStrVal = document.getElementById('fx-lut-strength-val');
+    if (lutStr) lutStr.value = String(fx.lutStrength ?? 1);
+    if (lutStrVal) lutStrVal.textContent = `${Math.round((fx.lutStrength ?? 1) * 100)}%`;
+
+    const cubeName = document.getElementById('fx-cube-name');
+    if (cubeName) cubeName.textContent = fx.customLut?.name || '';
+
+    document.querySelectorAll('#fx-duotone-grid [data-duotone-id]').forEach((el) => {
+        el.setAttribute('aria-pressed', el.dataset.duotoneId === fx.duotonePreset ? 'true' : 'false');
+    });
+    const duoStr = document.getElementById('fx-duotone-strength');
+    const duoStrVal = document.getElementById('fx-duotone-strength-val');
+    if (duoStr) duoStr.value = String(fx.duotoneStrength ?? 1);
+    if (duoStrVal) duoStrVal.textContent = `${Math.round((fx.duotoneStrength ?? 1) * 100)}%`;
+
+    const matchStr = document.getElementById('fx-match-strength');
+    const matchStrVal = document.getElementById('fx-match-strength-val');
+    const ms = fx.matchColor?.strength ?? 0.8;
+    if (matchStr) matchStr.value = String(ms);
+    if (matchStrVal) matchStrVal.textContent = `${Math.round(ms * 100)}%`;
+
+    const matchList = document.getElementById('fx-match-list');
+    if (matchList) {
+        matchList.replaceChildren();
+        const others = (state.items || []).filter((i) => i && i.type === 'image' && i.id !== item.id && i.img);
+        if (others.length === 0) {
+            const p = document.createElement('p');
+            p.className = 'studio-empty-note';
+            p.textContent = t('fxMatchEmpty');
+            matchList.appendChild(p);
+        } else {
+            others.forEach((other, idx) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'studio-list-btn';
+                const otherLabel = (other.caption || other.label || `Image ${idx + 1}`).slice(0, 32);
+                btn.setAttribute('aria-pressed', fx.matchColor?.sourceLabel === otherLabel ? 'true' : 'false');
+                const label = document.createElement('span');
+                label.textContent = otherLabel;
+                btn.appendChild(label);
+                btn.addEventListener('click', () => {
+                    const stats = computeMatchColorStats(other.img);
+                    if (!stats) {
+                        showToast(t('fxMatchFailed'), 'error');
+                        return;
+                    }
+                    const nextFx = normalizeImageFx(item.fx);
+                    const curStr = Number(document.getElementById('fx-match-strength')?.value) || 0.8;
+                    nextFx.matchColor = { mean: stats.mean, std: stats.std, strength: curStr, sourceLabel: otherLabel };
+                    item.fx = nextFx;
+                    evictImageFxCache(item.id);
+                    item._isDirty = true;
+                    _syncImageFxPanelFromItem(item);
+                    saveStateForUndo();
+                    requestUpdate();
+                });
+                matchList.appendChild(btn);
+            });
+        }
+    }
+}
+
+export function openImageFxPanel() {
+    const img = state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' ? state.selectedItems[0] : null;
+    if (!img) {
+        showToast(t('selectSingleImageHint'), 'info');
+        return;
+    }
+    _toggleStudioPanel('image-fx-panel', 'image-fx-btn', () => _syncImageFxPanelFromItem(img));
+}
+
+function _syncShaderPanelFromItem(item) {
+    if (typeof document === 'undefined' || !item) return;
+    const sh = item.shaderFill ? normalizeShaderFill(item.shaderFill) : null;
+    document.querySelectorAll('#shader-preset-grid [data-shader-preset]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', sh && btn.dataset.shaderPreset === sh.preset ? 'true' : 'false');
+    });
+    const ref = sh || SHADER_PRESETS[0];
+    const setColor = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+    setColor('shader-color-a', ref.colorA);
+    setColor('shader-color-b', ref.colorB);
+    setColor('shader-color-c', ref.colorC);
+    const setRange = (id, valId, val, fmt) => {
+        const el = document.getElementById(id);
+        const vEl = document.getElementById(valId);
+        if (el) el.value = String(val);
+        if (vEl) vEl.textContent = fmt(val);
+    };
+    setRange('shader-scale', 'shader-scale-val', ref.scale, (v) => Number(v).toFixed(2));
+    setRange('shader-intensity', 'shader-intensity-val', ref.intensity, (v) => `${Math.round(v * 100)}%`);
+    setRange('shader-seed', 'shader-seed-val', ref.seed, (v) => String(Math.round(v)));
+    setRange('shader-opacity', 'shader-opacity-val', ref.opacity, (v) => `${Math.round(v * 100)}%`);
+}
+
+export function openShaderFillPanel() {
+    const it = state.selectedItems.length === 1 ? state.selectedItems[0] : null;
+    if (!it || !['frame', 'box', 'circle'].includes(it.type)) {
+        showToast(t('selectShapeOrFrameHint'), 'info');
+        return;
+    }
+    _toggleStudioPanel('shader-fill-panel', 'shader-fill-btn', () => _syncShaderPanelFromItem(it));
+}
+
+function _syncAutoLayoutPanelFromFrame(frame) {
+    if (typeof document === 'undefined' || !frame) return;
+    const al = normalizeFrameAutoLayout(frame.autoLayout);
+    const en = document.getElementById('autolayout-enabled-toggle');
+    if (en) en.checked = Boolean(al.enabled);
+    document.querySelectorAll('#frame-autolayout-panel [data-al-mode]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.alMode === al.mode ? 'true' : 'false');
+    });
+    const gap = document.getElementById('autolayout-gap-input');
+    const pad = document.getElementById('autolayout-padding-input');
+    if (gap) gap.value = String(al.gap);
+    if (pad) pad.value = String(al.padding);
+    document.querySelectorAll('#frame-autolayout-panel [data-al-align]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.alAlign === al.align ? 'true' : 'false');
+    });
+    const hug = document.getElementById('autolayout-hug-toggle');
+    if (hug) hug.checked = al.hug !== false;
+}
+
+export function openFrameAutoLayoutPanel() {
+    const fr = state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'frame' ? state.selectedItems[0] : null;
+    if (!fr) {
+        showToast(t('selectFrameHint'), 'info');
+        return;
+    }
+    _toggleStudioPanel('frame-autolayout-panel', 'frame-autolayout-btn', () => _syncAutoLayoutPanelFromFrame(fr));
+}
+
+function _populateTokenBindPopover(item) {
+    if (typeof document === 'undefined' || !item) return;
+    const targetRow = document.getElementById('token-target-row');
+    if (targetRow) {
+        targetRow.hidden = Boolean(_activeTokenTarget.shaderSlot || item.type !== 'text');
+        targetRow.querySelectorAll('[data-token-prop]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', btn.dataset.tokenProp === _activeTokenTarget.prop ? 'true' : 'false');
+        });
+    }
+    const list = document.getElementById('token-bind-list');
+    if (!list) return;
+    list.replaceChildren();
+    const palettes = getBoardMoodtonePalettes(state.items);
+    if (palettes.length === 0) {
+        const p = document.createElement('p');
+        p.className = 'studio-empty-note';
+        p.textContent = t('tokenEmptyPalettes');
+        list.appendChild(p);
+        return;
+    }
+    const currentBinding = _activeTokenTarget.shaderSlot
+        ? item.shaderFill?.colorTokens?.[_activeTokenTarget.shaderSlot]
+        : (_activeTokenTarget.prop === 'bgColor' ? item.bgColorToken : item.colorToken);
+    palettes.forEach((pal) => {
+        const groupLabel = document.createElement('div');
+        groupLabel.className = 'studio-token-group-label';
+        groupLabel.textContent = pal.label;
+        list.appendChild(groupLabel);
+        const row = document.createElement('div');
+        row.className = 'studio-token-swatches';
+        pal.colors.forEach((hex, idx) => {
+            const sw = document.createElement('button');
+            sw.type = 'button';
+            sw.className = 'studio-token-swatch';
+            sw.style.backgroundColor = hex;
+            sw.title = `${pal.label} · ${idx + 1} (${hex})`;
+            const isBound = Boolean(currentBinding && String(currentBinding.paletteId) === String(pal.id) && Number(currentBinding.swatchIndex) === idx);
+            sw.setAttribute('aria-pressed', isBound ? 'true' : 'false');
+            sw.addEventListener('click', () => {
+                const targetProp = _activeTokenTarget.shaderSlot || _activeTokenTarget.prop || 'color';
+                bindItemColorToken(item, pal.id, idx, targetProp, state.items);
+                if (dom.itemColorPicker && !_activeTokenTarget.shaderSlot && _activeTokenTarget.prop === 'color') {
+                    dom.itemColorPicker.value = item.color || hex;
+                }
+                if (dom.noteBgColorInput && !_activeTokenTarget.shaderSlot && _activeTokenTarget.prop === 'bgColor') {
+                    dom.noteBgColorInput.value = item.bgColor || hex;
+                }
+                if (_activeTokenTarget.shaderSlot && item.shaderFill) {
+                    _syncShaderPanelFromItem(item);
+                }
+                updateSelectionToolbar();
+                _populateTokenBindPopover(item);
+                saveStateForUndo();
+                requestUpdate();
+            });
+            row.appendChild(sw);
+        });
+        list.appendChild(row);
+    });
+}
+
+export function openTokenBindPopover(opts = {}) {
+    const it = state.selectedItems.length === 1 ? state.selectedItems[0] : null;
+    if (!it || (!COLORABLE_ITEM_TYPES.includes(it.type) && !opts.shaderSlot)) {
+        showToast(t('selectColorableHint'), 'info');
+        return;
+    }
+    _activeTokenTarget = {
+        prop: opts.prop || 'color',
+        shaderSlot: opts.shaderSlot || null,
+    };
+    const anchorId = opts.shaderSlot ? 'shader-fill-btn' : 'item-token-bind-btn';
+    _toggleStudioPanel('token-bind-popover', anchorId, () => _populateTokenBindPopover(it));
+}
+
+function _populateFrameLinkPopover(item) {
+    if (typeof document === 'undefined' || !item) return;
+    const list = document.getElementById('frame-link-list');
+    if (!list) return;
+    list.replaceChildren();
+    const frames = (state.items || []).filter((i) => i && i.type === 'frame' && i.id !== item.id);
+    if (frames.length === 0) {
+        const p = document.createElement('p');
+        p.className = 'studio-empty-note';
+        p.textContent = t('frameLinkEmpty');
+        list.appendChild(p);
+        return;
+    }
+    frames.forEach((fr, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'studio-list-btn';
+        btn.setAttribute('aria-pressed', item.presentationLinkFrameId === fr.id ? 'true' : 'false');
+        btn.textContent = (fr.title && fr.title.trim()) ? fr.title.trim() : `Frame ${idx + 1}`;
+        btn.addEventListener('click', () => {
+            item.presentationLinkFrameId = fr.id;
+            item._isDirty = true;
+            updateSelectionToolbar();
+            _populateFrameLinkPopover(item);
+            saveStateForUndo();
+            showToast(t('frameLinkSaved'));
+        });
+        list.appendChild(btn);
+    });
+}
+
+function _syncStudioToolbarState(single, hasAny) {
+    if (typeof document === 'undefined') return;
+    const group = document.getElementById('studio-toolbar-group');
+    const isSelBlocked = !hasAny || Boolean(single && ['genNode', 'moodtone', 'connector', 'reroute'].includes(single.type));
+    if (group) group.style.display = isSelBlocked ? 'none' : 'flex';
+
+    const isSingleImage = Boolean(single && single.type === 'image');
+    const isSingleFrame = Boolean(single && single.type === 'frame');
+    const isShaderTarget = Boolean(single && ['frame', 'box', 'circle'].includes(single.type));
+    const canLinkFrame = Boolean(single && !['connector', 'reroute'].includes(single.type));
+
+    const blendSel = document.getElementById('item-blend-mode-select');
+    if (blendSel) {
+        blendSel.style.display = isSelBlocked ? 'none' : 'block';
+        if (single) blendSel.value = normalizeBlendMode(single.blendMode);
+        else if (hasAny) blendSel.value = normalizeBlendMode(state.selectedItems[0]?.blendMode);
+    }
+    const fxBtn = document.getElementById('image-fx-btn');
+    if (fxBtn) fxBtn.style.display = isSingleImage ? 'flex' : 'none';
+    const maskBtn = document.getElementById('image-mask-btn');
+    if (maskBtn) maskBtn.style.display = isSingleImage ? 'flex' : 'none';
+    const localCutBtn = document.getElementById('remove-bg-local-btn');
+    if (localCutBtn) localCutBtn.style.display = isSingleImage ? 'flex' : 'none';
+    const shaderBtn = document.getElementById('shader-fill-btn');
+    if (shaderBtn) {
+        shaderBtn.style.display = isShaderTarget ? 'flex' : 'none';
+        shaderBtn.classList.toggle('is-studio-active', Boolean(isShaderTarget && single.shaderFill?.preset));
+    }
+    const linkBtn = document.getElementById('item-frame-link-btn');
+    if (linkBtn) {
+        linkBtn.style.display = canLinkFrame ? 'flex' : 'none';
+        linkBtn.classList.toggle('is-studio-active', Boolean(canLinkFrame && single.presentationLinkFrameId));
+    }
+    const alBtn = document.getElementById('frame-autolayout-btn');
+    if (alBtn) {
+        alBtn.classList.toggle('is-studio-active', Boolean(isSingleFrame && single.autoLayout?.enabled));
+    }
+    const badge = document.getElementById('item-token-badge');
+    if (badge) {
+        const label = single && single.colorToken ? getTokenBindingLabel(single.colorToken, state.items) : '';
+        badge.textContent = label;
+        badge.hidden = !label;
+    }
+
+    const sig = hasAny ? state.selectedItems.map((i) => i.id).join('|') : '';
+    if (!hasAny || state.editingCropItem || (sig && _lastStudioSelSig && sig !== _lastStudioSelSig)) {
+        closeAllStudioPanels();
+    }
+    _lastStudioSelSig = sig;
+}
+
+function _buildDynamicStudioGrids() {
+    const lutGrid = document.getElementById('fx-lut-grid');
+    if (lutGrid && lutGrid.children.length === 0) {
+        LUT_PRESETS.forEach((p) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'studio-preset-chip';
+            btn.dataset.lutId = p.id;
+            btn.setAttribute('aria-pressed', 'false');
+            btn.textContent = p.label;
+            btn.addEventListener('click', () => {
+                const img = state.selectedItems[0];
+                if (!img || img.type !== 'image') return;
+                const fx = normalizeImageFx(img.fx);
+                if (fx.lutPreset === p.id) {
+                    fx.lutPreset = '';
+                } else {
+                    fx.lutPreset = p.id;
+                    fx.customLut = null;
+                }
+                img.fx = fx;
+                evictImageFxCache(img.id);
+                img._isDirty = true;
+                _syncImageFxPanelFromItem(img);
+                saveStateForUndo();
+                requestUpdate();
+            });
+            lutGrid.appendChild(btn);
+        });
+    }
+
+    const duoGrid = document.getElementById('fx-duotone-grid');
+    if (duoGrid && duoGrid.children.length === 0) {
+        DUOTONE_PRESETS.forEach((p) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'studio-preset-chip';
+            btn.dataset.duotoneId = p.id;
+            btn.setAttribute('aria-pressed', 'false');
+            const bar = document.createElement('span');
+            bar.className = 'studio-duotone-bar';
+            bar.style.background = `linear-gradient(90deg, ${p.stops[0]}, ${p.stops[1]}, ${p.stops[2]})`;
+            const txt = document.createElement('span');
+            txt.textContent = p.label;
+            btn.append(bar, txt);
+            btn.addEventListener('click', () => {
+                const img = state.selectedItems[0];
+                if (!img || img.type !== 'image') return;
+                const fx = normalizeImageFx(img.fx);
+                fx.duotonePreset = fx.duotonePreset === p.id ? '' : p.id;
+                img.fx = fx;
+                evictImageFxCache(img.id);
+                img._isDirty = true;
+                _syncImageFxPanelFromItem(img);
+                saveStateForUndo();
+                requestUpdate();
+            });
+            duoGrid.appendChild(btn);
+        });
+    }
+
+    const shGrid = document.getElementById('shader-preset-grid');
+    if (shGrid && shGrid.children.length === 0) {
+        SHADER_PRESETS.forEach((p) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'studio-preset-chip';
+            btn.dataset.shaderPreset = p.id;
+            btn.setAttribute('aria-pressed', 'false');
+            const bar = document.createElement('span');
+            bar.className = 'studio-duotone-bar';
+            bar.style.background = `linear-gradient(90deg, ${p.colorA}, ${p.colorB}, ${p.colorC})`;
+            const txt = document.createElement('span');
+            txt.textContent = p.label;
+            btn.append(bar, txt);
+            btn.addEventListener('click', () => {
+                const it = state.selectedItems[0];
+                if (!it || !['frame', 'box', 'circle'].includes(it.type)) return;
+                const existingTokens = it.shaderFill?.colorTokens;
+                it.shaderFill = normalizeShaderFill({ ...p, preset: p.id, ...(existingTokens ? { colorTokens: existingTokens } : {}) });
+                it._isDirty = true;
+                _syncShaderPanelFromItem(it);
+                updateSelectionToolbar();
+                saveStateForUndo();
+                requestUpdate();
+            });
+            shGrid.appendChild(btn);
+        });
+    }
+}
+
+export function setupCanvasStudioListeners() {
+    if (_studioListenersBound || typeof document === 'undefined') return;
+    _studioListenersBound = true;
+    _buildDynamicStudioGrids();
+
+    if (typeof window !== 'undefined') {
+        window.addEventListener('blur', stopEdgeAutoPan);
+    }
+
+    document.addEventListener('pointerdown', (e) => {
+        if (!hasOpenStudioPanel()) return;
+        const target = e.target;
+        if (target && typeof target.closest === 'function' && target.closest('.studio-panel, #selection-toolbar')) return;
+        closeAllStudioPanels();
+    });
+
+    document.querySelectorAll('[data-studio-close]').forEach((btn) => {
+        btn.addEventListener('click', closeAllStudioPanels);
+    });
+
+    const fontStudioBtn = document.getElementById('font-studio-btn');
+    if (fontStudioBtn) fontStudioBtn.addEventListener('click', openFontStudioForSelection);
+
+    const localBgBtn = document.getElementById('remove-bg-local-btn');
+    if (localBgBtn) localBgBtn.addEventListener('click', () => { void removeBgLocalSelected(); });
+
+    const ctxLocalBgBtn = document.getElementById('context-local-remove-bg-btn');
+    if (ctxLocalBgBtn) {
+        ctxLocalBgBtn.addEventListener('click', () => {
+            if (dom.contextMenu) dom.contextMenu.style.display = 'none';
+            void removeBgLocalSelected();
+        });
+    }
+
+    const applyBlend = (rawVal) => {
+        if (state.selectedItems.length === 0) return;
+        const norm = normalizeBlendMode(rawVal);
+        state.selectedItems.forEach((it) => {
+            if (!it || it.type === 'connector') return;
+            if (norm === 'normal') delete it.blendMode;
+            else it.blendMode = norm;
+            it._isDirty = true;
+        });
+        const selA = document.getElementById('item-blend-mode-select');
+        const selB = document.getElementById('context-blend-mode-select');
+        if (selA) selA.value = norm;
+        if (selB) selB.value = norm;
+        saveStateForUndo();
+        requestUpdate();
+    };
+    const blendSel = document.getElementById('item-blend-mode-select');
+    if (blendSel) blendSel.addEventListener('change', (e) => applyBlend(e.target.value));
+    const ctxBlendSel = document.getElementById('context-blend-mode-select');
+    if (ctxBlendSel) ctxBlendSel.addEventListener('change', (e) => applyBlend(e.target.value));
+
+    const fxBtn = document.getElementById('image-fx-btn');
+    if (fxBtn) fxBtn.addEventListener('click', openImageFxPanel);
+    const maskBtn = document.getElementById('image-mask-btn');
+    if (maskBtn) {
+        maskBtn.addEventListener('click', () => {
+            const img = state.selectedItems[0];
+            if (!img || img.type !== 'image') return;
+            _toggleStudioPanel('image-mask-popover', 'image-mask-btn', () => _syncMaskPopoverFromItem(img));
+        });
+    }
+    const shaderBtn = document.getElementById('shader-fill-btn');
+    if (shaderBtn) shaderBtn.addEventListener('click', openShaderFillPanel);
+    const alBtn = document.getElementById('frame-autolayout-btn');
+    if (alBtn) alBtn.addEventListener('click', openFrameAutoLayoutPanel);
+    const tokenBtn = document.getElementById('item-token-bind-btn');
+    if (tokenBtn) tokenBtn.addEventListener('click', () => openTokenBindPopover({ prop: 'color' }));
+    const linkBtn = document.getElementById('item-frame-link-btn');
+    if (linkBtn) {
+        linkBtn.addEventListener('click', () => {
+            const it = state.selectedItems[0];
+            if (!it) return;
+            _toggleStudioPanel('frame-link-popover', 'item-frame-link-btn', () => _populateFrameLinkPopover(it));
+        });
+    }
+
+    // Image FX tabs & sliders
+    document.querySelectorAll('#image-fx-panel [data-fx-tab]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+            const key = tab.dataset.fxTab;
+            document.querySelectorAll('#image-fx-panel [data-fx-tab]').forEach((tEl) => {
+                tEl.setAttribute('aria-selected', tEl === tab ? 'true' : 'false');
+            });
+            document.querySelectorAll('#image-fx-panel [data-fx-pane]').forEach((pane) => {
+                pane.hidden = pane.dataset.fxPane !== key;
+            });
+        });
+    });
+
+    document.querySelectorAll('#image-fx-panel [data-fx-key]').forEach((input) => {
+        const k = input.dataset.fxKey;
+        input.addEventListener('input', () => {
+            const img = state.selectedItems[0];
+            if (!img || img.type !== 'image') return;
+            const fx = normalizeImageFx(img.fx);
+            fx[k] = Number(input.value);
+            img.fx = fx;
+            const readout = document.querySelector(`#image-fx-panel [data-fx-val="${k}"]`);
+            if (readout) readout.textContent = k === 'blur' ? `${fx[k].toFixed(1)}px` : `${Math.round(fx[k] * 100)}`;
+            evictImageFxCache(img.id);
+            img._isDirty = true;
+            requestUpdate();
+        });
+        input.addEventListener('change', () => { saveStateForUndo(); });
+    });
+
+    const bwBtn = document.getElementById('fx-bw-toggle');
+    if (bwBtn) {
+        bwBtn.addEventListener('click', () => {
+            const img = state.selectedItems[0];
+            if (!img || img.type !== 'image') return;
+            const fx = normalizeImageFx(img.fx);
+            fx.bw = !fx.bw;
+            img.fx = fx;
+            evictImageFxCache(img.id);
+            img._isDirty = true;
+            _syncImageFxPanelFromItem(img);
+            saveStateForUndo();
+            requestUpdate();
+        });
+    }
+
+    const bindFxStrength = (id, valId, applyFn) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('input', () => {
+            const img = state.selectedItems[0];
+            if (!img || img.type !== 'image') return;
+            const fx = normalizeImageFx(img.fx);
+            const v = Number(el.value);
+            applyFn(fx, v);
+            img.fx = fx;
+            const vEl = document.getElementById(valId);
+            if (vEl) vEl.textContent = `${Math.round(v * 100)}%`;
+            evictImageFxCache(img.id);
+            img._isDirty = true;
+            requestUpdate();
+        });
+        el.addEventListener('change', () => saveStateForUndo());
+    };
+    bindFxStrength('fx-lut-strength', 'fx-lut-strength-val', (fx, v) => { fx.lutStrength = v; });
+    bindFxStrength('fx-duotone-strength', 'fx-duotone-strength-val', (fx, v) => { fx.duotoneStrength = v; });
+    bindFxStrength('fx-match-strength', 'fx-match-strength-val', (fx, v) => {
+        if (fx.matchColor) fx.matchColor.strength = v;
+    });
+
+    const cubeBtn = document.getElementById('fx-cube-upload-btn');
+    const cubeInput = document.getElementById('fx-cube-file-input');
+    if (cubeBtn && cubeInput) {
+        cubeBtn.addEventListener('click', () => cubeInput.click());
+        cubeInput.addEventListener('change', async () => {
+            const file = cubeInput.files?.[0];
+            const img = state.selectedItems[0];
+            cubeInput.value = '';
+            if (!file || !img || img.type !== 'image') return;
+            try {
+                const txt = await file.text();
+                const parsed = parseCubeLut(txt, file.name);
+                if (!parsed) throw new Error('invalid');
+                const fx = normalizeImageFx(img.fx);
+                fx.customLut = parsed;
+                fx.lutPreset = '';
+                img.fx = fx;
+                evictImageFxCache(img.id);
+                img._isDirty = true;
+                _syncImageFxPanelFromItem(img);
+                saveStateForUndo();
+                requestUpdate();
+                showToast(t('fxCubeImported', { name: parsed.name || file.name }));
+            } catch (_) {
+                showToast(t('fxCubeInvalid'), 'error');
+            }
+        });
+    }
+
+    const matchClearBtn = document.getElementById('fx-match-clear-btn');
+    if (matchClearBtn) {
+        matchClearBtn.addEventListener('click', () => {
+            const img = state.selectedItems[0];
+            if (!img || img.type !== 'image') return;
+            const fx = normalizeImageFx(img.fx);
+            fx.matchColor = null;
+            img.fx = fx;
+            evictImageFxCache(img.id);
+            img._isDirty = true;
+            _syncImageFxPanelFromItem(img);
+            saveStateForUndo();
+            requestUpdate();
+        });
+    }
+
+    const fxResetBtn = document.getElementById('fx-reset-btn');
+    if (fxResetBtn) {
+        fxResetBtn.addEventListener('click', () => {
+            const img = state.selectedItems[0];
+            if (!img || img.type !== 'image') return;
+            delete img.fx;
+            evictImageFxCache(img.id);
+            img._isDirty = true;
+            _syncImageFxPanelFromItem(img);
+            saveStateForUndo();
+            requestUpdate();
+        });
+    }
+
+    // Shape clip masks (popover + crop toolbar)
+    document.querySelectorAll('#image-mask-popover [data-mask-shape]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const img = state.selectedItems[0];
+            _setImageMask(img, btn.dataset.maskShape);
+            saveStateForUndo();
+        });
+    });
+    const maskRadiusSlider = document.getElementById('mask-radius-slider');
+    if (maskRadiusSlider) {
+        maskRadiusSlider.addEventListener('input', () => {
+            _setImageMask(state.selectedItems[0], 'rounded', Number(maskRadiusSlider.value));
+        });
+        maskRadiusSlider.addEventListener('change', () => saveStateForUndo());
+    }
+    document.querySelectorAll('[data-crop-mask]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const img = state.editingCropItem || state.selectedItems[0];
+            _setImageMask(img, btn.dataset.cropMask);
+        });
+    });
+    const cropRadiusSlider = document.getElementById('crop-mask-radius-slider');
+    if (cropRadiusSlider) {
+        cropRadiusSlider.addEventListener('input', () => {
+            const img = state.editingCropItem || state.selectedItems[0];
+            _setImageMask(img, 'rounded', Number(cropRadiusSlider.value));
+        });
+    }
+
+    // Shader fill controls
+    const ensureShader = (it) => {
+        if (!it.shaderFill) it.shaderFill = normalizeShaderFill({ ...SHADER_PRESETS[0], preset: SHADER_PRESETS[0].id });
+        return it.shaderFill;
+    };
+    [
+        ['shader-color-a', 'colorA'],
+        ['shader-color-b', 'colorB'],
+        ['shader-color-c', 'colorC'],
+    ].forEach(([id, key]) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('input', () => {
+            const it = state.selectedItems[0];
+            if (!it || !['frame', 'box', 'circle'].includes(it.type)) return;
+            const sh = ensureShader(it);
+            sh[key] = el.value;
+            unbindItemColorToken(it, key);
+            it._isDirty = true;
+            requestUpdate();
+        });
+        el.addEventListener('change', () => saveStateForUndo());
+    });
+    document.querySelectorAll('[data-shader-token-slot]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            openTokenBindPopover({ shaderSlot: btn.dataset.shaderTokenSlot });
+        });
+    });
+    [
+        ['shader-scale', 'shader-scale-val', 'scale', (v) => Number(v).toFixed(2)],
+        ['shader-intensity', 'shader-intensity-val', 'intensity', (v) => `${Math.round(v * 100)}%`],
+        ['shader-seed', 'shader-seed-val', 'seed', (v) => String(Math.round(v))],
+        ['shader-opacity', 'shader-opacity-val', 'opacity', (v) => `${Math.round(v * 100)}%`],
+    ].forEach(([id, valId, key, fmt]) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('input', () => {
+            const it = state.selectedItems[0];
+            if (!it || !['frame', 'box', 'circle'].includes(it.type)) return;
+            const sh = ensureShader(it);
+            sh[key] = Number(el.value);
+            const vEl = document.getElementById(valId);
+            if (vEl) vEl.textContent = fmt(sh[key]);
+            it._isDirty = true;
+            requestUpdate();
+        });
+        el.addEventListener('change', () => saveStateForUndo());
+    });
+    const shRandBtn = document.getElementById('shader-randomize-btn');
+    if (shRandBtn) {
+        shRandBtn.addEventListener('click', () => {
+            const it = state.selectedItems[0];
+            if (!it || !['frame', 'box', 'circle'].includes(it.type)) return;
+            const preset = SHADER_PRESET_MAP[it.shaderFill?.preset] || SHADER_PRESETS[Math.floor(Math.random() * SHADER_PRESETS.length)];
+            const sh = ensureShader(it);
+            sh.preset = preset.id;
+            sh.seed = 1 + Math.floor(Math.random() * 998);
+            it._isDirty = true;
+            _syncShaderPanelFromItem(it);
+            saveStateForUndo();
+            requestUpdate();
+        });
+    }
+    const shClearBtn = document.getElementById('shader-clear-btn');
+    if (shClearBtn) {
+        shClearBtn.addEventListener('click', () => {
+            const it = state.selectedItems[0];
+            if (!it) return;
+            delete it.shaderFill;
+            it._isDirty = true;
+            _syncShaderPanelFromItem(it);
+            updateSelectionToolbar();
+            saveStateForUndo();
+            requestUpdate();
+        });
+    }
+
+    // Auto-layout frame controls
+    const mutateAutoLayout = (fn, commit = true) => {
+        const fr = state.selectedItems[0];
+        if (!fr || fr.type !== 'frame') return;
+        const al = normalizeFrameAutoLayout(fr.autoLayout);
+        fn(al);
+        fr.autoLayout = al;
+        if (al.enabled) applyFrameAutoLayout(fr, state.items, getItemBoundingBox);
+        fr._isDirty = true;
+        _syncAutoLayoutPanelFromFrame(fr);
+        updateSelectionToolbar();
+        if (commit) saveStateForUndo();
+        requestUpdate();
+    };
+    const alEn = document.getElementById('autolayout-enabled-toggle');
+    if (alEn) alEn.addEventListener('change', () => mutateAutoLayout((al) => { al.enabled = alEn.checked; }));
+    const alHug = document.getElementById('autolayout-hug-toggle');
+    if (alHug) alHug.addEventListener('change', () => mutateAutoLayout((al) => { al.hug = alHug.checked; }));
+    const alGap = document.getElementById('autolayout-gap-input');
+    if (alGap) alGap.addEventListener('change', () => mutateAutoLayout((al) => { al.gap = Math.max(0, Number(alGap.value) || 0); }));
+    const alPad = document.getElementById('autolayout-padding-input');
+    if (alPad) alPad.addEventListener('change', () => mutateAutoLayout((al) => { al.padding = Math.max(0, Number(alPad.value) || 0); }));
+    document.querySelectorAll('#frame-autolayout-panel [data-al-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => mutateAutoLayout((al) => { al.mode = btn.dataset.alMode; al.enabled = true; }));
+    });
+    document.querySelectorAll('#frame-autolayout-panel [data-al-align]').forEach((btn) => {
+        btn.addEventListener('click', () => mutateAutoLayout((al) => { al.align = btn.dataset.alAlign; }));
+    });
+    const alReflow = document.getElementById('autolayout-reflow-btn');
+    if (alReflow) {
+        alReflow.addEventListener('click', () => {
+            const fr = state.selectedItems[0];
+            if (!fr || fr.type !== 'frame') return;
+            const al = normalizeFrameAutoLayout(fr.autoLayout);
+            al.enabled = true;
+            fr.autoLayout = al;
+            applyFrameAutoLayout(fr, state.items, getItemBoundingBox);
+            _syncAutoLayoutPanelFromFrame(fr);
+            saveStateForUndo();
+            requestUpdate();
+        });
+    }
+
+    // Token target switch & unbind
+    document.querySelectorAll('#token-target-row [data-token-prop]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            _activeTokenTarget.prop = btn.dataset.tokenProp || 'color';
+            _activeTokenTarget.shaderSlot = null;
+            _populateTokenBindPopover(state.selectedItems[0]);
+        });
+    });
+    const unbindBtn = document.getElementById('token-unbind-btn');
+    if (unbindBtn) {
+        unbindBtn.addEventListener('click', () => {
+            const it = state.selectedItems[0];
+            if (!it) return;
+            const targetProp = _activeTokenTarget.shaderSlot || _activeTokenTarget.prop || 'color';
+            unbindItemColorToken(it, targetProp);
+            updateSelectionToolbar();
+            _populateTokenBindPopover(it);
+            saveStateForUndo();
+        });
+    }
+
+    // Frame link clear
+    const linkClearBtn = document.getElementById('frame-link-clear-btn');
+    if (linkClearBtn) {
+        linkClearBtn.addEventListener('click', () => {
+            const it = state.selectedItems[0];
+            if (!it) return;
+            delete it.presentationLinkFrameId;
+            it._isDirty = true;
+            updateSelectionToolbar();
+            _populateFrameLinkPopover(it);
+            saveStateForUndo();
+        });
+    }
+}
+

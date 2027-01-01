@@ -12816,9 +12816,9 @@ async function assertMilestone3Architecture(page, browser, port) {
         assert.equal(storageAudit.orphanStillInRam, false, 'orphan media must be pruned from RAM');
         assert.equal(storageAudit.orphanStillInDb, false, 'orphan media must be pruned from IDB media store');
         assert.equal(storageAudit.b2StillInDb, false, 'closed board B2 must be deleted from moodinfinite_v2 projects store');
-        assert.equal(storageAudit.linkHrefs.length, 10, `expected 10 split CSS links, got ${storageAudit.linkHrefs.length}`);
-        assert.equal(storageAudit.linkHrefs[9].href, 'styles/print.css');
-        assert.equal(storageAudit.linkHrefs[9].media, 'print');
+        assert.equal(storageAudit.linkHrefs.length, 11, `expected 11 split CSS links, got ${storageAudit.linkHrefs.length}`);
+        assert.equal(storageAudit.linkHrefs[10].href, 'styles/print.css');
+        assert.equal(storageAudit.linkHrefs[10].media, 'print');
         assert.equal(storageAudit.docLang, 'en', 'en-US default browser language must initialize html[lang="en"]');
         assert.deepEqual(freshErrors.filter(isFirstParty), [], `fresh profile boot errors: ${freshErrors.join('; ')}`);
     } finally {

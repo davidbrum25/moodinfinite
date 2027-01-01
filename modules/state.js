@@ -258,6 +258,7 @@ export const state = {
     shareComments: [],
     activeCommentPinId: null,
     showOwnerShareComments: false,
+    customFonts: [],
 
     clipboard: [],
     internalClipboardTimestamp: 0,

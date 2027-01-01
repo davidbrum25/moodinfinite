@@ -201,6 +201,12 @@
             if (this.isReadOnly()) return;
             node._isDirty = true;
             delete node._cachedBox;
+            if (typeof window !== 'undefined' && window.MoodDesignTokens && typeof window.MoodDesignTokens.syncBoundTokenColors === 'function') {
+                const items = (typeof window.getCanvasItems === 'function' ? window.getCanvasItems() : window.items) || null;
+                if (items && node.id != null) {
+                    window.MoodDesignTokens.syncBoundTokenColors(items, node.id);
+                }
+            }
             if (typeof window.syncActiveMoodboard === 'function') window.syncActiveMoodboard();
             if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
             if (sync) this.syncAllNodes();

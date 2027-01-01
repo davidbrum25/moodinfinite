@@ -265,6 +265,12 @@ import {
 import {
     LayersFramesManager,
 } from './layers-frames.js';
+import * as MoodImageFx from './image-fx.js';
+import * as MoodLocalBgRemove from './bg-remove-local.js';
+import * as MoodAutoLayout from './auto-layout.js';
+import * as MoodFontStudio from './font-studio.js';
+import * as MoodDesignTokens from './design-tokens.js';
+import * as MoodFolderSync from './folder-sync.js';
 import {
     __getHoveredItem,
     __getUpdateToolbarPosition,
@@ -697,6 +703,14 @@ export function installGlobalsBridge(target = (typeof window !== 'undefined' ? w
 
         // layers-frames.js
         LayersFramesManager,
+
+        // Canvas Studio Suite namespaces
+        MoodImageFx,
+        MoodLocalBgRemove,
+        MoodAutoLayout,
+        MoodFontStudio,
+        MoodDesignTokens,
+        MoodFolderSync,
 
         // canvas-interact.js
         __getHoveredItem,
