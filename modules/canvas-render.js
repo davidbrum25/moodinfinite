@@ -2706,7 +2706,7 @@ export function drawConnectorItem(e, renderCtx, viewport = null) {
         endBox = { x: endX, y: endY, width: 0, height: 0 };
     }
 
-    const cacheKey = `${sourcePortPos.x},${sourcePortPos.y}|${endX},${endY}|${startDir}|${endDir}|${startBox.x},${startBox.y},${startBox.width},${startBox.height}|${endBox.x},${endBox.y},${endBox.width},${endBox.height}`;
+    const cacheKey = `${sourcePortPos.x},${sourcePortPos.y}|${endX},${endY}|${startDir.x},${startDir.y}|${endDir.x},${endDir.y}|${startBox.x},${startBox.y},${startBox.width},${startBox.height}|${endBox.x},${endBox.y},${endBox.width},${endBox.height}`;
     let routeCache = e._routeCache;
     if (!routeCache || routeCache.key !== cacheKey) {
         const computedRoute = buildConnectorRoute(

@@ -1668,16 +1668,20 @@ export function getItemPorts(e) {
         const cy = (Number.isFinite(Number(e.y)) ? Number(e.y) : 0) + modelH / 2;
         const r = Number.isFinite(Number(e.rotation)) ? Number(e.rotation) : 0;
         const cos = Math.cos(r), sin = Math.sin(r);
-        const left = -modelW / 2;
-        const top = -modelH / 2;
-        const right = left + renderW;
-        const bottom = top + renderH;
+        const xA = (-modelW / 2) * sx;
+        const xB = (-modelW / 2 + renderW) * sx;
+        const yA = (-modelH / 2) * sy;
+        const yB = (-modelH / 2 + renderH) * sy;
+        const left = Math.min(xA, xB);
+        const right = Math.max(xA, xB);
+        const top = Math.min(yA, yB);
+        const bottom = Math.max(yA, yB);
         const midX = (left + right) / 2;
         const midY = (top + bottom) / 2;
-        const toWorld = (ux, uy) => {
-            const lx = ux * sx, ly = uy * sy;
-            return { x: cx + lx * cos - ly * sin, y: cy + lx * sin + ly * cos };
-        };
+        const toWorld = (lx, ly) => ({
+            x: cx + lx * cos - ly * sin,
+            y: cy + lx * sin + ly * cos,
+        });
         const pLeft = toWorld(left, midY);
         const pRight = toWorld(right, midY);
         const pTop = toWorld(midX, top);
@@ -1697,7 +1701,7 @@ export function getItemPorts(e) {
         const mh = mtDisp ? mtDisp.height : ((Number.isFinite(e.height) && e.height >= 240) ? e.height : 360);
         const mx = mtDisp ? mtDisp.x : (Number.isFinite(e.x) ? e.x : 0);
         const my = mtDisp ? mtDisp.y : (Number.isFinite(e.y) ? e.y : 0);
-        const t = mw * (e.scaleX || 1), o = mh * (e.scaleY || 1);
+        const t = mw * Math.abs(e.scaleX || 1), o = mh * Math.abs(e.scaleY || 1);
         const cx = mx + mw / 2, cy = my + mh / 2;
         const r = e.rotation || 0, s = Math.cos(r), n = Math.sin(r);
         return [
@@ -1727,7 +1731,7 @@ export function getItemPorts(e) {
             { side: 'bottom', x: pBottom.x, y: pBottom.y, item: e },
         ];
     }
-    const t = e.width * (e.scaleX || 1), o = e.height * (e.scaleY || 1);
+    const t = e.width * Math.abs(e.scaleX || 1), o = e.height * Math.abs(e.scaleY || 1);
     const cx = e.x + e.width / 2, cy = e.y + e.height / 2;
     const r = e.rotation || 0, s = Math.cos(r), n = Math.sin(r);
     return [
@@ -1809,7 +1813,24 @@ export function findItemAndGroupRecursively(id, arr, currentGroup = null) {
 
 export function getGlobalPortPos(item, side, group = null) {
     const ports = getItemPorts(item);
-    let port = ports.find((p) => p.side === side);
+    let lookupSide = side;
+    let gsx = 1;
+    let gsy = 1;
+    if (group) {
+        gsx = (typeof group.scaleX !== 'boolean' && Number.isFinite(Number(group.scaleX)) && Number(group.scaleX) !== 0) ? Number(group.scaleX) : 1;
+        gsy = (typeof group.scaleY !== 'boolean' && Number.isFinite(Number(group.scaleY)) && Number(group.scaleY) !== 0) ? Number(group.scaleY) : 1;
+        if (!item || item.type !== 'genNode') {
+            if (gsx < 0) {
+                if (lookupSide === 'left') lookupSide = 'right';
+                else if (lookupSide === 'right') lookupSide = 'left';
+            }
+            if (gsy < 0) {
+                if (lookupSide === 'top') lookupSide = 'bottom';
+                else if (lookupSide === 'bottom') lookupSide = 'top';
+            }
+        }
+    }
+    let port = ports.find((p) => p.side === lookupSide);
     if (!port && item.type === 'genNode') {
         if (side === 'left') port = ports.find((p) => p.side === 'ref-in' || p.side === 'prompt-in' || p.side === 'seed-in');
         if (side === 'right') port = ports.find((p) => p.side === 'out');
@@ -1819,15 +1840,15 @@ export function getGlobalPortPos(item, side, group = null) {
 
     const groupCenterX = group.x + group.width / 2;
     const groupCenterY = group.y + group.height / 2;
-    const relX = port.x - group.width / 2;
-    const relY = port.y - group.height / 2;
+    const relX = (port.x - group.width / 2) * gsx;
+    const relY = (port.y - group.height / 2) * gsy;
     const cos = Math.cos(group.rotation || 0);
     const sin = Math.sin(group.rotation || 0);
 
     return {
         x: groupCenterX + relX * cos - relY * sin,
         y: groupCenterY + relX * sin + relY * cos,
-        side: port.side,
+        side,
         item: port.item,
     };
 }
@@ -1840,7 +1861,13 @@ export function connectorPortDirection(side, item, group) {
     else if (side === 'bottom') dy = 1;
     else return { x: 1, y: 0 };
     if (item && item.type !== 'reroute') {
-        const totalRot = (item.rotation || 0) + (group ? (group.rotation || 0) : 0);
+        let parity = 1;
+        if (group) {
+            const gsx = (typeof group.scaleX !== 'boolean' && Number.isFinite(Number(group.scaleX)) && Number(group.scaleX) !== 0) ? Number(group.scaleX) : 1;
+            const gsy = (typeof group.scaleY !== 'boolean' && Number.isFinite(Number(group.scaleY)) && Number(group.scaleY) !== 0) ? Number(group.scaleY) : 1;
+            parity = (gsx * gsy < 0) ? -1 : 1;
+        }
+        const totalRot = (item.rotation || 0) * parity + (group ? (group.rotation || 0) : 0);
         const s = Math.cos(totalRot);
         const n = Math.sin(totalRot);
         return { x: dx * s - dy * n, y: dx * n + dy * s };
@@ -1859,6 +1886,8 @@ export function connectorItemBounds(item, group) {
     if (!item) return { x: 0, y: 0, width: 0, height: 0 };
     const box = getItemBoundingBox(item);
     if (!group) return box;
+    const gsx = (typeof group.scaleX !== 'boolean' && Number.isFinite(Number(group.scaleX)) && Number(group.scaleX) !== 0) ? Number(group.scaleX) : 1;
+    const gsy = (typeof group.scaleY !== 'boolean' && Number.isFinite(Number(group.scaleY)) && Number(group.scaleY) !== 0) ? Number(group.scaleY) : 1;
     const corners = [
         { x: box.x, y: box.y },
         { x: box.x + box.width, y: box.y },
@@ -1871,8 +1900,8 @@ export function connectorItemBounds(item, group) {
     const sin = Math.sin(group.rotation || 0);
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     corners.forEach((v) => {
-        const relX = v.x - group.width / 2;
-        const relY = v.y - group.height / 2;
+        const relX = (v.x - group.width / 2) * gsx;
+        const relY = (v.y - group.height / 2) * gsy;
         const x = cx + relX * cos - relY * sin;
         const y = cy + relX * sin + relY * cos;
         minX = Math.min(minX, x);
@@ -2170,6 +2199,8 @@ export function flipHorizontal() {
         } else {
             item.scaleX = (item.scaleX || 1) * -1;
         }
+        delete item._cachedBox;
+        item._isDirty = true;
     });
     saveStateForUndo();
 }
@@ -2192,6 +2223,8 @@ export function flipVertical() {
         } else {
             item.scaleY = (item.scaleY || 1) * -1;
         }
+        delete item._cachedBox;
+        item._isDirty = true;
     });
     saveStateForUndo();
 }

@@ -5936,7 +5936,6 @@ export function updateSelectionToolbar() {
         }
 
         if (dom.toggleBoxStyleBtn) dom.toggleBoxStyleBtn.style.display = isBoxOrCircle ? 'flex' : 'none';
-        if (dom.scaleBtn) dom.scaleBtn.style.display = (state.selectedItems.length > 0 && !isComment && !isLink && !isTextList) ? 'flex' : 'none';
         if (dom.rotateBtn) dom.rotateBtn.style.display = (state.selectedItems.length > 0 && !isTextList && !isAllVideos) ? 'flex' : 'none';
         if (dom.resetTransformBtn) dom.resetTransformBtn.style.display = (state.selectedItems.length > 0 && !isTextList && !isAllVideos) ? 'flex' : 'none';
         if (dom.flipHorizontalBtn) dom.flipHorizontalBtn.style.display = (state.selectedItems.length > 0 && !isComment && !isLink && !isTextList && !isAllVideos) ? 'flex' : 'none';
@@ -5949,20 +5948,14 @@ export function updateSelectionToolbar() {
         if (dom.connectBtn) dom.connectBtn.style.display = (state.selectedItems.length === 1 && !['connector', 'stroke', 'measure'].includes(state.selectedItems[0].type)) ? 'flex' : 'none';
         if (dom.ungroupBtn) dom.ungroupBtn.style.display = isGroup ? 'flex' : 'none';
 
-        if (dom.scaleBtn) dom.scaleBtn.classList.toggle('active', state.activeGizmo === 'scale');
         if (dom.rotateBtn) dom.rotateBtn.classList.toggle('active', state.activeGizmo === 'rotate');
         if (dom.pinBtn) dom.pinBtn.classList.toggle('pinned', state.selectedItems.every((e) => e.isPinned));
 
         const canTransformSingle = state.selectedItems.length === 1 && isItemTransformable(state.selectedItems[0]);
         const canScaleSingle = state.selectedItems.length === 1 && isItemScalable(state.selectedItems[0]);
-        const isCoarseOrNarrow = typeof window !== 'undefined' && (
-            Boolean(state.lastInputWasTouch) ||
-            window.innerWidth <= 768 ||
-            Boolean(window.matchMedia?.('(pointer: coarse)').matches)
-        );
         const scaleAspectLockBtn = typeof document !== 'undefined' ? document.getElementById('scale-aspect-lock-btn') : null;
         if (scaleAspectLockBtn) {
-            const showFreeScale = canScaleSingle && (state.activeGizmo === 'scale' || state.freeScaleMode || isCoarseOrNarrow);
+            const showFreeScale = canScaleSingle;
             scaleAspectLockBtn.style.display = showFreeScale ? 'flex' : 'none';
             const isFree = Boolean(state.freeScaleMode);
             scaleAspectLockBtn.classList.toggle('is-cobalt-active', isFree);
@@ -6016,7 +6009,6 @@ export function updateSelectionToolbar() {
             if (dom.toggleBoxStyleBtn) dom.toggleBoxStyleBtn.style.display = 'none';
             if (dom.boxShapeContainer) dom.boxShapeContainer.style.display = 'none';
             if (dom.textlistToolsContainer) dom.textlistToolsContainer.style.display = 'none';
-            if (dom.scaleBtn) dom.scaleBtn.style.display = 'none';
             if (scaleAspectLockBtn) scaleAspectLockBtn.style.display = 'none';
             if (dom.rotateBtn) dom.rotateBtn.style.display = 'none';
             if (rotateSnapBtn) rotateSnapBtn.style.display = 'none';
@@ -8129,7 +8121,6 @@ export function setupCanvasInteractListeners() {
     if (dom.groupOrderedBtn) dom.groupOrderedBtn.addEventListener('click', groupOrderedItems);
     if (dom.ungroupBtn) dom.ungroupBtn.addEventListener('click', ungroupSelectedItems);
 
-    if (dom.scaleBtn) dom.scaleBtn.addEventListener('click', () => setActiveGizmo('scale'));
     const scaleAspectLockBtn = typeof document !== 'undefined' ? document.getElementById('scale-aspect-lock-btn') : null;
     if (scaleAspectLockBtn) {
         scaleAspectLockBtn.addEventListener('click', () => {

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.11.1-transform-gizmos';
+const CACHE_VERSION = 'v1.11.2-gizmo-flip-fix';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 

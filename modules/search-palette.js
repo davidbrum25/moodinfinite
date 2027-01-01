@@ -645,7 +645,10 @@ function _runPaletteToolCommand(cmd) {
             document.getElementById('rotate-btn')?.click();
             return true;
         case 'action:scale':
-            document.getElementById('scale-btn')?.click();
+            if (typeof window !== 'undefined' && typeof window.setActiveGizmo === 'function') {
+                window.setActiveGizmo('scale');
+                callHook('requestUpdate');
+            }
             return true;
         case 'action:reset-transform':
             document.getElementById('reset-transform-btn')?.click();
