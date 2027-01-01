@@ -271,6 +271,22 @@
             display: none !important;
         }
 
+        .selection-tool-btn.is-cobalt-active {
+            background: linear-gradient(90deg, rgba(37, 137, 189, 0.28) 0%, rgba(37, 137, 189, 0.14) 100%);
+            border-color: var(--color-secondary, #2589BD);
+            color: #F4F1EA;
+            box-shadow: inset 0 1px 0 rgba(37, 137, 189, 0.4);
+        }
+
+        .selection-tool-mono-btn {
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            min-width: 34px;
+            padding: 0 6px;
+        }
+
         #image-caption-container {
             align-items: center;
             margin-right: 0.35rem;

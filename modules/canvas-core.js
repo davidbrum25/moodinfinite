@@ -32,6 +32,11 @@ import {
 } from './state.js';
 import { SpatialHashGrid } from './spatial-index.js';
 import {
+    hitTestTransformGizmo,
+    isItemTransformable,
+    shouldShowTransformEdgeHandles,
+} from './transform-gizmo.js';
+import {
     showConfirmationModal,
     showToast,
 } from './ui-modals.js';
@@ -2728,9 +2733,25 @@ export function _isImageInCropBarMode(item) {
         && !item.isPinned
         && (
             state.editingCropItem === item
-            || (!state.activeGizmo && !state.isDraggingConnector && state.selectedItems.length === 1 && state.selectedItems[0] === item)
+            || (!state.activeGizmo && !state.freeScaleMode && !state.isDraggingConnector && state.selectedItems.length === 1 && state.selectedItems[0] === item)
         )
     );
+}
+
+export function _shouldSuppressPortsForSelection(item) {
+    if (!item) return false;
+    if (_isImageInCropBarMode(item)) return true;
+    if (
+        !state.isDraggingConnector
+        && !state.isConnectionMode
+        && state.selectedItems.length === 1
+        && state.selectedItems[0] === item
+        && isItemTransformable(item)
+        && (shouldShowTransformEdgeHandles(item, state.activeGizmo, state.freeScaleMode, state.editingCropItem) || state.activeGizmo === 'rotate')
+    ) {
+        return true;
+    }
+    return false;
 }
 
 export function getHoveredPort(mousePos) {
@@ -2738,7 +2759,7 @@ export function getHoveredPort(mousePos) {
     const hitRadius = 15 / zoom;
     if (state.hoveredItem || state.selectedItems.length > 0) {
         const itemToCheck = state.hoveredItem || state.selectedItems[0];
-        if (!_isImageInCropBarMode(itemToCheck)) {
+        if (!_shouldSuppressPortsForSelection(itemToCheck)) {
             const ports = getItemPorts(itemToCheck);
             for (const p of ports) {
                 if (Math.hypot(p.x - mousePos.x, p.y - mousePos.y) <= hitRadius) {
@@ -2749,7 +2770,7 @@ export function getHoveredPort(mousePos) {
     }
     for (let i = state.items.length - 1; i >= 0; i--) {
         const item = state.items[i];
-        if (_isImageInCropBarMode(item)) continue;
+        if (_shouldSuppressPortsForSelection(item)) continue;
         const ports = getItemPorts(item);
         for (const p of ports) {
             if (Math.hypot(p.x - mousePos.x, p.y - mousePos.y) <= hitRadius) {
@@ -2931,24 +2952,22 @@ export function getItemAtPosition(pos) {
     return null;
 }
 
-export function getGizmoAtPosition(e) {
-    if (!e || state.selectedItems.length !== 1 || !state.activeGizmo) return null;
-    const t = state.selectedItems[0];
-    if (!t || t.isPinned || ['arrow', 'stroke', 'measure', 'moodtone', 'genNode', 'connector'].includes(t.type)) return null;
-    const zoom = state.cameraZoom || 1;
-    const o = 14 / zoom;
-    const frame = _getItemSelectionFrame(t);
-    const cos = Math.cos(frame.rot), sin = Math.sin(frame.rot);
-    if (state.activeGizmo === 'rotate') {
-        const r = frame.right, s = frame.top - 20 / zoom;
-        const n = r * cos - s * sin, l = r * sin + s * cos;
-        if (Math.hypot(e.x - (frame.cx + n), e.y - (frame.cy + l)) < o) return 'rotate';
-    } else if (state.activeGizmo === 'scale') {
-        const r = frame.right, s = frame.bottom;
-        const n = r * cos - s * sin, l = r * sin + s * cos;
-        if (Math.hypot(e.x - (frame.cx + n), e.y - (frame.cy + l)) < o) return 'scale';
-    }
-    return null;
+export function getGizmoHandleAtPosition(pos, opts = {}) {
+    if (!pos || state.selectedItems.length !== 1 || state.editingCropItem || state.isDrawing || state.currentlyEditingText) return null;
+    const item = state.selectedItems[0];
+    if (!isItemTransformable(item)) return null;
+    const isTouch = Boolean(opts.isTouch ?? state.lastInputWasTouch);
+    return hitTestTransformGizmo(pos, item, _getItemSelectionFrame(item), state.cameraZoom || 1, {
+        activeGizmo: state.activeGizmo,
+        freeScaleMode: state.freeScaleMode,
+        editingCropItem: state.editingCropItem,
+        isTouch,
+    });
+}
+
+export function getGizmoAtPosition(pos, opts = {}) {
+    const hit = getGizmoHandleAtPosition(pos, opts);
+    return hit ? hit.kind : null;
 }
 
 export function getArrowHandleAtPosition(e) {
@@ -2969,7 +2988,7 @@ export function getArrowHandleAtPosition(e) {
 export function getCropHandleAtPosition(pos) {
     if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return null;
     const item = state.editingCropItem
-        || (state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' && !state.activeGizmo ? state.selectedItems[0] : null);
+        || (state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' && !state.activeGizmo && !state.freeScaleMode ? state.selectedItems[0] : null);
     if (!item || item.isPinned || item.type !== 'image') return null;
     const zoom = state.cameraZoom || 1;
     const w = Number(item.width) || 0;

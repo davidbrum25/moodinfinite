@@ -129,6 +129,7 @@ import {
     getHoveredConnector,
     getItemAtPosition,
     getGizmoAtPosition,
+    getGizmoHandleAtPosition,
     getArrowHandleAtPosition,
     getCollectiveBoundingBox,
     getNormalizedSelectionBox,
@@ -149,6 +150,13 @@ import {
     _nowMs,
 } from './canvas-core.js';
 import { collectSnapTargets, computeMoveSnap, computeScaleSnap } from './snap-engine.js';
+import {
+    getTransformCursor,
+    isItemTransformable,
+    isItemScalable,
+    worldToFrameLocal,
+    frameLocalToWorld,
+} from './transform-gizmo.js';
 import { LaserManager } from './laser.js';
 import {
     computeTableDimensions,
@@ -2375,7 +2383,23 @@ export function handleKeyUp(e) {
 
 export function onDoubleClick(e) {
     if (isShareReadOnly()) return;
-    const t = screenToWorld(getEventLocation(e)), o = getItemAtPosition(t);
+    const t = screenToWorld(getEventLocation(e));
+    if (state.selectedItems.length === 1 && !state.selectedItems[0]?.isPinned) {
+        const gHit = getGizmoHandleAtPosition(t);
+        if (gHit && gHit.handle === 'rotate-top') {
+            const targetItem = state.selectedItems[0];
+            if ((Number(targetItem.rotation) || 0) !== 0) {
+                targetItem.rotation = 0;
+                targetItem._isDirty = true;
+                delete targetItem._cachedBox;
+                saveStateForUndo();
+                requestUpdate();
+                showToast((typeof window !== 'undefined' && window.MoodI18n?.t) ? window.MoodI18n.t('gizmoRotationReset') : 'Rotation reset to 0°.');
+            }
+            return;
+        }
+    }
+    const o = getItemAtPosition(t);
     if (o && o.type === 'grid') {
         const hit = getGridCellAtPosition(o, t);
         const cell = hit && o.cells && o.cells[hit.key];
@@ -2609,6 +2633,9 @@ function _deferOpenCanvasModal(fn) {
 }
 
 export function onMouseDown(e) {
+    if (e && !e.isTouch && !(e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) {
+        state.lastInputWasTouch = false;
+    }
     stopCameraMotion();
     state.pointerHeld = true;
     state.hoveredVideoPlayBtn = null;
@@ -2752,7 +2779,50 @@ export function onMouseDown(e) {
             applyImageCrop();
             return;
         }
-        if (!state.currentTool && !state.activeGizmo && state.selectedItems.length === 1) {
+        if (!state.currentTool && state.selectedItems.length === 1 && !state.selectedItems[0]?.isPinned) {
+            const selItem = state.selectedItems[0];
+            if (selItem && isItemTransformable(selItem)) {
+                const gizmoHit = getGizmoHandleAtPosition(o, { isTouch: Boolean(e?.isTouch || state.lastInputWasTouch) });
+                if (gizmoHit) {
+                    if (e.preventDefault) e.preventDefault();
+                    state.isTransforming = true;
+                    state.transformingGizmo = gizmoHit;
+                    state.transformTelemetry = null;
+                    if (dom.selectionToolbar) dom.selectionToolbar.style.display = 'none';
+                    state.originalItemState = JSON.parse(JSON.stringify(selItem, storageReplacer));
+                    reattachImages(selItem, state.originalItemState);
+                    const frame = _getItemSelectionFrame(selItem);
+                    const startLocal = worldToFrameLocal(o, frame);
+                    const centerLocal = { x: (frame.left + frame.right) / 2, y: (frame.top + frame.bottom) / 2 };
+                    const pivotLocal = gizmoHit.pivotLocal ? { ...gizmoHit.pivotLocal } : { ...centerLocal };
+                    const pivotWorld = frameLocalToWorld(pivotLocal, frame);
+                    const centerWorld = frameLocalToWorld(centerLocal, frame);
+                    state.originalItemState.rotation = frame.rot;
+                    state.originalItemState.centerX = frame.cx;
+                    state.originalItemState.centerY = frame.cy;
+                    state.originalItemState._renderW = frame.width;
+                    state.originalItemState._renderH = frame.height;
+                    state.originalItemState._frameLeft = frame.left;
+                    state.originalItemState._frameTop = frame.top;
+                    state.originalItemState._gizmoHit = gizmoHit;
+                    state.originalItemState._grabOffsetLocal = {
+                        x: startLocal.x - (gizmoHit.anchorLocal?.x ?? startLocal.x),
+                        y: startLocal.y - (gizmoHit.anchorLocal?.y ?? startLocal.y),
+                    };
+                    state.originalItemState._pivotLocal = pivotLocal;
+                    state.originalItemState._pivotWorld = pivotWorld;
+                    state.originalItemState._centerLocal = centerLocal;
+                    state.originalItemState._centerWorld = centerWorld;
+                    state.originalItemState.startAngle = Math.atan2(o.y - frame.cy, o.x - frame.cx);
+                    state.originalItemState.startDist = Math.hypot(o.x - frame.cx, o.y - frame.cy);
+                    state.originalItemState.pivot = pivotWorld;
+                    beginActiveOverlayItems(state.selectedItems);
+                    requestUpdate();
+                    return;
+                }
+            }
+        }
+        if (!state.currentTool && !state.activeGizmo && !state.freeScaleMode && state.selectedItems.length === 1) {
             const selImg = state.selectedItems[0];
             if (selImg && selImg.type === 'image' && !selImg.isPinned) {
                 const directCropHandle = getCropHandleAtPosition(o);
@@ -2808,35 +2878,6 @@ export function onMouseDown(e) {
                         requestUpdate();
                         return;
                     }
-                }
-                const gizmo = getGizmoAtPosition(o);
-                if (gizmo) {
-                    state.isTransforming = true;
-                    if (dom.selectionToolbar) dom.selectionToolbar.style.display = 'none';
-                    state.originalItemState = JSON.parse(JSON.stringify(item, storageReplacer));
-                    reattachImages(item, state.originalItemState);
-                    const frame = _getItemSelectionFrame(item);
-                    state.originalItemState.rotation = frame.rot;
-                    state.originalItemState.centerX = frame.cx;
-                    state.originalItemState.centerY = frame.cy;
-                    state.originalItemState._renderW = frame.width;
-                    state.originalItemState._renderH = frame.height;
-                    state.originalItemState._frameLeft = frame.left;
-                    state.originalItemState._frameTop = frame.top;
-                    state.originalItemState.startAngle = Math.atan2(o.y - state.originalItemState.centerY, o.x - state.originalItemState.centerX);
-                    state.originalItemState.startDist = Math.hypot(o.x - state.originalItemState.centerX, o.y - state.originalItemState.centerY);
-
-                    if (gizmo === 'scale') {
-                        const pivotOffset = { x: frame.left, y: frame.top };
-                        const cos = Math.cos(state.originalItemState.rotation);
-                        const sin = Math.sin(state.originalItemState.rotation);
-                        const pivotX = pivotOffset.x * cos - pivotOffset.y * sin + state.originalItemState.centerX;
-                        const pivotY = pivotOffset.x * sin + pivotOffset.y * cos + state.originalItemState.centerY;
-                        state.originalItemState.pivot = { x: pivotX, y: pivotY };
-                    }
-                    beginActiveOverlayItems(state.selectedItems);
-                    requestUpdate();
-                    return;
                 }
             }
         }
@@ -3333,7 +3374,7 @@ export function onMouseUp(e) {
                     updateSelectionToolbar();
                 }
             }
-            if (!isPointerCancel && state.isTransforming && state.activeGizmo === 'scale' && state.selectedItems.length === 1) {
+            if (!isPointerCancel && state.isTransforming && ((state.transformingGizmo?.kind || state.activeGizmo) === 'scale') && state.selectedItems.length === 1) {
                 const transformedItem = state.selectedItems[0];
                 const didScale = !!(state.originalItemState && transformedItem && (
                     transformedItem.width !== state.originalItemState.width ||
@@ -3401,6 +3442,8 @@ export function onMouseUp(e) {
         state.isMovingItems = false;
         state.isTransforming = false;
         state.isTransformingArrow = false;
+        state.transformingGizmo = null;
+        state.transformTelemetry = null;
         state.isSelectingBox = false;
         state.isDraggingConnector = false;
         state.isCroppingEdge = false;
@@ -3443,6 +3486,7 @@ export function clearHoverStates(e) {
     if (state.hoveredPort !== null) { state.hoveredPort = null; changed = true; }
     if (state.hoveredConnector !== null) { state.hoveredConnector = null; changed = true; }
     if (state.hoveredGizmo !== null) { state.hoveredGizmo = null; changed = true; }
+    if (state.hoveredGizmoHandle !== null) { state.hoveredGizmoHandle = null; changed = true; }
     if (state.hoveredArrowHandle !== null) { state.hoveredArrowHandle = null; changed = true; }
     if (state.hoveredCropHandle !== null) { state.hoveredCropHandle = null; changed = true; }
     syncGridCellOverlay();
@@ -3580,6 +3624,7 @@ export function onMouseMove(e) {
     const prevHoveredPort = state.hoveredPort;
     const prevHoveredConnector = state.hoveredConnector;
     const prevHoveredGizmo = state.hoveredGizmo;
+    const prevHoveredGizmoHandle = state.hoveredGizmoHandle;
     const prevHoveredArrowHandle = state.hoveredArrowHandle;
     const prevHoveredCropHandle = state.hoveredCropHandle;
     const prevHoveredLink = (_hoveredLinkItem && _hoveredLinkItem.isHovered) ? _hoveredLinkItem : null;
@@ -3592,6 +3637,11 @@ export function onMouseMove(e) {
         return;
     }
     const isTouchSource = !!(e && (e.isTouch || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)));
+    if (!isTouchSource && e && e.type !== 'pointermove') {
+        state.lastInputWasTouch = false;
+    } else if (!isTouchSource && e && e.pointerType === 'mouse') {
+        state.lastInputWasTouch = false;
+    }
     if (!isTouchSource && state.isTouchGridCellActive) {
         state.isTouchGridCellActive = false;
     }
@@ -3820,180 +3870,148 @@ export function onMouseMove(e) {
         const orig = state.originalItemState;
         const centerX = orig.centerX;
         const centerY = orig.centerY;
+        const hit = state.transformingGizmo || orig._gizmoHit || { kind: state.activeGizmo || 'scale', handle: 'se', dirX: 1, dirY: 1, axis: 'both' };
 
-        if (state.activeGizmo === 'rotate') {
+        if (hit.kind === 'rotate') {
             state.activeSnapGuides = [];
             syncSnapIndicator(false);
             const currentAngle = Math.atan2(worldPos.y - centerY, worldPos.x - centerX);
             let newRotation = orig.rotation + (currentAngle - orig.startAngle);
-            if (e.shiftKey) {
+            const snap15 = Boolean(e.shiftKey || state.rotateSnap15);
+            let snapped = false;
+            if (snap15) {
                 newRotation = Math.round(newRotation / (Math.PI / 12)) * (Math.PI / 12);
+                snapped = true;
+            } else if (!e.altKey) {
+                const nearest90 = Math.round(newRotation / (Math.PI / 2)) * (Math.PI / 2);
+                if (Math.abs(newRotation - nearest90) <= 0.035) {
+                    newRotation = nearest90;
+                    snapped = true;
+                }
             }
+            const displayDeg = Math.round((((newRotation * 180) / Math.PI) % 360 + 540) % 360 - 180);
             item.rotation = newRotation;
             delete item._cachedBox;
             item._isDirty = true;
-        } else if (state.activeGizmo === 'scale') {
-            let scaleRatio = 1;
-            let groupScaleX = null;
-            let groupScaleY = null;
-            if (e.shiftKey) {
-                const pivot = orig.pivot;
-                const rotation = orig.rotation;
-                const diagVec = { x: worldPos.x - pivot.x, y: worldPos.y - pivot.y };
-                const cos = Math.cos(-rotation);
-                const sin = Math.sin(-rotation);
-                let newWidth = diagVec.x * cos - diagVec.y * sin;
-                let newHeight = diagVec.x * sin + diagVec.y * cos;
+            state.transformTelemetry = {
+                kind: 'rotate',
+                deg: displayDeg,
+                startAngle: orig.rotation,
+                currentAngle: newRotation,
+                snapped,
+            };
+        } else if (hit.kind === 'scale') {
+            const altCenter = Boolean(e.altKey);
+            const dirX = hit.dirX ?? 1;
+            const dirY = hit.dirY ?? 1;
+            const isEdge = dirX === 0 || dirY === 0;
+            const freeScale = isEdge
+                ? !e.shiftKey
+                : (state.freeScaleMode ? !e.shiftKey : Boolean(e.shiftKey));
+            const useRenderFrame = (orig.type === 'text' || orig.type === 'group') && orig._renderW > 1e-4 && orig._renderH > 1e-4;
+            const origW = Math.max(1e-4, useRenderFrame ? orig._renderW : (orig.width || 1));
+            const origH = Math.max(1e-4, useRenderFrame ? orig._renderH : (orig.height || 1));
+            const cosR = Math.cos(orig.rotation || 0);
+            const sinR = Math.sin(orig.rotation || 0);
+            const pivotLocal = altCenter
+                ? (orig._centerLocal || { x: 0, y: 0 })
+                : (orig._pivotLocal || { x: Number.isFinite(orig._frameLeft) ? orig._frameLeft : -origW / 2, y: Number.isFinite(orig._frameTop) ? orig._frameTop : -origH / 2 });
+            const pivotWorld = altCenter
+                ? (orig._centerWorld || { x: centerX, y: centerY })
+                : (orig._pivotWorld || orig.pivot || { x: centerX, y: centerY });
 
-                if (newWidth > 5 && newHeight > 5) {
-                    const snapOrigW = (item.type === 'group')
-                        ? ((orig._renderW > 1e-4) ? orig._renderW : (orig.width || 1))
-                        : (orig.width || 1);
-                    const snapOrigH = (item.type === 'group')
-                        ? ((orig._renderH > 1e-4) ? orig._renderH : (orig.height || 1))
-                        : (orig.height || 1);
-                    if ((e.ctrlKey || e.metaKey) && Math.abs(rotation || 0) < 0.02) {
-                        const targets = _getVisibleSnapTargets(new Set([item]));
-                        const sRes = computeScaleSnap(
-                            { x: pivot.x, y: pivot.y, width: snapOrigW, height: snapOrigH },
-                            { x: pivot.x, y: pivot.y, width: newWidth, height: newHeight },
-                            targets,
-                            state.cameraZoom || 1,
-                            { proportional: false }
-                        );
-                        newWidth = sRes.width;
-                        newHeight = sRes.height;
-                        state.activeSnapGuides = Array.isArray(sRes.guides) ? sRes.guides : [];
-                        syncSnapIndicator(true, { ctrlKey: true, shiftKey: true, isScaling: true });
-                    } else {
-                        state.activeSnapGuides = [];
-                        syncSnapIndicator(false);
-                    }
+            const wx = worldPos.x - pivotWorld.x;
+            const wy = worldPos.y - pivotWorld.y;
+            const rx = wx * cosR + wy * sinR;
+            const ry = -wx * sinR + wy * cosR;
+            const grabOff = orig._grabOffsetLocal || { x: 0, y: 0 };
+            const dx = rx - (dirX !== 0 ? grabOff.x : 0);
+            const dy = ry - (dirY !== 0 ? grabOff.y : 0);
+            const mult = altCenter ? 2 : 1;
+            const MIN_DIM = 8;
 
-                    const cosR = Math.cos(rotation), sinR = Math.sin(rotation);
-                    if (item.type === 'group') {
-                        const sxRatio = newWidth / snapOrigW;
-                        const syRatio = newHeight / snapOrigH;
-                        const fLeft = Number.isFinite(orig._frameLeft) ? orig._frameLeft : -(orig.width || 0) / 2;
-                        const fTop = Number.isFinite(orig._frameTop) ? orig._frameTop : -(orig.height || 0) / 2;
-                        const newModelW = (orig.width || 0) * sxRatio;
-                        const newModelH = (orig.height || 0) * syRatio;
-                        const scaledLeft = fLeft * sxRatio;
-                        const scaledTop = fTop * syRatio;
-                        const newCenterX = pivot.x - (scaledLeft * cosR - scaledTop * sinR);
-                        const newCenterY = pivot.y - (scaledLeft * sinR + scaledTop * cosR);
-
-                        item.width = newModelW;
-                        item.height = newModelH;
-                        item.x = newCenterX - newModelW / 2;
-                        item.y = newCenterY - newModelH / 2;
-                        groupScaleX = sxRatio;
-                        groupScaleY = syRatio;
-                        scaleRatio = Math.min(sxRatio, syRatio);
-                    } else {
-                        item.width = newWidth;
-                        item.height = newHeight;
-
-                        const newCenterX = pivot.x + (newWidth * cosR - newHeight * sinR) / 2;
-                        const newCenterY = pivot.y + (newWidth * sinR + newHeight * cosR) / 2;
-
-                        item.x = newCenterX - newWidth / 2;
-                        item.y = newCenterY - newHeight / 2;
-
-                        const scaleX = newWidth / orig.width;
-                        const scaleY = newHeight / orig.height;
-                        scaleRatio = Math.min(scaleX, scaleY);
-                    }
+            let newWidth = origW;
+            let newHeight = origH;
+            if (isEdge) {
+                if (dirX !== 0) {
+                    newWidth = Math.max(MIN_DIM, dirX * dx * mult);
+                    newHeight = freeScale ? origH : Math.max(MIN_DIM, newWidth * (origH / origW));
+                } else {
+                    newHeight = Math.max(MIN_DIM, dirY * dy * mult);
+                    newWidth = freeScale ? origW : Math.max(MIN_DIM, newHeight * (origW / origH));
                 }
+            } else if (freeScale) {
+                newWidth = Math.max(MIN_DIM, dirX * dx * mult);
+                newHeight = Math.max(MIN_DIM, dirY * dy * mult);
             } else {
-                const pivot = orig.pivot;
-                const cosR = Math.cos(orig.rotation);
-                const sinR = Math.sin(orig.rotation);
-                const useRenderFrame = (orig.type === 'text' || orig.type === 'group') && orig._renderW > 1e-4 && orig._renderH > 1e-4;
-                const origW = useRenderFrame ? orig._renderW : orig.width;
-                const origH = useRenderFrame ? orig._renderH : orig.height;
-                const origDiagVec = { x: origW * cosR - origH * sinR, y: origW * sinR + origH * cosR };
-                const currentMouseVec = { x: worldPos.x - pivot.x, y: worldPos.y - pivot.y };
-                const origDiagMagSq = origDiagVec.x * origDiagVec.x + origDiagVec.y * origDiagVec.y;
-                const dotProduct = currentMouseVec.x * origDiagVec.x + currentMouseVec.y * origDiagVec.y;
-                let ratio = 1;
-                if (origDiagMagSq > 1e-4) {
-                    ratio = dotProduct / origDiagMagSq;
-                }
-                scaleRatio = Math.max(0.05, ratio);
-
-                if ((e.ctrlKey || e.metaKey) && Math.abs(orig.rotation || 0) < 0.02) {
-                    const targets = _getVisibleSnapTargets(new Set([item]));
-                    const sRes = computeScaleSnap(
-                        { x: pivot.x, y: pivot.y, width: origW, height: origH },
-                        { x: pivot.x, y: pivot.y, width: origW * scaleRatio, height: origH * scaleRatio },
-                        targets,
-                        state.cameraZoom || 1,
-                        { proportional: true }
-                    );
-                    scaleRatio = Math.max(0.05, sRes.scaleRatio);
-                    state.activeSnapGuides = Array.isArray(sRes.guides) ? sRes.guides : [];
-                    syncSnapIndicator(true, { ctrlKey: true, shiftKey: false, isScaling: true });
-                } else {
-                    state.activeSnapGuides = [];
-                    syncSnapIndicator(false);
-                }
-
-                if (item.type === 'group') {
-                    const fLeft = Number.isFinite(orig._frameLeft) ? orig._frameLeft : -(orig.width || 0) / 2;
-                    const fTop = Number.isFinite(orig._frameTop) ? orig._frameTop : -(orig.height || 0) / 2;
-                    const newModelW = (orig.width || 0) * scaleRatio;
-                    const newModelH = (orig.height || 0) * scaleRatio;
-                    const scaledLeft = fLeft * scaleRatio;
-                    const scaledTop = fTop * scaleRatio;
-                    const newCenterX = pivot.x - (scaledLeft * cosR - scaledTop * sinR);
-                    const newCenterY = pivot.y - (scaledLeft * sinR + scaledTop * cosR);
-
-                    item.width = newModelW;
-                    item.height = newModelH;
-                    item.x = newCenterX - newModelW / 2;
-                    item.y = newCenterY - newModelH / 2;
-                    groupScaleX = scaleRatio;
-                    groupScaleY = scaleRatio;
-                } else {
-                    const newWidth = origW * scaleRatio;
-                    const newHeight = origH * scaleRatio;
-                    const newCenterX = pivot.x + origDiagVec.x * scaleRatio / 2;
-                    const newCenterY = pivot.y + origDiagVec.y * scaleRatio / 2;
-
-                    item.width = newWidth;
-                    item.height = newHeight;
-                    item.x = newCenterX - newWidth / 2;
-                    item.y = newCenterY - newHeight / 2;
-                }
+                const denom = Math.max(1e-4, origW * origW + origH * origH);
+                const ratio = Math.max(0.05, (dirX * dx * mult * origW + dirY * dy * mult * origH) / denom);
+                newWidth = Math.max(MIN_DIM, origW * ratio);
+                newHeight = Math.max(MIN_DIM, origH * ratio);
             }
 
+            if ((e.ctrlKey || e.metaKey) && Math.abs(orig.rotation || 0) < 0.02 && !altCenter && dirX >= 0 && dirY >= 0) {
+                const targets = _getVisibleSnapTargets(new Set([item]));
+                const snapX = dirX > 0 ? pivotWorld.x : (orig.centerX - origW / 2);
+                const snapY = dirY > 0 ? pivotWorld.y : (orig.centerY - origH / 2);
+                const sRes = computeScaleSnap(
+                    { x: snapX, y: snapY, width: origW, height: origH },
+                    { x: snapX, y: snapY, width: newWidth, height: newHeight },
+                    targets,
+                    state.cameraZoom || 1,
+                    { proportional: !freeScale }
+                );
+                if (!freeScale) {
+                    const sr = Math.max(0.05, sRes.scaleRatio);
+                    newWidth = Math.max(MIN_DIM, origW * sr);
+                    newHeight = Math.max(MIN_DIM, origH * sr);
+                } else {
+                    if (dirX > 0) newWidth = Math.max(MIN_DIM, sRes.width);
+                    if (dirY > 0) newHeight = Math.max(MIN_DIM, sRes.height);
+                }
+                state.activeSnapGuides = Array.isArray(sRes.guides) ? sRes.guides : [];
+                syncSnapIndicator(true, { ctrlKey: true, shiftKey: freeScale, isScaling: true });
+            } else {
+                state.activeSnapGuides = [];
+                syncSnapIndicator(false);
+            }
+
+            const sxRatio = newWidth / origW;
+            const syRatio = newHeight / origH;
             if (item.type === 'group') {
-                const origW = orig.width;
-                const origH = orig.height;
-                const scaleX = (groupScaleX != null) ? groupScaleX : (origW ? (item.width / origW) : 1);
-                const scaleY = (groupScaleY != null) ? groupScaleY : (origH ? (item.height / origH) : 1);
-                if (Number.isFinite(scaleX) && Number.isFinite(scaleY) && scaleX > 0 && scaleY > 0) {
+                const newModelW = (orig.width || 0) * sxRatio;
+                const newModelH = (orig.height || 0) * syRatio;
+                const spX = pivotLocal.x * sxRatio;
+                const spY = pivotLocal.y * syRatio;
+                const newCenterX = pivotWorld.x - (spX * cosR - spY * sinR);
+                const newCenterY = pivotWorld.y - (spX * sinR + spY * cosR);
+
+                item.width = newModelW;
+                item.height = newModelH;
+                item.x = newCenterX - newModelW / 2;
+                item.y = newCenterY - newModelH / 2;
+
+                if (Number.isFinite(sxRatio) && Number.isFinite(syRatio) && sxRatio > 0 && syRatio > 0) {
                     const scaleGroupChildren = (children, origChildren) => {
                         if (!Array.isArray(children) || !Array.isArray(origChildren)) return;
                         children.forEach((subItem, idx) => {
                             const origItem = origChildren[idx];
                             if (!subItem || !origItem) return;
-                            subItem.x = (Number(origItem.x) || 0) * scaleX;
-                            subItem.y = (Number(origItem.y) || 0) * scaleY;
-                            subItem.width = (Number(origItem.width) || 0) * scaleX;
-                            subItem.height = (Number(origItem.height) || 0) * scaleY;
+                            subItem.x = (Number(origItem.x) || 0) * sxRatio;
+                            subItem.y = (Number(origItem.y) || 0) * syRatio;
+                            subItem.width = (Number(origItem.width) || 0) * sxRatio;
+                            subItem.height = (Number(origItem.height) || 0) * syRatio;
                             if (subItem.type === 'text') {
                                 const rawFont = (typeof origItem.fontSize !== 'boolean') ? Number(origItem.fontSize) : NaN;
                                 const baseFontSize = (Number.isFinite(rawFont) && rawFont > 0) ? rawFont : 14;
-                                subItem.fontSize = Math.max(8, baseFontSize * Math.min(scaleX, scaleY));
+                                subItem.fontSize = Math.max(8, baseFontSize * Math.min(sxRatio, syRatio));
                             } else if (subItem.type === 'arrow' || subItem.type === 'measure') {
-                                subItem.startX = (Number(origItem.startX) || 0) * scaleX;
-                                subItem.startY = (Number(origItem.startY) || 0) * scaleY;
-                                subItem.endX = (Number(origItem.endX) || 0) * scaleX;
-                                subItem.endY = (Number(origItem.endY) || 0) * scaleY;
+                                subItem.startX = (Number(origItem.startX) || 0) * sxRatio;
+                                subItem.startY = (Number(origItem.startY) || 0) * syRatio;
+                                subItem.endX = (Number(origItem.endX) || 0) * sxRatio;
+                                subItem.endY = (Number(origItem.endY) || 0) * syRatio;
                             } else if (subItem.type === 'stroke' && Array.isArray(origItem.points)) {
-                                subItem.points = origItem.points.map((p) => (p && typeof p === 'object' ? { x: (Number(p.x) || 0) * scaleX, y: (Number(p.y) || 0) * scaleY } : { x: 0, y: 0 }));
+                                subItem.points = origItem.points.map((p) => (p && typeof p === 'object' ? { x: (Number(p.x) || 0) * sxRatio, y: (Number(p.y) || 0) * syRatio } : { x: 0, y: 0 }));
                             } else if (subItem.type === 'group') {
                                 scaleGroupChildren(subItem.items, origItem.items);
                             }
@@ -4003,9 +4021,27 @@ export function onMouseMove(e) {
                     };
                     scaleGroupChildren(item.items, orig.items);
                 }
+            } else {
+                const newPivotLocalX = altCenter ? 0 : (-dirX * newWidth / 2);
+                const newPivotLocalY = altCenter ? 0 : (-dirY * newHeight / 2);
+                const newCenterX = pivotWorld.x - (newPivotLocalX * cosR - newPivotLocalY * sinR);
+                const newCenterY = pivotWorld.y - (newPivotLocalX * sinR + newPivotLocalY * cosR);
+
+                item.width = newWidth;
+                item.height = newHeight;
+                item.x = newCenterX - newWidth / 2;
+                item.y = newCenterY - newHeight / 2;
             }
             delete item._cachedBox;
             item._isDirty = true;
+            state.transformTelemetry = {
+                kind: 'scale',
+                width: Math.round(newWidth),
+                height: Math.round(newHeight),
+                free: freeScale,
+                centered: altCenter,
+                snapped: state.activeSnapGuides.length > 0,
+            };
         }
     } else if (state.isMovingItems && state.selectedItems.length > 0) {
         const deltaX = worldPos.x - state.moveStart.x;
@@ -4195,7 +4231,7 @@ export function onMouseMove(e) {
 
     let linkHoverChanged = false;
     if (!isActivelyManipulating && !state.isDraggingConnector) {
-        const currentGizmo = getGizmoAtPosition(worldPos);
+        const currentGizmoHit = getGizmoHandleAtPosition(worldPos, { isTouch: isTouchSource });
         const currentArrowHandle = getArrowHandleAtPosition(worldPos);
         const currentCropHandle = getCropHandleAtPosition(worldPos);
 
@@ -4204,7 +4240,8 @@ export function onMouseMove(e) {
         }
         _hoveredLinkItem = null;
 
-        state.hoveredGizmo = currentGizmo;
+        state.hoveredGizmoHandle = currentGizmoHit;
+        state.hoveredGizmo = currentGizmoHit ? currentGizmoHit.kind : null;
         state.hoveredArrowHandle = currentArrowHandle;
         state.hoveredCropHandle = currentCropHandle;
         updateCursor(e, worldPos);
@@ -4234,6 +4271,7 @@ export function onMouseMove(e) {
         listControlChanged ||
         state.hoveredConnector !== prevHoveredConnector ||
         state.hoveredGizmo !== prevHoveredGizmo ||
+        state.hoveredGizmoHandle?.handle !== prevHoveredGizmoHandle?.handle ||
         state.hoveredArrowHandle !== prevHoveredArrowHandle ||
         state.hoveredCropHandle !== prevHoveredCropHandle ||
         (state.hoveredPort?.item !== prevHoveredPort?.item || state.hoveredPort?.side !== prevHoveredPort?.side) ||
@@ -4298,6 +4336,11 @@ export function updateCursor(e, precomputedWorldPos) {
         canvas.style.cursor = state.isCroppingEdge ? 'grabbing' : 'grab';
         return;
     }
+    if (state.isTransforming && state.transformingGizmo) {
+        const selItem = state.selectedItems[0];
+        canvas.style.cursor = getTransformCursor(state.transformingGizmo, selItem?.rotation || 0, selItem?.scaleX || 1, selItem?.scaleY || 1);
+        return;
+    }
     if (state.hoveredConnector && (e.ctrlKey || e.metaKey)) {
         canvas.style.cursor = `url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><line x1="20" y1="4" x2="8.12" y2="15.88"></line><line x1="14.47" y1="14.48" x2="20" y2="20"></line><line x1="8.12" y1="8.12" x2="12" y2="12"></line></svg>') 10 10, crosshair`;
     } else if (state.hoveredPort && (e.ctrlKey || e.metaKey) && state.hoveredPort.item.type === 'reroute') {
@@ -4306,6 +4349,9 @@ export function updateCursor(e, precomputedWorldPos) {
         canvas.style.cursor = 'crosshair';
     } else if (state.hoveredConnector) {
         canvas.style.cursor = 'pointer';
+    } else if (state.hoveredGizmoHandle) {
+        const selItem = state.selectedItems[0];
+        canvas.style.cursor = getTransformCursor(state.hoveredGizmoHandle, selItem?.rotation || 0, selItem?.scaleX || 1, selItem?.scaleY || 1);
     } else if (state.hoveredGizmo || state.hoveredArrowHandle) {
         canvas.style.cursor = 'pointer';
     } else if (state.hoveredItem) {
@@ -5907,6 +5953,35 @@ export function updateSelectionToolbar() {
         if (dom.rotateBtn) dom.rotateBtn.classList.toggle('active', state.activeGizmo === 'rotate');
         if (dom.pinBtn) dom.pinBtn.classList.toggle('pinned', state.selectedItems.every((e) => e.isPinned));
 
+        const canTransformSingle = state.selectedItems.length === 1 && isItemTransformable(state.selectedItems[0]);
+        const canScaleSingle = state.selectedItems.length === 1 && isItemScalable(state.selectedItems[0]);
+        const isCoarseOrNarrow = typeof window !== 'undefined' && (
+            Boolean(state.lastInputWasTouch) ||
+            window.innerWidth <= 768 ||
+            Boolean(window.matchMedia?.('(pointer: coarse)').matches)
+        );
+        const scaleAspectLockBtn = typeof document !== 'undefined' ? document.getElementById('scale-aspect-lock-btn') : null;
+        if (scaleAspectLockBtn) {
+            const showFreeScale = canScaleSingle && (state.activeGizmo === 'scale' || state.freeScaleMode || isCoarseOrNarrow);
+            scaleAspectLockBtn.style.display = showFreeScale ? 'flex' : 'none';
+            const isFree = Boolean(state.freeScaleMode);
+            scaleAspectLockBtn.classList.toggle('is-cobalt-active', isFree);
+            scaleAspectLockBtn.setAttribute('aria-pressed', isFree ? 'true' : 'false');
+            const label = t(isFree ? 'gizmoLockAspect' : 'gizmoFreeScale');
+            scaleAspectLockBtn.title = label;
+            scaleAspectLockBtn.setAttribute('aria-label', label);
+            const iconEl = scaleAspectLockBtn.querySelector('iconify-icon');
+            if (iconEl) iconEl.setAttribute('icon', isFree ? 'lucide:lock-open' : 'lucide:lock');
+        }
+        const rotateSnapBtn = typeof document !== 'undefined' ? document.getElementById('rotate-snap-btn') : null;
+        if (rotateSnapBtn) {
+            const showRotateSnap = canTransformSingle && state.selectedItems[0].type !== 'video' && state.activeGizmo === 'rotate';
+            rotateSnapBtn.style.display = showRotateSnap ? 'flex' : 'none';
+            const isSnap = Boolean(state.rotateSnap15);
+            rotateSnapBtn.classList.toggle('active', isSnap);
+            rotateSnapBtn.setAttribute('aria-pressed', isSnap ? 'true' : 'false');
+        }
+
         const countBadge = typeof document !== 'undefined' ? document.getElementById('selection-count-badge') : null;
         if (countBadge) {
             countBadge.style.display = state.selectedItems.length > 1 ? 'inline-flex' : 'none';
@@ -5942,7 +6017,9 @@ export function updateSelectionToolbar() {
             if (dom.boxShapeContainer) dom.boxShapeContainer.style.display = 'none';
             if (dom.textlistToolsContainer) dom.textlistToolsContainer.style.display = 'none';
             if (dom.scaleBtn) dom.scaleBtn.style.display = 'none';
+            if (scaleAspectLockBtn) scaleAspectLockBtn.style.display = 'none';
             if (dom.rotateBtn) dom.rotateBtn.style.display = 'none';
+            if (rotateSnapBtn) rotateSnapBtn.style.display = 'none';
             if (dom.resetTransformBtn) dom.resetTransformBtn.style.display = 'none';
             if (dom.flipHorizontalBtn) dom.flipHorizontalBtn.style.display = 'none';
             if (dom.flipVerticalBtn) dom.flipVerticalBtn.style.display = 'none';
@@ -5974,6 +6051,10 @@ export function updateSelectionToolbar() {
         state.wasPlayingBeforeScrub = false;
         const countBadge = typeof document !== 'undefined' ? document.getElementById('selection-count-badge') : null;
         if (countBadge) countBadge.style.display = 'none';
+        const scaleAspectLockBtn = typeof document !== 'undefined' ? document.getElementById('scale-aspect-lock-btn') : null;
+        if (scaleAspectLockBtn) scaleAspectLockBtn.style.display = 'none';
+        const rotateSnapBtn = typeof document !== 'undefined' ? document.getElementById('rotate-snap-btn') : null;
+        if (rotateSnapBtn) rotateSnapBtn.style.display = 'none';
         if (dom.duplicateSelectionBtn) dom.duplicateSelectionBtn.style.display = 'none';
         if (dom.copySelectionClipboardBtn) dom.copySelectionClipboardBtn.style.display = 'none';
         if (dom.exportSelectionPngBtn) dom.exportSelectionPngBtn.style.display = 'none';
@@ -6752,6 +6833,7 @@ export function onTouchStart(e) {
         return;
     }
     if (e.touches.length === 1 && !isPinching) {
+        state.lastInputWasTouch = true;
         const ne = normalizeTouchEvent(e);
         const currentTime = Date.now();
         const tapLength = currentTime - state.lastTap;
@@ -6788,6 +6870,9 @@ export function onTouchStart(e) {
             state.touchGridTapCandidate = null;
         }
         onMouseDown(ne);
+        if (state.isTransforming || state.isTransformingArrow || state.isCroppingEdge) {
+            clearTimeout(longPressTimer);
+        }
     } else if (e.touches.length === 2) {
         state.lastTap = 0;
         lastTapPos = null;
@@ -6798,6 +6883,8 @@ export function onTouchStart(e) {
         state.isDrawing = false;
         state.isMovingItems = false;
         state.isTransforming = false;
+        state.transformingGizmo = null;
+        state.transformTelemetry = null;
         state.isTransformingArrow = false;
         state.isSelectingBox = false;
         endActiveOverlayItems();
@@ -8043,7 +8130,24 @@ export function setupCanvasInteractListeners() {
     if (dom.ungroupBtn) dom.ungroupBtn.addEventListener('click', ungroupSelectedItems);
 
     if (dom.scaleBtn) dom.scaleBtn.addEventListener('click', () => setActiveGizmo('scale'));
+    const scaleAspectLockBtn = typeof document !== 'undefined' ? document.getElementById('scale-aspect-lock-btn') : null;
+    if (scaleAspectLockBtn) {
+        scaleAspectLockBtn.addEventListener('click', () => {
+            state.freeScaleMode = !state.freeScaleMode;
+            updateSelectionToolbar();
+            showToast(t(state.freeScaleMode ? 'gizmoFreeScaleOnToast' : 'gizmoFreeScaleOffToast'));
+            requestUpdate();
+        });
+    }
     if (dom.rotateBtn) dom.rotateBtn.addEventListener('click', () => setActiveGizmo('rotate'));
+    const rotateSnapBtn = typeof document !== 'undefined' ? document.getElementById('rotate-snap-btn') : null;
+    if (rotateSnapBtn) {
+        rotateSnapBtn.addEventListener('click', () => {
+            state.rotateSnap15 = !state.rotateSnap15;
+            updateSelectionToolbar();
+            requestUpdate();
+        });
+    }
     if (dom.resetTransformBtn) dom.resetTransformBtn.addEventListener('click', resetItemTransform);
     if (dom.flipHorizontalBtn) dom.flipHorizontalBtn.addEventListener('click', flipHorizontal);
     if (dom.flipVerticalBtn) dom.flipVerticalBtn.addEventListener('click', flipVertical);

@@ -1259,6 +1259,12 @@ const DICTIONARIES = Object.freeze({
         folderOpenEmpty: 'No boards found in that folder.',
         folderOpenSuccess: 'Opened project folder: {name}.',
         folderOpenFailed: 'Could not open project folder.',
+        gizmoFreeScale: 'Free scale (unlock aspect ratio)',
+        gizmoLockAspect: 'Lock aspect ratio',
+        gizmoFreeScaleOnToast: 'Free scale enabled (unlocked aspect ratio).',
+        gizmoFreeScaleOffToast: 'Aspect ratio locked on corners.',
+        gizmoAngleSnap15: 'Snap rotation to 15° steps',
+        gizmoRotationReset: 'Rotation reset to 0°.',
     }),
 
     es: Object.freeze({
@@ -2516,6 +2522,12 @@ const DICTIONARIES = Object.freeze({
         folderOpenEmpty: 'No se encontraron tableros en esa carpeta.',
         folderOpenSuccess: 'Carpeta cargada: {name}.',
         folderOpenFailed: 'No se pudo abrir la carpeta de proyecto.',
+        gizmoFreeScale: 'Escala libre (desbloquear proporción)',
+        gizmoLockAspect: 'Bloquear proporción',
+        gizmoFreeScaleOnToast: 'Escala libre activada (proporción desbloqueada).',
+        gizmoFreeScaleOffToast: 'Proporción bloqueada en las esquinas.',
+        gizmoAngleSnap15: 'Ajustar rotación cada 15°',
+        gizmoRotationReset: 'Rotación restablecida a 0°.',
     }),
 });
 

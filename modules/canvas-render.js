@@ -72,7 +72,11 @@ import {
     getNormalizedSelectionBox,
     getArrowCurveGeometry,
     _isImageInCropBarMode,
+    _shouldSuppressPortsForSelection,
 } from './canvas-core.js';
+import {
+    drawTransformGizmo,
+} from './transform-gizmo.js';
 
 export const commentIcons = {
     none: '',
@@ -651,7 +655,7 @@ function _drawHoveredPortsAndSelection(targetCtx, zoom) {
     }
 
     if (state.hoveredItem && (!state.isDragging || state.isDraggingConnector)) {
-        if (state.hoveredItem.type !== 'genNode' && !_isImageInCropBarMode(state.hoveredItem)) {
+        if (state.hoveredItem.type !== 'genNode' && !_shouldSuppressPortsForSelection(state.hoveredItem)) {
             const ports = getItemPorts(state.hoveredItem);
             ports.forEach((p) => {
                 targetCtx.beginPath();
@@ -665,7 +669,7 @@ function _drawHoveredPortsAndSelection(targetCtx, zoom) {
         }
     }
 
-    if (state.hoveredPort && !_isImageInCropBarMode(state.hoveredPort.item)) {
+    if (state.hoveredPort && !_shouldSuppressPortsForSelection(state.hoveredPort.item)) {
         if (state.hoveredPort.item && state.hoveredPort.item.type === 'genNode') {
             const size = 12 / zoom;
             targetCtx.beginPath();
@@ -1098,71 +1102,24 @@ export function drawSelection(e, targetCtx = null) {
         return;
     }
     const frame = _getItemSelectionFrame(e);
-    ctx.save();
-    try {
-        ctx.translate(frame.cx, frame.cy);
-        ctx.rotate(frame.rot);
-        ctx.strokeStyle = state.accentColor;
-        ctx.lineWidth = 2 / zoom;
-        ctx.strokeRect(frame.left, frame.top, frame.width, frame.height);
-        if (e.type === 'image' && !e.isPinned && !state.activeGizmo && state.editingCropItem !== e) {
-            const hw = frame.width / 2;
-            const hh = frame.height / 2;
-            if (hw >= 8 && hh >= 8) {
-                const barHalfW = Math.max(8 / zoom, Math.min(24 / zoom, hw * 0.45));
-                const barHalfH = Math.max(8 / zoom, Math.min(24 / zoom, hh * 0.45));
-                const thick = 4 / zoom;
-                const bars = [
-                    { id: 'n', x: -barHalfW, y: frame.top - thick / 2, w: barHalfW * 2, h: thick },
-                    { id: 's', x: -barHalfW, y: frame.bottom - thick / 2, w: barHalfW * 2, h: thick },
-                    { id: 'w', x: frame.left - thick / 2, y: -barHalfH, w: thick, h: barHalfH * 2 },
-                    { id: 'e', x: frame.right - thick / 2, y: -barHalfH, w: thick, h: barHalfH * 2 },
-                ];
-                ctx.lineWidth = 1 / zoom;
-                ctx.strokeStyle = '#24201B';
-                for (let i = 0; i < bars.length; i++) {
-                    const b = bars[i];
-                    ctx.fillStyle = state.hoveredCropHandle === b.id ? '#D4A359' : '#F4F1EA';
-                    ctx.fillRect(b.x, b.y, b.w, b.h);
-                    ctx.strokeRect(b.x, b.y, b.w, b.h);
-                }
-            }
-        }
-        if (state.activeGizmo && !e.isPinned) {
-            const handleColor = invertColor(state.canvasBackgroundColor);
-            const radius = 8 / zoom;
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
-            ctx.shadowBlur = Math.min(8, 4 / zoom);
-            ctx.fillStyle = handleColor;
-            ctx.strokeStyle = handleColor;
-            if (state.activeGizmo === 'scale') {
-                ctx.beginPath();
-                ctx.arc(frame.right, frame.bottom, radius, 0, Math.PI * 2);
-                ctx.fill();
-                if (state.hoveredGizmo === 'scale') {
-                    ctx.strokeStyle = state.accentColor;
-                    ctx.lineWidth = 2 / zoom;
-                    ctx.stroke();
-                }
-            } else if (state.activeGizmo === 'rotate') {
-                const stemTop = frame.top - 20 / zoom;
-                ctx.beginPath();
-                ctx.moveTo(frame.right, frame.top);
-                ctx.lineTo(frame.right, stemTop);
-                ctx.stroke();
-                ctx.beginPath();
-                ctx.arc(frame.right, stemTop, radius, 0, Math.PI * 2);
-                ctx.fill();
-                if (state.hoveredGizmo === 'rotate') {
-                    ctx.strokeStyle = state.accentColor;
-                    ctx.lineWidth = 2 / zoom;
-                    ctx.stroke();
-                }
-            }
-        }
-    } finally {
-        ctx.restore();
-    }
+    const isTouchInput = Boolean(
+        state.lastInputWasTouch
+        || (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches)
+    );
+    drawTransformGizmo(ctx, e, frame, {
+        zoom,
+        accentColor: state.accentColor,
+        activeGizmo: state.activeGizmo,
+        hoveredHandle: state.hoveredGizmoHandle,
+        transformingGizmo: state.transformingGizmo,
+        freeScaleMode: state.freeScaleMode,
+        rotateSnap15: state.rotateSnap15,
+        isTouch: isTouchInput,
+        telemetry: state.isTransforming ? state.transformTelemetry : null,
+        showCropBars: _isImageInCropBarMode(e) && state.editingCropItem !== e,
+        hoveredCropHandle: state.hoveredCropHandle,
+        isTransforming: state.isTransforming,
+    });
 }
 
 export function drawSelectionOutline(e, targetCtx = null) {

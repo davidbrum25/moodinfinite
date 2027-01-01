@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.11.0-canvas-studio';
+const CACHE_VERSION = 'v1.11.1-transform-gizmos';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
@@ -43,6 +43,7 @@ const PRECACHE_PATHS = [
     './modules/spatial-index.js',
     './modules/media-lod.js',
     './modules/snap-engine.js',
+    './modules/transform-gizmo.js',
     './modules/freehand.js',
     './modules/image-fx.js',
     './modules/auto-layout.js',
