@@ -2345,7 +2345,7 @@ export function handleKeyDown(e) {
     if (state.selectedItems.length !== 1) return;
     const item = state.selectedItems[0];
     if (key === 'p') { e.preventDefault(); togglePin(); requestUpdate(); return; }
-    if (item.isPinned) return;
+    if (item.isPinned || ['moodtone', 'genNode', 'connector'].includes(item.type)) return;
     if (key === 'r' && item.type !== 'video') { e.preventDefault(); setActiveGizmo('rotate'); requestUpdate(); }
     else if (key === 's') { e.preventDefault(); setActiveGizmo('scale'); requestUpdate(); }
 }
@@ -3396,6 +3396,7 @@ export function onMouseUp(e) {
         }
         endActiveOverlayItems();
         stopEdgeAutoPan();
+        if (_activeGenNodeDragCleanup) _activeGenNodeDragCleanup();
         state.isDrawing = false;
         state.isMovingItems = false;
         state.isTransforming = false;
@@ -5936,6 +5937,7 @@ export function updateSelectionToolbar() {
         const isGenNode = state.selectedItems.length === 1 && state.selectedItems[0].type === 'genNode';
         const isMoodtone = state.selectedItems.length === 1 && state.selectedItems[0].type === 'moodtone';
         if (isGenNode || isMoodtone || isConnector) {
+            state.activeGizmo = null;
             if (dom.toggleBoxStyleBtn) dom.toggleBoxStyleBtn.style.display = 'none';
             if (dom.boxShapeContainer) dom.boxShapeContainer.style.display = 'none';
             if (dom.textlistToolsContainer) dom.textlistToolsContainer.style.display = 'none';
@@ -7299,6 +7301,7 @@ export function positionToolGroupFlyout(group) {
 
 export function startMovingGenNode(node, e) {
     if (!node) return;
+    if (e && e.pointerType === 'mouse' && e.button !== 0) return;
     if (!state.selectedItems.includes(node)) {
         if (e && e.shiftKey) {
             state.selectedItems.push(node);
@@ -7315,9 +7318,14 @@ export function startMovingGenNode(node, e) {
     const loc = getEventLocation(e);
     const worldPos = screenToWorld(loc);
     state.isMovingItems = true;
+    _lastMoveSnap = null;
+    _preMoveAutoLayoutFrameIds = _collectEnclosingAutoLayoutFrameIds(state.selectedItems);
     state.moveStart.x = worldPos.x;
     state.moveStart.y = worldPos.y;
     state.selectedItems.forEach((si) => {
+        if (!si.isPinned) {
+            Object.defineProperty(si, '_origBox', { value: getItemBoundingBox(si), enumerable: false, configurable: true });
+        }
         si.originalX = si.x;
         si.originalY = si.y;
         if (si.type === 'arrow' || si.type === 'measure') {
@@ -7338,7 +7346,15 @@ export function startMovingGenNode(node, e) {
     requestUpdate();
 
     if (_activeGenNodeDragCleanup) _activeGenNodeDragCleanup();
+    const activePointerId = (e && typeof e.pointerId === 'number') ? e.pointerId : null;
+    const captureEl = (e && e.currentTarget && typeof e.currentTarget.setPointerCapture === 'function')
+        ? e.currentTarget
+        : ((e && e.target && typeof e.target.setPointerCapture === 'function') ? e.target : null);
+    if (captureEl && activePointerId !== null) {
+        try { captureEl.setPointerCapture(activePointerId); } catch (_) { /* synthetic event */ }
+    }
     const onGenPointerMove = (ev) => {
+        if (activePointerId !== null && ev && typeof ev.pointerId === 'number' && ev.pointerId !== activePointerId) return;
         if (state.isMovingItems) onMouseMove(ev);
     };
     const cleanupGenListeners = () => {
@@ -7346,18 +7362,32 @@ export function startMovingGenNode(node, e) {
             window.removeEventListener('pointermove', onGenPointerMove);
             window.removeEventListener('pointerup', onGenPointerUp);
             window.removeEventListener('pointercancel', onGenPointerUp);
+            window.removeEventListener('blur', onGenBlur);
+        }
+        if (captureEl && activePointerId !== null && typeof captureEl.releasePointerCapture === 'function') {
+            try { captureEl.releasePointerCapture(activePointerId); } catch (_) { /* already released */ }
         }
         if (_activeGenNodeDragCleanup === cleanupGenListeners) _activeGenNodeDragCleanup = null;
     };
     const onGenPointerUp = (ev) => {
+        if (ev && (ev.type === 'pointerup' || ev.type === 'pointercancel')) {
+            if (activePointerId !== null && typeof ev.pointerId === 'number' && ev.pointerId !== activePointerId && ev.pointerId !== 0) {
+                return;
+            }
+        }
         cleanupGenListeners();
         if (state.isMovingItems) onMouseUp(ev || { button: 0, type: 'pointercancel', buttons: 0 });
+    };
+    const onGenBlur = () => {
+        cleanupGenListeners();
+        if (state.isMovingItems) onMouseUp({ button: 0, type: 'pointercancel', buttons: 0 });
     };
     _activeGenNodeDragCleanup = cleanupGenListeners;
     if (typeof window !== 'undefined') {
         window.addEventListener('pointermove', onGenPointerMove);
         window.addEventListener('pointerup', onGenPointerUp);
         window.addEventListener('pointercancel', onGenPointerUp);
+        window.addEventListener('blur', onGenBlur);
     }
 }
 

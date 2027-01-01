@@ -1688,8 +1688,8 @@ export function getItemPorts(e) {
         const mtDisp = (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager._resolveDisplayData === 'function')
             ? window.MoodtoneNodeManager._resolveDisplayData(e)
             : null;
-        const mw = mtDisp ? mtDisp.width : ((Number.isFinite(e.width) && e.width >= 560) ? e.width : 660);
-        const mh = mtDisp ? mtDisp.height : ((Number.isFinite(e.height) && e.height >= 300) ? e.height : 360);
+        const mw = mtDisp ? mtDisp.width : ((Number.isFinite(e.width) && e.width >= 420) ? e.width : 660);
+        const mh = mtDisp ? mtDisp.height : ((Number.isFinite(e.height) && e.height >= 240) ? e.height : 360);
         const mx = mtDisp ? mtDisp.x : (Number.isFinite(e.x) ? e.x : 0);
         const my = mtDisp ? mtDisp.y : (Number.isFinite(e.y) ? e.y : 0);
         const t = mw * (e.scaleX || 1), o = mh * (e.scaleY || 1);
@@ -2891,8 +2891,8 @@ export function getItemAtPosition(pos) {
                     const mtDisp = (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager._resolveDisplayData === 'function')
                         ? window.MoodtoneNodeManager._resolveDisplayData(item)
                         : null;
-                    w = mtDisp ? mtDisp.width : ((Number.isFinite(item.width) && item.width >= 560) ? item.width : 660);
-                    h = mtDisp ? mtDisp.height : ((Number.isFinite(item.height) && item.height >= 300) ? item.height : 360);
+                    w = mtDisp ? mtDisp.width : ((Number.isFinite(item.width) && item.width >= 420) ? item.width : 660);
+                    h = mtDisp ? mtDisp.height : ((Number.isFinite(item.height) && item.height >= 240) ? item.height : 360);
                 } else if (item.type === 'genNode') {
                     w = (Number.isFinite(item.width) && item.width > 0) ? item.width : 340;
                     h = (Number.isFinite(item.height) && item.height > 0) ? item.height : 420;
@@ -2934,7 +2934,7 @@ export function getItemAtPosition(pos) {
 export function getGizmoAtPosition(e) {
     if (!e || state.selectedItems.length !== 1 || !state.activeGizmo) return null;
     const t = state.selectedItems[0];
-    if (!t || t.isPinned || t.type === 'arrow' || t.type === 'stroke' || t.type === 'measure') return null;
+    if (!t || t.isPinned || ['arrow', 'stroke', 'measure', 'moodtone', 'genNode', 'connector'].includes(t.type)) return null;
     const zoom = state.cameraZoom || 1;
     const o = 14 / zoom;
     const frame = _getItemSelectionFrame(t);
@@ -3070,8 +3070,8 @@ function _realGetItemBoundingBox(item) {
         const mtDisp = (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager._resolveDisplayData === 'function')
             ? window.MoodtoneNodeManager._resolveDisplayData(item)
             : null;
-        itemW = mtDisp ? mtDisp.width : ((Number.isFinite(item.width) && item.width >= 560) ? item.width : 660);
-        itemH = mtDisp ? mtDisp.height : ((Number.isFinite(item.height) && item.height >= 300) ? item.height : 360);
+        itemW = mtDisp ? mtDisp.width : ((Number.isFinite(item.width) && item.width >= 420) ? item.width : 660);
+        itemH = mtDisp ? mtDisp.height : ((Number.isFinite(item.height) && item.height >= 240) ? item.height : 360);
     } else if (item.type === 'genNode') {
         itemW = (Number.isFinite(item.width) && item.width > 0) ? item.width : 340;
         itemH = (Number.isFinite(item.height) && item.height > 0) ? item.height : 420;

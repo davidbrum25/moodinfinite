@@ -907,6 +907,11 @@
         min-inline-size: 44px;
         min-block-size: 44px;
     }
+
+    .moodtone-resize-handle {
+        width: 36px;
+        height: 36px;
+    }
 }
 
 

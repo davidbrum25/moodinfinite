@@ -1513,6 +1513,8 @@
     gap: 10px;
     box-sizing: border-box;
     user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
     transform-origin: top left;
     will-change: transform;
     transition: border-color var(--transition-fast);
@@ -2294,8 +2296,14 @@
     flex-direction: column;
     box-sizing: border-box;
     user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
     transform-origin: top left;
     will-change: transform;
+}
+
+.moodtone-node-dom iconify-icon {
+    pointer-events: none;
 }
 
 .moodtone-node-dom.selected {
@@ -2308,11 +2316,14 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
+    row-gap: 6px;
     padding: 6px 8px;
     background: #1E1B17;
     border-bottom: 1px solid #7A6E60;
     cursor: grab;
+    touch-action: none;
     flex-shrink: 0;
 }
 
@@ -2327,8 +2338,13 @@
 .moodtone-title-group {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     color: var(--switch-bg-checked, #D4A359);
+    flex-shrink: 0;
+}
+
+.moodtone-drag-grip {
+    color: var(--color-text-muted, #9A9084);
     flex-shrink: 0;
 }
 
@@ -2341,8 +2357,10 @@
 .moodtone-controls {
     display: flex;
     align-items: center;
-    gap: 4px;
-    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 3px;
+    flex-wrap: wrap;
+    flex: 1 1 auto;
     min-width: 0;
 }
 
@@ -2350,15 +2368,18 @@
     background: #121110;
     border: 1px solid #7A6E60;
     color: #F4F1EA;
-    padding: 3px 6px;
+    padding: 2px 5px;
     font: 600 0.72rem/1.2 var(--font-body);
-    height: 26px;
+    height: 24px;
+    max-width: 116px;
+    min-width: 0;
+    text-overflow: ellipsis;
     cursor: pointer;
 }
 
 .moodtone-base-picker {
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
     padding: 0;
     border: 1px solid #7A6E60;
     background: #121110;
@@ -2368,8 +2389,8 @@
 
 .moodtone-btn {
     position: relative;
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
     padding: 0;
     background: #121110;
     border: 1px solid #7A6E60;
@@ -2396,6 +2417,7 @@
     border-bottom: 1px solid #7A6E60;
     max-height: 92px;
     overflow-y: auto;
+    touch-action: pan-y;
     flex-shrink: 0;
 }
 
@@ -2628,7 +2650,13 @@
     align-items: center;
     gap: 6px;
     padding: 4px 8px 6px;
+    cursor: grab;
+    touch-action: none;
     flex-shrink: 0;
+}
+
+.moodtone-footer:active {
+    cursor: grabbing;
 }
 
 .moodtone-hex-list {
@@ -2641,10 +2669,15 @@
     font-family: var(--font-mono);
     font-size: 0.72rem;
     text-align: center;
-    cursor: pointer;
+    cursor: grab;
+    touch-action: none;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.moodtone-hex-list:active {
+    cursor: grabbing;
 }
 
 .moodtone-hex-list:hover {
@@ -2652,8 +2685,9 @@
 }
 
 .moodtone-resize-handle {
-    width: 24px;
-    height: 24px;
+    position: relative;
+    width: 28px;
+    height: 28px;
     padding: 0;
     background: #121110;
     border: 1px solid #7A6E60;
@@ -2662,12 +2696,26 @@
     align-items: center;
     justify-content: center;
     cursor: nwse-resize;
+    touch-action: none;
     flex-shrink: 0;
+}
+
+.moodtone-resize-handle::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
 }
 
 .moodtone-resize-handle:hover {
     color: #F4F1EA;
     border-color: var(--switch-bg-checked, #D4A359);
+}
+
+.moodtone-resize-handle:active,
+.moodtone-node-dom.is-resizing .moodtone-resize-handle {
+    border-color: var(--switch-bg-checked, #D4A359);
+    color: #F4F1EA;
+    background: #2D2821;
 }
 
 .moodtone-node-dom.is-pinned .moodtone-resize-handle {
