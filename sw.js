@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.10.4-bundle-drive';
+const CACHE_VERSION = 'v1.11.2-gizmo-flip-fix';
 const APP_CACHE = 'moodinfinite-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'moodinfinite-runtime-' + CACHE_VERSION;
 
@@ -29,6 +29,7 @@ const PRECACHE_PATHS = [
     './styles/picker.css',
     './styles/moodgantt.css',
     './styles/modals.css',
+    './styles/canvas-studio.css',
     './styles/chrome-overrides.css',
     './styles/mobile.css',
     './styles/print.css',
@@ -42,11 +43,17 @@ const PRECACHE_PATHS = [
     './modules/spatial-index.js',
     './modules/media-lod.js',
     './modules/snap-engine.js',
+    './modules/transform-gizmo.js',
     './modules/freehand.js',
+    './modules/image-fx.js',
+    './modules/auto-layout.js',
     './modules/ui-modals.js',
     './modules/storage.js',
+    './modules/bg-remove-local.js',
     './modules/history.js',
     './modules/projects.js',
+    './modules/font-studio.js',
+    './modules/design-tokens.js',
     './modules/canvas-widgets.js',
     './modules/moodprompts.js',
     './modules/bundle.js',
@@ -56,6 +63,7 @@ const PRECACHE_PATHS = [
     './modules/canvas-interact.js',
     './modules/left-sidebar.js',
     './modules/board-productivity.js',
+    './modules/folder-sync.js',
     './modules/layers-frames.js',
     './modules/moodflow.js',
     './modules/moodflow-connect.js',
@@ -244,7 +252,7 @@ self.addEventListener('fetch', (event) => {
             event.respondWith(handleNavigation(request, url));
             return;
         }
-        if (/\/(icons\/|_branding\/|fav_icon)/.test(url.pathname)) {
+        if (/\/(icons\/|_branding\/|fav_icon|data\/)/.test(url.pathname)) {
             event.respondWith(handleCacheFirst(request));
             return;
         }

@@ -1,0 +1,22 @@
+Third-Party Neural Model Weights & Licenses
+===========================================
+
+These quantized model binaries are served same-origin by Moodinfinite and
+executed 100% locally in the user's browser via WebGPU. No image data leaves
+the device.
+
+1. /data/u2netp-q8.bin — U^2-Net (U2-Netp, "Fast" 320x320)
+----------------------------------------------------------
+Upstream: https://github.com/xuebinqin/U-2-Net
+Citation: Xuebin Qin, Zichen Zhang, Chenyang Huang, Masood Dehghan,
+          Osmar R. Zaiane, and Martin Jagersand, "U^2-Net: Going Deeper with
+          Nested U-Structure for Salient Object Detection," Pattern Recognition,
+          vol. 106, 107404, 2020.
+License:  Apache License, Version 2.0
+URL:      http://www.apache.org/licenses/LICENSE-2.0
+
+2. WebGPU U2-Netp Runner (modules/bg-remove-local.js)
+-----------------------------------------------------
+Adapted from anomalyco/bleed web/host/bd-seg-webgpu.js.
+License:  MIT License
+Copyright (c) anomalyco/bleed contributors

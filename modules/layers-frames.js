@@ -34,6 +34,12 @@ let _presentationSlides = [];
 let _presentationIndex = 0;
 let _presentationKeyHandler = null;
 let _presentationResizeHandler = null;
+let _presHistory = [];
+let _presHistoryPos = -1;
+let _presentationMorphEnabled = true;
+let _morphRafId = 0;
+let _presHoverLinkItem = null;
+let _presSlideViewport = null;
 
 function _invokeHookOrWindow(name, ...args) {
     if (hasHook(name)) return callHook(name, ...args);
@@ -425,25 +431,104 @@ export function exportFrameAsSvg(frame) {
     });
 }
 
+function _prefersReducedMotion() {
+    try {
+        return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch (_) {
+        return false;
+    }
+}
+
+function _easeInOutCubic(t) {
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function _itemMorphKey(item) {
+    if (!item || typeof item !== 'object') return '';
+    const sig = String(item.title || item.caption || item.text || item.imageId || item.id || '').trim().toLowerCase().slice(0, 64);
+    return `${item.type || 'item'}::${sig}`;
+}
+
+function _getSlideItems(slide) {
+    if (!slide) return [];
+    const list = slide.isVirtual ? (state.items || []) : _collectFrameExportSet(slide).allItems;
+    return list.filter((i) => i && !isItemHidden(i));
+}
+
+function _syncPresentationHistoryButtons() {
+    if (typeof document === 'undefined') return;
+    const backBtn = document.getElementById('presentation-back-btn');
+    const fwdBtn = document.getElementById('presentation-forward-btn');
+    if (backBtn) backBtn.disabled = _presHistoryPos <= 0;
+    if (fwdBtn) fwdBtn.disabled = _presHistoryPos < 0 || _presHistoryPos >= _presHistory.length - 1;
+}
+
+function _syncPresentationMorphButton() {
+    if (typeof document === 'undefined') return;
+    const morphBtn = document.getElementById('presentation-morph-toggle');
+    if (morphBtn) {
+        morphBtn.setAttribute('aria-pressed', _presentationMorphEnabled ? 'true' : 'false');
+        morphBtn.classList.toggle('active', _presentationMorphEnabled);
+    }
+}
+
+function _cancelMorphAnimation() {
+    if (_morphRafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(_morphRafId);
+    }
+    _morphRafId = 0;
+}
+
+function _computeSlideViewport(slide, vw, vh) {
+    const sw = Math.max(10, Number(slide?.width) || 800);
+    const sh = Math.max(10, Number(slide?.height) || 600);
+    const margin = 48;
+    const scale = Math.min((vw - margin * 2) / sw, (vh - margin * 2) / sh);
+    const drawW = sw * scale;
+    const drawH = sh * scale;
+    const offX = (vw - drawW) / 2;
+    const offY = (vh - drawH) / 2;
+    return {
+        offX, offY, scale, drawW, drawH,
+        slideX: Number(slide?.x) || 0,
+        slideY: Number(slide?.y) || 0,
+        sw, sh,
+    };
+}
+
+function _drawSlideItemsOrdered(ctx, itemsList) {
+    itemsList.filter((i) => i && i.type === 'frame').forEach((i) => drawItemToExportCtx(i, ctx));
+    itemsList.filter((i) => i && i.type !== 'frame' && i.type !== 'connector' && i.type !== 'link' && i.type !== 'comment').forEach((i) => drawItemToExportCtx(i, ctx));
+    itemsList.filter((i) => i && i.type === 'connector').forEach((i) => drawItemToExportCtx(i, ctx));
+    itemsList.filter((i) => i && i.type === 'link').forEach((i) => drawItemToExportCtx(i, ctx));
+    itemsList.filter((i) => i && i.type === 'comment').forEach((i) => drawItemToExportCtx(i, ctx));
+}
+
+function _updatePresentationHud(slide) {
+    const titleEl = document.getElementById('presentation-slide-title');
+    const counterEl = document.getElementById('presentation-slide-counter');
+    const total = _presentationSlides.length;
+    if (titleEl) titleEl.textContent = slide?.title || `${t('slidePrefix')} ${_presentationIndex + 1}`;
+    if (counterEl) counterEl.textContent = `${_presentationIndex + 1} / ${total}`;
+    const prevBtn = document.getElementById('presentation-prev-btn');
+    const nextBtn = document.getElementById('presentation-next-btn');
+    if (prevBtn) prevBtn.disabled = total <= 1 || _presentationIndex === 0;
+    if (nextBtn) nextBtn.disabled = total <= 1 || _presentationIndex >= total - 1;
+    _syncPresentationHistoryButtons();
+    _syncPresentationMorphButton();
+}
+
 function _renderPresentationSlide() {
     if (typeof document === 'undefined' || !_presentationActive) return;
     const overlay = document.getElementById('presentation-overlay');
     const canvas = document.getElementById('presentation-canvas');
-    const titleEl = document.getElementById('presentation-slide-title');
-    const counterEl = document.getElementById('presentation-slide-counter');
     if (!overlay || !canvas || _presentationSlides.length === 0) return;
 
     const total = _presentationSlides.length;
     _presentationIndex = Math.max(0, Math.min(total - 1, _presentationIndex));
     const slide = _presentationSlides[_presentationIndex];
-
-    if (titleEl) titleEl.textContent = slide.title || `${t('slidePrefix')} ${_presentationIndex + 1}`;
-    if (counterEl) counterEl.textContent = `${_presentationIndex + 1} / ${total}`;
-
-    const prevBtn = document.getElementById('presentation-prev-btn');
-    const nextBtn = document.getElementById('presentation-next-btn');
-    if (prevBtn) prevBtn.disabled = total <= 1 || _presentationIndex === 0;
-    if (nextBtn) nextBtn.disabled = total <= 1 || _presentationIndex >= total - 1;
+    _updatePresentationHud(slide);
 
     const vw = Math.max(320, window.innerWidth || 1280);
     const vh = Math.max(240, window.innerHeight || 720);
@@ -464,14 +549,9 @@ function _renderPresentationSlide() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const sw = Math.max(10, Number(slide.width) || 800);
-    const sh = Math.max(10, Number(slide.height) || 600);
-    const margin = 48;
-    const scale = Math.min((vw - margin * 2) / sw, (vh - margin * 2) / sh);
-    const drawW = sw * scale;
-    const drawH = sh * scale;
-    const offX = (vw - drawW) / 2;
-    const offY = (vh - drawH) / 2;
+    const vp = _computeSlideViewport(slide, vw, vh);
+    const slideItems = _getSlideItems(slide);
+    _presSlideViewport = { ...vp, slide, items: slideItems };
 
     const prevExport = state.isExportingPng;
     state.isExportingPng = true;
@@ -483,31 +563,196 @@ function _renderPresentationSlide() {
 
         ctx.save();
         ctx.beginPath();
-        ctx.rect(offX, offY, drawW, drawH);
+        ctx.rect(vp.offX, vp.offY, vp.drawW, vp.drawH);
         ctx.clip();
         ctx.fillStyle = state.canvasBackgroundColor || '#121110';
-        ctx.fillRect(offX, offY, drawW, drawH);
+        ctx.fillRect(vp.offX, vp.offY, vp.drawW, vp.drawH);
 
-        ctx.translate(offX, offY);
-        ctx.scale(scale, scale);
-        ctx.translate(-(Number(slide.x) || 0), -(Number(slide.y) || 0));
+        ctx.translate(vp.offX, vp.offY);
+        ctx.scale(vp.scale, vp.scale);
+        ctx.translate(-vp.slideX, -vp.slideY);
 
-        const slideItems = slide.isVirtual ? (state.items || []) : _collectFrameExportSet(slide).allItems;
-        slideItems.filter((i) => i && !isItemHidden(i) && i.type === 'frame').forEach((i) => drawItemToExportCtx(i, ctx));
-        slideItems.filter((i) => i && !isItemHidden(i) && i.type !== 'frame' && i.type !== 'connector' && i.type !== 'link' && i.type !== 'comment').forEach((i) => drawItemToExportCtx(i, ctx));
-        slideItems.filter((i) => i && !isItemHidden(i) && i.type === 'connector').forEach((i) => drawItemToExportCtx(i, ctx));
-        slideItems.filter((i) => i && !isItemHidden(i) && i.type === 'link').forEach((i) => drawItemToExportCtx(i, ctx));
-        slideItems.filter((i) => i && !isItemHidden(i) && i.type === 'comment').forEach((i) => drawItemToExportCtx(i, ctx));
+        _drawSlideItemsOrdered(ctx, slideItems);
+
+        if (_presHoverLinkItem && slideItems.includes(_presHoverLinkItem)) {
+            const targetSlide = _presentationSlides.find((s) => s && s.id === _presHoverLinkItem.presentationLinkFrameId);
+            const bb = getItemBoundingBox(_presHoverLinkItem);
+            if (targetSlide && bb) {
+                const lw = 2 / Math.max(0.1, vp.scale);
+                ctx.strokeStyle = '#D4A359';
+                ctx.lineWidth = lw;
+                ctx.strokeRect(bb.x, bb.y, bb.width, bb.height);
+                const label = (targetSlide.title && targetSlide.title.trim()) ? `→ ${targetSlide.title.trim()}` : '→ Frame';
+                const fp = 11 / Math.max(0.1, vp.scale);
+                ctx.font = `700 ${fp}px 'Plus Jakarta Sans', sans-serif`;
+                const tw = ctx.measureText(label).width;
+                const px = 6 / Math.max(0.1, vp.scale);
+                const lh = 18 / Math.max(0.1, vp.scale);
+                ctx.fillStyle = '#D4A359';
+                ctx.fillRect(bb.x, bb.y - lh, tw + px * 2, lh);
+                ctx.fillStyle = '#121110';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(label, bb.x + px, bb.y - lh / 2);
+            }
+        }
         ctx.restore();
 
         ctx.strokeStyle = 'rgba(212, 163, 89, 0.35)';
         ctx.lineWidth = 1;
-        ctx.strokeRect(offX, offY, drawW, drawH);
+        ctx.strokeRect(vp.offX, vp.offY, vp.drawW, vp.drawH);
     } finally {
         ctx.restore();
         state.isExportingPng = prevExport;
     }
     _drawPresentationLaserOverlay();
+}
+
+function _transitionToSlide(targetIdx, { pushHistory = true, instant = false } = {}) {
+    if (!_presentationActive || _presentationSlides.length === 0) return;
+    const clamped = Math.max(0, Math.min(_presentationSlides.length - 1, targetIdx));
+    const fromIdx = _presentationIndex;
+    _cancelMorphAnimation();
+    _presHoverLinkItem = null;
+    LaserManager.clear('presentation');
+
+    _presentationIndex = clamped;
+    if (pushHistory) {
+        if (_presHistoryPos < _presHistory.length - 1) {
+            _presHistory = _presHistory.slice(0, _presHistoryPos + 1);
+        }
+        if (_presHistory[_presHistory.length - 1] !== clamped) {
+            _presHistory.push(clamped);
+        }
+        _presHistoryPos = _presHistory.length - 1;
+    }
+
+    const fromSlide = _presentationSlides[fromIdx];
+    const toSlide = _presentationSlides[clamped];
+    _updatePresentationHud(toSlide);
+
+    const canvas = typeof document !== 'undefined' ? document.getElementById('presentation-canvas') : null;
+    if (!canvas || !_presentationMorphEnabled || instant || fromIdx === clamped || _prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+        _renderPresentationSlide();
+        return;
+    }
+
+    const vw = Math.max(320, window.innerWidth || 1280);
+    const vh = Math.max(240, window.innerHeight || 720);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.floor(vw * dpr);
+    canvas.height = Math.floor(vh * dpr);
+    canvas.style.width = `${vw}px`;
+    canvas.style.height = `${vh}px`;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        _renderPresentationSlide();
+        return;
+    }
+
+    const vpA = _computeSlideViewport(fromSlide, vw, vh);
+    const vpB = _computeSlideViewport(toSlide, vw, vh);
+    const itemsA = _getSlideItems(fromSlide).filter((i) => i.id !== fromSlide.id);
+    const itemsB = _getSlideItems(toSlide).filter((i) => i.id !== toSlide.id);
+
+    const mapA = new Map();
+    const mapB = new Map();
+    itemsA.forEach((it) => {
+        const k = _itemMorphKey(it);
+        if (k && !mapA.has(k)) mapA.set(k, it);
+    });
+    itemsB.forEach((it) => {
+        const k = _itemMorphKey(it);
+        if (k && !mapB.has(k)) mapB.set(k, it);
+    });
+
+    const matchedPairs = [];
+    const matchedA = new Set();
+    const matchedB = new Set();
+    for (const [k, bIt] of mapB.entries()) {
+        if (mapA.has(k)) {
+            const aIt = mapA.get(k);
+            matchedPairs.push([aIt, bIt]);
+            matchedA.add(aIt);
+            matchedB.add(bIt);
+        }
+    }
+    const onlyA = itemsA.filter((it) => !matchedA.has(it));
+    const onlyB = itemsB.filter((it) => !matchedB.has(it));
+
+    const startTs = performance.now();
+    const DURATION = 420;
+    const lerp = (a, b, t) => a + (b - a) * t;
+
+    const tick = (now) => {
+        _morphRafId = 0;
+        if (!_presentationActive) return;
+        const raw = Math.min(1, Math.max(0, (now - startTs) / DURATION));
+        const t = _easeInOutCubic(raw);
+
+        const offX = lerp(vpA.offX, vpB.offX, t);
+        const offY = lerp(vpA.offY, vpB.offY, t);
+        const drawW = lerp(vpA.drawW, vpB.drawW, t);
+        const drawH = lerp(vpA.drawH, vpB.drawH, t);
+        const scale = lerp(vpA.scale, vpB.scale, t);
+        const slideX = lerp(vpA.slideX, vpB.slideX, t);
+        const slideY = lerp(vpA.slideY, vpB.slideY, t);
+
+        const prevExport = state.isExportingPng;
+        state.isExportingPng = true;
+        ctx.save();
+        try {
+            ctx.scale(dpr, dpr);
+            ctx.fillStyle = '#0B0A09';
+            ctx.fillRect(0, 0, vw, vh);
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(offX, offY, drawW, drawH);
+            ctx.clip();
+            ctx.fillStyle = state.canvasBackgroundColor || '#121110';
+            ctx.fillRect(offX, offY, drawW, drawH);
+
+            ctx.translate(offX, offY);
+            ctx.scale(scale, scale);
+            ctx.translate(-slideX, -slideY);
+
+            const drawList = [];
+            onlyA.forEach((aIt) => {
+                drawList.push({ ...aIt, opacity: (aIt.opacity ?? 1) * (1 - t) });
+            });
+            onlyB.forEach((bIt) => {
+                drawList.push({ ...bIt, opacity: (bIt.opacity ?? 1) * t });
+            });
+            matchedPairs.forEach(([aIt, bIt]) => {
+                drawList.push({
+                    ...bIt,
+                    x: lerp(Number(aIt.x) || 0, Number(bIt.x) || 0, t),
+                    y: lerp(Number(aIt.y) || 0, Number(bIt.y) || 0, t),
+                    width: lerp(Number(aIt.width) || 0, Number(bIt.width) || 0, t),
+                    height: lerp(Number(aIt.height) || 0, Number(bIt.height) || 0, t),
+                    rotation: lerp(Number(aIt.rotation) || 0, Number(bIt.rotation) || 0, t),
+                    opacity: lerp(aIt.opacity ?? 1, bIt.opacity ?? 1, t),
+                });
+            });
+            _drawSlideItemsOrdered(ctx, drawList);
+            ctx.restore();
+
+            ctx.strokeStyle = 'rgba(212, 163, 89, 0.35)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(offX, offY, drawW, drawH);
+        } finally {
+            ctx.restore();
+            state.isExportingPng = prevExport;
+        }
+
+        if (raw < 1) {
+            _morphRafId = requestAnimationFrame(tick);
+        } else {
+            _renderPresentationSlide();
+        }
+    };
+    _morphRafId = requestAnimationFrame(tick);
 }
 
 function _drawPresentationLaserOverlay() {
@@ -569,11 +814,16 @@ export function enterPresentationMode(startIndex = 0) {
     }
 
     _presentationIndex = Math.max(0, Math.min(_presentationSlides.length - 1, Number(startIndex) || 0));
+    _presHistory = [_presentationIndex];
+    _presHistoryPos = 0;
+    _presHoverLinkItem = null;
     _presentationActive = true;
     _setPresentationLaserActive(false);
     LaserManager.clear('presentation');
     overlay.hidden = false;
     overlay.style.display = 'flex';
+    _syncPresentationHistoryButtons();
+    _syncPresentationMorphButton();
     _renderPresentationSlide();
 
     if (!_presentationKeyHandler) {
@@ -583,6 +833,20 @@ export function enterPresentationMode(startIndex = 0) {
                 e.preventDefault();
                 e.stopPropagation();
                 exitPresentationMode();
+            } else if (e.altKey && e.key === 'ArrowLeft') {
+                e.preventDefault();
+                e.stopPropagation();
+                if (_presHistoryPos > 0) {
+                    _presHistoryPos -= 1;
+                    _transitionToSlide(_presHistory[_presHistoryPos], { pushHistory: false });
+                }
+            } else if (e.altKey && e.key === 'ArrowRight') {
+                e.preventDefault();
+                e.stopPropagation();
+                if (_presHistoryPos < _presHistory.length - 1) {
+                    _presHistoryPos += 1;
+                    _transitionToSlide(_presHistory[_presHistoryPos], { pushHistory: false });
+                }
             } else if (e.key && e.key.toLowerCase() === 'z' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -591,17 +855,13 @@ export function enterPresentationMode(startIndex = 0) {
                 e.preventDefault();
                 e.stopPropagation();
                 if (_presentationIndex < _presentationSlides.length - 1) {
-                    _presentationIndex += 1;
-                    LaserManager.clear('presentation');
-                    _renderPresentationSlide();
+                    _transitionToSlide(_presentationIndex + 1, { pushHistory: true });
                 }
             } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
                 e.preventDefault();
                 e.stopPropagation();
                 if (_presentationIndex > 0) {
-                    _presentationIndex -= 1;
-                    LaserManager.clear('presentation');
-                    _renderPresentationSlide();
+                    _transitionToSlide(_presentationIndex - 1, { pushHistory: true });
                 }
             }
         };
@@ -628,9 +888,16 @@ export function enterPresentationMode(startIndex = 0) {
 
 export function exitPresentationMode() {
     if (typeof document === 'undefined') return;
+    _cancelMorphAnimation();
     _presentationActive = false;
+    _presHoverLinkItem = null;
+    _presSlideViewport = null;
+    _presHistory = [];
+    _presHistoryPos = -1;
     _setPresentationLaserActive(false);
     LaserManager.clear('presentation');
+    const canvas = document.getElementById('presentation-canvas');
+    if (canvas) canvas.style.cursor = '';
     const overlay = document.getElementById('presentation-overlay');
     if (overlay) {
         overlay.hidden = true;
@@ -680,6 +947,44 @@ export function setupLayersFramesListeners() {
         });
     }
 
+    const presCanvas = document.getElementById('presentation-canvas');
+    if (presCanvas) {
+        const findHotspotAt = (ev) => {
+            if (!_presentationActive || _presentationLaserActive || !_presSlideViewport) return null;
+            const vp = _presSlideViewport;
+            const rect = presCanvas.getBoundingClientRect();
+            const px = (ev.clientX || 0) - rect.left;
+            const py = (ev.clientY || 0) - rect.top;
+            const wx = vp.slideX + (px - vp.offX) / Math.max(0.01, vp.scale);
+            const wy = vp.slideY + (py - vp.offY) / Math.max(0.01, vp.scale);
+            for (let i = vp.items.length - 1; i >= 0; i--) {
+                const it = vp.items[i];
+                if (!it || !it.presentationLinkFrameId) continue;
+                const hasTarget = _presentationSlides.some((s) => s && s.id === it.presentationLinkFrameId);
+                if (!hasTarget) continue;
+                const bb = getItemBoundingBox(it);
+                if (wx >= bb.x && wx <= bb.x + bb.width && wy >= bb.y && wy <= bb.y + bb.height) {
+                    return it;
+                }
+            }
+            return null;
+        };
+        presCanvas.addEventListener('pointermove', (ev) => {
+            const hit = findHotspotAt(ev);
+            presCanvas.style.cursor = hit ? 'pointer' : '';
+            if (hit !== _presHoverLinkItem) {
+                _presHoverLinkItem = hit;
+                _renderPresentationSlide();
+            }
+        });
+        presCanvas.addEventListener('click', (ev) => {
+            const hit = findHotspotAt(ev);
+            if (!hit) return;
+            const targetIdx = _presentationSlides.findIndex((s) => s && s.id === hit.presentationLinkFrameId);
+            if (targetIdx >= 0) _transitionToSlide(targetIdx, { pushHistory: true });
+        });
+    }
+
     const laserCanvas = document.getElementById('presentation-laser-canvas');
     if (laserCanvas) {
         const toCanvasPt = (ev) => ({ x: ev.clientX || 0, y: ev.clientY || 0 });
@@ -710,25 +1015,42 @@ export function setupLayersFramesListeners() {
         laserCanvas.addEventListener('pointercancel', stopLaser);
     }
 
+    const backBtn = document.getElementById('presentation-back-btn');
+    const fwdBtn = document.getElementById('presentation-forward-btn');
+    const morphBtn = document.getElementById('presentation-morph-toggle');
     const prevBtn = document.getElementById('presentation-prev-btn');
     const nextBtn = document.getElementById('presentation-next-btn');
     const exitBtn = document.getElementById('presentation-exit-btn');
+    if (backBtn) {
+        backBtn.addEventListener('click', () => {
+            if (_presHistoryPos > 0) {
+                _presHistoryPos -= 1;
+                _transitionToSlide(_presHistory[_presHistoryPos], { pushHistory: false });
+            }
+        });
+    }
+    if (fwdBtn) {
+        fwdBtn.addEventListener('click', () => {
+            if (_presHistoryPos < _presHistory.length - 1) {
+                _presHistoryPos += 1;
+                _transitionToSlide(_presHistory[_presHistoryPos], { pushHistory: false });
+            }
+        });
+    }
+    if (morphBtn) {
+        morphBtn.addEventListener('click', () => {
+            _presentationMorphEnabled = !_presentationMorphEnabled;
+            _syncPresentationMorphButton();
+        });
+    }
     if (prevBtn) {
         prevBtn.addEventListener('click', () => {
-            if (_presentationIndex > 0) {
-                _presentationIndex -= 1;
-                LaserManager.clear('presentation');
-                _renderPresentationSlide();
-            }
+            if (_presentationIndex > 0) _transitionToSlide(_presentationIndex - 1, { pushHistory: true });
         });
     }
     if (nextBtn) {
         nextBtn.addEventListener('click', () => {
-            if (_presentationIndex < _presentationSlides.length - 1) {
-                _presentationIndex += 1;
-                LaserManager.clear('presentation');
-                _renderPresentationSlide();
-            }
+            if (_presentationIndex < _presentationSlides.length - 1) _transitionToSlide(_presentationIndex + 1, { pushHistory: true });
         });
     }
     if (exitBtn) exitBtn.addEventListener('click', exitPresentationMode);

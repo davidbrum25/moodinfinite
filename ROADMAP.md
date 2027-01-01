@@ -73,4 +73,47 @@ Larger work. Still no new board type.
 
 1. **Photo search on the image tool** (Moodinfinite canvas, image). Needs a stock-library service this app does not have.
 2. **Web clipper for the link tool** (Moodinfinite canvas, link). Needs a browser extension this app does not have.
-3. **Shared boards.** Realtime editing is out of scope until the single-player finish above is in place. Local save and Drive sync stay the way work moves between machines.
+3. **Shared boards.** Realtime editing is out of scope until the single-player finish above is in place. Local save, Drive sync, and plain-text project folders stay the way work moves between machines.
+
+## Shipped — Canvas Studio Suite
+
+The following studio-grade capabilities are now implemented inside the existing Moodinfinite canvas and presentation workflow (without changing the core local-first architecture):
+
+- **Core Canvas ergonomics:** repeat `(dx, dy)` offset on duplicate (`Ctrl+D`), edge auto-pan during drag/select/connect/draw/transform/crop, smart balanced multi-image drop grid (with empty-board auto-fit), and local in-browser background removal (`./data/u2netp-q8.bin` WebGPU runner with deterministic OKLab CPU flood-fill fallback).
+- **Font Studio:** vibe-searchable catalog of 72 curated families with lazy loading, local `.woff2`/`.ttf`/`.otf` import persisted in IndexedDB, and automatic contrast ink picking for newly created text and comments.
+- **Image Compositing & Procedural Surface Engine:** 16 per-item blend modes (`globalCompositeOperation` + SVG `mix-blend-mode`), non-destructive Image FX (exposure, contrast, highlights, shadows, temperature, tint, saturation, B&W, vignette, grain, blur), 12 built-in 3D LUTs + `.cube` import, 10 duotone presets, OKLab Match Color, 8 shape clipping masks with SVG `<clipPath>` export, and 11 cached procedural shader fills for frames, boxes, and circles.
+- **Plain-Text Diffable Project Folder Sync:** File System Access API read/write export of `moodinfinite.project.json`, `tokens.json`, `moodprompts.json`, `boards/*.json`, `boards/*.items.jsonl`, and `assets/*` for Git-friendly versioning and external tooling.
+- **Auto-Layout Frames, Reactive Tokens & Interactive Decks:** Auto-Layout (`horizontal`, `vertical`, `wrap`, gap, padding, alignment, hug, arrow-key child reorder), Moodtone reactive Design Tokens synced automatically to bound items (`color`, `bgColor`, shader stops), Presentation Mode Morph transitions (respecting `prefers-reduced-motion`), Back/Forward history navigation, and clickable Frame Links.
+
+## MCP & Agent Integration (Exploration Roadmap)
+
+Following an architectural review of `anomalyco/bleed` (specifically its MCP bridge, server gateway, WebSocket relay, CLI `stdio` adapter, desktop loopback MCP, and agent lint/session model), Moodinfinite can evolve its current lightweight `modules/webmcp.js` integration into a full, local-first agent architecture.
+
+### Architectural takeaway
+
+Unlike server-backed CRDT design suites, Moodinfinite keeps user boards local-first in IndexedDB and plain-text folders (with optional Google Drive sync). Reusing a single typed RPC core in the browser lets multiple transports share the exact same verbs, schemas, undo grouping, and safety guardrails without duplicating board logic.
+
+### Shared foundation: `modules/agent-rpc.js`
+
+Before adding new transports, extract a transport-agnostic command layer:
+
+- **Protocol:** JSON-RPC 2.0 handlers with explicit JSON Schema input/output descriptors.
+- **Read tools:** list boards/groups, inspect frame tree, query items/bounds/styles, read Moodtone palettes/tokens, read Moodprompts/Moodflow/Moodgantt summaries, and render a PNG snapshot of the canvas or a specific frame for visual verification.
+- **Write tools:** create/update/move/group/delete items, apply FX/masks/shaders/Auto-Layout, bind Moodtone tokens, set Frame Links, and batch multiple mutations inside a single atomic Undo transaction (`saveStateForUndo()`).
+- **Guardrails & lint:** capability policy (read-only vs. write vs. destructive), explicit opt-in confirmation for bulk deletes/exports, and post-mutation lint warnings (overlapping frames, clipped text, low-contrast ink, missing frame links, or orphan connectors).
+
+### Possible integration paths
+
+| Path | Transport | Best fit | Trade-offs |
+| --- | --- | --- | --- |
+| **Path A — Remote HTTP/WS Gateway** | Cloudflare Worker + Durable Objects exposing Streamable HTTP MCP endpoint bridged via WebSocket to the live tab on `moodinfinite.pages.dev` | Zero-install connection for external MCP clients (Claude, Cursor, Codex, Gemini CLI) | Requires Worker/DO deployment, short-lived pairing tokens, and rate limiting; tab stays source of truth |
+| **Path B — Local CLI / `stdio` Bridge + Folder Mode** | Lightweight Node/`npx` `stdio` MCP server pairing with the browser tab (loopback WS or optional E2EE relay) **or** operating directly on the Plain-Text Project Folder (`moodinfinite.project.json`, `boards/*.items.jsonl`, `tokens.json`) | Power users, Git-native workflows, offline headless automation | Requires local CLI invocation; folder mode can run even when no browser tab is open |
+| **Path C — WebMCP Upgrade + Agent Docs** | Expand `modules/webmcp.js` (`navigator.modelContext`) to expose the complete `agent-rpc.js` surface, optionally paired with `/llms.txt` and `SKILL.md` | Browser-native AI agents running directly inside the user's open session | Zero backend cost and simplest security model, though limited to WebMCP-capable hosts |
+
+### Recommended sequence for future exploration
+
+1. Extract `modules/agent-rpc.js` with read-only inspection + PNG snapshot + atomic undo-batched write verbs + layout lint checks.
+2. Upgrade `modules/webmcp.js` (Path C) to wrap `agent-rpc.js` with zero infrastructure cost.
+3. Prototype a local `stdio` MCP CLI reading/writing the new Plain-Text Project Folder format (Path B headless mode).
+4. Evaluate Path A (Cloudflare Worker + Durable Objects Streamable HTTP/WS gateway) if remote multi-client live-tab MCP control becomes a priority.
+

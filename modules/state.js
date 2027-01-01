@@ -258,6 +258,7 @@ export const state = {
     shareComments: [],
     activeCommentPinId: null,
     showOwnerShareComments: false,
+    customFonts: [],
 
     clipboard: [],
     internalClipboardTimestamp: 0,
@@ -290,6 +291,12 @@ export const state = {
     transformStart: { x: 0, y: 0 },
     originalItemState: null,
     hoveredGizmo: null,
+    hoveredGizmoHandle: null,
+    transformingGizmo: null,
+    transformTelemetry: null,
+    freeScaleMode: false,
+    rotateSnap15: false,
+    lastInputWasTouch: false,
     hoveredArrowHandle: null,
     isSelectingBox: false,
     selectionBox: { startX: 0, startY: 0, endX: 0, endY: 0 },
@@ -469,7 +476,6 @@ export const dom = {
     itemColorPicker: null,
     selectionToolbar: null,
     toggleBoxStyleBtn: null,
-    scaleBtn: null,
     rotateBtn: null,
     resetTransformBtn: null,
     flipHorizontalBtn: null,
@@ -696,7 +702,6 @@ export function initDomRefs() {
     dom.itemColorPicker = byId('item-color-picker');
     dom.selectionToolbar = byId('selection-toolbar');
     dom.toggleBoxStyleBtn = byId('toggle-box-style-btn');
-    dom.scaleBtn = byId('scale-btn');
     dom.rotateBtn = byId('rotate-btn');
     dom.resetTransformBtn = byId('reset-transform-btn');
     dom.flipHorizontalBtn = byId('flip-horizontal-btn');

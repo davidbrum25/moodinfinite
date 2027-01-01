@@ -4,8 +4,8 @@
  * alongside a 2D canvas fallback renderer for PNG export and low-zoom views.
  */
 (function () {
-    const MIN_WIDTH = 560;
-    const MIN_HEIGHT = 300;
+    const MIN_WIDTH = 420;
+    const MIN_HEIGHT = 240;
     const DEFAULT_WIDTH = 660;
     const DEFAULT_HEIGHT = 360;
 
@@ -201,6 +201,12 @@
             if (this.isReadOnly()) return;
             node._isDirty = true;
             delete node._cachedBox;
+            if (typeof window !== 'undefined' && window.MoodDesignTokens && typeof window.MoodDesignTokens.syncBoundTokenColors === 'function') {
+                const items = (typeof window.getCanvasItems === 'function' ? window.getCanvasItems() : window.items) || null;
+                if (items && node.id != null) {
+                    window.MoodDesignTokens.syncBoundTokenColors(items, node.id);
+                }
+            }
             if (typeof window.syncActiveMoodboard === 'function') window.syncActiveMoodboard();
             if (typeof window.saveStateForUndo === 'function') window.saveStateForUndo();
             if (sync) this.syncAllNodes();
@@ -736,39 +742,73 @@
 
         startResize(node, e) {
             if (this.isReadOnly()) return;
+            if (e && e.pointerType === 'mouse' && e.button !== 0) return;
             node = this.getLiveNode(node);
             if (!node || node.isPinned) return;
-            e.preventDefault();
-            e.stopPropagation();
+            if (this._resizing && typeof this._resizing.cancel === 'function') {
+                this._resizing.cancel();
+            }
+            if (e && typeof e.preventDefault === 'function') e.preventDefault();
+            if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
             this.selectNode(node, false);
             const d = this._resolveDisplayData(node);
             const startX = e.clientX;
             const startY = e.clientY;
             const startW = d.width;
             const startH = d.height;
+            const activePointerId = (e && typeof e.pointerId === 'number') ? e.pointerId : null;
+            const handleEl = (e && e.currentTarget && typeof e.currentTarget.setPointerCapture === 'function')
+                ? e.currentTarget
+                : (e && e.target && typeof e.target.closest === 'function' ? e.target.closest('.moodtone-resize-handle') : null);
+            const rootEl = document.getElementById(`moodtone-dom-${String(node.id)}`);
+            if (rootEl) rootEl.classList.add('is-resizing');
+            if (handleEl && activePointerId !== null && typeof handleEl.setPointerCapture === 'function') {
+                try { handleEl.setPointerCapture(activePointerId); } catch (_) { /* synthetic event */ }
+            }
             let moved = false;
+            let finished = false;
             const onMove = (ev) => {
+                if (finished) return;
+                if (activePointerId !== null && ev && typeof ev.pointerId === 'number' && ev.pointerId !== activePointerId) return;
                 moved = true;
                 const zoom = window.cameraZoom || 1;
                 node.width = Math.max(MIN_WIDTH, Math.round(startW + (ev.clientX - startX) / zoom));
                 node.height = Math.max(MIN_HEIGHT, Math.round(startH + (ev.clientY - startY) / zoom));
                 node._isDirty = true;
                 delete node._cachedBox;
-                this.syncAllNodes();
+                this.syncSingleNodeDom(node);
                 if (typeof window.updateToolbarPosition === 'function') window.updateToolbarPosition();
+                if (typeof window.requestUpdate === 'function') window.requestUpdate();
             };
-            const onUp = () => {
+            const finish = (ev) => {
+                if (finished) return;
+                if (ev && (ev.type === 'pointerup' || ev.type === 'pointercancel')) {
+                    if (activePointerId !== null && typeof ev.pointerId === 'number' && ev.pointerId !== activePointerId && ev.pointerId !== 0) {
+                        return;
+                    }
+                }
+                finished = true;
                 window.removeEventListener('pointermove', onMove);
-                window.removeEventListener('pointerup', onUp);
-                window.removeEventListener('pointercancel', onUp);
+                window.removeEventListener('pointerup', finish);
+                window.removeEventListener('pointercancel', finish);
+                window.removeEventListener('blur', finish);
+                if (handleEl && activePointerId !== null && typeof handleEl.releasePointerCapture === 'function') {
+                    try { handleEl.releasePointerCapture(activePointerId); } catch (_) { /* already released */ }
+                }
+                if (rootEl) rootEl.classList.remove('is-resizing');
+                if (this._resizing && this._resizing.nodeId === String(node.id)) {
+                    this._resizing = null;
+                }
                 if (moved) {
                     this.ensureData(node);
                     this.commitChange(node);
                 }
             };
+            this._resizing = { nodeId: String(node.id), cancel: () => finish() };
             window.addEventListener('pointermove', onMove);
-            window.addEventListener('pointerup', onUp);
-            window.addEventListener('pointercancel', onUp);
+            window.addEventListener('pointerup', finish);
+            window.addEventListener('pointercancel', finish);
+            window.addEventListener('blur', finish);
         }
 
         syncSingleNodeDom(node) {
@@ -814,15 +854,21 @@
                 el.className = 'moodtone-node-dom';
                 el.dataset.nodeId = stringId;
                 el.dataset.renderSig = sig;
+                el.addEventListener('dragstart', (ev) => {
+                    if (!ev.target || !ev.target.closest || !ev.target.closest('.moodtone-swatch')) {
+                        ev.preventDefault();
+                    }
+                });
                 el.addEventListener('pointerdown', (e) => {
                     if (this.isReadOnly()) return;
+                    const isPrimary = !e || e.pointerType !== 'mouse' || e.button === 0;
                     const liveNode = this.getLiveNode(stringId);
                     if (!liveNode) return;
-                    this.selectNode(liveNode, !!e.shiftKey);
+                    if (isPrimary) this.selectNode(liveNode, !!e.shiftKey);
                     if (e.target.closest('button, input, select, .moodtone-swatch, .moodtone-hex-list, .moodtone-image-picker, .moodtone-resize-handle')) {
                         return;
                     }
-                    if (liveNode.isPinned) return;
+                    if (!isPrimary || liveNode.isPinned) return;
                     if (typeof window.startMovingGenNode === 'function') {
                         e.preventDefault();
                         e.stopPropagation();
@@ -878,7 +924,7 @@
 
             const titleGroup = document.createElement('div');
             titleGroup.className = 'moodtone-title-group';
-            titleGroup.innerHTML = '<iconify-icon icon="lucide:swatch-book" width="16" height="16" aria-hidden="true"></iconify-icon><span class="moodtone-title">Moodtone</span>';
+            titleGroup.innerHTML = '<iconify-icon icon="lucide:grip-vertical" width="14" height="14" class="moodtone-drag-grip" aria-hidden="true"></iconify-icon><iconify-icon icon="lucide:swatch-book" width="16" height="16" aria-hidden="true"></iconify-icon><span class="moodtone-title">Moodtone</span>';
             header.appendChild(titleGroup);
 
             const controls = document.createElement('div');
@@ -1019,8 +1065,50 @@
             hexListEl.className = 'moodtone-hex-list';
             hexListEl.title = _mt('mtClickCopyAllHex', 'Click to copy all HEX values');
             hexListEl.textContent = d.colors.map(c => String(c).toUpperCase()).join(',');
+            let suppressHexClick = false;
+            hexListEl.addEventListener('pointerdown', (downEv) => {
+                if (this.isReadOnly()) return;
+                if (downEv && downEv.pointerType === 'mouse' && downEv.button !== 0) return;
+                const liveNode = this.getLiveNode(stringId);
+                if (!liveNode || liveNode.isPinned) return;
+                this.selectNode(liveNode, !!downEv.shiftKey);
+                suppressHexClick = false;
+                const startX = downEv.clientX;
+                const startY = downEv.clientY;
+                const pid = (typeof downEv.pointerId === 'number') ? downEv.pointerId : null;
+                const cleanup = () => {
+                    window.removeEventListener('pointermove', onHexMove);
+                    window.removeEventListener('pointerup', onHexEnd);
+                    window.removeEventListener('pointercancel', onHexEnd);
+                    window.removeEventListener('blur', onHexEnd);
+                };
+                const onHexMove = (moveEv) => {
+                    if (pid !== null && typeof moveEv.pointerId === 'number' && moveEv.pointerId !== pid) return;
+                    if (Math.hypot(moveEv.clientX - startX, moveEv.clientY - startY) < 5) return;
+                    cleanup();
+                    suppressHexClick = true;
+                    setTimeout(() => { suppressHexClick = false; }, 250);
+                    if (typeof window.startMovingGenNode === 'function') {
+                        window.startMovingGenNode(liveNode, downEv);
+                    }
+                };
+                const onHexEnd = (endEv) => {
+                    if (endEv && (endEv.type === 'pointerup' || endEv.type === 'pointercancel')) {
+                        if (pid !== null && typeof endEv.pointerId === 'number' && endEv.pointerId !== pid && endEv.pointerId !== 0) return;
+                    }
+                    cleanup();
+                };
+                window.addEventListener('pointermove', onHexMove);
+                window.addEventListener('pointerup', onHexEnd);
+                window.addEventListener('pointercancel', onHexEnd);
+                window.addEventListener('blur', onHexEnd);
+            });
             hexListEl.addEventListener('click', async (ev) => {
                 ev.stopPropagation();
+                if (suppressHexClick) {
+                    suppressHexClick = false;
+                    return;
+                }
                 const text = hexListEl.textContent.trim();
                 if (!text) return;
                 const ok = await this.writeClipboard(text);
@@ -1036,9 +1124,11 @@
             resizeHandle.className = 'moodtone-resize-handle';
             resizeHandle.title = _mt('mtResizePalette', 'Resize palette');
             resizeHandle.setAttribute('aria-label', resizeHandle.title);
+            resizeHandle.draggable = false;
             resizeHandle.hidden = readOnly;
             resizeHandle.disabled = readOnly;
             resizeHandle.innerHTML = '<iconify-icon icon="lucide:move-diagonal-2" width="12" height="12" aria-hidden="true"></iconify-icon>';
+            resizeHandle.addEventListener('dragstart', (ev) => ev.preventDefault());
             resizeHandle.addEventListener('pointerdown', (ev) => this.startResize(stringId, ev));
             footer.appendChild(resizeHandle);
 

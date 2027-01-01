@@ -32,6 +32,11 @@ import {
 } from './state.js';
 import { SpatialHashGrid } from './spatial-index.js';
 import {
+    hitTestTransformGizmo,
+    isItemTransformable,
+    shouldShowTransformEdgeHandles,
+} from './transform-gizmo.js';
+import {
     showConfirmationModal,
     showToast,
 } from './ui-modals.js';
@@ -1663,16 +1668,20 @@ export function getItemPorts(e) {
         const cy = (Number.isFinite(Number(e.y)) ? Number(e.y) : 0) + modelH / 2;
         const r = Number.isFinite(Number(e.rotation)) ? Number(e.rotation) : 0;
         const cos = Math.cos(r), sin = Math.sin(r);
-        const left = -modelW / 2;
-        const top = -modelH / 2;
-        const right = left + renderW;
-        const bottom = top + renderH;
+        const xA = (-modelW / 2) * sx;
+        const xB = (-modelW / 2 + renderW) * sx;
+        const yA = (-modelH / 2) * sy;
+        const yB = (-modelH / 2 + renderH) * sy;
+        const left = Math.min(xA, xB);
+        const right = Math.max(xA, xB);
+        const top = Math.min(yA, yB);
+        const bottom = Math.max(yA, yB);
         const midX = (left + right) / 2;
         const midY = (top + bottom) / 2;
-        const toWorld = (ux, uy) => {
-            const lx = ux * sx, ly = uy * sy;
-            return { x: cx + lx * cos - ly * sin, y: cy + lx * sin + ly * cos };
-        };
+        const toWorld = (lx, ly) => ({
+            x: cx + lx * cos - ly * sin,
+            y: cy + lx * sin + ly * cos,
+        });
         const pLeft = toWorld(left, midY);
         const pRight = toWorld(right, midY);
         const pTop = toWorld(midX, top);
@@ -1688,11 +1697,11 @@ export function getItemPorts(e) {
         const mtDisp = (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager._resolveDisplayData === 'function')
             ? window.MoodtoneNodeManager._resolveDisplayData(e)
             : null;
-        const mw = mtDisp ? mtDisp.width : ((Number.isFinite(e.width) && e.width >= 560) ? e.width : 660);
-        const mh = mtDisp ? mtDisp.height : ((Number.isFinite(e.height) && e.height >= 300) ? e.height : 360);
+        const mw = mtDisp ? mtDisp.width : ((Number.isFinite(e.width) && e.width >= 420) ? e.width : 660);
+        const mh = mtDisp ? mtDisp.height : ((Number.isFinite(e.height) && e.height >= 240) ? e.height : 360);
         const mx = mtDisp ? mtDisp.x : (Number.isFinite(e.x) ? e.x : 0);
         const my = mtDisp ? mtDisp.y : (Number.isFinite(e.y) ? e.y : 0);
-        const t = mw * (e.scaleX || 1), o = mh * (e.scaleY || 1);
+        const t = mw * Math.abs(e.scaleX || 1), o = mh * Math.abs(e.scaleY || 1);
         const cx = mx + mw / 2, cy = my + mh / 2;
         const r = e.rotation || 0, s = Math.cos(r), n = Math.sin(r);
         return [
@@ -1722,7 +1731,7 @@ export function getItemPorts(e) {
             { side: 'bottom', x: pBottom.x, y: pBottom.y, item: e },
         ];
     }
-    const t = e.width * (e.scaleX || 1), o = e.height * (e.scaleY || 1);
+    const t = e.width * Math.abs(e.scaleX || 1), o = e.height * Math.abs(e.scaleY || 1);
     const cx = e.x + e.width / 2, cy = e.y + e.height / 2;
     const r = e.rotation || 0, s = Math.cos(r), n = Math.sin(r);
     return [
@@ -1804,7 +1813,24 @@ export function findItemAndGroupRecursively(id, arr, currentGroup = null) {
 
 export function getGlobalPortPos(item, side, group = null) {
     const ports = getItemPorts(item);
-    let port = ports.find((p) => p.side === side);
+    let lookupSide = side;
+    let gsx = 1;
+    let gsy = 1;
+    if (group) {
+        gsx = (typeof group.scaleX !== 'boolean' && Number.isFinite(Number(group.scaleX)) && Number(group.scaleX) !== 0) ? Number(group.scaleX) : 1;
+        gsy = (typeof group.scaleY !== 'boolean' && Number.isFinite(Number(group.scaleY)) && Number(group.scaleY) !== 0) ? Number(group.scaleY) : 1;
+        if (!item || item.type !== 'genNode') {
+            if (gsx < 0) {
+                if (lookupSide === 'left') lookupSide = 'right';
+                else if (lookupSide === 'right') lookupSide = 'left';
+            }
+            if (gsy < 0) {
+                if (lookupSide === 'top') lookupSide = 'bottom';
+                else if (lookupSide === 'bottom') lookupSide = 'top';
+            }
+        }
+    }
+    let port = ports.find((p) => p.side === lookupSide);
     if (!port && item.type === 'genNode') {
         if (side === 'left') port = ports.find((p) => p.side === 'ref-in' || p.side === 'prompt-in' || p.side === 'seed-in');
         if (side === 'right') port = ports.find((p) => p.side === 'out');
@@ -1814,15 +1840,15 @@ export function getGlobalPortPos(item, side, group = null) {
 
     const groupCenterX = group.x + group.width / 2;
     const groupCenterY = group.y + group.height / 2;
-    const relX = port.x - group.width / 2;
-    const relY = port.y - group.height / 2;
+    const relX = (port.x - group.width / 2) * gsx;
+    const relY = (port.y - group.height / 2) * gsy;
     const cos = Math.cos(group.rotation || 0);
     const sin = Math.sin(group.rotation || 0);
 
     return {
         x: groupCenterX + relX * cos - relY * sin,
         y: groupCenterY + relX * sin + relY * cos,
-        side: port.side,
+        side,
         item: port.item,
     };
 }
@@ -1835,7 +1861,13 @@ export function connectorPortDirection(side, item, group) {
     else if (side === 'bottom') dy = 1;
     else return { x: 1, y: 0 };
     if (item && item.type !== 'reroute') {
-        const totalRot = (item.rotation || 0) + (group ? (group.rotation || 0) : 0);
+        let parity = 1;
+        if (group) {
+            const gsx = (typeof group.scaleX !== 'boolean' && Number.isFinite(Number(group.scaleX)) && Number(group.scaleX) !== 0) ? Number(group.scaleX) : 1;
+            const gsy = (typeof group.scaleY !== 'boolean' && Number.isFinite(Number(group.scaleY)) && Number(group.scaleY) !== 0) ? Number(group.scaleY) : 1;
+            parity = (gsx * gsy < 0) ? -1 : 1;
+        }
+        const totalRot = (item.rotation || 0) * parity + (group ? (group.rotation || 0) : 0);
         const s = Math.cos(totalRot);
         const n = Math.sin(totalRot);
         return { x: dx * s - dy * n, y: dx * n + dy * s };
@@ -1854,6 +1886,8 @@ export function connectorItemBounds(item, group) {
     if (!item) return { x: 0, y: 0, width: 0, height: 0 };
     const box = getItemBoundingBox(item);
     if (!group) return box;
+    const gsx = (typeof group.scaleX !== 'boolean' && Number.isFinite(Number(group.scaleX)) && Number(group.scaleX) !== 0) ? Number(group.scaleX) : 1;
+    const gsy = (typeof group.scaleY !== 'boolean' && Number.isFinite(Number(group.scaleY)) && Number(group.scaleY) !== 0) ? Number(group.scaleY) : 1;
     const corners = [
         { x: box.x, y: box.y },
         { x: box.x + box.width, y: box.y },
@@ -1866,8 +1900,8 @@ export function connectorItemBounds(item, group) {
     const sin = Math.sin(group.rotation || 0);
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     corners.forEach((v) => {
-        const relX = v.x - group.width / 2;
-        const relY = v.y - group.height / 2;
+        const relX = (v.x - group.width / 2) * gsx;
+        const relY = (v.y - group.height / 2) * gsy;
         const x = cx + relX * cos - relY * sin;
         const y = cy + relX * sin + relY * cos;
         minX = Math.min(minX, x);
@@ -2165,6 +2199,8 @@ export function flipHorizontal() {
         } else {
             item.scaleX = (item.scaleX || 1) * -1;
         }
+        delete item._cachedBox;
+        item._isDirty = true;
     });
     saveStateForUndo();
 }
@@ -2187,6 +2223,8 @@ export function flipVertical() {
         } else {
             item.scaleY = (item.scaleY || 1) * -1;
         }
+        delete item._cachedBox;
+        item._isDirty = true;
     });
     saveStateForUndo();
 }
@@ -2728,9 +2766,25 @@ export function _isImageInCropBarMode(item) {
         && !item.isPinned
         && (
             state.editingCropItem === item
-            || (!state.activeGizmo && !state.isDraggingConnector && state.selectedItems.length === 1 && state.selectedItems[0] === item)
+            || (!state.activeGizmo && !state.freeScaleMode && !state.isDraggingConnector && state.selectedItems.length === 1 && state.selectedItems[0] === item)
         )
     );
+}
+
+export function _shouldSuppressPortsForSelection(item) {
+    if (!item) return false;
+    if (_isImageInCropBarMode(item)) return true;
+    if (
+        !state.isDraggingConnector
+        && !state.isConnectionMode
+        && state.selectedItems.length === 1
+        && state.selectedItems[0] === item
+        && isItemTransformable(item)
+        && (shouldShowTransformEdgeHandles(item, state.activeGizmo, state.freeScaleMode, state.editingCropItem) || state.activeGizmo === 'rotate')
+    ) {
+        return true;
+    }
+    return false;
 }
 
 export function getHoveredPort(mousePos) {
@@ -2738,7 +2792,7 @@ export function getHoveredPort(mousePos) {
     const hitRadius = 15 / zoom;
     if (state.hoveredItem || state.selectedItems.length > 0) {
         const itemToCheck = state.hoveredItem || state.selectedItems[0];
-        if (!_isImageInCropBarMode(itemToCheck)) {
+        if (!_shouldSuppressPortsForSelection(itemToCheck)) {
             const ports = getItemPorts(itemToCheck);
             for (const p of ports) {
                 if (Math.hypot(p.x - mousePos.x, p.y - mousePos.y) <= hitRadius) {
@@ -2749,7 +2803,7 @@ export function getHoveredPort(mousePos) {
     }
     for (let i = state.items.length - 1; i >= 0; i--) {
         const item = state.items[i];
-        if (_isImageInCropBarMode(item)) continue;
+        if (_shouldSuppressPortsForSelection(item)) continue;
         const ports = getItemPorts(item);
         for (const p of ports) {
             if (Math.hypot(p.x - mousePos.x, p.y - mousePos.y) <= hitRadius) {
@@ -2891,8 +2945,8 @@ export function getItemAtPosition(pos) {
                     const mtDisp = (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager._resolveDisplayData === 'function')
                         ? window.MoodtoneNodeManager._resolveDisplayData(item)
                         : null;
-                    w = mtDisp ? mtDisp.width : ((Number.isFinite(item.width) && item.width >= 560) ? item.width : 660);
-                    h = mtDisp ? mtDisp.height : ((Number.isFinite(item.height) && item.height >= 300) ? item.height : 360);
+                    w = mtDisp ? mtDisp.width : ((Number.isFinite(item.width) && item.width >= 420) ? item.width : 660);
+                    h = mtDisp ? mtDisp.height : ((Number.isFinite(item.height) && item.height >= 240) ? item.height : 360);
                 } else if (item.type === 'genNode') {
                     w = (Number.isFinite(item.width) && item.width > 0) ? item.width : 340;
                     h = (Number.isFinite(item.height) && item.height > 0) ? item.height : 420;
@@ -2931,24 +2985,22 @@ export function getItemAtPosition(pos) {
     return null;
 }
 
-export function getGizmoAtPosition(e) {
-    if (!e || state.selectedItems.length !== 1 || !state.activeGizmo) return null;
-    const t = state.selectedItems[0];
-    if (!t || t.isPinned || t.type === 'arrow' || t.type === 'stroke' || t.type === 'measure') return null;
-    const zoom = state.cameraZoom || 1;
-    const o = 14 / zoom;
-    const frame = _getItemSelectionFrame(t);
-    const cos = Math.cos(frame.rot), sin = Math.sin(frame.rot);
-    if (state.activeGizmo === 'rotate') {
-        const r = frame.right, s = frame.top - 20 / zoom;
-        const n = r * cos - s * sin, l = r * sin + s * cos;
-        if (Math.hypot(e.x - (frame.cx + n), e.y - (frame.cy + l)) < o) return 'rotate';
-    } else if (state.activeGizmo === 'scale') {
-        const r = frame.right, s = frame.bottom;
-        const n = r * cos - s * sin, l = r * sin + s * cos;
-        if (Math.hypot(e.x - (frame.cx + n), e.y - (frame.cy + l)) < o) return 'scale';
-    }
-    return null;
+export function getGizmoHandleAtPosition(pos, opts = {}) {
+    if (!pos || state.selectedItems.length !== 1 || state.editingCropItem || state.isDrawing || state.currentlyEditingText) return null;
+    const item = state.selectedItems[0];
+    if (!isItemTransformable(item)) return null;
+    const isTouch = Boolean(opts.isTouch ?? state.lastInputWasTouch);
+    return hitTestTransformGizmo(pos, item, _getItemSelectionFrame(item), state.cameraZoom || 1, {
+        activeGizmo: state.activeGizmo,
+        freeScaleMode: state.freeScaleMode,
+        editingCropItem: state.editingCropItem,
+        isTouch,
+    });
+}
+
+export function getGizmoAtPosition(pos, opts = {}) {
+    const hit = getGizmoHandleAtPosition(pos, opts);
+    return hit ? hit.kind : null;
 }
 
 export function getArrowHandleAtPosition(e) {
@@ -2969,7 +3021,7 @@ export function getArrowHandleAtPosition(e) {
 export function getCropHandleAtPosition(pos) {
     if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return null;
     const item = state.editingCropItem
-        || (state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' && !state.activeGizmo ? state.selectedItems[0] : null);
+        || (state.selectedItems.length === 1 && state.selectedItems[0]?.type === 'image' && !state.activeGizmo && !state.freeScaleMode ? state.selectedItems[0] : null);
     if (!item || item.isPinned || item.type !== 'image') return null;
     const zoom = state.cameraZoom || 1;
     const w = Number(item.width) || 0;
@@ -3070,8 +3122,8 @@ function _realGetItemBoundingBox(item) {
         const mtDisp = (typeof window !== 'undefined' && window.MoodtoneNodeManager && typeof window.MoodtoneNodeManager._resolveDisplayData === 'function')
             ? window.MoodtoneNodeManager._resolveDisplayData(item)
             : null;
-        itemW = mtDisp ? mtDisp.width : ((Number.isFinite(item.width) && item.width >= 560) ? item.width : 660);
-        itemH = mtDisp ? mtDisp.height : ((Number.isFinite(item.height) && item.height >= 300) ? item.height : 360);
+        itemW = mtDisp ? mtDisp.width : ((Number.isFinite(item.width) && item.width >= 420) ? item.width : 660);
+        itemH = mtDisp ? mtDisp.height : ((Number.isFinite(item.height) && item.height >= 240) ? item.height : 360);
     } else if (item.type === 'genNode') {
         itemW = (Number.isFinite(item.width) && item.width > 0) ? item.width : 340;
         itemH = (Number.isFinite(item.height) && item.height > 0) ? item.height : 420;
